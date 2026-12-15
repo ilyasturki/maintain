@@ -1,23 +1,27 @@
 import type { Finding } from '../core/finding.ts'
 
-const MANIFESTS = [
-    '**/package.json',
+const LOCKFILES = [
     '**/bun.lock',
     '**/bun.lockb',
     '**/package-lock.json',
     '**/pnpm-lock.yaml',
     '**/yarn.lock',
-    '**/VERSION',
-    '**/flake.nix',
     '**/flake.lock',
-    '**/go.mod',
     '**/go.sum',
-    '**/Cargo.toml',
     '**/Cargo.lock',
-    '**/pyproject.toml',
-    '**/requirements*.txt',
     '**/uv.lock',
     '**/poetry.lock',
+]
+
+const MANIFESTS = [
+    ...LOCKFILES,
+    '**/package.json',
+    '**/VERSION',
+    '**/flake.nix',
+    '**/go.mod',
+    '**/Cargo.toml',
+    '**/pyproject.toml',
+    '**/requirements*.txt',
 ]
 
 const SOURCE = [
@@ -34,10 +38,10 @@ type Row = { allow: string[]; deny: string[] }
 export const KIND_PATHS: Record<string, Row> = {
     deps: { allow: [...MANIFESTS, ...SOURCE], deny: WORKFLOW_LIKE },
     security: { allow: [...MANIFESTS, ...SOURCE], deny: WORKFLOW_LIKE },
-    ci: { allow: [...WORKFLOWS, ...SOURCE], deny: [] },
+    ci: { allow: [...WORKFLOWS, ...SOURCE], deny: LOCKFILES },
     'hygiene/no-readme': { allow: ['README*', 'docs/**'], deny: [] },
-    hygiene: { allow: SOURCE, deny: WORKFLOW_LIKE },
-    review: { allow: SOURCE, deny: WORKFLOW_LIKE },
+    hygiene: { allow: SOURCE, deny: [...WORKFLOW_LIKE, ...LOCKFILES] },
+    review: { allow: SOURCE, deny: [...WORKFLOW_LIKE, ...LOCKFILES] },
 }
 
 export const NEVER = [
@@ -48,10 +52,17 @@ export const NEVER = [
 ]
 
 export function kindPaths(finding: Finding): Row {
-    return (
-        KIND_PATHS[finding.detector]
-        ?? KIND_PATHS[finding.watcher] ?? { allow: SOURCE, deny: WORKFLOW_LIKE }
-    )
+    const row = KIND_PATHS[finding.detector]
+        ?? KIND_PATHS[finding.watcher] ?? {
+            allow: SOURCE,
+            deny: [...WORKFLOW_LIKE, ...LOCKFILES],
+        }
+    if (finding.fix === 'feature' && /dependenc/i.test(finding.detail))
+        return {
+            allow: [...row.allow, ...MANIFESTS],
+            deny: row.deny.filter((glob) => !LOCKFILES.includes(glob)),
+        }
+    return row
 }
 
 export function isOutsideRepo(path: string): boolean {

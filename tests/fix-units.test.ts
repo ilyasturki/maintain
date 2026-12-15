@@ -310,6 +310,21 @@ test('the path gate names every offending file and honours the size caps', () =>
     ).toContain('files, over')
 })
 
+test('a feature build that names a dependency may touch its lockfile, no other review fix may', () => {
+    const review = { watcher: 'review' as const, detector: 'review/feature' }
+    expect(pathsOk(['bun.lock'], finding(review)).ok).toBe(false)
+    expect(
+        pathsOk(
+            ['package.json', 'bun.lock'],
+            finding({
+                ...review,
+                fix: 'feature',
+                detail: 'Add a dependency on zod.',
+            }),
+        ).ok,
+    ).toBe(true)
+})
+
 test('an agent fix is held to a per-kind table of paths', () => {
     expect(
         pathsOk(['package.json', 'bun.lock', 'src/a.ts'], finding()).ok,

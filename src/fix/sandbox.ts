@@ -42,15 +42,29 @@ export function commandEnv(
     return out
 }
 
+const PROBE_ARGV = [
+    '--unshare-pid',
+    '--unshare-ipc',
+    '--unshare-net',
+    '--ro-bind',
+    '/',
+    '/',
+    '--dev',
+    '/dev',
+    '--proc',
+    '/proc',
+    '--tmpfs',
+    '/tmp',
+    'true',
+]
+
 const probed = new WeakMap<Ctx, Promise<boolean>>()
 
 export function sandboxAvailable(ctx: Ctx): Promise<boolean> {
     let result = probed.get(ctx)
     if (!result) {
         result = ctx
-            .exec('bwrap', ['--unshare-net', '--ro-bind', '/', '/', 'true'], {
-                timeoutMs: 10_000,
-            })
+            .exec('bwrap', PROBE_ARGV, { timeoutMs: 10_000 })
             .then((r) => r.code === 0)
             .catch(() => false)
         probed.set(ctx, result)
@@ -92,6 +106,8 @@ export function bwrapArgv(
         '/dev',
         '--proc',
         '/proc',
+        '--tmpfs',
+        '/tmp',
         ...hidden,
         '--bind',
         options.cwd,
@@ -122,6 +138,7 @@ export function cloneCtx(
                     env: clean,
                     cleanEnv: true,
                 })
+            clean.TMPDIR = '/tmp'
             return ctx.exec(
                 'bwrap',
                 bwrapArgv(cmd, args, {
