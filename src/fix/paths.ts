@@ -29,6 +29,10 @@ const SOURCE = [
     '**/*.{json,toml,md,txt,sh}',
 ]
 
+const VERSION_FILES = [
+    '**/{VERSION,package.json,package-lock.json,flake.nix,Cargo.toml,Cargo.lock,pyproject.toml,build.gradle,build.gradle.kts}',
+]
+
 const WORKFLOWS = ['.github/workflows/*.{yml,yaml}']
 
 const WORKFLOW_LIKE = ['.github/**']
@@ -42,6 +46,7 @@ export const KIND_PATHS: Record<string, Row> = {
     'hygiene/no-readme': { allow: ['README*', 'docs/**'], deny: [] },
     hygiene: { allow: SOURCE, deny: [...WORKFLOW_LIKE, ...LOCKFILES] },
     review: { allow: SOURCE, deny: [...WORKFLOW_LIKE, ...LOCKFILES] },
+    release: { allow: VERSION_FILES, deny: WORKFLOW_LIKE },
 }
 
 export const NEVER = [
