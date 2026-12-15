@@ -9,7 +9,8 @@ export type UnitOptions = {
     env?: Record<string, string>
 }
 
-const quote = (pair: string): string => `"${pair.replaceAll('"', '\\"')}"`
+const quote = (pair: string): string =>
+    `"${pair.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('%', '%%')}"`
 
 export function unitText(options: UnitOptions): string {
     const extra = Object.entries(options.env ?? {})

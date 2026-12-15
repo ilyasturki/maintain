@@ -448,7 +448,7 @@ test('the agent is read only, runs in the tool clone and leaves the owner repo a
     const before = w.owner()
     await run(w, 'security')
     const args = readFileSync(join(w.stub.dir, 'last-args'), 'utf8')
-    expect(args).toContain('--allowedTools Read Glob Grep')
+    expect(args).toContain('--allowedTools Read(./**) Glob(./**) Grep(./**)')
     expect(args).toContain('--model sonnet')
     expect(args).toContain('--max-budget-usd 2')
     expect(args).toContain('--tools Read,Glob,Grep')

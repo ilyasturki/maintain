@@ -332,6 +332,14 @@ test('the sandbox hides the home and the tool data, drops the network unless ask
         text.indexOf('--bind /clone /clone'),
     )
     expect(offline.slice(-4)).toEqual(['--', 'sh', '-c', 'x'])
+    const withSockets = bwrapArgv('sh', [], {
+        ...options,
+        network: false,
+        exists: (path: string) =>
+            path === '/run/docker.sock' || path === '/run/podman',
+    }).join(' ')
+    expect(withSockets).toContain('--ro-bind /dev/null /run/docker.sock')
+    expect(withSockets).toContain('--tmpfs /run/podman')
     const inTmp = bwrapArgv('sh', [], {
         ...options,
         network: false,

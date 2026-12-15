@@ -336,3 +336,9 @@ test('a vulnerability fix whose manifest and lockfile disagree afterwards is ref
     expect(result.status).toBe('failed_gate')
     expect(result.reason).toContain('the lockfile and the manifest disagree')
 })
+
+test('a sandboxed command without a folder is refused, not run on the host', async () => {
+    const w = await makeWorld()
+    const ctx = cloneCtx(w.env, { network: false, sandbox: true })
+    expect(() => ctx.exec('true', [])).toThrow('needs a cwd')
+})

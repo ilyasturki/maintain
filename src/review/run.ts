@@ -362,7 +362,7 @@ export async function runReview(
                 ),
                 timeoutMs:
                     env.agentTimeoutMs ?? settings.timeoutMinutes * 60_000,
-                allowedTools: ['Read', 'Glob', 'Grep'],
+                allowedTools: ['Read(./**)', 'Glob(./**)', 'Grep(./**)'],
                 model: settings.model,
                 bin: env.claudeBin,
             })

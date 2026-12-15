@@ -55,7 +55,13 @@ function equal(a: string, b: string): boolean {
 function cookieOf(request: Request, name: string): string | null {
     for (const part of (request.headers.get('cookie') ?? '').split(';')) {
         const [key, ...rest] = part.trim().split('=')
-        if (key === name) return decodeURIComponent(rest.join('='))
+        if (key === name) {
+            try {
+                return decodeURIComponent(rest.join('='))
+            } catch {
+                return null
+            }
+        }
     }
     return null
 }
@@ -349,7 +355,7 @@ async function api(
         }
         if (parts[0] === 'apps' && parts.length === 3 && parts[2] === 'mode') {
             const app = requireApp(db, decodeURIComponent(parts[1] as string))
-            const body = (await request.json().catch(() => ({}))) as {
+            const body = ((await request.json().catch(() => ({}))) ?? {}) as {
                 mode?: unknown
             }
             if (!MODES.includes(body.mode as Mode))

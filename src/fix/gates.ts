@@ -20,6 +20,17 @@ export type Diff = {
     addedLines: string[]
 }
 
+function addedLinesOf(patch: string): string[] {
+    const added: string[] = []
+    let header = false
+    for (const line of patch.split('\n')) {
+        if (line.startsWith('diff --git ')) header = true
+        else if (line.startsWith('@@')) header = false
+        else if (!header && line.startsWith('+')) added.push(line.slice(1))
+    }
+    return added
+}
+
 export async function computeDiff(
     env: FixEnv,
     cwd: string,
@@ -72,10 +83,7 @@ export async function computeDiff(
                 const [status, ...rest] = line.split('\t')
                 return { status: status as string, path: rest.join('\t') }
             }),
-        addedLines: patch
-            .split('\n')
-            .filter((line) => line.startsWith('+') && !line.startsWith('+++ '))
-            .map((line) => line.slice(1)),
+        addedLines: addedLinesOf(patch),
     }
 }
 

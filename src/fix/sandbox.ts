@@ -29,7 +29,14 @@ const TOOLCHAIN_DIRS = [
     '.local/share/mise',
 ]
 
-const HIDDEN_SYSTEM_DIRS = ['/run/user', '/mnt', '/media', '/srv']
+const HIDDEN_SYSTEM_DIRS = [
+    '/run/user',
+    '/run/podman',
+    '/mnt',
+    '/media',
+    '/srv',
+]
+const HIDDEN_SOCKETS = ['/run/docker.sock', '/var/run/docker.sock']
 
 export const scratchDir = (cloneDir: string): string => `${cloneDir}.scratch`
 
@@ -162,6 +169,7 @@ export function bwrapArgv(
         ...(options.maintainHome ? [options.maintainHome] : []),
         ...HIDDEN_SYSTEM_DIRS.filter((dir) => exists(dir)),
     ]
+    const sockets = HIDDEN_SOCKETS.filter((file) => exists(file))
     const tools =
         options.realHome ?
             toolchainDirs(options.realHome, options.path, exists)
@@ -171,6 +179,7 @@ export function bwrapArgv(
         .filter((dir) => dir.startsWith('/tmp/') && exists(dir))
     return [
         '--die-with-parent',
+        '--new-session',
         '--unshare-pid',
         '--unshare-ipc',
         ...(options.network ? [] : ['--unshare-net']),
@@ -184,6 +193,7 @@ export function bwrapArgv(
         '--tmpfs',
         '/tmp',
         ...hide.flatMap((dir) => ['--tmpfs', dir]),
+        ...sockets.flatMap((file) => ['--ro-bind', '/dev/null', file]),
         ...tmpTools.flatMap((dir) => ['--ro-bind', dir, dir]),
         ...tools.flatMap((dir) => ['--ro-bind', resolveLink(dir), dir]),
         '--bind',
@@ -212,6 +222,8 @@ export function cloneCtx(
         ...ctx,
         exec(cmd, args, opts: ExecOptions = {}) {
             const clean = commandEnv(env, opts.env, process.env, opts.cwd)
+            if (options.sandbox && !opts.cwd)
+                throw new Error('a sandboxed command needs a cwd')
             if (!options.sandbox || !opts.cwd)
                 return ctx.exec(cmd, args, {
                     ...opts,
