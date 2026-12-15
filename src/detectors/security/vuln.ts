@@ -604,9 +604,8 @@ const memberOf = (row: PackageRow): string => `${row.name} ${row.installed}`
 
 export function vulnerableNames(raw: RawFinding): string {
     const members = (raw.evidence as { members?: string[] }).members ?? []
-    return [...new Set(members.map((member) => member.split(' ')[0]))].join(
-        ', ',
-    )
+    const names = [...new Set(members.map((member) => member.split(' ')[0]))]
+    return names.length > 0 ? names.join(', ') : 'the vulnerable packages'
 }
 
 export function groupFindings(

@@ -313,12 +313,21 @@ test('a vulnerability fix whose manifest and lockfile disagree afterwards is ref
         ],
         allowedPaths: ['package.json'],
     }
+    const stale = staleVersion(recipe)
     const w = await setup({
         detectors: [
             {
-                ...staleVersion(recipe),
+                ...stale,
                 id: 'security/vuln',
                 watcher: 'security',
+                async run(app, ctx) {
+                    const manifest = await ctx.readFile(
+                        join(app.path, 'package.json'),
+                    )
+                    return manifest?.includes('dep-missing') ?
+                            []
+                        :   stale.run(app, ctx)
+                },
             },
         ],
         files: {
