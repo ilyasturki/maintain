@@ -163,9 +163,9 @@ export async function runMergePr(
         const reasons: string[] = []
         if (policy.mode !== 'auto')
             reasons.push(`the policy mode is ${policy.mode}`)
-        if (allowedBy(policy) !== 'merge')
+        else if (allowedBy(policy) !== 'merge')
             reasons.push('bot pull requests are not set to merge')
-        if (!matchesAutoMerge(policy.autoMerge, finding))
+        else if (!matchesAutoMerge(policy.autoMerge, finding))
             reasons.push('this kind is not in autoMerge')
         const sha = a.pull.sha
         const link = { branch: a.headRef, prUrl: a.pull.url }
