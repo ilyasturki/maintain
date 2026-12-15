@@ -108,16 +108,8 @@ type ApiRun = {
     updated_at: string
 }
 
-export async function listRuns(
-    ctx: Ctx,
-    repo: string,
-    branch: string,
-): Promise<GhRun[]> {
-    const data = await ghJson<{ workflow_runs: ApiRun[] }>(ctx, [
-        'api',
-        `repos/${repo}/actions/runs?branch=${encodeURIComponent(branch)}&per_page=100`,
-    ])
-    return data.workflow_runs.map((run) => ({
+function toRun(run: ApiRun, branch: string): GhRun {
+    return {
         id: run.id,
         workflowId: run.workflow_id,
         workflow: run.name ?? run.path,
@@ -132,7 +124,27 @@ export async function listRuns(
         title: run.display_title,
         createdAt: run.created_at,
         updatedAt: run.updated_at,
-    }))
+    }
+}
+
+export async function listRuns(
+    ctx: Ctx,
+    repo: string,
+    branch: string,
+): Promise<GhRun[]> {
+    const data = await ghJson<{ workflow_runs: ApiRun[] }>(ctx, [
+        'api',
+        `repos/${repo}/actions/runs?branch=${encodeURIComponent(branch)}&per_page=100`,
+    ])
+    return data.workflow_runs.map((run) => toRun(run, branch))
+}
+
+export async function listAllRuns(ctx: Ctx, repo: string): Promise<GhRun[]> {
+    const data = await ghJson<{ workflow_runs: ApiRun[] }>(ctx, [
+        'api',
+        `repos/${repo}/actions/runs?per_page=100`,
+    ])
+    return data.workflow_runs.map((run) => toRun(run, ''))
 }
 
 export function byWorkflow(runs: GhRun[]): Map<string, GhRun[]> {

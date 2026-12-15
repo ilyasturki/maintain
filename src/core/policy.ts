@@ -31,7 +31,11 @@ export const DEFAULT_FIX_LIMITS: FixLimits = {
     proofTimeoutMinutes: 30,
 }
 
-export type SecurityConfig = { allow: string[]; history: boolean }
+export type SecurityConfig = {
+    allow: string[]
+    history: boolean
+    fixtures?: string[]
+}
 
 export type DepsConfig = { flakeMaxAgeDays: number; minReleaseAgeDays: number }
 
@@ -98,13 +102,23 @@ export function parsePolicyTable(
 
 function parseSecurityTable(file: string, value: unknown): SecurityConfig {
     if (!isTable(value)) return fail(file, 'security', 'a table')
-    rejectUnknown(file, value, 'security.', ['allow', 'history'])
-    const { allow = [], history = false } = value
+    rejectUnknown(file, value, 'security.', ['allow', 'history', 'fixtures'])
+    const { allow = [], history = false, fixtures } = value
     if (!Array.isArray(allow) || !allow.every((g) => typeof g === 'string'))
         fail(file, 'security.allow', 'a list of path globs')
     if (typeof history !== 'boolean')
         fail(file, 'security.history', 'true or false')
-    return { allow: allow as string[], history }
+    if (
+        fixtures !== undefined
+        && (!Array.isArray(fixtures)
+            || !fixtures.every((g) => typeof g === 'string'))
+    )
+        fail(file, 'security.fixtures', 'a list of path globs')
+    return {
+        allow: allow as string[],
+        history,
+        ...(fixtures === undefined ? {} : { fixtures: fixtures as string[] }),
+    }
 }
 
 export function parseDepsTable(

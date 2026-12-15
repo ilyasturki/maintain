@@ -1,8 +1,6 @@
 import { afterEach, expect, test } from 'bun:test'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { collectTierSignals, guessTier } from '../src/core/tier.ts'
-import { realCtx } from '../src/core/ctx.ts'
 import { dirty } from '../src/detectors/hygiene/dirty.ts'
 import { largeFile } from '../src/detectors/hygiene/large-file.ts'
 import { noGitignore } from '../src/detectors/hygiene/no-gitignore.ts'
@@ -73,20 +71,25 @@ test('dirty reports uncommitted work whose files are older than 7 days by mtime'
     expect(await dirty.run(app, ghCtx(inDays(30)))).toEqual([])
 })
 
-test('no-license applies to public GitHub repos without a license file', async () => {
+test('no-license reports GitHub repos without a license file, private ones at info and public ones at low', async () => {
     const r = repo()
     githubRepoFixture(r)
     const app = appOf(r)
-    expect(
-        await noLicense.run(app, ghCtx(inDays(0), { info: { private: true } })),
-    ).toEqual([])
+    const [quiet] = await noLicense.run(
+        app,
+        ghCtx(inDays(0), { info: { private: true } }),
+    )
+    expect(quiet).toMatchObject({
+        severity: 'info',
+        title: 'Private repository without a LICENSE file',
+    })
     const [f] = await noLicense.run(
         app,
         ghCtx(inDays(0), { info: { private: false } }),
     )
     expect(f).toMatchObject({
         kind: 'no-license',
-        severity: 'info',
+        severity: 'low',
         fix: 'none',
     })
     r.commit('docs: license', { LICENSE: 'MIT' })
@@ -108,10 +111,8 @@ test('no-gitignore proposes a stack template and the recipe resolves it', async 
         evidence: { template: 'bun' },
     })
     expect(f?.recipe?.allowedPaths).toEqual(['.gitignore'])
-    for (const [cmd, ...args] of f?.recipe?.commands ?? [])
-        expect(
-            Bun.spawnSync([cmd as string, ...args], { cwd: r.path }).exitCode,
-        ).toBe(0)
+    for (const { path, content } of f?.recipe?.writes ?? [])
+        writeFileSync(join(r.path, path), content)
     expect(readFileSync(join(r.path, '.gitignore'), 'utf8')).toContain(
         'node_modules/',
     )
@@ -148,59 +149,6 @@ test('stale suggests archiving a prod or side app quiet for 90 days', async () =
     })
     expect(stale.applies(appOf(r, { tier: 'archived' }))).toBe(false)
     expect(stale.applies(appOf(r, { tier: 'prod' }))).toBe(true)
-})
-
-test('guessTier turns signals into a tier with reasons', () => {
-    const base = {
-        commitsLast30Days: 0,
-        deployConfigs: [],
-        dockerfile: false,
-        releaseWorkflow: false,
-        homepage: null,
-    }
-    expect(guessTier({ ...base, deployConfigs: ['railway.json'] })).toEqual({
-        tier: 'prod',
-        reasons: ['deploy config railway.json'],
-    })
-    expect(
-        guessTier({
-            ...base,
-            dockerfile: true,
-            releaseWorkflow: true,
-            homepage: 'https://x.dev',
-        }).reasons,
-    ).toEqual([
-        'has a Dockerfile',
-        'has a release workflow',
-        'homepage https://x.dev',
-    ])
-    expect(guessTier({ ...base, commitsLast30Days: 4 })).toEqual({
-        tier: 'side',
-        reasons: ['4 commits in the last 30 days', 'no deploy signal'],
-    })
-    expect(guessTier(base).tier).toBe('side')
-    expect(guessTier(base).reasons).toContain(
-        'no commit in 30 days: maybe archived',
-    )
-})
-
-test('collectTierSignals reads deploy files, workflows and recent commits', async () => {
-    const r = repo({
-        files: {
-            'railway.json': '{}',
-            Dockerfile: 'FROM x',
-            '.github/workflows/release.yml': '',
-            'package.json': '{"homepage":"https://x.dev"}',
-        },
-    })
-    const signals = await collectTierSignals(realCtx({ quiet: true }), r.path)
-    expect(signals).toEqual({
-        commitsLast30Days: 1,
-        deployConfigs: ['railway.json'],
-        dockerfile: true,
-        releaseWorkflow: true,
-        homepage: 'https://x.dev',
-    })
 })
 
 test('add sets the default tier from the guess, keeps the reasons, and apps shows them', async () => {

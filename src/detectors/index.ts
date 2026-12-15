@@ -5,6 +5,7 @@ import { ciMissing, ciNotRunning } from './ci/missing.ts'
 import { ciBotPr, ciStalePr } from './ci/pulls.ts'
 import { ciRed } from './ci/red.ts'
 import { ciSilent } from './ci/silent.ts'
+import { ciUpdateBranchRed } from './ci/update-branch.ts'
 import { flakeInputStale } from './deps/flake-input-stale.ts'
 import { lockfileDrift, lockfileMissing } from './deps/lockfile.ts'
 import { outdated } from './deps/outdated.ts'
@@ -49,6 +50,7 @@ export const DETECTORS: Detector[] = [
     ciStalePr,
     ciSilent,
     ciBotPr,
+    ciUpdateBranchRed,
     ciDeprecatedRuntime,
     ...PROD_DETECTORS,
 ]

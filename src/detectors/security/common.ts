@@ -18,6 +18,25 @@ export function isAllowed(path: string, allow: readonly string[]): boolean {
     return allow.some((pattern) => new Bun.Glob(pattern).match(path))
 }
 
+export const FIXTURE_GLOBS = [
+    '**/fixtures/**',
+    '**/__fixtures__/**',
+    '**/testdata/**',
+    '**/*.test.*',
+    '**/*.spec.*',
+    '**/tests/**/*.key',
+    '**/tests/**/*.pem',
+    '**/*test*.nix',
+    'nix/**/*test*',
+]
+
+export function isFixture(path: string, config: SecurityConfig): boolean {
+    return isAllowed(path, config.fixtures ?? FIXTURE_GLOBS)
+}
+
+export const allowLine = (path: string): string =>
+    `allow = [${JSON.stringify(path)}]`
+
 export async function trackedFiles(ctx: Ctx, app: App): Promise<string[]> {
     const result = await ctx.exec('git', ['ls-files', '-z'], {
         cwd: app.path,

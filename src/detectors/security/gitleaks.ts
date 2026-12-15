@@ -2,7 +2,15 @@ import type { Ctx } from '../../core/ctx.ts'
 import type { Detector } from '../../core/detector.ts'
 import type { RawFinding } from '../../core/finding.ts'
 import type { App } from '../../core/registry.ts'
-import { isAllowed, securityConfig } from './common.ts'
+import { join } from 'node:path'
+import {
+    allowLine,
+    isAllowed,
+    isFixture,
+    securityConfig,
+    trackedFiles,
+} from './common.ts'
+import { sensitiveKind } from './secret-file.ts'
 
 type Leak = {
     RuleID: string
@@ -91,6 +99,26 @@ async function leaks(ctx: Ctx, app: App, mode: 'dir' | 'git') {
         .filter((leak) => !isAllowed(leak.File, allow))
 }
 
+const PUBLISHABLE = /^(?:pk_(?:live|test)_|sb_publishable_|phc_|ca-pub-)/
+
+async function isPublicIdentifier(
+    ctx: Ctx,
+    app: App,
+    leak: Leak,
+    tracked: string[],
+): Promise<boolean> {
+    const text = await ctx.readFile(join(app.path, leak.File))
+    const line = text?.split('\n')[leak.StartLine - 1]
+    if (!line) return false
+    if (/indexnow/i.test(line)) return true
+    const tokens = line.match(/[A-Za-z0-9_-]{16,}/g) ?? []
+    return tokens.some(
+        (token) =>
+            PUBLISHABLE.test(token)
+            || tracked.some((file) => file.endsWith(`${token}.txt`)),
+    )
+}
+
 function byFileAndRule(found: Leak[]): Map<string, Leak[]> {
     const groups = new Map<string, Leak[]>()
     for (const leak of found) {
@@ -107,20 +135,36 @@ export const secret: Detector = {
     applies: () => true,
     async run(app, ctx) {
         const findings: RawFinding[] = []
-        for (const [subject, group] of byFileAndRule(
-            await leaks(ctx, app, 'dir'),
-        )) {
+        const securityTable = await securityConfig(ctx, app)
+        const found = (await leaks(ctx, app, 'dir')).filter(
+            (leak) => !sensitiveKind(leak.File),
+        )
+        const tracked = found.length > 0 ? await trackedFiles(ctx, app) : []
+        const real: Leak[] = []
+        for (const leak of found)
+            if (!(await isPublicIdentifier(ctx, app, leak, tracked)))
+                real.push(leak)
+        for (const [subject, group] of byFileAndRule(real)) {
             const first = group[0] as Leak
+            const fixture = isFixture(first.File, securityTable)
             findings.push({
                 kind: 'secret',
                 subject,
-                severity: 'high',
-                title: `Possible secret (${first.RuleID}) in ${first.File}`,
-                detail: `gitleaks rule ${first.RuleID} matched in ${first.File}. Rotate it if it is real, then remove it from the file.`,
+                severity: fixture ? 'info' : 'high',
+                title:
+                    fixture ?
+                        `${first.File} looks like a test fixture`
+                    :   `Possible secret (${first.RuleID}) in ${first.File}`,
+                detail:
+                    fixture ?
+                        `gitleaks rule ${first.RuleID} matched in ${first.File}, which sits where test fixtures live, so it is probably not a real secret.`
+                    :   `gitleaks rule ${first.RuleID} matched in ${first.File}. Rotate it if it is real, then remove it from the file.`,
                 evidence: {
                     rule: first.RuleID,
                     description: first.Description ?? '',
                     file: first.File,
+                    fixture,
+                    allowLine: allowLine(first.File),
                     lines: group
                         .map((l) => l.StartLine)
                         .toSorted((a, b) => a - b),

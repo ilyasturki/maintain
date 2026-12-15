@@ -1,18 +1,12 @@
-import { fileURLToPath } from 'node:url'
 import type { Detector } from '../../core/detector.ts'
 import type { Stack } from '../../core/types.ts'
 import { trackedFiles } from '../ci/repo.ts'
+import { GITIGNORES } from './gitignores.ts'
 
 const ORDER: Stack[] = ['bun', 'node', 'rust', 'go', 'python', 'nix']
 
 export function gitignoreTemplate(stacks: Stack[]): string {
     return ORDER.find((stack) => stacks.includes(stack)) ?? 'default'
-}
-
-export function gitignorePath(template: string): string {
-    return fileURLToPath(
-        new URL(`./gitignore/${template}.gitignore`, import.meta.url),
-    )
 }
 
 export const noGitignore: Detector = {
@@ -34,7 +28,13 @@ export const noGitignore: Detector = {
                 evidence: { template },
                 fix: 'deterministic',
                 recipe: {
-                    commands: [['cp', gitignorePath(template), '.gitignore']],
+                    writes: [
+                        {
+                            path: '.gitignore',
+                            content: GITIGNORES[template] as string,
+                        },
+                    ],
+                    commands: [],
                     allowedPaths: ['.gitignore'],
                 },
             },

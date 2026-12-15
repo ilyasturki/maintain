@@ -392,13 +392,13 @@ No global clock, no `process.env` reads in detectors, no network or real `gh`, `
 
 `maintain scan --watcher deps` runs these detectors (plain code, no model call; registry and tool output go through `ctx`):
 
-| Detector                 | Reports                                                                                                                           | Severity                   | Fix                                                |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------- | -------------------------- | -------------------------------------------------- |
-| `deps/flake-input-stale` | a direct `flake.lock` input older than `flakeMaxAgeDays` (30)                                                                     | low, medium past 90 days   | deterministic                                      |
-| `deps/outdated`          | per manifest and class (`patch`, `minor`, `major`), the packages behind their latest release: Bun/npm/pnpm, Go, Rust, Python (uv) | info, low for major        | deterministic for patch and minor, agent for major |
-| `deps/lockfile-missing`  | `package.json`, `pyproject.toml` with dependencies, or a binary `Cargo.toml` with no lockfile                                     | medium                     | deterministic                                      |
-| `deps/lockfile-drift`    | a `package.json` dependency absent from, or with another range in, `bun.lock`, `package-lock.json` or `pnpm-lock.yaml`            | medium                     | deterministic                                      |
-| `deps/runtime-eol`       | a runtime pin (`.nvmrc`, `engines.node`, `.python-version`, `requires-python`, `go` directive, `rust-toolchain`) past end of life | medium, high past 6 months | agent                                              |
+| Detector                 | Reports                                                                                                                                                        | Severity                   | Fix                                                |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- | -------------------------------------------------- |
+| `deps/flake-input-stale` | a direct `flake.lock` input older than `flakeMaxAgeDays` (30); inputs it brings that are older too are listed in `evidence.alsoOld` ("also old, brought by …") | low, medium past 90 days   | deterministic                                      |
+| `deps/outdated`          | per manifest and class (`patch`, `minor`, `major`), the packages behind their latest release: Bun/npm/pnpm, Go, Rust, Python (uv)                              | info, low for major        | deterministic for patch and minor, agent for major |
+| `deps/lockfile-missing`  | `package.json`, `pyproject.toml` with dependencies, or a binary `Cargo.toml` with no lockfile                                                                  | medium                     | deterministic                                      |
+| `deps/lockfile-drift`    | a `package.json` dependency absent from, or with another range in, `bun.lock`, `package-lock.json` or `pnpm-lock.yaml`                                         | medium                     | deterministic                                      |
+| `deps/runtime-eol`       | a runtime pin (`.nvmrc`, `engines.node`, `.python-version`, `requires-python`, `go` directive, `rust-toolchain`) past end of life                              | medium, high past 6 months | agent                                              |
 
 An `outdated` finding has `evidence.class` and one entry per package with `current`, `wanted` (highest in-range release), `latest`, `target` and its release date. Versions come from the npm registry, crates.io, PyPI and `go list -m -u`; `0.x` minor bumps count as `major`.
 **Cooldown:** a release younger than `minReleaseAgeDays` (5) is never the target; it is listed under `evidence.waiting` as "waiting, released N days ago". `isCooledDown()` in `src/detectors/deps/cooldown.ts` is the helper the security fixes skip.
@@ -453,16 +453,17 @@ What it never does: it never reads the content of `.env` files (`secret-file` lo
 
 Reads GitHub only through `gh` (`gh api` read calls) and skips an app whose `origin` is not on github.com. A `gh` that is missing or logged out makes the run fail with `gh is not installed` or `gh is not logged in: run \`gh auth login\``.
 
-| Detector                | Reports                                                                                                                            | Fix                                                                 |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| `ci/red`                | the latest completed run of a workflow on the default branch failed for at least 30 minutes; `high` on a `prod` app, else `medium` | by failure class, below                                             |
-| `ci/flaky`              | red then green on the same commit at least twice in a workflow's last 20 runs; `low`                                               | none                                                                |
-| `ci/missing`            | tests or a flake with `checks` and no workflow; `medium`                                                                           | deterministic: copies a template from `src/detectors/ci/templates/` |
-| `ci/not-running`        | workflows but no remote, or no run in 60 days while commits exist                                                                  | manual                                                              |
-| `ci/silent`             | workflows, commits in the last 7 days, no run created in 7 days (billing, disabled Actions); `high`                                | manual                                                              |
-| `ci/stale-pr`           | open pull request untouched for 14 days; a bot pull request with green checks is named mergeable                                   | none                                                                |
-| `ci/bot-pr`             | bot pull request, green and older than a day (mergeable), or red for more than 3 days (names the failing check)                    | none                                                                |
-| `ci/deprecated-runtime` | a Node or action deprecation annotation on the latest run, even when green; `low`                                                  | agent                                                               |
+| Detector                | Reports                                                                                                                                                                   | Fix                                                                 |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `ci/red`                | the latest completed run of a workflow on the default branch failed for at least 30 minutes; `high` on a `prod` app, else `medium`                                        | by failure class, below                                             |
+| `ci/flaky`              | red then green on the same commit at least twice in a workflow's last 20 runs; `low`                                                                                      | none                                                                |
+| `ci/missing`            | tests or a flake with `checks` and no workflow; `medium`                                                                                                                  | deterministic: copies a template from `src/detectors/ci/templates/` |
+| `ci/not-running`        | workflows but no remote, or no run in 60 days while commits exist                                                                                                         | manual                                                              |
+| `ci/silent`             | workflows, commits in the last 7 days, no run created in 7 days (billing, disabled Actions); `high`                                                                       | manual                                                              |
+| `ci/stale-pr`           | open pull request untouched for 14 days; a bot pull request with green checks is named mergeable                                                                          | none                                                                |
+| `ci/bot-pr`             | bot pull request, green and older than a day (mergeable), or red for more than 3 days (names the failing check; `medium` after 7 days)                                    | none                                                                |
+| `ci/update-branch-red`  | a workflow failed its last 3 runs in a row on a non-default update branch (`update/…`, `bump/…`, `bot/…`); reported once per branch; `medium` on a `prod` app, else `low` | none                                                                |
+| `ci/deprecated-runtime` | a Node or action deprecation annotation on the latest run, even when green; `low`                                                                                         | agent                                                               |
 
 `ci/red` classifies the failed log with the table in `src/detectors/ci/classes.ts`; the class is in the finding's title and `evidence.class`. The log tail in the evidence is the last 60 lines of `gh run view --log-failed`, with secrets redacted (`redact.ts`).
 
@@ -477,22 +478,22 @@ Reads GitHub only through `gh` (`gh api` read calls) and skips an app whose `ori
 
 ### The hygiene watcher
 
-Local `git` only, except `no-license`, which asks `gh` whether the repo is public.
+Local `git` only, except `no-license`, which asks `gh` whether the repo is public or private.
 
-| Detector               | Reports                                                                   | Severity | Fix                                       |
-| ---------------------- | ------------------------------------------------------------------------- | -------- | ----------------------------------------- |
-| `hygiene/no-readme`    | no README at the root                                                     | low      | none                                      |
-| `hygiene/no-remote`    | no `origin`: nothing backs the repo up                                    | medium   | none                                      |
-| `hygiene/unpushed`     | commits on the default branch missing from origin for more than 3 days    | low      | none                                      |
-| `hygiene/dirty`        | uncommitted files whose mtime is more than 7 days old                     | info     | none                                      |
-| `hygiene/no-license`   | public GitHub repo without a LICENSE                                      | info     | none                                      |
-| `hygiene/no-gitignore` | no `.gitignore`                                                           | low      | deterministic: copies a template by stack |
-| `hygiene/large-file`   | a tracked file over 10 MiB                                                | low      | none                                      |
-| `hygiene/stale`        | no commit for 90 days on a `prod` or `side` app; suggests tier `archived` | low      | none                                      |
+| Detector               | Reports                                                                   | Severity                           | Fix                                       |
+| ---------------------- | ------------------------------------------------------------------------- | ---------------------------------- | ----------------------------------------- |
+| `hygiene/no-readme`    | no README at the root                                                     | low                                | none                                      |
+| `hygiene/no-remote`    | no `origin`: nothing backs the repo up                                    | medium                             | none                                      |
+| `hygiene/unpushed`     | commits on the default branch missing from origin for more than 3 days    | low                                | none                                      |
+| `hygiene/dirty`        | uncommitted files whose mtime is more than 7 days old                     | info                               | none                                      |
+| `hygiene/no-license`   | GitHub repo without a LICENSE                                             | low when public, info when private | none                                      |
+| `hygiene/no-gitignore` | no `.gitignore`                                                           | low                                | deterministic: copies a template by stack |
+| `hygiene/large-file`   | a tracked file over 10 MiB                                                | low                                | none                                      |
+| `hygiene/stale`        | no commit for 90 days on a `prod` or `side` app; suggests tier `archived` | low                                | none                                      |
 
 ### The tier guess
 
-`guessTier()` in `src/core/tier.ts` proposes a tier from signals: a deploy config (`railway.json`, `fly.toml`, `vercel.json`, …), a Dockerfile, a release or deploy workflow, a homepage in `package.json` or on the GitHub repo. Any of them gives `prod`; otherwise `side`. `maintain add` stores the guess as the app's tier and in the `app_added` event; `maintain apps` shows the reasons. A `tier` in `.maintain.toml` always wins.
+`guessTier()` in `src/core/tier.ts` proposes a tier from signals. `prod` needs evidence of a deployment: a deploy config (`railway.json`, `fly.toml`, `vercel.json`, …), a Dockerfile, a workflow named `release` or `deploy` that ran in the last 90 days (read through `gh`), a homepage in `package.json` or on the GitHub repo, or another registered repo whose `flake.nix` names it as an input. No commit for 90 days gives `archived` (unless such a workflow ran meanwhile); anything else is `side`. `maintain add` and `maintain discover` store the guess and its reasons (`maintain apps` and the discover table show them). A `tier` in `.maintain.toml` always wins.
 
 Try it on a repo without touching it: `MAINTAIN_HOME=$(mktemp -d) maintain add . && maintain scan --watcher ci && maintain findings`.
 

@@ -6,7 +6,7 @@ import { realCtx } from '../src/core/ctx.ts'
 import { type Db, openDb } from '../src/core/db.ts'
 import { setMeta } from '../src/core/meta.ts'
 import { addApp } from '../src/core/registry.ts'
-import { discover, guessTier } from '../src/daemon/discover.ts'
+import { discover } from '../src/daemon/discover.ts'
 import { DETECTORS } from '../src/detectors/index.ts'
 import { runDoctor } from '../src/daemon/doctor.ts'
 import { lockPath } from '../src/daemon/lock.ts'
@@ -128,12 +128,6 @@ test('doctor: database, tick age, stale lock and low disk', async () => {
     })
     expect(row(old, 'tick').detail).toContain('60 min ago')
     expect(row(old, 'tick').ok).toBe(false)
-})
-
-test('guessTier: recent is side, quiet for 90 days or empty is archived', () => {
-    expect(guessTier('2026-02-20T00:00:00Z', NOW)).toBe('side')
-    expect(guessTier('2025-11-01T00:00:00Z', NOW)).toBe('archived')
-    expect(guessTier(null, NOW)).toBe('archived')
 })
 
 function moveRepo(name: string, where: string): string {

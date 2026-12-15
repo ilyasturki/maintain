@@ -13,6 +13,7 @@ import {
 export const STALE_DAYS = 14
 export const BOT_GREEN_DAYS = 1
 export const BOT_RED_DAYS = 3
+export const BOT_RED_MEDIUM_DAYS = 7
 
 function evidenceOf(
     pull: GhPull,
@@ -128,7 +129,7 @@ export const ciBotPr: Detector = {
                     return {
                         kind: 'bot-pr',
                         subject: `#${pull.number}`,
-                        severity: 'low',
+                        severity: age > BOT_RED_MEDIUM_DAYS ? 'medium' : 'low',
                         title: `Bot pull request #${pull.number} fails ${checks.failing[0] ?? 'a check'}`,
                         detail: `${pull.author} opened #${pull.number} "${pull.title}" ${age} days ago and ${checks.failing.join(', ')} is failing.`,
                         evidence: {

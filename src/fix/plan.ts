@@ -106,7 +106,7 @@ export async function planFix(
             'clone and branch from the default branch',
             'baseline proof on the untouched base',
             how === 'recipe' ?
-                `run ${finding.recipe?.commands.length ?? 0} recipe commands`
+                `write ${finding.recipe?.writes?.map((w) => w.path).join(', ') || 'no files'} and run ${finding.recipe?.commands.length ?? 0} recipe commands`
             :   'run the agent',
             'gates: paths, tests, secrets, proof, detector, no new findings',
             app.remote ?

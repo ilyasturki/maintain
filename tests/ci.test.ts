@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { openDb } from '../src/core/db.ts'
 import { addApp } from '../src/core/registry.ts'
 import { scan } from '../src/core/scan.ts'
@@ -402,7 +402,12 @@ test('detectors needing GitHub skip an app with no GitHub remote', async () => {
 })
 
 test('two scans of unchanged GitHub state leave the findings table and events untouched', async () => {
-    const r = repo({ files: { 'a.test.ts': '' } })
+    const r = repo({
+        files: {
+            'a.test.ts': '',
+            'package.json': JSON.stringify({ scripts: { test: 'vitest' } }),
+        },
+    })
     githubRepoFixture(r)
     const db = openDb(':memory:')
     const ctx = ghCtx(NOW, redWorld(['boom']))
@@ -532,18 +537,18 @@ test('ci/missing writes a workflow recipe from the stack template and the recipe
     expect(f?.evidence).toMatchObject({
         testCount: 2,
         template: 'bun',
-        commands: ['bun install --frozen-lockfile', 'bun test'],
+        commands: ['bun install --frozen-lockfile', 'bun run test'],
     })
     expect(f?.recipe?.allowedPaths).toEqual(['.github/workflows/*.yml'])
-    for (const [cmd, ...args] of f?.recipe?.commands ?? [])
-        expect(
-            Bun.spawnSync([cmd as string, ...args], { cwd: r.path }).exitCode,
-        ).toBe(0)
+    for (const { path, content } of f?.recipe?.writes ?? []) {
+        mkdirSync(join(r.path, dirname(path)), { recursive: true })
+        writeFileSync(join(r.path, path), content)
+    }
     const written = readFileSync(
         join(r.path, '.github/workflows/ci.yml'),
         'utf8',
     )
-    expect(written).toContain('bun test')
+    expect(written).toContain('bun run test')
     expect(written).toMatch(/uses: actions\/checkout@[0-9a-f]{40}/)
     expect(await ciMissing.run(app, ghCtx(NOW))).toEqual([])
 })
@@ -756,9 +761,9 @@ test('detectors read GitHub JSON recorded from a real repository', async () => {
 
     const failing = structuredClone(world)
     failing.runs[0] = { ...runs[0], conclusion: 'failure' }
-    const [failed] = await ciRed.run(appOf(r), ghCtx(now, failing))
-    expect(failed?.subject).toBe(runs[0].path)
-    expect(failed?.evidence).toMatchObject({
+    const [found] = await ciRed.run(appOf(r), ghCtx(now, failing))
+    expect(found?.subject).toBe(runs[0].path)
+    expect(found?.evidence).toMatchObject({
         runId: runs[0].id,
         url: runs[0].html_url,
     })

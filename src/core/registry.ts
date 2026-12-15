@@ -5,7 +5,7 @@ import type { Db } from './db.ts'
 import { ConfigError, UserError } from './errors.ts'
 import { recordEvent } from './events.ts'
 import { resolvePolicy } from './policy.ts'
-import { collectTierSignals, guessTier } from './tier.ts'
+import { guessRepoTier } from './tier.ts'
 import {
     type Json,
     type Mode,
@@ -180,14 +180,12 @@ export async function addApp(
         for (let n = 2; taken(id); n++) id = `${prefix}-${base}-${n}`
     }
     const parsedRemote = remoteUrl ? parseRemote(remoteUrl) : null
-    const guess = guessTier(
-        await collectTierSignals(
-            ctx,
-            root,
-            parsedRemote && /github\.com/.test(remoteUrl ?? '') ?
-                await remoteHomepage(ctx, parsedRemote)
-            :   null,
-        ),
+    const guess = await guessRepoTier(
+        ctx,
+        root,
+        remoteUrl,
+        parsedRemote,
+        listApps(db),
     )
     const app: App = {
         id,

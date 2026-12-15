@@ -3,6 +3,7 @@ import type { Detector } from '../../core/detector.ts'
 import type { RawFinding } from '../../core/finding.ts'
 import { resolveDepsConfig } from '../../core/policy.ts'
 import type { Recipe } from '../../core/recipe.ts'
+import type { Json } from '../../core/types.ts'
 import { ageInDays } from './cooldown.ts'
 import { dirOf, inRepo, filesNamed, repoFiles } from './files.ts'
 
@@ -25,6 +26,68 @@ type FlakeLock = {
 }
 
 const NINETY_DAYS = 90
+
+type Inputs = Record<string, string | string[]>
+
+function followed(
+    nodes: NonNullable<FlakeLock['nodes']>,
+    root: string,
+    path: string[],
+): string | null {
+    let key: string | null = root
+    for (const name of path) {
+        const next: string | string[] | undefined = (
+            nodes[key]?.inputs as Inputs | undefined
+        )?.[name]
+        key =
+            typeof next === 'string' ? next
+            : Array.isArray(next) ? followed(nodes, root, next)
+            : null
+        if (!key) return null
+    }
+    return key
+}
+
+function targetOf(
+    nodes: NonNullable<FlakeLock['nodes']>,
+    root: string,
+    target: string | string[] | undefined,
+): string | null {
+    if (typeof target === 'string') return target
+    return Array.isArray(target) ? followed(nodes, root, target) : null
+}
+
+function broughtBy(
+    nodes: NonNullable<FlakeLock['nodes']>,
+    root: string,
+    direct: Inputs,
+): Map<string, string> {
+    const owner = new Map<string, string>()
+    const directKeys = new Set(
+        Object.values(direct).flatMap((target) => {
+            const key = targetOf(nodes, root, target)
+            return key ? [key] : []
+        }),
+    )
+    for (const input of Object.keys(direct).toSorted()) {
+        const start = targetOf(nodes, root, direct[input])
+        const queue = start ? [start] : []
+        const seen = new Set(queue)
+        while (queue.length > 0) {
+            const key = queue.shift() as string
+            const inputs = (nodes[key]?.inputs ?? {}) as Inputs
+            for (const child of Object.values(inputs)) {
+                const next = targetOf(nodes, root, child)
+                if (!next || seen.has(next)) continue
+                seen.add(next)
+                queue.push(next)
+                if (!directKeys.has(next) && !owner.has(next))
+                    owner.set(next, input)
+            }
+        }
+    }
+    return owner
+}
 
 function inputUrl(locked: NonNullable<LockNode['locked']>): string | null {
     switch (locked.type) {
@@ -78,29 +141,76 @@ export const flakeInputStale: Detector = {
                 )
             }
             const nodes = lock.nodes ?? {}
-            const direct = nodes[lock.root ?? 'root']?.inputs ?? {}
+            const root = lock.root ?? 'root'
+            const direct = (nodes[root]?.inputs ?? {}) as Inputs
             const lockDir = dirOf(lockfile)
-            for (const [input, target] of Object.entries(direct)) {
-                const key = typeof target === 'string' ? target : null
+            const stale = (key: string | null) => {
                 const locked = key ? nodes[key]?.locked : undefined
-                if (!locked || locked.lastModified === undefined) continue
+                if (!locked || locked.lastModified === undefined) return null
                 const modified = new Date(locked.lastModified * 1000)
                 const days = ageInDays(modified.toISOString(), now)
-                if (days <= config.flakeMaxAgeDays) continue
+                return days > config.flakeMaxAgeDays ?
+                        { locked, modified, days }
+                    :   null
+            }
+            const alsoOld = new Map<string, Record<string, Json>[]>()
+            for (const [key, input] of broughtBy(nodes, root, direct)) {
+                const old = stale(key)
+                if (!old) continue
+                alsoOld.set(input, [
+                    ...(alsoOld.get(input) ?? []),
+                    {
+                        node: key,
+                        rev: old.locked.rev ?? null,
+                        lastModified: old.modified.toISOString(),
+                        ageDays: old.days,
+                        url: inputUrl(old.locked),
+                    },
+                ])
+            }
+            for (const input of Object.keys(direct).toSorted()) {
+                const own = stale(targetOf(nodes, root, direct[input]))
+                const behind = (alsoOld.get(input) ?? []).toSorted((a, b) =>
+                    String(a.node).localeCompare(String(b.node)),
+                )
+                if (!own && behind.length === 0) continue
+                const oldest = Math.max(
+                    own?.days ?? 0,
+                    ...behind.map((entry) => Number(entry.ageDays)),
+                )
+                const names = behind.map(
+                    (entry) => `${entry.node} (${entry.ageDays} days)`,
+                )
                 const subject = lockDir === '' ? input : `${lockDir}:${input}`
+                const alsoText =
+                    behind.length > 0 ?
+                        ` Also old, brought by ${input}: ${names.join(', ')}.`
+                    :   ''
                 findings.push({
                     kind: 'flake-input-stale',
                     subject,
-                    severity: days > NINETY_DAYS ? 'medium' : 'low',
-                    title: `Flake input ${input} is ${days} days old`,
-                    detail: `${lockfile} pins ${input} to a revision from ${modified.toISOString().slice(0, 10)}; run nix flake update ${input}.`,
+                    severity: oldest > NINETY_DAYS ? 'medium' : 'low',
+                    title:
+                        own ?
+                            `Flake input ${input} is ${own.days} days old`
+                        :   `Flake input ${input} brings ${behind.length === 1 ? 'an input' : 'inputs'} more than ${config.flakeMaxAgeDays} days old`,
+                    detail: `${
+                        own ?
+                            `${lockfile} pins ${input} to a revision from ${own.modified.toISOString().slice(0, 10)}; `
+                        :   `${lockfile} pins ${input} to a recent revision; `
+                    }run nix flake update ${input}.${alsoText}`,
                     evidence: {
                         lockfile,
                         input,
-                        rev: locked.rev ?? null,
-                        lastModified: modified.toISOString(),
-                        ageDays: days,
-                        url: inputUrl(locked),
+                        ...(own ?
+                            {
+                                rev: own.locked.rev ?? null,
+                                lastModified: own.modified.toISOString(),
+                                ageDays: own.days,
+                                url: inputUrl(own.locked),
+                            }
+                        :   {}),
+                        alsoOld: behind,
                     },
                     fix: 'deterministic',
                     recipe: flakeUpdateRecipe(lockDir, input),

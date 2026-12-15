@@ -3,12 +3,13 @@ import { join, resolve } from 'node:path'
 import type { Ctx } from '../core/ctx.ts'
 import type { Db } from '../core/db.ts'
 import { UserError } from '../core/errors.ts'
-import { detectStacks, findApp, parseRemote } from '../core/registry.ts'
-import { DAY_MS } from '../core/settings.ts'
 import {
-    collectTierSignals,
-    guessTier as guessFromSignals,
-} from '../core/tier.ts'
+    detectStacks,
+    findApp,
+    listApps,
+    parseRemote,
+} from '../core/registry.ts'
+import { guessRepoTier } from '../core/tier.ts'
 import type { Stack, Tier } from '../core/types.ts'
 
 export type Candidate = {
@@ -28,13 +29,6 @@ export type Discovery = {
 }
 
 const SKIP_DIRS = new Set(['node_modules', '.git', '.direnv', 'target', 'dist'])
-
-export function guessTier(lastCommit: string | null, now: Date): Tier {
-    if (!lastCommit) return 'archived'
-    return now.getTime() - Date.parse(lastCommit) > 90 * DAY_MS ?
-            'archived'
-        :   'side'
-}
 
 function gitKind(path: string): 'repo' | 'worktree' | 'submodule' | null {
     const dotGit = join(path, '.git')
@@ -113,6 +107,7 @@ export async function discover(
     }
     const out: Discovery = { candidates: [], alreadyAdded: [], skipped }
     const seen = new Set<string>()
+    const registered = listApps(db)
     for (const path of found) {
         if (seen.has(path)) continue
         seen.add(path)
@@ -123,24 +118,22 @@ export async function discover(
         const remoteUrl = await git(ctx, path, ['remote', 'get-url', 'origin'])
         const last =
             (await git(ctx, path, ['log', '-1', '--format=%cI'])) || null
-        const signals = await collectTierSignals(ctx, path)
+        const remote = remoteUrl ? parseRemote(remoteUrl) : null
+        const guess = await guessRepoTier(
+            ctx,
+            path,
+            remoteUrl,
+            remote,
+            registered,
+        )
         out.candidates.push({
             name: path.split('/').at(-1) as string,
             path,
             stacks: await detectStacks(ctx, path),
-            remote: remoteUrl ? parseRemote(remoteUrl) : null,
+            remote,
             lastCommit: last,
-            ...(guessTier(last, ctx.now()) === 'archived' ?
-                {
-                    tier: 'archived' as const,
-                    tierReasons: [
-                        last ? 'no commit in 90 days' : 'no commit yet',
-                    ],
-                }
-            :   (() => {
-                    const guess = guessFromSignals(signals)
-                    return { tier: guess.tier, tierReasons: guess.reasons }
-                })()),
+            tier: guess.tier,
+            tierReasons: guess.reasons,
         })
     }
     return out
