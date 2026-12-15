@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Ctx, ExecOptions } from '../core/ctx.ts'
@@ -38,10 +39,14 @@ const HIDDEN_SYSTEM_DIRS = [
 ]
 const HIDDEN_SOCKETS = ['/run/docker.sock', '/var/run/docker.sock']
 
-export const scratchDir = (cloneDir: string): string => `${cloneDir}.scratch`
+export function scratchDir(home: string, dir: string): string {
+    if (dir === home || dir.startsWith(`${home}/`)) return `${dir}.scratch`
+    const key = createHash('sha256').update(dir).digest('hex').slice(0, 16)
+    return join(home, 'scratch', key)
+}
 
-export function scratchHome(cloneDir: string): string {
-    const dir = join(scratchDir(cloneDir), 'home')
+export function scratchHome(scratch: string): string {
+    const dir = join(scratch, 'home')
     mkdirSync(dir, { recursive: true })
     return dir
 }
@@ -50,7 +55,7 @@ export function commandEnv(
     env: FixEnv,
     extra: Record<string, string | undefined> = {},
     source: Record<string, string | undefined> = process.env,
-    cloneDir = join(env.home, 'work', 'default'),
+    scratch = scratchDir(env.home, join(env.home, 'work', 'default')),
 ): Record<string, string> {
     const out: Record<string, string> = {}
     for (const key of ENV_ALLOW) {
@@ -59,7 +64,7 @@ export function commandEnv(
     }
     for (const [key, value] of Object.entries(extra))
         if (value !== undefined) out[key] = value
-    out.HOME = scratchHome(cloneDir)
+    out.HOME = scratchHome(scratch)
     out.CI = '1'
     return out
 }
@@ -215,13 +220,16 @@ export function bwrapArgv(
 
 export function cloneCtx(
     env: FixEnv,
-    options: { network: boolean; sandbox: boolean },
+    options: { network: boolean; sandbox: boolean; scratch?: string },
 ): Ctx {
     const { ctx } = env
     return {
         ...ctx,
         exec(cmd, args, opts: ExecOptions = {}) {
-            const clean = commandEnv(env, opts.env, process.env, opts.cwd)
+            const scratch =
+                options.scratch
+                ?? (opts.cwd ? scratchDir(env.home, opts.cwd) : undefined)
+            const clean = commandEnv(env, opts.env, process.env, scratch)
             if (options.sandbox && !opts.cwd)
                 throw new Error('a sandboxed command needs a cwd')
             if (!options.sandbox || !opts.cwd)
@@ -234,13 +242,12 @@ export function cloneCtx(
             const home = process.env.HOME
             if (home && clean.PATH !== undefined)
                 clean.PATH = sandboxPath(home, clean.PATH) ?? clean.PATH
-            const scratch = scratchDir(opts.cwd)
-            mkdirSync(scratch, { recursive: true })
+            mkdirSync(scratch as string, { recursive: true })
             return ctx.exec(
                 'bwrap',
                 bwrapArgv(cmd, args, {
                     cwd: opts.cwd,
-                    scratch,
+                    scratch: scratch as string,
                     network: options.network,
                     realHome: process.env.HOME,
                     maintainHome: env.home,

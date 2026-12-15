@@ -6,7 +6,7 @@ import { cloneCtx, sandboxActive } from '../fix/sandbox.ts'
 import { execCheck } from './check.ts'
 import { REPO_JOBS_DIR, jobByName, loadJobs } from './load.ts'
 import { expandArg } from './parse.ts'
-import { checkRaw, detectorIdOf, stateDir } from './run.ts'
+import { checkRaw, detectorIdOf, jobScratch, stateDir } from './run.ts'
 import { join } from 'node:path'
 
 export async function detectorsFor(
@@ -35,6 +35,7 @@ export async function detectorsFor(
             const run = cloneCtx(env, {
                 network: job.network,
                 sandbox: await sandboxActive(env),
+                scratch: jobScratch(env, app),
             })
             const dir =
                 job.source === 'repo' ? join(app.path, REPO_JOBS_DIR) : job.dir

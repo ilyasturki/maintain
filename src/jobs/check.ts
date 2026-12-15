@@ -1,7 +1,7 @@
 import type { Ctx } from '../core/ctx.ts'
 import type { Json, Severity } from '../core/types.ts'
 import { SEVERITIES } from '../core/types.ts'
-import { redact } from '../detectors/ci/redact.ts'
+import { redact } from '../core/secrets.ts'
 import {
     type CheckJob,
     MAX_FINDINGS_PER_RUN,

@@ -18,7 +18,12 @@ import { isPaused } from '../fix/eligibility.ts'
 import type { FixEnv } from '../fix/env.ts'
 import { git, gitOut } from '../fix/git.ts'
 import { acquireLock } from '../fix/lock.ts'
-import { cloneCtx, sandboxActive, scratchHome } from '../fix/sandbox.ts'
+import {
+    cloneCtx,
+    sandboxActive,
+    scratchDir,
+    scratchHome,
+} from '../fix/sandbox.ts'
 import { buildDossier } from '../review/dossier.ts'
 import { gitAt } from '../review/grounding.ts'
 import { subjectOf } from '../review/identity.ts'
@@ -101,8 +106,16 @@ function noneDir(env: FixEnv, app: App): string {
     return dir
 }
 
+export const jobScratch = (env: FixEnv, app: App): string =>
+    scratchDir(env.home, join(env.home, 'jobs-scratch', app.id))
+
 export function stateDir(env: FixEnv, job: Job, app: App): string {
-    const dir = join(scratchHome(env), 'jobs', job.name, app.id)
+    const dir = join(
+        scratchHome(jobScratch(env, app)),
+        'jobs',
+        job.name,
+        app.id,
+    )
     mkdirSync(dir, { recursive: true })
     return dir
 }
@@ -439,7 +452,11 @@ async function runCheck(
         manual: options.manual ?? false,
     })
     const sandbox = await sandboxActive(env)
-    const run = cloneCtx(env, { network: job.network, sandbox })
+    const run = cloneCtx(env, {
+        network: job.network,
+        sandbox,
+        scratch: jobScratch(env, app),
+    })
     const outcome = await execCheck(run, job, argv, {
         cwd,
         env: {
