@@ -9,3 +9,4 @@ export {
     type QueueResult,
 } from './queue.ts'
 export { watchMerged, type WatchResult } from './watch.ts'
+export { fixPhase } from './phase.ts'
