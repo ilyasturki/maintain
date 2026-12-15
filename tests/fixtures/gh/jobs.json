@@ -1,0 +1,111 @@
+{
+    "total_count": 1,
+    "jobs": [
+        {
+            "id": 152064827636,
+            "run_id": 49405041912,
+            "workflow_name": "update",
+            "head_branch": "main",
+            "run_url": "https://api.github.com/repos/ilyasturki/emulation-nix/actions/runs/49405041912",
+            "run_attempt": 1,
+            "node_id": "CR_kwDOUVMYG88AAAAjZ8Ug9A",
+            "head_sha": "1b66116c87e0c7305952115fbddb195ec24a54d2",
+            "url": "https://api.github.com/repos/ilyasturki/emulation-nix/actions/jobs/152064827636",
+            "html_url": "https://github.com/ilyasturki/emulation-nix/actions/runs/49405041912/job/152064827636",
+            "status": "completed",
+            "conclusion": "success",
+            "created_at": "2026-12-14T22:08:07Z",
+            "started_at": "2026-12-14T22:08:11Z",
+            "completed_at": "2026-12-14T22:26:22Z",
+            "name": "update",
+            "steps": [
+                {
+                    "name": "Set up job",
+                    "status": "completed",
+                    "conclusion": "success",
+                    "number": 1,
+                    "started_at": "2026-12-14T22:08:11Z",
+                    "completed_at": "2026-12-14T22:08:14Z"
+                },
+                {
+                    "name": "Checkout",
+                    "status": "completed",
+                    "conclusion": "success",
+                    "number": 2,
+                    "started_at": "2026-12-14T22:08:14Z",
+                    "completed_at": "2026-12-14T22:08:18Z"
+                },
+                {
+                    "name": "Install Nix",
+                    "status": "completed",
+                    "conclusion": "success",
+                    "number": 3,
+                    "started_at": "2026-12-14T22:08:18Z",
+                    "completed_at": "2026-12-14T22:08:28Z"
+                },
+                {
+                    "name": "Update flake.lock",
+                    "status": "completed",
+                    "conclusion": "success",
+                    "number": 4,
+                    "started_at": "2026-12-14T22:08:28Z",
+                    "completed_at": "2026-12-14T22:08:33Z"
+                },
+                {
+                    "name": "Bump packages",
+                    "status": "completed",
+                    "conclusion": "success",
+                    "number": 5,
+                    "started_at": "2026-12-14T22:08:33Z",
+                    "completed_at": "2026-12-14T22:26:12Z"
+                },
+                {
+                    "name": "Open a pull request",
+                    "status": "completed",
+                    "conclusion": "success",
+                    "number": 6,
+                    "started_at": "2026-12-14T22:26:12Z",
+                    "completed_at": "2026-12-14T22:26:15Z"
+                },
+                {
+                    "name": "Build and merge on success",
+                    "status": "completed",
+                    "conclusion": "success",
+                    "number": 7,
+                    "started_at": "2026-12-14T22:26:15Z",
+                    "completed_at": "2026-12-14T22:26:18Z"
+                },
+                {
+                    "name": "Post Install Nix",
+                    "status": "completed",
+                    "conclusion": "success",
+                    "number": 13,
+                    "started_at": "2026-12-14T22:26:18Z",
+                    "completed_at": "2026-12-14T22:26:19Z"
+                },
+                {
+                    "name": "Post Checkout",
+                    "status": "completed",
+                    "conclusion": "success",
+                    "number": 14,
+                    "started_at": "2026-12-14T22:26:19Z",
+                    "completed_at": "2026-12-14T22:26:19Z"
+                },
+                {
+                    "name": "Complete job",
+                    "status": "completed",
+                    "conclusion": "success",
+                    "number": 15,
+                    "started_at": "2026-12-14T22:26:19Z",
+                    "completed_at": "2026-12-14T22:26:19Z"
+                }
+            ],
+            "check_run_url": "https://api.github.com/repos/ilyasturki/emulation-nix/check-runs/152064827636",
+            "labels": ["ubuntu-26.04"],
+            "runner_id": 1000005030,
+            "runner_name": "GitHub Actions 1000005030",
+            "runner_group_id": 0,
+            "runner_group_name": "GitHub Actions"
+        }
+    ]
+}

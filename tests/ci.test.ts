@@ -728,3 +728,49 @@ test('ci/deprecated-runtime reads annotations of the latest run even when it is 
         [],
     )
 })
+
+const recorded = (name: string): any =>
+    JSON.parse(readFileSync(join(import.meta.dir, 'fixtures/gh', name), 'utf8'))
+
+test('detectors read GitHub JSON recorded from a real repository', async () => {
+    const r = repo()
+    githubRepoFixture(r)
+    const runs = recorded('runs.json').workflow_runs
+    const jobs = recorded('jobs.json').jobs
+    const pulls = recorded('pulls.json')
+    const checkRuns = recorded('check-runs.json').check_runs
+    const now = new Date(
+        Date.parse(pulls[0].updated_at) + 5 * 86_400_000,
+    ).toISOString()
+    const world = {
+        runs,
+        jobs: { [runs[0].id]: jobs },
+        pulls,
+        checks: { [pulls[0].head.sha]: checkRuns },
+        annotations: {},
+    }
+    expect(await ciRed.run(appOf(r), ghCtx(now, world))).toEqual([])
+    expect(await ciDeprecatedRuntime.run(appOf(r), ghCtx(now, world))).toEqual(
+        [],
+    )
+
+    const failing = structuredClone(world)
+    failing.runs[0] = { ...runs[0], conclusion: 'failure' }
+    const [red] = await ciRed.run(appOf(r), ghCtx(now, failing))
+    expect(red?.subject).toBe(runs[0].path)
+    expect(red?.evidence).toMatchObject({
+        runId: runs[0].id,
+        url: runs[0].html_url,
+    })
+
+    const state = checkRuns.some(
+        (c: { conclusion: string | null }) => c.conclusion === 'failure',
+    )
+    const bots = await ciBotPr.run(appOf(r), ghCtx(now, world))
+    expect(bots.length).toBeLessThanOrEqual(1)
+    if (state)
+        expect(bots[0]?.evidence).toMatchObject({
+            number: pulls[0].number,
+            checks: 'red',
+        })
+})
