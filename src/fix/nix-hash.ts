@@ -54,3 +54,27 @@ export async function refreshNixHashes(
         detail: `nix hash refreshed in ${refreshed} of ${files.length} files`,
     }
 }
+
+export async function runHashScript(
+    ctx: Ctx,
+    dir: string,
+    argv: string[],
+    timeoutMs: number,
+    env?: Record<string, string>,
+): Promise<StepResult> {
+    const shown = argv.join(' ')
+    const run = await ctx.exec(argv[0] as string, argv.slice(1), {
+        cwd: dir,
+        timeoutMs,
+        ...(env ? { env } : {}),
+    })
+    if (run.code === 0)
+        return {
+            ok: true,
+            detail: `the repository's own \`${shown}\` refreshed the nix hash`,
+        }
+    return {
+        ok: false,
+        detail: `the repository's own \`${shown}\` failed, so the hash is set by building with a placeholder instead:\n${`${run.stderr}\n${run.stdout}`.trim().slice(-600)}`,
+    }
+}

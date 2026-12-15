@@ -1,0 +1,115 @@
+import { afterEach, expect, test } from 'bun:test'
+import { realCtx } from '../src/core/ctx.ts'
+import { flakeInputStale } from '../src/detectors/deps/flake-input-stale.ts'
+import { nixHashStale } from '../src/detectors/deps/nix-hash-stale.ts'
+import { appOf } from './gh-kit.ts'
+import { type Repo, makeRepo } from './kit.ts'
+
+const repos: Repo[] = []
+function repo(spec: Parameters<typeof makeRepo>[0]): Repo {
+    const r = makeRepo(spec)
+    repos.push(r)
+    return r
+}
+afterEach(() => {
+    for (const r of repos.splice(0)) r.cleanup()
+})
+
+const HASH = 'sha256-16Wo9T5z253ly0PVqfLCedOEzeuW636O27ic5UKphx4='
+const PACKAGE = `{ stdenv }: stdenv.mkDerivation { outputHash = "${HASH}"; }\n`
+const LOCK = (n: number) => `{"lockfileVersion":1,"n":${n}}\n`
+
+const nixApp = (r: Repo) => appOf(r, { stacks: ['bun', 'nix'] })
+
+test('nix-hash-stale: a lockfile changed after the hash that pins it is stale, with the refresh as its recipe', async () => {
+    const r = repo({
+        files: { 'nix/package.nix': PACKAGE, 'bun.lock': LOCK(1) },
+    })
+    r.commit('chore: bump deps', { 'bun.lock': LOCK(2) })
+    const [found] = await nixHashStale.run(nixApp(r), realCtx({ quiet: true }))
+    expect(found).toMatchObject({
+        kind: 'nix-hash-stale',
+        subject: 'nix/package.nix',
+        fix: 'deterministic',
+        evidence: {
+            stale: [{ hashFile: 'nix/package.nix', lockfile: 'bun.lock' }],
+        },
+        recipe: {
+            commands: [['@maintain/nix-hash', 'nix/package.nix']],
+            allowedPaths: ['nix/package.nix'],
+            network: true,
+        },
+    })
+})
+
+test('nix-hash-stale: nothing when the hash was set in or after the lockfile commit, or no hash is pinned', async () => {
+    const same = repo({
+        files: { 'nix/package.nix': PACKAGE, 'bun.lock': LOCK(1) },
+    })
+    expect(
+        await nixHashStale.run(nixApp(same), realCtx({ quiet: true })),
+    ).toEqual([])
+    same.commit('chore: bump deps', { 'bun.lock': LOCK(2) })
+    same.commit('chore: refresh hash', {
+        'nix/package.nix': PACKAGE.replace(HASH, `sha256-${'B'.repeat(43)}=`),
+    })
+    expect(
+        await nixHashStale.run(nixApp(same), realCtx({ quiet: true })),
+    ).toEqual([])
+    const bare = repo({ files: { 'bun.lock': LOCK(1) } })
+    bare.commit('chore: bump', { 'bun.lock': LOCK(2) })
+    expect(
+        await nixHashStale.run(nixApp(bare), realCtx({ quiet: true })),
+    ).toEqual([])
+})
+
+test("nix-hash-stale: the repo's own refresh script comes first in the recipe", async () => {
+    const r = repo({
+        files: {
+            'nix/package.nix': PACKAGE,
+            'bun.lock': LOCK(1),
+            'nix/refresh-deps-hash.sh': '#!/usr/bin/env bash\n',
+        },
+    })
+    r.commit('chore: bump deps', { 'bun.lock': LOCK(2) })
+    const [found] = await nixHashStale.run(nixApp(r), realCtx({ quiet: true }))
+    expect(found?.recipe?.commands).toEqual([
+        ['@maintain/nix-hash-script', 'bash', 'nix/refresh-deps-hash.sh'],
+        ['@maintain/nix-hash', 'nix/package.nix'],
+    ])
+})
+
+test('flake-input update refreshes the nix hash in the same recipe', async () => {
+    const lock = JSON.stringify({
+        root: 'root',
+        version: 7,
+        nodes: {
+            root: { inputs: { nixpkgs: 'nixpkgs' } },
+            nixpkgs: {
+                locked: {
+                    type: 'github',
+                    owner: 'acme',
+                    repo: 'pkgs',
+                    rev: 'abc',
+                    lastModified: 1_000_000_000,
+                },
+            },
+        },
+    })
+    const r = repo({
+        files: {
+            'flake.lock': lock,
+            'flake.nix': '{}',
+            'nix/package.nix': PACKAGE,
+        },
+    })
+    const found = await flakeInputStale.run(nixApp(r), realCtx({ quiet: true }))
+    expect(found[0]?.recipe?.commands).toEqual([
+        ['nix', 'flake', 'update', 'nixpkgs'],
+        ['@maintain/nix-hash', 'nix/package.nix'],
+    ])
+    expect(found[0]?.recipe?.allowedPaths).toEqual([
+        'flake.lock',
+        'nix/package.nix',
+    ])
+})

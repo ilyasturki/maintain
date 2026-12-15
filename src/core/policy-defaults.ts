@@ -4,6 +4,7 @@ export const DEFAULT_AUTO_MERGE = [
     'deps/outdated:patch',
     'deps/outdated:minor',
     'deps/flake-input-stale',
+    'deps/nix-hash-stale',
     'deps/lockfile-drift',
     'security/vuln',
     'hygiene/no-gitignore',

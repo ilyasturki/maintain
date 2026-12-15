@@ -50,7 +50,13 @@ export async function reprove(
     }
     try {
         await checkout(base)
-        const command = await detectProof(ctx, dir, repo.verify, app.stacks)
+        const command = await detectProof(
+            ctx,
+            dir,
+            repo.verify,
+            app.stacks,
+            finding.kind === 'flake-input-stale' ? 'nix' : undefined,
+        )
         await installDependencies(installCtx, dir, timeout)
         let baseline: ProofRun | null = null
         if (command.strength !== 'none') {

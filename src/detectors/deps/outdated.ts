@@ -177,10 +177,12 @@ export async function outdatedFindings(
                     })),
                     waiting,
                 },
-                fix: cls === 'major' ? 'agent' : 'deterministic',
-                ...(cls === 'major' ?
-                    {}
-                :   { recipe: manifest.recipe(entries) }),
+                ...(cls === 'major' && manifest.ecosystem !== 'npm' ?
+                    { fix: 'agent' as const }
+                :   {
+                        fix: 'deterministic' as const,
+                        recipe: manifest.recipe(entries),
+                    }),
             })
         }
     }

@@ -229,8 +229,12 @@ test('outdated groups npm packages per update class with cooldown and explicit-t
     expect(minor.evidence).toMatchObject({
         packages: [{ name: 'a', target: '1.1.0' }],
     })
-    expect(major).toMatchObject({ severity: 'low', fix: 'agent' })
-    expect(major.recipe).toBeUndefined()
+    expect(major).toMatchObject({ severity: 'low', fix: 'deterministic' })
+    expect(major.recipe).toEqual({
+        commands: [['bun', 'add', 'a@3.0.0', 'c@0.4.0']],
+        allowedPaths: ['package.json', 'bun.lock'],
+        network: true,
+    })
     expect(major.evidence).toMatchObject({
         packages: [
             { name: 'a', target: '3.0.0' },
@@ -574,4 +578,68 @@ test('maintain scan --watcher deps on a temp repo lists a stale flake input', ()
         home.cleanup()
         repo.cleanup()
     }
+})
+
+test("a repo's own hash refresh script runs before the placeholder build, found by name", async () => {
+    const files = {
+        'package.json': JSON.stringify({ dependencies: { b: '^1.2.0' } }),
+        'bun.lock': bunLock,
+        'nix/package.nix':
+            'outputHash = "sha256-16Wo9T5z253ly0PVqfLCedOEzeuW636O27ic5UKphx4=";',
+    }
+    const fetch = {
+        'https://registry.npmjs.org/b': packument(
+            { '1.2.0': ago(400), '1.2.1': ago(30) },
+            '1.2.1',
+        ),
+    }
+    const named = world(
+        { ...files, 'nix/refresh-deps-hash.sh': '#!/usr/bin/env bash\n' },
+        { fetch },
+    )
+    const [patch] = await outdated.run(app(['bun']), named)
+    expect(patch?.recipe?.commands.slice(-2)).toEqual([
+        ['@maintain/nix-hash-script', 'bash', 'nix/refresh-deps-hash.sh'],
+        ['@maintain/nix-hash', 'nix/package.nix'],
+    ])
+
+    const viaPackage = world(
+        {
+            ...files,
+            'package.json': JSON.stringify({
+                dependencies: { b: '^1.2.0' },
+                scripts: { 'nix:deps-hash': 'nix/refresh.sh' },
+            }),
+        },
+        { fetch },
+    )
+    const [again] = await outdated.run(app(['bun']), viaPackage)
+    expect(again?.recipe?.commands.at(-2)).toEqual([
+        '@maintain/nix-hash-script',
+        'bun',
+        'run',
+        'nix:deps-hash',
+    ])
+
+    const viaJust = world(
+        {
+            ...files,
+            justfile: 'set shell := ["bash", "-c"]\n\nupdate-hash:\n    ./x\n',
+        },
+        { fetch },
+    )
+    const [third] = await outdated.run(app(['bun']), viaJust)
+    expect(third?.recipe?.commands.at(-2)).toEqual([
+        '@maintain/nix-hash-script',
+        'just',
+        'update-hash',
+    ])
+})
+
+test('a major npm update has a recipe, so it is not handed to an agent', async () => {
+    const major = (await outdated.run(app(['bun']), npmWorld())).find(
+        (f) => f.subject === 'package.json:major',
+    )
+    expect(major).toMatchObject({ fix: 'deterministic' })
+    expect(major?.recipe?.commands[0]?.slice(0, 2)).toEqual(['bun', 'add'])
 })

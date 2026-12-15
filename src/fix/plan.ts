@@ -20,7 +20,12 @@ export type Plan = {
     reason: string | null
     how: 'recipe' | 'agent'
     branch: string
-    proof: { command: string; strength: string; source: string }
+    proof: {
+        command: string
+        strength: string
+        source: string
+        note?: string
+    }
     outcome: string
     limits: Record<string, number>
     steps: string[]
@@ -67,7 +72,13 @@ export async function planFix(
         :   base
     if (finding.fix === 'merge-pr')
         return botPrPlan(finding, policy, !unchosen, eligibility, limits)
-    const proof = await detectProof(env.ctx, app.path, repo.verify, app.stacks)
+    const proof = await detectProof(
+        env.ctx,
+        app.path,
+        repo.verify,
+        app.stacks,
+        finding.kind === 'flake-input-stale' ? 'nix' : undefined,
+    )
     const how = finding.fix === 'agent' || !finding.recipe ? 'agent' : 'recipe'
     const parked = how === 'agent' ? parkedUntil(env) : null
     const verdict = decide({
@@ -75,6 +86,7 @@ export async function planFix(
         policy,
         modeChosen: !unchosen,
         proofStrength: proof.strength,
+        ...(proof.note ? { proofNote: proof.note } : {}),
         agentTouched: how === 'agent',
     })
     const reasons = verdict.reasons
@@ -100,6 +112,7 @@ export async function planFix(
             command: displayCommand(proof.argv) || 'none',
             strength: proof.strength,
             source: proof.source,
+            ...(proof.note ? { note: proof.note } : {}),
         },
         outcome,
         limits: { ...limits },

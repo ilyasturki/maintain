@@ -6,7 +6,12 @@ import type { Recipe } from '../../core/recipe.ts'
 import type { App } from '../../core/registry.ts'
 import type { Json, Severity } from '../../core/types.ts'
 import { dirOf, inRepo } from '../deps/files.ts'
-import { nixHashFiles, withNixHash } from '../deps/nix-hash.ts'
+import {
+    nixHashFiles,
+    nixHashScript,
+    withHashScript,
+    withNixHash,
+} from '../deps/nix-hash.ts'
 import { updateClass, type UpdateClass } from '../deps/version.ts'
 import {
     basename,
@@ -714,6 +719,8 @@ export const vuln: Detector = {
             .filter((id) => id.startsWith('CVE-'))
         const feeds = await loadFeeds(ctx, cves)
         const nixFiles = await nixHashFiles(ctx, app, tracked)
+        const script =
+            nixFiles.length > 0 ? await nixHashScript(ctx, app, tracked) : null
 
         const findings: RawFinding[] = []
         for (const [lockfile, packages] of byLockfile) {
@@ -737,7 +744,15 @@ export const vuln: Detector = {
                 )
             })
             findings.push(
-                ...groupFindings(lockfile, manager, rows, nixFiles, feeds),
+                ...groupFindings(lockfile, manager, rows, nixFiles, feeds).map(
+                    (finding) =>
+                        finding.recipe ?
+                            {
+                                ...finding,
+                                recipe: withHashScript(finding.recipe, script),
+                            }
+                        :   finding,
+                ),
             )
         }
         return findings

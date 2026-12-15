@@ -6,6 +6,7 @@ import type { Recipe } from '../../core/recipe.ts'
 import type { Json } from '../../core/types.ts'
 import { ageInDays } from './cooldown.ts'
 import { dirOf, inRepo, filesNamed, repoFiles } from './files.ts'
+import { refreshingNixHash } from './nix-hash.ts'
 
 type LockNode = {
     locked?: {
@@ -126,7 +127,8 @@ export const flakeInputStale: Detector = {
     applies: (app) => app.stacks.includes('nix'),
     async run(app, ctx) {
         const config = await resolveDepsConfig(ctx, app)
-        const lockfiles = filesNamed(await repoFiles(ctx, app), 'flake.lock')
+        const files = await repoFiles(ctx, app)
+        const lockfiles = filesNamed(files, 'flake.lock')
         const now = ctx.now()
         const findings: RawFinding[] = []
         for (const lockfile of lockfiles) {
@@ -218,6 +220,6 @@ export const flakeInputStale: Detector = {
                 })
             }
         }
-        return findings
+        return refreshingNixHash(ctx, app, files, findings)
     },
 }

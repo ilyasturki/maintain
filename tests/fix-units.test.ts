@@ -248,6 +248,60 @@ test('the proof command is read from config or detected by stack, with its stren
     })
 })
 
+test('a flake input update is proven by flake check, else by building the default package, else it says it is weak and why', async () => {
+    const ctx = realCtx()
+    const withTests = {
+        'package.json': '{"scripts":{"test":"bun test"}}',
+        'bun.lock': '',
+    }
+    expect(
+        await detectProof(
+            ctx,
+            temp({ ...withTests, 'flake.nix': '{ checks.x = 1; }' }),
+            undefined,
+            [],
+            'nix',
+        ),
+    ).toMatchObject({
+        argv: ['nix', 'flake', 'check'],
+        strength: 'strong',
+        note: 'the flake defines checks',
+    })
+    expect(
+        await detectProof(
+            ctx,
+            temp({
+                ...withTests,
+                'flake.nix': '{ packages.x86_64-linux.default = 1; }',
+            }),
+            undefined,
+            [],
+            'nix',
+        ),
+    ).toMatchObject({
+        argv: ['nix', 'build', '--no-link', '.#default'],
+        strength: 'strong',
+    })
+    const bare = await detectProof(
+        ctx,
+        temp({ ...withTests, 'flake.nix': '{ outputs = 1; }' }),
+        undefined,
+        [],
+        'nix',
+    )
+    expect(bare).toMatchObject({
+        argv: ['nix', 'flake', 'check'],
+        strength: 'weak',
+    })
+    expect(bare.note).toContain('neither checks nor a default package')
+    expect(
+        await detectProof(
+            ctx,
+            temp({ ...withTests, 'flake.nix': '{ packages.x = 1; }' }),
+        ),
+    ).toMatchObject({ argv: ['bun', 'run', 'test'] })
+})
+
 test('the lock is exclusive and released', () => {
     const path = join(temp(), 'a.lock')
     const first = acquireLock(path, new Date())

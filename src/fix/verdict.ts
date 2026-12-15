@@ -7,6 +7,7 @@ export type VerdictInput = {
     policy: Pick<Policy, 'mode' | 'autoMerge' | 'agentAutoMerge'>
     modeChosen: boolean
     proofStrength: string
+    proofNote?: string
     agentTouched: boolean
     extraBlockers?: string[]
 }
@@ -31,7 +32,9 @@ export function decide(input: VerdictInput): Verdict {
     if (!matchesAutoMerge(policy.autoMerge, finding as Finding))
         reasons.push('the kind is not in autoMerge')
     if (input.proofStrength !== 'strong')
-        reasons.push(`the proof is ${input.proofStrength}`)
+        reasons.push(
+            `the proof is ${input.proofStrength}${input.proofNote ? ` (${input.proofNote})` : ''}`,
+        )
     if (input.agentTouched && !policy.agentAutoMerge)
         reasons.push(
             'an agent wrote part of this fix, and agentAutoMerge is off for this app',

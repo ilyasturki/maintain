@@ -8,6 +8,7 @@ export type ProofCommand = {
     argv: string[]
     source: 'config' | 'detected'
     strength: Strength
+    note?: string
 }
 
 export type ProofRun = {
@@ -68,6 +69,7 @@ export async function detectProof(
     root: string,
     configured?: string[],
     stacks: readonly string[] = [],
+    focus?: 'nix',
 ): Promise<ProofCommand> {
     if (configured)
         return { argv: configured, source: 'config', strength: 'strong' }
@@ -79,8 +81,17 @@ export async function detectProof(
     )
     const tests = await hasTests(ctx, root)
     const candidates: ProofCommand[] = []
-    const detected = (argv: string[], strength: Strength): void => {
-        candidates.push({ argv, source: 'detected', strength })
+    const detected = (
+        argv: string[],
+        strength: Strength,
+        note?: string,
+    ): void => {
+        candidates.push({
+            argv,
+            source: 'detected',
+            strength,
+            ...(note ? { note } : {}),
+        })
     }
     if (present.has('package.json')) {
         const text = await ctx.readFile(join(root, 'package.json'))
@@ -116,10 +127,27 @@ export async function detectProof(
     }
     if (present.has('flake.nix')) {
         const text = (await ctx.readFile(join(root, 'flake.nix'))) ?? ''
-        detected(
-            ['nix', 'flake', 'check'],
-            /\bchecks\b/.test(text) ? 'strong' : 'weak',
-        )
+        const hasChecks = /(?:^|[\s.;{])checks\s*(?:\.|=)/m.test(text)
+        const hasDefault =
+            /(?:^|[\s.;{])(?:packages|defaultPackage)\s*(?:\.|=)/m.test(text)
+        if (hasChecks)
+            detected(
+                ['nix', 'flake', 'check'],
+                'strong',
+                'the flake defines checks',
+            )
+        else if (hasDefault)
+            detected(
+                ['nix', 'build', '--no-link', '.#default'],
+                focus === 'nix' ? 'strong' : 'weak',
+                'the flake defines no checks, so this builds its default package',
+            )
+        else
+            detected(
+                ['nix', 'flake', 'check'],
+                'weak',
+                'the flake defines neither checks nor a default package, so a pass shows little',
+            )
     }
     if (present.has('go.mod'))
         detected(
@@ -134,6 +162,8 @@ export async function detectProof(
         || present.has('setup.cfg')
     )
         if (tests) detected(['pytest'], 'strong')
+    const nix = candidates.find((c) => c.argv[0] === 'nix')
+    if (focus === 'nix' && nix) return nix
     return (
         candidates.find((c) => c.strength === 'strong')
         ?? candidates[0] ?? { argv: [], source: 'detected', strength: 'none' }

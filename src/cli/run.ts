@@ -1868,7 +1868,7 @@ function planText(plan: Awaited<ReturnType<typeof planFix>>): string {
     return [
         `${plan.findingId.slice(0, 8)}: ${plan.eligible ? 'would run' : `would not run (${plan.reason})`}`,
         `how: ${plan.how}, branch ${plan.branch}`,
-        `proof: ${plan.proof.command} (${plan.proof.strength}, ${plan.proof.source})`,
+        `proof: ${plan.proof.command} (${plan.proof.strength}, ${plan.proof.source}${plan.proof.note ? `: ${plan.proof.note}` : ''})`,
         `result: ${plan.outcome}`,
         ...plan.steps.map((step, i) => `  ${i + 1}. ${step}`),
     ].join('\n')

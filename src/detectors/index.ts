@@ -7,6 +7,7 @@ import { ciRed } from './ci/red.ts'
 import { ciSilent } from './ci/silent.ts'
 import { ciUpdateBranchRed } from './ci/update-branch.ts'
 import { flakeInputStale } from './deps/flake-input-stale.ts'
+import { nixHashStale } from './deps/nix-hash-stale.ts'
 import { lockfileDrift, lockfileMissing } from './deps/lockfile.ts'
 import { outdated } from './deps/outdated.ts'
 import { runtimeEol } from './deps/runtime-eol.ts'
@@ -40,6 +41,7 @@ export const DETECTORS: Detector[] = [
     historySecret,
     workflowRisk,
     flakeInputStale,
+    nixHashStale,
     outdated,
     lockfileMissing,
     lockfileDrift,

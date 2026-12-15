@@ -1,8 +1,11 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { AGENT_TOOLS, runAgent } from '../agent/run.ts'
-import { NIX_HASH_STEP } from '../detectors/deps/nix-hash.ts'
-import { refreshNixHashes } from './nix-hash.ts'
+import {
+    NIX_HASH_SCRIPT_STEP,
+    NIX_HASH_STEP,
+} from '../detectors/deps/nix-hash.ts'
+import { refreshNixHashes, runHashScript } from './nix-hash.ts'
 import { fixPrompt } from '../agent/prompt.ts'
 import { FIX_SCHEMA, type FixVerdict } from '../agent/schema.ts'
 import {
@@ -346,6 +349,7 @@ async function runLocked(
             dir,
             repo.verify,
             app.stacks,
+            finding.kind === 'flake-input-stale' ? 'nix' : undefined,
         )
         const verifyText = displayCommand(command.argv)
         const timeout = limits.proofTimeoutMinutes * 60_000
@@ -524,7 +528,26 @@ async function runLocked(
                 network: finding.recipe?.network === true,
                 sandbox,
             })
+            let hashByScript = false
             for (const argv of finding.recipe?.commands ?? []) {
+                if (argv[0] === NIX_HASH_SCRIPT_STEP) {
+                    const step = await runHashScript(
+                        cloneCtx(env, { network: true, sandbox }),
+                        dir,
+                        argv.slice(1),
+                        timeout,
+                        CI_ENV,
+                    )
+                    hashByScript = step.ok
+                    add({
+                        name: 'apply',
+                        ok: true,
+                        detail: step.detail,
+                        durationMs: 0,
+                    })
+                    continue
+                }
+                if (argv[0] === NIX_HASH_STEP && hashByScript) continue
                 if (argv[0] === NIX_HASH_STEP) {
                     const step = await refreshNixHashes(
                         cloneCtx(env, { network: true, sandbox }),
@@ -697,6 +720,7 @@ async function runLocked(
             policy,
             modeChosen: true,
             proofStrength: command.strength,
+            ...(command.note ? { proofNote: command.note } : {}),
             agentTouched,
             extraBlockers: [
                 ...(mergeBlocked ? [mergeBlocked] : []),

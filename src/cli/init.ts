@@ -46,6 +46,7 @@ export type InitOptions = {
 const KIND_WORDS: Record<string, [string, string]> = {
     'deps/lockfile-drift': ['lockfile update', 'lockfile updates'],
     'deps/flake-input-stale': ['flake update', 'flake updates'],
+    'deps/nix-hash-stale': ['nix hash refresh', 'nix hash refreshes'],
     'deps/outdated': ['dependency update', 'dependency updates'],
     'security/vuln': ['security update', 'security updates'],
     'hygiene/no-readme': ['missing README', 'missing READMEs'],
