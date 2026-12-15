@@ -37,6 +37,7 @@ import { checkEligibility, isPaused, tierDefaults } from './eligibility.ts'
 import { CI_ENV, FixError, type FixEnv } from './env.ts'
 import { cloneCtx, sandboxActive, sandboxRefusal } from './sandbox.ts'
 import { decide } from './verdict.ts'
+import { vulnerableNames } from '../detectors/security/vuln.ts'
 import { detectorsFor } from '../jobs/detector.ts'
 import { gateWords, runGates } from './verify.ts'
 import {
@@ -556,71 +557,108 @@ async function runLocked(
                 network: finding.recipe?.network === true,
                 sandbox,
             })
-            let hashByScript = false
-            for (const argv of finding.recipe?.commands ?? []) {
-                if (argv[0] === NIX_HASH_SCRIPT_STEP) {
-                    const step = await runHashScript(
-                        cloneCtx(env, { network: true, sandbox }),
-                        dir,
+            const apply = async (commands: string[][]) => {
+                let hashByScript = false
+                for (const argv of commands) {
+                    if (argv[0] === NIX_HASH_SCRIPT_STEP) {
+                        const step = await runHashScript(
+                            cloneCtx(env, { network: true, sandbox }),
+                            dir,
+                            argv.slice(1),
+                            timeout,
+                            CI_ENV,
+                        )
+                        hashByScript = step.ok
+                        add({
+                            name: 'apply',
+                            ok: true,
+                            detail: step.detail,
+                            durationMs: 0,
+                        })
+                        continue
+                    }
+                    if (argv[0] === NIX_HASH_STEP && hashByScript) continue
+                    if (argv[0] === NIX_HASH_STEP) {
+                        const step = await refreshNixHashes(
+                            cloneCtx(env, { network: true, sandbox }),
+                            dir,
+                            argv.slice(1),
+                            timeout,
+                            CI_ENV,
+                        )
+                        add({
+                            name: 'apply',
+                            ok: step.ok,
+                            detail: step.detail,
+                            durationMs: 0,
+                        })
+                        if (step.ok) continue
+                        return await conclude('failed_gate', 'open', {
+                            reason: 'the nix hash could not be refreshed',
+                        })
+                    }
+                    const run = await recipeCtx.exec(
+                        argv[0] as string,
                         argv.slice(1),
-                        timeout,
-                        CI_ENV,
+                        {
+                            cwd: dir,
+                            env: CI_ENV,
+                            timeoutMs: timeout,
+                            group: true,
+                        },
                     )
-                    hashByScript = step.ok
-                    add({
-                        name: 'apply',
-                        ok: true,
-                        detail: step.detail,
-                        durationMs: 0,
-                    })
-                    continue
+                    if (run.code !== 0) {
+                        add({
+                            name: 'apply',
+                            ok: false,
+                            detail: `${argv.join(' ')} failed:\n${tail(`${run.stdout}\n${run.stderr}`, 12)}`,
+                            durationMs: 0,
+                        })
+                        return await conclude('failed_gate', 'open', {
+                            reason: `the recipe command ${argv[0]} failed`,
+                        })
+                    }
                 }
-                if (argv[0] === NIX_HASH_STEP && hashByScript) continue
-                if (argv[0] === NIX_HASH_STEP) {
-                    const step = await refreshNixHashes(
-                        cloneCtx(env, { network: true, sandbox }),
-                        dir,
-                        argv.slice(1),
-                        timeout,
-                        CI_ENV,
-                    )
-                    add({
-                        name: 'apply',
-                        ok: step.ok,
-                        detail: step.detail,
-                        durationMs: 0,
-                    })
-                    if (step.ok) continue
-                    return await conclude('failed_gate', 'open', {
-                        reason: 'the nix hash could not be refreshed',
-                    })
-                }
-                const run = await recipeCtx.exec(
-                    argv[0] as string,
-                    argv.slice(1),
-                    {
-                        cwd: dir,
-                        env: CI_ENV,
-                        timeoutMs: timeout,
-                        group: true,
-                    },
+                return null
+            }
+            const failed = await apply(finding.recipe?.commands ?? [])
+            if (failed) return failed
+            let ran = finding.recipe?.commands.length ?? 0
+            if (finding.detector === 'security/vuln') {
+                const detector = detectors.find(
+                    (d) => d.id === finding.detector,
                 )
-                if (run.code !== 0) {
-                    add({
-                        name: 'apply',
-                        ok: false,
-                        detail: `${argv.join(' ')} failed:\n${tail(`${run.stdout}\n${run.stderr}`, 12)}`,
-                        durationMs: 0,
-                    })
-                    return await conclude('failed_gate', 'open', {
-                        reason: `the recipe command ${argv[0]} failed`,
-                    })
+                const cloneApp: App = { ...app, path: dir }
+                const remaining = async () =>
+                    (await detector?.run(cloneApp, ctx).catch(() => []))?.find(
+                        (raw) =>
+                            raw.kind === finding.kind
+                            && raw.subject === finding.subject,
+                    )
+                const left = await remaining()
+                if (left) {
+                    const names = vulnerableNames(left)
+                    if (left.recipe) {
+                        add({
+                            name: 'retarget',
+                            ok: true,
+                            detail: `${names} still has known problems after the update: trying the newer fixed versions`,
+                            durationMs: 0,
+                        })
+                        const again = await apply(left.recipe.commands)
+                        if (again) return again
+                        ran += left.recipe.commands.length
+                    }
+                    if (!left.recipe || (await remaining()))
+                        return await conclude('failed_gate', 'open', {
+                            reason: `no clean version of ${names} within this major`,
+                        })
                 }
             }
             add({
                 name: 'apply',
                 ok: true,
-                detail: `the recipe wrote ${finding.recipe?.writes?.length ?? 0} files and ran ${finding.recipe?.commands.length ?? 0} commands`,
+                detail: `the recipe wrote ${finding.recipe?.writes?.length ?? 0} files and ran ${ran} commands`,
                 durationMs: 0,
             })
             if (finding.detector.startsWith('security/vuln'))

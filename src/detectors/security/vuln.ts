@@ -602,6 +602,13 @@ function sortRows(rows: PackageRow[]): PackageRow[] {
 
 const memberOf = (row: PackageRow): string => `${row.name} ${row.installed}`
 
+export function vulnerableNames(raw: RawFinding): string {
+    const members = (raw.evidence as { members?: string[] }).members ?? []
+    return [...new Set(members.map((member) => member.split(' ')[0]))].join(
+        ', ',
+    )
+}
+
 export function groupFindings(
     lockfile: string,
     manager: Manager,
