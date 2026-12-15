@@ -48,6 +48,7 @@ const ALLOWED = [
     'readlink',
     'realpath',
     'ionice',
+    'bwrap',
 ]
 
 const bin = mkdtempSync(join(tmpdir(), 'maintain-path-'))

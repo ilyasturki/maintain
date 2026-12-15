@@ -34,7 +34,7 @@ const TOOLS: Record<string, FakeExecHandler> = {
     'nix --version': { stdout: 'nix (Nix) 2.30\n' },
     'osv-scanner --version': { stdout: 'osv-scanner 2.0\n' },
     'gitleaks version': { stdout: '8.28\n' },
-    'bwrap --unshare-pid --unshare-ipc --unshare-net --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp true':
+    'bwrap --unshare-pid --unshare-ipc --unshare-net --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp /bin/sh -c true':
         {},
     'gitleaks --version': { stdout: '8.28\n' },
     'claude --version': { stdout: '2.1.0 (Claude Code)\n' },
@@ -66,7 +66,7 @@ test('doctor says whether the sandbox is active', async () => {
     expect(row(on, 'sandbox').ok).toBe(true)
     expect(row(on, 'sandbox').detail).toContain('active')
     const {
-        'bwrap --unshare-pid --unshare-ipc --unshare-net --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp true':
+        'bwrap --unshare-pid --unshare-ipc --unshare-net --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp /bin/sh -c true':
             _,
         ...without
     } = TOOLS

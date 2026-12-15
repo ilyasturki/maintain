@@ -332,6 +332,16 @@ test('the sandbox hides the home and the tool data, drops the network unless ask
         text.indexOf('--bind /clone /clone'),
     )
     expect(offline.slice(-4)).toEqual(['--', 'sh', '-c', 'x'])
+    const inTmp = bwrapArgv('sh', [], {
+        ...options,
+        network: false,
+        path: '/tmp/bin:/usr/bin',
+        exists: (path: string) => path === '/tmp/bin' || present.has(path),
+    }).join(' ')
+    expect(inTmp).toContain('--ro-bind /tmp/bin /tmp/bin')
+    expect(inTmp.indexOf('--tmpfs /tmp')).toBeLessThan(
+        inTmp.indexOf('--ro-bind /tmp/bin'),
+    )
     expect(bwrapArgv('sh', [], { ...options, network: true })).not.toContain(
         '--unshare-net',
     )

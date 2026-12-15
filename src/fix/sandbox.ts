@@ -70,6 +70,8 @@ const PROBE_ARGV = [
     '/proc',
     '--tmpfs',
     '/tmp',
+    '/bin/sh',
+    '-c',
     'true',
 ]
 
@@ -164,6 +166,9 @@ export function bwrapArgv(
         options.realHome ?
             toolchainDirs(options.realHome, options.path, exists)
         :   []
+    const tmpTools = (options.path ?? '')
+        .split(':')
+        .filter((dir) => dir.startsWith('/tmp/') && exists(dir))
     return [
         '--die-with-parent',
         '--unshare-pid',
@@ -179,6 +184,7 @@ export function bwrapArgv(
         '--tmpfs',
         '/tmp',
         ...hide.flatMap((dir) => ['--tmpfs', dir]),
+        ...tmpTools.flatMap((dir) => ['--ro-bind', dir, dir]),
         ...tools.flatMap((dir) => ['--ro-bind', resolveLink(dir), dir]),
         '--bind',
         options.cwd,
