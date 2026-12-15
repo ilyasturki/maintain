@@ -7,3 +7,140 @@ Nouveau projet qui permet d'automatiquement maintenir ses apps vibecodées avec 
 Je pense qu'on devrait lancer quelque chose d'encore plus loin, pour avoir toujours des agents connectés en background sessions qui effectuent des tâches spécifiques. Par exemple ça peut faire la cybersécurité et ce genre de choses. En fait c'est du always-on pour offload le travail qu'on n'a pas envie qu'un humain fasse, surtout à notre époque où on peut faire un nombre illimité d'apps avec l'IA.
 
 Mais il faut au maximum avoir une partie très déterministe aussi : c'est ce qui fait toute la différence entre un wrapper GPT et une vraie app.
+
+---
+
+## What it is
+
+`maintain` keeps a solo developer's git repositories maintained.
+Watchers are plain code made of detectors; the same repo gives the same findings, with no model call.
+A finding has a stable id and moves through a state machine until it is fixed, merged, dismissed or handed to the owner.
+Everything the tool does to a repo is written to an append-only audit log.
+A web app and a CLI sit on top of one SQLite database.
+
+## Install and commands
+
+```sh
+nix build .#default      # ./result/bin/maintain, one executable with the web app embedded
+bun install && bun run dev   # or run from source: bun src/cli.ts <command>
+```
+
+| Command                                                  | What it does                                                     |
+| -------------------------------------------------------- | ---------------------------------------------------------------- |
+| `maintain add <path>...`                                 | register git repositories (twice is a no-op)                     |
+| `maintain apps` / `remove <app>`                         | list or unregister apps                                          |
+| `maintain scan [app...] [--watcher w]`                   | run the detectors now                                            |
+| `maintain status`                                        | open findings per severity, last scan, paused                    |
+| `maintain findings [app] [--state s] [--watcher w]`      | list findings; `--state` is a state, `active` (default) or `all` |
+| `maintain show <finding>`                                | one finding with events and attempts; an id prefix works         |
+| `maintain dismiss` / `reopen <finding>`                  | ignore a finding / bring it back                                 |
+| `maintain approve` / `reject` / `undo` / `fix <finding>` | set the owner's intent (see below)                               |
+| `maintain pause` / `resume [app]`                        | no app means everything                                          |
+| `maintain log [app] [--limit n]`                         | the audit log, oldest first                                      |
+| `maintain serve [--port n] [--host h]`                   | web app and JSON API, `127.0.0.1:4680` by default                |
+
+Every read command takes `--json`; the output is the same shape as the matching API response (`src/api/types.ts`): `add` gives `{added}`, `apps` `{apps}`, `scan` `{runs}`, `status` the status response, `findings` `{findings}`, `show` `{finding}`, `log` `{events}`.
+Exit codes: 0 fine, 1 error, 2 usage. Colour only on a TTY.
+
+Data lives in `$MAINTAIN_HOME` (default `$XDG_STATE_HOME/maintain`, file `maintain.db`).
+An optional `$XDG_CONFIG_HOME/maintain/config.toml` sets the default policy and an optional `.maintain.toml` at a repo root overrides the policy and tier of that app:
+
+```toml
+tier = "prod"            # prod | side | archived
+[policy]
+mode = "propose"         # report | propose | auto
+autoMerge = ["deps/patch"]
+maxFixesPerDay = 5
+maxAttempts = 2
+budgetUsdPerFix = 2
+```
+
+An invalid file is an error that names the key.
+
+## Architecture
+
+### Layout
+
+```
+src/core/       the shared contract: db, finding state machine, detector type, scan, registry, policy, ctx, events, attempts, meta, recipe
+src/detectors/  one folder per watcher; index.ts lists every detector, one line each
+src/api/        types.ts (every response), queries.ts (read side shared with the CLI), server.ts (routes)
+src/cli.ts      entry; src/cli/ holds the command dispatch and output formatting
+ui/             Svelte + Vite SPA; imports types from src/api/types.ts
+tests/          kit.ts (repos, homes, fake ctx, seeding), seed.ts and the unit tests
+e2e/            Playwright specs; run.ts enters the nix shell that has the browsers
+```
+
+Other briefs add modules beside `src/core/` and keep edits to it additive: a new column or state goes through a new migration (`MIGRATIONS` in `src/core/db.ts`).
+
+### Findings and the state machine
+
+A finding's id is the sha256 of `app id | detector | kind | subject`. `subject` is the detector's stable key for the thing (a package name, a file path and rule), never a version or a date that changes while the problem stays.
+Severities: `critical`, `high`, `medium`, `low`, `info`. Fix kinds: `deterministic`, `agent`, `manual`, `none`.
+
+```
+open -> queued -> fixing -> proposed -> merged -> reverted -> open
+                    |  \-> merged (policy auto-merges)
+                    |  \-> needs_you | gave_up
+proposed -> open          (the owner rejected the fix)
+non-final state -> dismissed -> open
+any state but dismissed -> resolved   (a successful run no longer reports it)
+resolved -> open          (it came back: same id, first_seen kept, event "reappeared")
+```
+
+`transition()` in `src/core/finding.ts` is the only way to change `state`; it refuses anything else and writes the event in the same transaction. "Non-final" is every state except `merged`, `resolved` and `dismissed`.
+`dismissed` holds while detectors keep reporting the finding, and also when they stop.
+
+The owner's wishes are an `intent` on the finding (`approve`, `reject` on `proposed`; `undo` on `merged`; `fix` on `open` or `needs_you`), set by `setIntent()` from the CLI or the API. The fix runner reads and clears it; setting it does not change `state`.
+`attempts` has one row per fix attempt (outcome, proofs, diff, cost), written by the fix runner; `GET /api/findings/:id` returns them as `attemptLog`.
+A finding may carry a `recipe` (`src/core/recipe.ts`): the deterministic fix a detector proposes, as commands and the paths they may touch.
+
+Tables: `apps`, `findings`, `events` (append-only: triggers refuse update and delete), `attempts`, `runs`, `meta` (`paused` is the global pause).
+Counts of "open" findings include every state except `merged`, `resolved` and `dismissed`.
+
+### Adding a detector
+
+1. Write `src/detectors/<watcher>/<name>.ts` exporting a `Detector`:
+
+```ts
+export const myDetector: Detector = {
+    id: 'deps/outdated', // watcher/name, part of every finding id
+    watcher: 'deps', // security | deps | ci | hygiene | review
+    title: 'Dependencies are current',
+    applies: (app) => app.stacks.includes('bun'),
+    async run(app, ctx) {
+        // read the world only through ctx, return what is wrong now
+        return [{ kind, subject, severity, title, detail, evidence, fix }]
+    },
+}
+```
+
+2. Add one line to `DETECTORS` in `src/detectors/index.ts`.
+3. Test it with `fakeCtx` and fixtures recorded once from the real tool (`tests/fixtures/`).
+
+`scan()` runs each applicable detector, records a `runs` row, upserts what it reported and resolves what a successful run no longer reports. A detector that throws or times out records the error and resolves nothing.
+Two scans of an unchanged repo give the same findings table and no new events.
+
+### The ctx rule
+
+Every side effect goes through the injected `Ctx` (`src/core/ctx.ts`): `exec(cmd, args, opts)` (no shell string, a timeout, captured output), `fetch`, `now()`, `readFile`, `glob`, `log`. `realCtx()` is the real one; `fakeCtx()` records calls and replays fixtures (exec keyed by the command line, fetch keyed by URL, files in memory).
+No global clock, no `process.env` reads in detectors, no network or real `gh`, `claude` or `nix` in tests.
+
+### The API
+
+`maintain serve` answers JSON under `/api`: `GET /status`, `/apps`, `/apps/:id`, `/findings` (filters `app`, `state`, `watcher`, `severity`), `/findings/:id`, `/events`; `POST /findings/:id/{dismiss,reopen,approve,reject,undo,fix}`, `/apps/:id/{pause,resume}`, `/pause`, `/resume`.
+A POST needs the header `x-maintain: 1` and an `Origin` that matches the host, so another site open in the browser cannot trigger one.
+Errors are `{ "error": "..." }` with 400, 403, 404 or 409.
+
+### The test kit
+
+`tests/kit.ts` works under bun and under Playwright's node:
+
+- `makeRepo({ files, commits, remote })` builds a git repo in a temp dir, with a local bare `origin` when asked.
+- `makeHome()` gives a temp `MAINTAIN_HOME` (and config and state dirs); `cli(home, args)` runs the CLI against it.
+- `fakeCtx({ files, exec, fetch, now })` is the recording fake.
+- `seed(home, { apps, findings })` writes findings in any state, with attempts and proofs, straight into the database (`tests/seed.ts` does it in-process with `seedDb(db, spec)`).
+
+### Checks
+
+`bun run check` runs lint (oxlint), typecheck (tsc and svelte-check), the format check, `bun test` and the UI build. `bun run e2e` builds the UI and runs the Playwright specs in chromium at 1280×800 and 390×844; off CI it enters `nix develop .#e2e` for the browsers.
