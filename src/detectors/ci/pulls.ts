@@ -1,6 +1,8 @@
 import type { Ctx } from '../../core/ctx.ts'
 import type { Detector } from '../../core/detector.ts'
 import type { RawFinding } from '../../core/finding.ts'
+import type { Json } from '../../core/types.ts'
+import { assessAll, botSettings, summaryOf } from './bot-pr-gates.ts'
 import {
     type GhPull,
     ageDays,
@@ -102,46 +104,70 @@ export const ciBotPr: Detector = {
         const repo = await githubRepo(app, ctx)
         if (!repo) return []
         const now = ctx.now()
-        return forEachPull(
-            ctx,
-            (pull, checks) => {
-                const age = ageDays(now, pull.createdAt)
-                if (checks.state === 'green') {
-                    if (
-                        age < BOT_GREEN_DAYS
-                        || ageDays(now, pull.updatedAt) >= STALE_DAYS
-                    )
-                        return null
-                    return {
-                        kind: 'bot-pr',
-                        subject: `#${pull.number}`,
-                        severity: 'low',
-                        title: `Bot pull request #${pull.number} is mergeable`,
-                        detail: `${pull.author} opened #${pull.number} "${pull.title}" ${age} days ago and every check is green.`,
-                        evidence: {
-                            ...evidenceOf(pull, now, checks),
-                            mergeable: true,
-                        },
-                        fix: 'none',
-                    }
-                }
-                if (checks.state === 'red' && age >= BOT_RED_DAYS)
-                    return {
-                        kind: 'bot-pr',
-                        subject: `#${pull.number}`,
-                        severity: age > BOT_RED_MEDIUM_DAYS ? 'medium' : 'low',
-                        title: `Bot pull request #${pull.number} fails ${checks.failing[0] ?? 'a check'}`,
-                        detail: `${pull.author} opened #${pull.number} "${pull.title}" ${age} days ago and ${checks.failing.join(', ')} is failing.`,
-                        evidence: {
-                            ...evidenceOf(pull, now, checks),
-                            mergeable: false,
-                        },
-                        fix: 'none',
-                    }
-                return null
-            },
-            isBot,
-            repo,
-        )
+        const settings = await botSettings(ctx, app)
+        const out: RawFinding[] = []
+        for (const a of await assessAll(ctx, app, settings)) {
+            const { pull, checks } = a
+            const age = ageDays(now, pull.createdAt)
+            const evidence = {
+                ...evidenceOf(pull, now, checks),
+                mergeable: checks.state === 'green',
+                sha: pull.sha,
+                headRef: a.headRef,
+                action: a.action,
+                class: a.action === 'none' ? null : a.class,
+                packages: a.packages,
+                gates: a.gates,
+                reason: a.reason,
+                replacedBy: a.replacedBy,
+                missingFile: a.missingFile,
+            } as unknown as Json
+            const base = {
+                kind: 'bot-pr',
+                subject: `#${pull.number}`,
+                evidence,
+            }
+            if (a.action === 'close') {
+                out.push({
+                    ...base,
+                    severity: 'low',
+                    title: `Bot pull request #${pull.number} is dead: ${a.replacedBy ? `#${a.replacedBy} replaces it` : `${a.missingFile} is gone`}`,
+                    detail: `${pull.author} opened #${pull.number} "${pull.title}" and ${a.reason}. Closing it needs a one-line comment saying why.`,
+                    fix: 'merge-pr',
+                })
+                continue
+            }
+            if (checks.state === 'green') {
+                if (
+                    age < BOT_GREEN_DAYS
+                    || ageDays(now, pull.updatedAt) >= STALE_DAYS
+                )
+                    continue
+                const safe = a.action === 'merge'
+                out.push({
+                    ...base,
+                    severity: 'low',
+                    title:
+                        safe ?
+                            `Bot pull request #${pull.number} is safe to merge (${summaryOf(a)})`
+                        :   `Bot pull request #${pull.number} is green but waits for you: ${a.reason}`,
+                    detail:
+                        safe ?
+                            `${pull.author} opened #${pull.number} "${pull.title}" ${age} days ago: ${summaryOf(a)}. Every check is green and only dependency files change.`
+                        :   `${pull.author} opened #${pull.number} "${pull.title}" ${age} days ago and every check is green, but it is not merged alone: ${a.reason}.`,
+                    fix: safe ? 'merge-pr' : 'none',
+                })
+                continue
+            }
+            if (checks.state === 'red' && age >= BOT_RED_DAYS)
+                out.push({
+                    ...base,
+                    severity: age > BOT_RED_MEDIUM_DAYS ? 'medium' : 'low',
+                    title: `Bot pull request #${pull.number} fails ${checks.failing[0] ?? 'a check'}`,
+                    detail: `${pull.author} opened #${pull.number} "${pull.title}" ${age} days ago and ${checks.failing.join(', ')} is failing.`,
+                    fix: 'none',
+                })
+        }
+        return out
     },
 }

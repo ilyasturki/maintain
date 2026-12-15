@@ -57,6 +57,10 @@ export type GhWorld = {
         { name: string; status: string; conclusion: string | null }[]
     >
     info?: Record<string, unknown>
+    pullDetail?: Record<number, Record<string, unknown>>
+    pullFiles?: Record<number, unknown[]>
+    pullCommits?: Record<number, unknown[]>
+    contents?: Record<string, string>
     fail?: ExecResult | Error
 }
 
@@ -87,7 +91,8 @@ export function ghCtx(now: string, world: GhWorld = {}): GhCtx {
             if (world.fail) return world.fail
             if (args[0] === 'run' && args[1] === 'view')
                 return ok(world.logs?.[Number(args[2])] ?? '')
-            const url = args[1] ?? ''
+            const url =
+                args.find((arg) => arg.startsWith('repos/')) ?? args[1] ?? ''
             if (url === `repos/${repo}`)
                 return ok(world.info ?? { private: true })
             const prefix = `repos/${repo}/`
@@ -101,6 +106,41 @@ export function ghCtx(now: string, world: GhWorld = {}): GhCtx {
             m = /^check-runs\/(\d+)\/annotations/.exec(path)
             if (m) return ok(world.annotations?.[Number(m[1])] ?? [])
             if (path.startsWith('pulls?')) return ok(world.pulls ?? [])
+            m = /^pulls\/(\d+)$/.exec(path)
+            if (m) {
+                const n = Number(m[1])
+                const listed = (world.pulls ?? []).find(
+                    (p) => (p as { number: number }).number === n,
+                ) as { head?: { sha: string; ref?: string }; draft?: boolean }
+                return ok({
+                    state: 'open',
+                    merged: false,
+                    draft: listed?.draft ?? false,
+                    mergeable: true,
+                    head: {
+                        sha: listed?.head?.sha ?? `h${n}`,
+                        ref: listed?.head?.ref ?? `bot/update-${n}`,
+                    },
+                    base: { sha: 'basesha', ref: 'main' },
+                    ...world.pullDetail?.[n],
+                })
+            }
+            m = /^pulls\/(\d+)\/files/.exec(path)
+            if (m) return ok(world.pullFiles?.[Number(m[1])] ?? [])
+            m = /^pulls\/(\d+)\/commits/.exec(path)
+            if (m) return ok(world.pullCommits?.[Number(m[1])] ?? [])
+            m = /^contents\/([^?]+)\?ref=(.+)$/.exec(path)
+            if (m) {
+                const key = `${decodeURIComponent(m[2] as string)}:${m[1]}`
+                const text = world.contents?.[key]
+                if (text !== undefined) return ok(text)
+                return {
+                    code: 1,
+                    stdout: '',
+                    stderr: 'gh: Not Found (HTTP 404)',
+                    timedOut: false,
+                }
+            }
             m = /^commits\/([^/]+)\/check-runs/.exec(path)
             if (m)
                 return ok({ check_runs: world.checks?.[m[1] as string] ?? [] })
