@@ -145,7 +145,7 @@ Nothing acts on an app before you chose its mode, and a repository cannot give i
 | `[verify] command`                                                                            | free: it runs in the sandbox on a clone, like the repo's own test script       |
 | Jobs in `.maintain/jobs`                                                                      | idle until you run `maintain jobs trust`, and again when the file changes      |
 
-Only your own `config.toml` (or a command) sets: the mode, `[notify]`, `[web]`, `[daemon]`, `[review]`, the `[prod]` urls, the fix sandbox switch, and the global defaults every row above is measured against.
+Only your own `config.toml` (or a command) sets: the mode, `[notify]`, `[web]`, `[daemon]`, `[review]`, the `[prod]` urls, the sandbox switch (`allowUnsandboxed`), and the global defaults every row above is measured against.
 
 An unknown key or table in the global file is an error that names it (`maintain doctor` reports it too). An invalid `.maintain.toml` only takes that app out of the tick: `status`, `apps` and `/api/status` list the app with the error, and a `hygiene/config-invalid` finding names the key.
 
@@ -341,7 +341,7 @@ What the code inside can see and do:
 
 Every `git` command the tool runs in a clone goes through one wrapper: no hooks (`core.hooksPath=/dev/null`), no fsmonitor, no pager, no system or global git config, no credential helper from the repository. The wrapper also refuses to run when the clone's `.git/config` gained a key since the clone was made.
 
-Without a working `bwrap` the tool does not run the repository's code: a fix is skipped with "needs the sandbox: install bubblewrap (bwrap)" once per finding, `maintain doctor` marks the sandbox as failed for fixing, and scanning is unaffected. The nix package and the NixOS module put `bubblewrap` on the daemon's `PATH`. To run the code anyway, set `allowUnsandboxed = true` under `[fix]` in your own `config.toml`; a repository's `.maintain.toml` cannot set it, and `doctor` keeps warning while it is on.
+Without a working `bwrap` the tool does not run the repository's code: a check job is refused with the same words (it is not reported broken), and a fix is skipped with "needs the sandbox: install bubblewrap (bwrap)" once per finding, `maintain doctor` marks the sandbox as failed for fixing, and scanning is unaffected. The nix package and the NixOS module put `bubblewrap` on the daemon's `PATH`. To run the code anyway, set `allowUnsandboxed = true` under `[fix]` in your own `config.toml`; a repository's `.maintain.toml` cannot set it, and `doctor` keeps warning while it is on.
 
 What the sandbox does not cover: the agent. It runs on your machine, not inside the sandbox, with `Read`, `Edit`, `Write`, `Glob` and `Grep` limited to the clone (`.git` denied) and no shell. Hostile text from a repository, advisory, pull request or log reaches it only escaped (tags turned into plain text), capped in length and with secret-looking values redacted.
 

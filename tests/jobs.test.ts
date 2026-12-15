@@ -12,7 +12,7 @@ import { DEFAULT_POLICY } from '../src/core/policy.ts'
 import { attemptFix } from '../src/fix/index.ts'
 import { execCheck, parseOutput } from '../src/jobs/check.ts'
 import { nextRunAt, planJobs } from '../src/jobs/due.ts'
-import { jobByName, loadJobs } from '../src/jobs/load.ts'
+import { type LoadedJob, jobByName, loadJobs } from '../src/jobs/load.ts'
 import { parseJob } from '../src/jobs/parse.ts'
 import { PARKED_KEY } from '../src/review/run.ts'
 import { runJob } from '../src/jobs/run.ts'
@@ -33,7 +33,12 @@ const VERIFY = '[verify]\ncommand = "sh test.sh"\n'
 async function setup(
     options: Parameters<typeof makeWorld>[0] = {},
 ): Promise<World> {
-    world = await makeWorld({ detectors: [noLicense], ...options })
+    world = await makeWorld({
+        detectors: [noLicense],
+        ...options,
+        globalConfig: `[fix]\nallowUnsandboxed = true\n${options.globalConfig ?? ''}`,
+    })
+    world.env.allowUnsandboxed = true
     return world
 }
 
@@ -439,7 +444,7 @@ test('the jobs phase runs what is due, skips what is not and reports a broken fi
     writeJob(
         w,
         'quick',
-        `kind = "check"\napps = ["${w.app.id}"]\nevery = "1h"\nrun = ["true"]\n`,
+        `kind = "check"\napps = ["${w.app.id}"]\nevery = "1h"\nrun = ["${process.execPath}", "-e", "0"]\n`,
     )
     const first = await jobsPhase.run(tick)
     expect(first.did.join('\n')).toContain('quick green')
@@ -449,6 +454,23 @@ test('the jobs phase runs what is due, skips what is not and reports a broken fi
     ).toEqual([])
     w.clock.at = new Date(w.clock.at.getTime() + 3_600_001)
     expect((await jobsPhase.run(tick)).did.join('\n')).toContain('quick green')
+})
+
+test('a check job on a machine without the sandbox is refused as needing it, not reported broken', async () => {
+    const w = await setup({ globalConfig: '[fix]\nallowUnsandboxed = false\n' })
+    w.env.allowUnsandboxed = false
+    w.env.sandbox = false
+    writeJob(
+        w,
+        'quick',
+        `kind = "check"\napps = ["${w.app.id}"]\nevery = "1h"\nrun = ["${process.execPath}", "-e", "0"]\n`,
+    )
+    const entries = (await loadJobs(w.ctx, w.db, w.env.configDir, [w.app])).jobs
+    const result = await runJob(w.env, entries[0] as LoadedJob, w.app, {
+        manual: true,
+    })
+    expect(result.status).toBe('refused')
+    expect(result.reason).toContain('needs the sandbox')
 })
 
 function startupTool(name: string): string | null {

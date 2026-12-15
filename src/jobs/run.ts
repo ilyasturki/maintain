@@ -21,6 +21,7 @@ import { acquireLock } from '../fix/lock.ts'
 import {
     cloneCtx,
     sandboxActive,
+    sandboxRefusal,
     scratchDir,
     scratchHome,
 } from '../fix/sandbox.ts'
@@ -351,6 +352,10 @@ export async function runJob(
             return refused(
                 `the job is switched off after ${STRIKES} failures in a row: maintain jobs retry ${job.name}`,
             )
+        if (job.kind === 'check') {
+            const unsafe = await sandboxRefusal(env)
+            if (unsafe) return refused(unsafe)
+        }
         if (job.kind === 'agent') {
             const parked = parkedUntil(env)
             if (parked) return refused(`agents are parked until ${parked}`)
