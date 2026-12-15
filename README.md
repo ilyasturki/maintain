@@ -177,6 +177,8 @@ The `prod` watcher looks at an app's public urls from outside: plain GET and HEA
 # config.toml, or the same keys under [prod] in a repo's .maintain.toml
 [prod]
 versionLagHours = 24
+networkProbe = "https://www.cloudflare.com/cdn-cgi/trace"
+deployWaitMinutes = 30
 
 [prod.shop]
 urls = ["https://shop.example.com"]
@@ -185,11 +187,11 @@ expect = "Shop"
 version = { path = "/version.json", key = "version", compare = "package" }
 ```
 
-`maintain prod add <app> <url> [--path /p]... [--expect text] [--version-path p --version-key k --compare package|sha]` writes that table. With no url it proposes the homepage from `package.json` or the GitHub remote and asks to confirm (`--yes` skips the question). `maintain prod check <app>` runs every probe now and prints each result and how many requests it made.
+`maintain prod add <app> <url> [--path /p]... [--expect text] [--version-path p --version-key k --compare package|sha]` writes that table. With no url it proposes the homepage from `package.json` or the GitHub remote (a scheme-less one gets `https://`) and asks to confirm (`--yes` skips the question). It also tries `/api/version`, `/version`, `/version.json` and `/healthz` once each and proposes the first that answers JSON with a version or commit (`compare = "sha"` for a commit, else `package`). `maintain prod discover [--yes]` does the same for every registered app with a homepage, line by line. `maintain prod check <app>` runs every probe now and prints each result and how many requests it made.
 
 | Detector       | Reports                                                                                                                          | Severity                 |
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
-| `prod/down`    | status, timeout, DNS, a redirect off the domain, a Cloudflare 52x; only after 3 failed probes in a row                           | `critical` on a prod app |
+| `prod/down`    | status, timeout, DNS, a redirect off the domain, a Cloudflare 52x; only after 3 failed daemon probes over 15 minutes             | `critical` on a prod app |
 | `prod/assets`  | same-origin scripts, styles, images and fonts of each path (60 at most) that do not answer 200 with a fitting content type       | high, medium for images  |
 | `prod/content` | the expected text is missing, or an error page is served with a 200                                                              | high                     |
 | `prod/tls`     | certificate under 21 days, under 7 days or expired, or for another name                                                          | medium, high             |
@@ -198,11 +200,11 @@ version = { path = "/version.json", key = "version", compare = "package" }
 | `prod/headers` | no HSTS on https, a server version in a header                                                                                   | low                      |
 | `prod/exposed` | `/.env`, `/.git/config`, `/.DS_Store`, or a source map of the main bundle holding a secret, judged by content, not by the status | high                     |
 
-Requests carry `maintain/<version>` as user agent, time out after 10 s, follow at most 3 redirects and never go to a private address unless the configured host is one. Urls must be `https:` (or `http://localhost`). Probes run every 10 minutes; TLS, domain, headers, exposed files and assets run at most once per 24 h.
+Requests carry `maintain/<version>` as user agent, time out after 10 s, follow at most 3 redirects and never go to a private address unless the configured host is one. Urls must be `https:` (or `http://localhost`). A routine probe is one request per listed path every 10 minutes; TLS, domain, headers, exposed files and assets run at most once per 24 h, or right after a detected deploy. Down strikes come only from the daemon's scheduled probes, never from `scan` or `prod check`; they must span 15 minutes, a gap of over 45 minutes (a sleeping machine) resets them, and before counting a failure one request to `networkProbe` checks that this machine has network (if not, nothing is counted and the tick logs "no network here").
 
 A change of the deployed version writes "deploy of <app> detected: 0.6.9 → 0.7.0", reruns every check 3 times 30 seconds apart, then writes "deploy of <app> verified" and the digest says "<app> 0.7.0 is live and healthy". Only `prod/down` on a prod app pushes at once, and once more when it is back ("shop is back, down 14 minutes").
 
-`productionHealthySince(ctx, app, {since, mergedSha})` in `src/detectors/prod/health.ts` answers "is production healthy since this time" for the fix pipeline's post-merge watch; it is exported and not wired yet.
+A merge is not finished until production shows it. For an app with a `[prod]` table and a version endpoint, after a merge the tool did or you approved, the fix pipeline probes every tick for up to `deployWaitMinutes` (default 30) until production shows the merged version, runs the full checks, and writes "deploy of <app> verified: <version> is live and healthy". If production is unhealthy once it shows the new version, the finding goes to "needs you" with one push that names what failed and the command that undoes the merge (`maintain undo <finding>`); the tool never reverts on a production signal. If the version never shows, a low finding "merged but not deployed yet" appears and resolves itself when it does. Apps without a version endpoint keep the old behaviour.
 
 ## Notifications
 
