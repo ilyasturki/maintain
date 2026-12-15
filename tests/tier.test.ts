@@ -8,6 +8,7 @@ import {
     homepageAnswers,
     namedByApp,
     namedByDeployment,
+    serverDefinition,
     type TierSignals,
 } from '../src/core/tier.ts'
 import { apiRun, ghCtx } from './gh-kit.ts'
@@ -39,6 +40,7 @@ const quiet: TierSignals = {
     deployRun: null,
     namedBy: null,
     namedVia: null,
+    server: null,
 }
 
 test('prod needs a sign of deployment, each one named in the reasons, strongest first', () => {
@@ -335,6 +337,65 @@ test('status shows the whole reason of a tier, never cut in the middle', () => {
         const out = cli(home, ['apps']).stdout.replaceAll(/\s+/g, ' ')
         expect(out).toContain('deploy config railway.json, fly.toml, Procfile')
         expect(out).not.toContain('…')
+    } finally {
+        home.cleanup()
+    }
+})
+
+test('a homepage on a code host is not evidence of a deployment', async () => {
+    const ctx = fakeCtx()
+    expect(
+        await homepageAnswers(ctx, 'https://github.com/acme/shop#readme'),
+    ).toBe(null)
+    expect(
+        await homepageAnswers(ctx, 'https://www.npmjs.com/package/shop'),
+    ).toBe(null)
+    expect(ctx.calls.filter((call) => call.kind === 'fetch')).toEqual([])
+})
+
+test('a flake that defines a server with Caddy sites is production', async () => {
+    const ctx = fakeCtx({
+        files: {
+            '/r/flake.nix': 'outputs = { nixosConfigurations.apps = x; }',
+            '/r/apps/shop.nix':
+                'services.caddy.virtualHosts."shop.example.com" = {};',
+        },
+    })
+    expect(await serverDefinition(ctx, '/r')).toBe(
+        'nixosConfigurations.apps, a Caddy site in apps/shop.nix',
+    )
+    expect(
+        await serverDefinition(
+            fakeCtx({ files: { '/r/flake.nix': 'outputs = {}' } }),
+            '/r',
+        ),
+    ).toBe(null)
+})
+
+test('discover counts the repos found beside it when looking for who names a repo', () => {
+    const home = makeHome()
+    try {
+        const site = repo({ name: 'site' })
+        const parent = site.path.split('/').slice(0, -1).join('/')
+        const infra = makeRepo({
+            name: 'infra',
+            parent,
+            files: {
+                'flake.nix': 'inputs.site.url = "github:acme/site";\n',
+            },
+        })
+        repos.push(infra)
+        spawnSync(
+            'git',
+            ['remote', 'add', 'origin', 'https://github.com/acme/site.git'],
+            {
+                cwd: site.path,
+            },
+        )
+        const out = cli(home, ['discover', parent, '--depth', '1']).stdout
+        expect(out.replaceAll(/\s+/g, ' ')).toContain(
+            'site (prod): infra names it as a flake input',
+        )
     } finally {
         home.cleanup()
     }

@@ -121,6 +121,10 @@ export async function discover(
     const out: Discovery = { candidates: [], alreadyAdded: [], skipped }
     const seen = new Set<string>()
     const registered = listApps(db)
+    const siblings = [...new Set(found)].map((path) => ({
+        id: path.split('/').at(-1) as string,
+        path,
+    }))
     for (const path of found) {
         if (seen.has(path)) continue
         seen.add(path)
@@ -140,13 +144,10 @@ export async function discover(
         const last =
             (await git(ctx, path, ['log', '-1', '--format=%cI'])) || null
         const remote = remoteUrl ? parseRemote(remoteUrl) : null
-        const guess = await guessRepoTier(
-            ctx,
-            path,
-            remoteUrl,
-            remote,
-            registered,
-        )
+        const guess = await guessRepoTier(ctx, path, remoteUrl, remote, [
+            ...registered,
+            ...siblings.filter((other) => other.path !== path),
+        ])
         out.candidates.push({
             name: path.split('/').at(-1) as string,
             path,

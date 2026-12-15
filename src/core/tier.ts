@@ -13,6 +13,7 @@ export type TierSignals = {
     deployRun: { workflow: string; at: string } | null
     namedBy: string | null
     namedVia: string | null
+    server: string | null
 }
 
 export type TierGuess = { tier: Tier; reasons: string[] }
@@ -30,6 +31,10 @@ export function guessTier(signals: TierSignals): TierGuess {
     if (signals.deployRun)
         reasons.push(
             `${signals.deployRun.workflow} ran on ${signals.deployRun.at.slice(0, 10)}`,
+        )
+    if (signals.server)
+        reasons.push(
+            `it defines a server that hosts public sites (${signals.server})`,
         )
     if (signals.deployConfigs.length > 0)
         reasons.push(`deploy config ${signals.deployConfigs.join(', ')}`)
@@ -115,6 +120,9 @@ export async function githubSignals(
 
 const HOMEPAGE_TTL_MS = 7 * 86_400_000
 
+const CODE_HOSTS =
+    /(?:^|\.)(?:github\.com|gitlab\.com|bitbucket\.org|codeberg\.org|npmjs\.com|pypi\.org|crates\.io|pkg\.go\.dev|github\.io)$/i
+
 export function normalizeHomepage(raw: string): string | null {
     const text = raw.trim()
     if (!text) return null
@@ -122,6 +130,7 @@ export function normalizeHomepage(raw: string): string | null {
         const url = new URL(
             /^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`,
         )
+        if (CODE_HOSTS.test(url.hostname)) return null
         return url.protocol === 'https:' || url.protocol === 'http:' ?
                 url.href.replace(/\/$/, '')
             :   null
@@ -209,6 +218,25 @@ export async function namedByDeployment(
                     return { app: other.id, via: `a site in ${file}` }
             }
         }
+    }
+    return null
+}
+
+export async function serverDefinition(
+    ctx: Ctx,
+    root: string,
+): Promise<string | null> {
+    const flake = await ctx.readFile(`${root}/flake.nix`)
+    const host = flake?.match(/nixosConfigurations\.([\w-]+)\s*=/)?.[1]
+    if (!host) return null
+    const files = [
+        ...(await ctx.glob('*.nix', root)),
+        ...(await ctx.glob('*/*.nix', root)),
+    ].slice(0, 200)
+    for (const file of files) {
+        const text = await ctx.readFile(`${root}/${file}`)
+        if (text && /virtualHosts/.test(text))
+            return `nixosConfigurations.${host}, a Caddy site in ${file}`
     }
     return null
 }
@@ -313,6 +341,7 @@ export async function collectTierSignals(
         deployRun,
         namedBy,
         namedVia,
+        server: await serverDefinition(ctx, root),
     }
 }
 
