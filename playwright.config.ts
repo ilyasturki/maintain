@@ -1,0 +1,31 @@
+import { availableParallelism } from 'node:os'
+import { defineConfig, devices } from '@playwright/test'
+
+const desktop = { width: 1280, height: 800 }
+const phone = { width: 390, height: 844 }
+
+export default defineConfig({
+    testDir: 'e2e',
+    testMatch: '**/*.spec.ts',
+    outputDir: 'test-results',
+    fullyParallel: true,
+    forbidOnly: true,
+    timeout: 60_000,
+    expect: { timeout: 20_000 },
+    workers: Math.min(4, Math.max(1, Math.floor(availableParallelism() / 2))),
+    reporter: [
+        ['list'],
+        ['html', { outputFolder: 'playwright-report', open: 'never' }],
+    ],
+    use: { trace: 'on-first-retry' },
+    projects: [
+        {
+            name: 'chromium-desktop',
+            use: { ...devices['Desktop Chrome'], viewport: desktop },
+        },
+        {
+            name: 'chromium-phone',
+            use: { ...devices['Pixel 7'], viewport: phone },
+        },
+    ],
+})

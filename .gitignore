@@ -1,0 +1,11 @@
+node_modules
+dist
+ui/dist
+result
+playwright-report
+test-results
+.claude/worktrees/
+.env
+.env.*
+.DS_Store
+.svelte-kit

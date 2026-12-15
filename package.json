@@ -1,0 +1,37 @@
+{
+    "name": "maintain",
+    "type": "module",
+    "private": true,
+    "version": "0.1.0",
+    "description": "A deterministic findings engine that keeps a solo developer's apps maintained.",
+    "bin": {
+        "maintain": "src/cli.ts"
+    },
+    "scripts": {
+        "dev": "bun src/cli.ts serve",
+        "dev:ui": "vite --config ui/vite.config.ts",
+        "build:ui": "vite build --config ui/vite.config.ts",
+        "build": "bun scripts/build.ts",
+        "lint": "oxlint",
+        "typecheck": "tsc --noEmit && svelte-check --tsconfig ui/tsconfig.json",
+        "format": "prettier --ignore-unknown --check .",
+        "format:write": "prettier --ignore-unknown --write .",
+        "test": "bun test",
+        "check": "bun run lint && bun run typecheck && bun run format && bun run test && bun run build:ui",
+        "e2e": "bun e2e/run.ts"
+    },
+    "dependencies": {},
+    "devDependencies": {
+        "@playwright/test": "1.64.1",
+        "@sveltejs/vite-plugin-svelte": "7.3.3",
+        "@types/bun": "1.4.4",
+        "@types/node": "24.19.2",
+        "oxlint": "1.79.0",
+        "prettier": "3.9.6",
+        "prettier-plugin-svelte": "4.2.0",
+        "svelte": "5.61.0",
+        "svelte-check": "4.8.0",
+        "typescript": "6.0.3",
+        "vite": "8.4.3"
+    }
+}

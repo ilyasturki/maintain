@@ -1,0 +1,9 @@
+.claude
+ui/dist
+dist
+result
+playwright-report
+test-results
+node_modules
+bun.lock
+flake.lock
