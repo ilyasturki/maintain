@@ -47,7 +47,8 @@
     .top {
         display: flex;
         align-items: center;
-        gap: 16px;
+        flex-wrap: wrap;
+        gap: 0 16px;
         min-height: 56px;
         border-bottom: 1px solid var(--rule);
     }
@@ -98,6 +99,7 @@
         display: flex;
         align-items: center;
         gap: 12px;
+        margin-left: auto;
     }
     .scan {
         display: none;
