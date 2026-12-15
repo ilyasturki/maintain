@@ -2,6 +2,9 @@
   lib,
   stdenv,
   bun,
+  makeWrapper,
+  osv-scanner,
+  gitleaks,
 }:
 
 let
@@ -58,7 +61,10 @@ stdenv.mkDerivation {
     ];
   };
 
-  nativeBuildInputs = [ bun ];
+  nativeBuildInputs = [
+    bun
+    makeWrapper
+  ];
 
   buildPhase = ''
     runHook preBuild
@@ -73,6 +79,12 @@ stdenv.mkDerivation {
   installPhase = ''
     runHook preInstall
     install -Dm755 maintain "$out/bin/maintain"
+    wrapProgram "$out/bin/maintain" --prefix PATH : ${
+      lib.makeBinPath [
+        osv-scanner
+        gitleaks
+      ]
+    }
     runHook postInstall
   '';
 

@@ -23,6 +23,8 @@
           pkgs.bun
           pkgs.nodejs
           pkgs.git
+          pkgs.osv-scanner
+          pkgs.gitleaks
         ];
       };
 
