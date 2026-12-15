@@ -94,3 +94,51 @@ export function insertAttempt(db: Db, input: NewAttempt): number {
     })
     return n
 }
+
+export type AttemptPatch = Partial<
+    Pick<
+        Attempt,
+        | 'finishedAt'
+        | 'outcome'
+        | 'baseSha'
+        | 'headSha'
+        | 'branch'
+        | 'prUrl'
+        | 'costUsd'
+        | 'agentSession'
+        | 'proofs'
+        | 'diff'
+        | 'error'
+    >
+>
+
+export function updateAttempt(
+    db: Db,
+    findingId: string,
+    n: number,
+    patch: AttemptPatch,
+): void {
+    const current = listAttempts(db, findingId).find((a) => a.n === n)
+    if (!current) return
+    const next = { ...current, ...patch }
+    db.query(
+        `UPDATE attempts SET finished_at = $finishedAt, outcome = $outcome, base_sha = $baseSha,
+            head_sha = $headSha, branch = $branch, pr_url = $prUrl, cost_usd = $costUsd,
+            agent_session = $agentSession, proofs = $proofs, diff = $diff, error = $error
+         WHERE finding_id = $findingId AND n = $n`,
+    ).run({
+        findingId,
+        n,
+        finishedAt: next.finishedAt,
+        outcome: next.outcome,
+        baseSha: next.baseSha,
+        headSha: next.headSha,
+        branch: next.branch,
+        prUrl: next.prUrl,
+        costUsd: next.costUsd,
+        agentSession: next.agentSession,
+        proofs: JSON.stringify(next.proofs),
+        diff: next.diff ? JSON.stringify(next.diff) : null,
+        error: next.error,
+    })
+}

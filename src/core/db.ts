@@ -131,6 +131,13 @@ const MIGRATIONS: string[] = [
     CREATE UNIQUE INDEX notifications_once ON notifications (finding_id, reason) WHERE finding_id IS NOT NULL;
     CREATE INDEX notifications_pending ON notifications (sent_at) WHERE sent_at IS NULL;
     `,
+    `
+    ALTER TABLE findings ADD COLUMN hold INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE findings ADD COLUMN intent_reason TEXT;
+    ALTER TABLE findings ADD COLUMN merged_at TEXT;
+    ALTER TABLE findings ADD COLUMN merged_alone INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE findings ADD COLUMN watch TEXT CHECK (watch IN ('open', 'green', 'red', 'none'));
+    `,
 ]
 
 export const SCHEMA_VERSION = MIGRATIONS.length

@@ -47,6 +47,11 @@ export type Finding = {
     branch: string | null
     prUrl: string | null
     mergedSha: string | null
+    hold: boolean
+    intentReason: string | null
+    mergedAt: string | null
+    mergedAlone: boolean
+    watch: 'open' | 'green' | 'red' | 'none' | null
 }
 
 export function fingerprint(
@@ -77,12 +82,12 @@ const NON_FINAL: FindingState[] = [...ACTIVE_STATES]
 const TRANSITIONS: Record<FindingState, Set<FindingState>> = {
     open: new Set(['queued']),
     queued: new Set(['fixing']),
-    fixing: new Set(['proposed', 'merged', 'needs_you', 'gave_up']),
-    proposed: new Set(['merged', 'open']),
+    fixing: new Set(['proposed', 'merged', 'needs_you', 'gave_up', 'open']),
+    proposed: new Set(['merged', 'open', 'needs_you']),
     merged: new Set(['reverted']),
-    reverted: new Set(['open']),
+    reverted: new Set(['open', 'needs_you']),
     needs_you: new Set(['queued']),
-    gave_up: new Set(),
+    gave_up: new Set(['open']),
     dismissed: new Set(['open']),
     resolved: new Set(['open']),
 }
@@ -99,7 +104,17 @@ export function canTransition(from: FindingState, to: FindingState): boolean {
 export class TransitionError extends UserError {}
 
 export type FindingPatch = Partial<
-    Pick<Finding, 'attempts' | 'branch' | 'prUrl' | 'mergedSha'>
+    Pick<
+        Finding,
+        | 'attempts'
+        | 'branch'
+        | 'prUrl'
+        | 'mergedSha'
+        | 'hold'
+        | 'mergedAt'
+        | 'mergedAlone'
+        | 'watch'
+    >
 >
 
 export type TransitionOptions = {
@@ -108,22 +123,28 @@ export type TransitionOptions = {
     action?: string
     detail?: Json
     patch?: FindingPatch
+    viaFix?: boolean
 }
 
 const ROW = `
     id, app_id AS appId, watcher, detector, kind, subject, severity, title,
     detail, evidence, fix, state, intent, recipe, first_seen AS firstSeen,
     last_seen AS lastSeen, resolved_at AS resolvedAt, attempts, branch,
-    pr_url AS prUrl, merged_sha AS mergedSha`
+    pr_url AS prUrl, merged_sha AS mergedSha, hold, intent_reason AS intentReason,
+    merged_at AS mergedAt, merged_alone AS mergedAlone, watch`
 
-type Row = Omit<Finding, 'evidence' | 'recipe'> & {
+type Row = Omit<Finding, 'evidence' | 'recipe' | 'hold' | 'mergedAlone'> & {
     evidence: string
     recipe: string | null
+    hold: number
+    mergedAlone: number
 }
 
 export function toFinding(row: Row): Finding {
     return {
         ...row,
+        hold: row.hold === 1,
+        mergedAlone: row.mergedAlone === 1,
         evidence: JSON.parse(row.evidence) as Json,
         recipe: row.recipe === null ? null : (JSON.parse(row.recipe) as Recipe),
     }
@@ -171,17 +192,26 @@ export function transition(
             throw new TransitionError(
                 `a ${finding.state} finding cannot become ${to}`,
             )
+        if (finding.state === 'gave_up' && to === 'open' && !options.viaFix)
+            throw new TransitionError(
+                'a gave_up finding comes back only through the fix intent',
+            )
         const ts = options.now.toISOString()
         const patch = options.patch ?? {}
         db.query(
             `UPDATE findings SET
                 state = $to,
                 intent = NULL,
+                intent_reason = NULL,
                 resolved_at = $resolvedAt,
                 attempts = $attempts,
                 branch = $branch,
                 pr_url = $prUrl,
-                merged_sha = $mergedSha
+                merged_sha = $mergedSha,
+                hold = $hold,
+                merged_at = $mergedAt,
+                merged_alone = $mergedAlone,
+                watch = $watch
              WHERE id = $id`,
         ).run({
             id,
@@ -194,6 +224,13 @@ export function transition(
                 patch.mergedSha === undefined ?
                     finding.mergedSha
                 :   patch.mergedSha,
+            hold: (patch.hold ?? finding.hold) ? 1 : 0,
+            mergedAt:
+                patch.mergedAt === undefined ?
+                    finding.mergedAt
+                :   patch.mergedAt,
+            mergedAlone: (patch.mergedAlone ?? finding.mergedAlone) ? 1 : 0,
+            watch: patch.watch === undefined ? finding.watch : patch.watch,
         })
         recordEvent(db, {
             ts,
@@ -216,14 +253,14 @@ const INTENT_FROM: Record<Intent, FindingState[]> = {
     approve: ['proposed'],
     reject: ['proposed'],
     undo: ['merged'],
-    fix: ['open', 'needs_you'],
+    fix: ['open', 'needs_you', 'gave_up'],
 }
 
 export function setIntent(
     db: Db,
     id: string,
     intent: Intent | null,
-    options: { actor: Actor; now: Date },
+    options: { actor: Actor; now: Date; reason?: string },
 ): Finding {
     return db.transaction(() => {
         const finding = getFinding(db, id)
@@ -232,14 +269,20 @@ export function setIntent(
             throw new TransitionError(
                 `${intent} applies to a ${INTENT_FROM[intent].join(' or ')} finding, this one is ${finding.state}`,
             )
-        db.query('UPDATE findings SET intent = ? WHERE id = ?').run(intent, id)
+        db.query(
+            'UPDATE findings SET intent = ?, intent_reason = ? WHERE id = ?',
+        ).run(intent, intent ? (options.reason ?? null) : null, id)
         recordEvent(db, {
             ts: options.now.toISOString(),
             appId: finding.appId,
             findingId: id,
             actor: options.actor,
             action: intent ?? 'intent_cleared',
-            detail: { intent, previous: finding.intent },
+            detail: {
+                intent,
+                previous: finding.intent,
+                ...(options.reason ? { reason: options.reason } : {}),
+            },
         })
         return getFinding(db, id) as Finding
     })()
@@ -330,4 +373,32 @@ export function resolveMissing(
         resolved++
     }
     return resolved
+}
+
+export function patchFinding(
+    db: Db,
+    id: string,
+    patch: FindingPatch,
+    options: { actor: Actor; now: Date; action: string; detail?: Json },
+): Finding {
+    return db.transaction(() => {
+        const finding = getFinding(db, id)
+        if (!finding) throw new UserError(`no finding ${id}`)
+        db.query(
+            'UPDATE findings SET watch = $watch, hold = $hold WHERE id = $id',
+        ).run({
+            id,
+            watch: patch.watch === undefined ? finding.watch : patch.watch,
+            hold: (patch.hold ?? finding.hold) ? 1 : 0,
+        })
+        recordEvent(db, {
+            ts: options.now.toISOString(),
+            appId: finding.appId,
+            findingId: id,
+            actor: options.actor,
+            action: options.action,
+            detail: options.detail ?? null,
+        })
+        return getFinding(db, id) as Finding
+    })()
 }

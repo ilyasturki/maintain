@@ -13,6 +13,24 @@ export const DEFAULT_POLICY: Policy = {
     budgetUsdPerFix: 2,
 }
 
+export type FixLimits = {
+    maxChangedLines: number
+    maxFiles: number
+    dailyBudgetUsd: number
+    dailyAttempts: number
+    backoffMinutes: number
+    proofTimeoutMinutes: number
+}
+
+export const DEFAULT_FIX_LIMITS: FixLimits = {
+    maxChangedLines: 400,
+    maxFiles: 20,
+    dailyBudgetUsd: 10,
+    dailyAttempts: 20,
+    backoffMinutes: 60,
+    proofTimeoutMinutes: 30,
+}
+
 export type SecurityConfig = { allow: string[]; history: boolean }
 
 export type DepsConfig = { flakeMaxAgeDays: number; minReleaseAgeDays: number }
@@ -27,7 +45,11 @@ export type RepoConfig = {
     policy: Partial<Policy>
     security: SecurityConfig
     deps: Partial<DepsConfig>
+    verify?: string[]
+    fix: Partial<FixLimits>
 }
+
+export type GlobalConfig = { policy: Partial<Policy>; fix: Partial<FixLimits> }
 
 export function parsePolicyTable(
     file: string,
@@ -102,6 +124,37 @@ export function parseDepsTable(
     return out
 }
 
+const FIX_KEYS = Object.keys(DEFAULT_FIX_LIMITS) as (keyof FixLimits)[]
+
+function parseFixTable(file: string, value: unknown): Partial<FixLimits> {
+    if (!isTable(value)) return fail(file, 'fix', 'a table')
+    rejectUnknown(file, value, 'fix.', FIX_KEYS)
+    const out: Partial<FixLimits> = {}
+    for (const key of FIX_KEYS) {
+        const entry = value[key]
+        if (entry === undefined) continue
+        if (typeof entry !== 'number' || entry < 0)
+            fail(file, `fix.${key}`, 'a number, 0 or more')
+        out[key] = entry
+    }
+    return out
+}
+
+function parseVerify(file: string, value: unknown): string[] {
+    if (!isTable(value)) return fail(file, 'verify', 'a table')
+    rejectUnknown(file, value, 'verify.', ['command'])
+    const command = value.command
+    if (typeof command === 'string' && command.trim() !== '')
+        return ['sh', '-c', command]
+    if (
+        Array.isArray(command)
+        && command.length > 0
+        && command.every((part) => typeof part === 'string')
+    )
+        return command as string[]
+    return fail(file, 'verify.command', 'a command line or a list of arguments')
+}
+
 export function parseRepoConfig(file: string, text: string): RepoConfig {
     const table = parseToml(file, text)
     rejectUnknown(file, table, '', [
@@ -109,6 +162,8 @@ export function parseRepoConfig(file: string, text: string): RepoConfig {
         'policy',
         'security',
         'deps',
+        'verify',
+        'fix',
         ...REPO_SECTIONS,
     ])
     parseSections(file, table, 'repo')
@@ -116,7 +171,11 @@ export function parseRepoConfig(file: string, text: string): RepoConfig {
         policy: {},
         security: { allow: [], history: false },
         deps: {},
+        fix: {},
     }
+    if (table.verify !== undefined)
+        config.verify = parseVerify(file, table.verify)
+    if (table.fix !== undefined) config.fix = parseFixTable(file, table.fix)
     if (table.security !== undefined)
         config.security = parseSecurityTable(file, table.security)
     if (table.tier !== undefined) {
@@ -131,33 +190,77 @@ export function parseRepoConfig(file: string, text: string): RepoConfig {
 }
 
 export function parseGlobalConfig(file: string, text: string): Partial<Policy> {
+    return parseGlobalFull(file, text).policy
+}
+
+export function parseGlobalFull(file: string, text: string): GlobalConfig {
     const table = parseToml(file, text)
-    rejectUnknown(file, table, '', ['policy', ...GLOBAL_SECTIONS])
+    rejectUnknown(file, table, '', ['policy', 'fix', ...GLOBAL_SECTIONS])
     parseSections(file, table, 'global')
-    return table.policy === undefined ?
-            {}
-        :   parsePolicyTable(file, table.policy)
+    return {
+        policy:
+            table.policy === undefined ?
+                {}
+            :   parsePolicyTable(file, table.policy),
+        fix: table.fix === undefined ? {} : parseFixTable(file, table.fix),
+    }
+}
+
+const EMPTY_REPO: RepoConfig = {
+    policy: {},
+    security: { allow: [], history: false },
+    deps: {},
+    fix: {},
+}
+
+export async function loadConfigs(
+    ctx: Ctx,
+    app: App,
+    configDirectory: string,
+): Promise<{ global: GlobalConfig; repo: RepoConfig }> {
+    const globalFile = join(configDirectory, 'config.toml')
+    const globalText = await ctx.readFile(globalFile)
+    const repoFile = join(app.path, '.maintain.toml')
+    const repoText = await ctx.readFile(repoFile)
+    return {
+        global:
+            globalText === null ?
+                { policy: {}, fix: {} }
+            :   parseGlobalFull(globalFile, globalText),
+        repo:
+            repoText === null ? EMPTY_REPO : (
+                parseRepoConfig(repoFile, repoText)
+            ),
+    }
 }
 
 export async function resolvePolicy(
     ctx: Ctx,
     app: App,
     configDirectory: string,
+    tierDefaults?: (tier: Tier) => Partial<Policy>,
 ): Promise<{ policy: Policy; tier: Tier }> {
-    const globalFile = join(configDirectory, 'config.toml')
-    const globalText = await ctx.readFile(globalFile)
-    const repoFile = join(app.path, '.maintain.toml')
-    const repoText = await ctx.readFile(repoFile)
-    const global =
-        globalText === null ? {} : parseGlobalConfig(globalFile, globalText)
-    const repo: RepoConfig =
-        repoText === null ?
-            { policy: {}, security: { allow: [], history: false }, deps: {} }
-        :   parseRepoConfig(repoFile, repoText)
+    const { global, repo } = await loadConfigs(ctx, app, configDirectory)
+    const tier = repo.tier ?? app.tier
     return {
-        policy: { ...DEFAULT_POLICY, ...global, ...app.policy, ...repo.policy },
-        tier: repo.tier ?? app.tier,
+        policy: {
+            ...DEFAULT_POLICY,
+            ...tierDefaults?.(tier),
+            ...global.policy,
+            ...app.policy,
+            ...repo.policy,
+        },
+        tier,
     }
+}
+
+export async function resolveFixLimits(
+    ctx: Ctx,
+    app: App,
+    configDirectory: string,
+): Promise<FixLimits> {
+    const { global, repo } = await loadConfigs(ctx, app, configDirectory)
+    return { ...DEFAULT_FIX_LIMITS, ...global.fix, ...repo.fix }
 }
 
 export async function resolveDepsConfig(

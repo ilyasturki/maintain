@@ -6,6 +6,9 @@ export type ExecOptions = {
     env?: Record<string, string | undefined>
     input?: string
     timeoutMs?: number
+    cleanEnv?: boolean
+    group?: boolean
+    graceMs?: number
 }
 
 export type ExecResult = {
@@ -66,18 +69,35 @@ export function realCtx(
         async exec(cmd, args, opts = {}) {
             const proc = Bun.spawn([cmd, ...args], {
                 cwd: opts.cwd,
-                env: opts.env ? { ...process.env, ...opts.env } : process.env,
+                env:
+                    opts.cleanEnv ? (opts.env as Record<string, string>)
+                    : opts.env ? { ...process.env, ...opts.env }
+                    : process.env,
                 stdin:
                     opts.input === undefined ?
                         'ignore'
                     :   new Blob([opts.input]),
                 stdout: 'pipe',
                 stderr: 'pipe',
+                detached: opts.group === true,
             })
+            const signal = (name: NodeJS.Signals): void => {
+                try {
+                    if (opts.group) process.kill(-proc.pid, name)
+                    else proc.kill(name)
+                } catch {}
+            }
             let timedOut = false
+            let hardKill: Timer | undefined
             const timer = setTimeout(() => {
                 timedOut = true
-                proc.kill('SIGKILL')
+                if (opts.group) {
+                    signal('SIGINT')
+                    hardKill = setTimeout(
+                        () => signal('SIGKILL'),
+                        opts.graceMs ?? 5_000,
+                    )
+                } else signal('SIGKILL')
             }, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS)
             try {
                 const [stdout, stderr, code] = await Promise.all([
@@ -85,6 +105,7 @@ export function realCtx(
                     new Response(proc.stderr).text(),
                     proc.exited,
                 ])
+                if (opts.group) signal('SIGKILL')
                 return {
                     code: timedOut ? null : code,
                     stdout,
@@ -93,6 +114,7 @@ export function realCtx(
                 }
             } finally {
                 clearTimeout(timer)
+                clearTimeout(hardKill)
             }
         },
         fetch: (input, init) => fetch(input, init),

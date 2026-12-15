@@ -86,6 +86,11 @@ export type FindingSummary = {
     branch: string | null
     prUrl: string | null
     mergedSha: string | null
+    hold: boolean
+    intentReason: string | null
+    mergedAt: string | null
+    mergedAlone: boolean
+    watch: 'open' | 'green' | 'red' | 'none' | null
 }
 
 export type EventRecord = {
