@@ -292,6 +292,11 @@ test('fix, attempts, approve, undo and reject run the pipeline from the command 
     const repo = makeRepo({ files: { 'package.json': '{}' } })
     const home = makeHome()
     try {
+        mkdirSync(`${home.env.XDG_CONFIG_HOME}/maintain`, { recursive: true })
+        writeFileSync(
+            `${home.env.XDG_CONFIG_HOME}/maintain/config.toml`,
+            '[fix]\nallowUnsandboxed = true\n',
+        )
         seed(home, {
             apps: [{ id: 'work', path: repo.path }],
             findings: [
