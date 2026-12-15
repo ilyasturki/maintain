@@ -84,11 +84,7 @@ export async function summarise(
                 out.reportedOnly++
                 continue
             }
-            if (
-                mode === 'auto'
-                && plan.how === 'recipe'
-                && plan.outcome.startsWith('merged alone')
-            )
+            if (plan.alone)
                 out.alone[finding.detector] =
                     (out.alone[finding.detector] ?? 0) + 1
             else out.wait++

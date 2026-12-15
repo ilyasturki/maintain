@@ -24,14 +24,10 @@ import { type App, listApps } from '../core/registry.ts'
 import type { FindingState, Outcome, Policy, Tier } from '../core/types.ts'
 import { commitMessage, prBody } from './body.ts'
 import { branchFor, discardBranch, prepareClone } from './clone.ts'
-import {
-    checkEligibility,
-    isPaused,
-    matchesAutoMerge,
-    tierDefaults,
-} from './eligibility.ts'
+import { checkEligibility, isPaused, tierDefaults } from './eligibility.ts'
 import { CI_ENV, FixError, type FixEnv } from './env.ts'
 import { cloneCtx, sandboxActive } from './sandbox.ts'
+import { decide } from './verdict.ts'
 import { gateWords, runGates } from './verify.ts'
 import {
     type Diff,
@@ -677,32 +673,28 @@ async function runLocked(
 
         const workflow = await hasWorkflow(env, dir)
         const watch = Boolean(app.remote) && workflow
-        const reasons: string[] = []
-        if (finding.watcher === 'review')
-            reasons.push(
-                'a finding from the review is never merged without the owner',
-            )
-        if (policy.mode !== 'auto')
-            reasons.push(`the policy mode is ${policy.mode}`)
-        if (!matchesAutoMerge(policy.autoMerge, finding))
-            reasons.push('this kind is not in autoMerge')
-        if (command.strength !== 'strong')
-            reasons.push(`the proof is ${command.strength}`)
-        if (mergeBlocked) reasons.push(mergeBlocked)
-        if (proofs.some((p) => p.level === 'amber'))
-            reasons.push('a check was flagged amber and needs a human look')
-        if (agentTouched && !policy.agentAutoMerge)
-            reasons.push(
-                'an agent wrote part of this fix, and agentAutoMerge is off for this app',
-            )
         const ownerCheckout =
             !app.remote ?
                 await checkedOutAt(env, app.path, app.defaultBranch)
             :   null
-        if (ownerCheckout !== null)
-            reasons.push(
-                `merging would move your checkout of ${app.defaultBranch}: run git -C ${ownerCheckout} merge --ff-only ${branch}, or approve`,
-            )
+        const reasons = decide({
+            finding,
+            policy,
+            modeChosen: true,
+            proofStrength: command.strength,
+            agentTouched,
+            extraBlockers: [
+                ...(mergeBlocked ? [mergeBlocked] : []),
+                ...(proofs.some((p) => p.level === 'amber') ?
+                    ['a check was flagged amber and needs a human look']
+                :   []),
+                ...(ownerCheckout !== null ?
+                    [
+                        `merging would move your checkout of ${app.defaultBranch}: run git -C ${ownerCheckout} merge --ff-only ${branch}, or approve`,
+                    ]
+                :   []),
+            ],
+        }).reasons
         const mergeNote =
             reasons.length === 0 ?
                 'Eligible to merge alone when the checks of this pull request are green.'

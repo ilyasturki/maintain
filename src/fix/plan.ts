@@ -6,13 +6,15 @@ import { loadGlobalSettings } from '../daemon/global.ts'
 import { buildLimits } from '../review/build.ts'
 import { appById, parkedUntil } from './attempt.ts'
 import { branchFor } from './clone.ts'
-import { checkEligibility, matchesAutoMerge } from './eligibility.ts'
+import { checkEligibility } from './eligibility.ts'
 import { FixError, type FixEnv } from './env.ts'
 import { detectProof, displayCommand } from './proof.ts'
+import { decide } from './verdict.ts'
 
 export type Plan = {
     findingId: string
     eligible: boolean
+    alone: boolean
     reason: string | null
     how: 'recipe' | 'agent'
     branch: string
@@ -64,30 +66,25 @@ export async function planFix(
     const proof = await detectProof(env.ctx, app.path, repo.verify, app.stacks)
     const how = finding.fix === 'agent' || !finding.recipe ? 'agent' : 'recipe'
     const parked = how === 'agent' ? parkedUntil(env) : null
-    const reasons: string[] = []
-    if (finding.watcher === 'review')
-        reasons.push(
-            'a finding from the review is never merged without the owner',
-        )
-    if (policy.mode !== 'auto')
-        reasons.push(
-            unchosen ? 'no mode chosen yet' : (
-                `the policy mode is ${policy.mode}`
-            ),
-        )
-    if (!matchesAutoMerge(policy.autoMerge, finding))
-        reasons.push('the kind is not in autoMerge')
-    if (proof.strength !== 'strong')
-        reasons.push(`the proof is ${proof.strength}`)
+    const verdict = decide({
+        finding,
+        policy,
+        modeChosen: !unchosen,
+        proofStrength: proof.strength,
+        agentTouched: how === 'agent',
+    })
+    const reasons = verdict.reasons
     const outcome =
         reasons.length === 0 ?
             app.remote ?
                 'merged alone once the pull request checks are green'
             :   'merged alone by fast-forward'
         :   `proposed only: ${reasons.join('; ')}`
+    const eligible = eligibility.ok && !parked
     return {
         findingId,
-        eligible: eligibility.ok && !parked,
+        eligible,
+        alone: eligible && verdict.action === 'merge-alone',
         reason:
             eligibility.ok ?
                 parked ? `the agent queue is parked until ${parked}`
