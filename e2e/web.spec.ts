@@ -426,6 +426,18 @@ test.describe('apps', () => {
             page.getByText('osv-scanner: network unreachable'),
         ).toBeVisible()
         await expect(page.getByText(/\.maintain\.toml/).first()).toBeVisible()
+        await expect(page.getByText('Not chosen yet')).toBeVisible()
+        await page.getByRole('button', { name: 'Propose' }).click()
+        await expect(
+            page.getByRole('button', { name: 'Propose' }),
+        ).toHaveAttribute('aria-pressed', 'true')
+        expect(
+            (
+                (await api(served, '/api/apps/kilorep')) as {
+                    app: { mode: string }
+                }
+            ).app.mode,
+        ).toBe('propose')
         await page.getByRole('button', { name: 'Pause this app' }).click()
         await expect(
             page.getByRole('button', { name: 'Resume this app' }),

@@ -9,7 +9,8 @@ import {
 import { type Db, openHome } from '../src/core/db.ts'
 import type { Detector } from '../src/core/detector.ts'
 import type { Recipe } from '../src/core/recipe.ts'
-import { addApp, type App } from '../src/core/registry.ts'
+import type { Mode } from '../src/core/types.ts'
+import { addApp, setMode, type App } from '../src/core/registry.ts'
 import { scan } from '../src/core/scan.ts'
 import type { FixEnv } from '../src/fix/env.ts'
 import { type Home, type Repo, git, makeHome, makeRepo } from './kit.ts'
@@ -161,6 +162,7 @@ export type WorldOptions = {
     detectors?: Detector[]
     remote?: boolean
     config?: string
+    mode?: Mode | null
 }
 
 export async function makeWorld(options: WorldOptions = {}): Promise<World> {
@@ -178,7 +180,11 @@ export async function makeWorld(options: WorldOptions = {}): Promise<World> {
     }
     const hooks: Hooks = {}
     const ctx = hybridCtx(clock, (call) => gh.handler(call), calls, hooks)
-    const { app: added } = await addApp(db, ctx, repo.path)
+    const { app: chosen } = await addApp(db, ctx, repo.path)
+    const added =
+        options.mode === null ?
+            chosen
+        :   setMode(db, ctx, chosen, options.mode ?? 'auto')
     const stubDir = join(home.path, 'stub')
     mkdirSync(stubDir)
     const bin = join(stubDir, 'claude')

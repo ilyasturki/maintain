@@ -11,8 +11,8 @@ import {
     transition,
 } from '../core/finding.ts'
 import { setGlobalPause } from '../core/meta.ts'
-import { requireApp, setPaused } from '../core/registry.ts'
-import { INTENTS, type Intent } from '../core/types.ts'
+import { requireApp, setMode, setPaused } from '../core/registry.ts'
+import { INTENTS, type Intent, MODES, type Mode } from '../core/types.ts'
 import {
     type QueryEnv,
     getAppDetail,
@@ -240,6 +240,19 @@ async function api(
                 })
             else return json({ error: 'not found' }, 404)
             return json({ finding: getFindingDetail(db, finding.id) })
+        }
+        if (parts[0] === 'apps' && parts.length === 3 && parts[2] === 'mode') {
+            const app = requireApp(db, decodeURIComponent(parts[1] as string))
+            const body = (await request.json().catch(() => ({}))) as {
+                mode?: unknown
+            }
+            if (!MODES.includes(body.mode as Mode))
+                return json(
+                    { error: `mode must be one of ${MODES.join(', ')}` },
+                    400,
+                )
+            setMode(db, ctx, app, body.mode as Mode)
+            return json({ app: await getAppDetail(env, app.id) })
         }
         if (
             parts[0] === 'apps'

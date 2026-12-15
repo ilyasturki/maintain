@@ -6,7 +6,7 @@ import type { App } from './registry.ts'
 import { MODES, type Mode, type Policy, TIERS, type Tier } from './types.ts'
 
 export const DEFAULT_POLICY: Policy = {
-    mode: 'auto',
+    mode: 'report',
     autoMerge: [],
     maxFixesPerDay: 5,
     maxAttempts: 2,
@@ -239,9 +239,10 @@ export async function resolvePolicy(
     app: App,
     configDirectory: string,
     tierDefaults?: (tier: Tier) => Partial<Policy>,
-): Promise<{ policy: Policy; tier: Tier }> {
+): Promise<{ policy: Policy; tier: Tier; modeChosen: boolean }> {
     const { global, repo } = await loadConfigs(ctx, app, configDirectory)
     const tier = repo.tier ?? app.tier
+    const chosen = repo.policy.mode ?? app.policy.mode ?? global.policy.mode
     return {
         policy: {
             ...DEFAULT_POLICY,
@@ -249,8 +250,10 @@ export async function resolvePolicy(
             ...global.policy,
             ...app.policy,
             ...repo.policy,
+            mode: chosen ?? DEFAULT_POLICY.mode,
         },
         tier,
+        modeChosen: chosen !== undefined,
     }
 }
 

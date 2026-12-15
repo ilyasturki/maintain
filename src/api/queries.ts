@@ -76,11 +76,12 @@ async function appConfig(
 ): Promise<{
     tier: App['tier']
     policy: Policy
+    modeChosen: boolean
     configError: string | null
     disabled: Disabled
 }> {
     try {
-        const { tier, policy } = await resolvePolicy(
+        const { tier, policy, modeChosen } = await resolvePolicy(
             env.ctx,
             app,
             env.configDir,
@@ -90,6 +91,7 @@ async function appConfig(
         return {
             tier,
             policy,
+            modeChosen,
             configError: null,
             disabled: disabledOf(settings),
         }
@@ -98,6 +100,7 @@ async function appConfig(
         return {
             tier: app.tier,
             policy: { ...DEFAULT_POLICY, ...app.policy },
+            modeChosen: app.policy.mode !== undefined,
             configError: error.message,
             disabled: { watchers: [], detectors: [] },
         }
@@ -114,7 +117,10 @@ async function prodWatched(env: QueryEnv, app: App): Promise<boolean> {
 }
 
 export async function appSummary(env: QueryEnv, app: App): Promise<AppSummary> {
-    const { tier, configError, disabled } = await appConfig(env, app)
+    const { tier, policy, modeChosen, configError, disabled } = await appConfig(
+        env,
+        app,
+    )
     const last = env.db
         .query<{ at: string | null }, [string]>(
             'SELECT MAX(finished_at) AS at FROM runs WHERE app_id = ? AND ok = 1',
@@ -143,6 +149,7 @@ export async function appSummary(env: QueryEnv, app: App): Promise<AppSummary> {
         stacks: app.stacks,
         tier,
         tierReasons,
+        mode: modeChosen ? policy.mode : null,
         paused: app.paused,
         addedAt: app.addedAt,
         openFindings: countsFor(env.db, app.id),

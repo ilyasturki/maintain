@@ -93,7 +93,8 @@ test('GET routes return the documented shapes', async () => {
     const app = (await (await fetch(`${base}/api/apps/one`)).json()) as {
         app: { policy: { mode: string } }
     }
-    expect(app.app.policy.mode).toBe('auto')
+    expect(app.app.policy.mode).toBe('report')
+    expect((app.app as unknown as { mode: unknown }).mode).toBeNull()
 
     const all = (await (
         await fetch(`${base}/api/findings?app=one&severity=high`)

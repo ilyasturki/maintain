@@ -8,6 +8,7 @@ import { resolvePolicy } from './policy.ts'
 import { collectTierSignals, guessTier } from './tier.ts'
 import {
     type Json,
+    type Mode,
     type Policy,
     STACKS,
     type Stack,
@@ -280,4 +281,23 @@ export function setTier(db: Db, ctx: Ctx, app: App, tier: Tier): App {
         })
     })()
     return { ...app, tier }
+}
+
+export function setMode(db: Db, ctx: Ctx, app: App, mode: Mode): App {
+    const policy = { ...app.policy, mode }
+    db.transaction(() => {
+        db.query('UPDATE apps SET policy = ? WHERE id = ?').run(
+            JSON.stringify(policy),
+            app.id,
+        )
+        recordEvent(db, {
+            ts: ctx.now().toISOString(),
+            appId: app.id,
+            findingId: null,
+            actor: 'user',
+            action: 'mode_changed',
+            detail: { from: app.policy.mode ?? null, to: mode },
+        })
+    })()
+    return { ...app, policy }
 }

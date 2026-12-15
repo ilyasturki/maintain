@@ -1,7 +1,7 @@
 import type { Mode, Policy, Tier } from './types.ts'
 
-export const TIER_MODE: Record<Tier, Mode> = {
-    prod: 'auto',
+export const RECOMMENDED_MODE: Record<Tier, Mode> = {
+    prod: 'propose',
     side: 'auto',
     archived: 'report',
 }
@@ -15,5 +15,6 @@ export const DEFAULT_AUTO_MERGE = [
 ]
 
 export function tierDefaults(tier: Tier): Partial<Policy> {
-    return { mode: TIER_MODE[tier], autoMerge: DEFAULT_AUTO_MERGE }
+    void tier
+    return { autoMerge: DEFAULT_AUTO_MERGE }
 }

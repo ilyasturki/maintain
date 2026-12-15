@@ -5,6 +5,7 @@ import type {
     How,
     Intent,
     Json,
+    Mode,
     Outcome,
     Policy,
     Severity,
@@ -20,6 +21,7 @@ export type {
     How,
     Intent,
     Json,
+    Mode,
     Outcome,
     Policy,
     Severity,
@@ -43,6 +45,7 @@ export type AppSummary = {
     stacks: Stack[]
     tier: Tier
     tierReasons: string[]
+    mode: Mode | null
     paused: boolean
     addedAt: string
     openFindings: SeverityCounts

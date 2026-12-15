@@ -1,5 +1,10 @@
 <script lang="ts">
-    import { loadApp, loadAppFindings, setAppPause } from '../lib/api.ts'
+    import {
+        loadApp,
+        loadAppFindings,
+        setAppMode,
+        setAppPause,
+    } from '../lib/api.ts'
     import Button from '../lib/components/Button.svelte'
     import Footer from '../lib/components/Footer.svelte'
     import Tag from '../lib/components/Tag.svelte'
@@ -46,6 +51,21 @@
         })).filter((group) => group.items.length > 0),
     )
     const detail = $derived(app.data?.app ?? null)
+
+    const MODES = [
+        ['report', 'Report', 'Only reports. Never touches the repo.'],
+        ['propose', 'Propose', 'Opens a branch and waits for your approval.'],
+        ['auto', 'Auto', 'Merges alone what the list below allows.'],
+    ] as const
+
+    async function chooseMode(mode: string) {
+        try {
+            await setAppMode(id, mode)
+        } catch (error) {
+            showToast(error instanceof Error ? error.message : String(error))
+        }
+        await Promise.all([app.reload(), refreshShared()])
+    }
 
     async function pause(paused: boolean) {
         try {
@@ -123,9 +143,32 @@
     </section>
 
     <section>
+        <h2>Mode</h2>
+        <p class="faint">
+            {detail.mode ?
+                'What the tool may do on this app.'
+            :   'Not chosen yet: the tool only scans and reports here.'}
+        </p>
+        <div class="modes" role="group" aria-label="Mode">
+            {#each MODES as [value, label, hint] (value)}
+                <Button
+                    variant={detail.mode === value ? 'main' : 'sub'}
+                    aria-pressed={detail.mode === value}
+                    title={hint}
+                    onclick={() => chooseMode(value)}
+                >
+                    {label}
+                </Button>
+            {/each}
+        </div>
+    </section>
+
+    <section>
         <h2>Policy</h2>
         <p class="faint">
-            Read only. To change a line, edit <span class="mono">
+            Read only, except the mode above. To change a line, edit <span
+                class="mono"
+            >
                 {detail.path}/.maintain.toml
             </span>
             under <span class="mono">[policy]</span>.
@@ -157,6 +200,11 @@
 <Footer />
 
 <style>
+    .modes {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
     .back {
         display: inline-flex;
         align-items: center;
@@ -225,6 +273,11 @@
     }
     .err {
         color: var(--bad);
+    }
+    .modes {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
     }
     .pause {
         margin-top: var(--s5);

@@ -1,6 +1,9 @@
 import type { Ctx } from '../core/ctx.ts'
 import type { Db } from '../core/db.ts'
+import { ConfigError } from '../core/errors.ts'
 import { isGloballyPaused } from '../core/meta.ts'
+import { resolvePolicy } from '../core/policy.ts'
+import { listApps } from '../core/registry.ts'
 import { SEVERITIES } from '../core/types.ts'
 import { type AttemptResult, attemptFix, parkedUntil } from './attempt.ts'
 import type { FixEnv } from './env.ts'
@@ -14,19 +17,21 @@ export type QueueResult = {
     intents: IntentResult[]
     attempts: AttemptResult[]
     parkedUntil: string | null
+    unchosen: string[]
 }
 
 const rank = (s: string): number =>
     SEVERITIES.indexOf(s as (typeof SEVERITIES)[number])
 
-export function nextCandidates(db: Db): string[] {
+export function nextCandidates(db: Db, skipApps: string[] = []): string[] {
     return db
-        .query<{ id: string; severity: string }, []>(
-            `SELECT id, severity FROM findings
+        .query<{ id: string; severity: string; app_id: string }, []>(
+            `SELECT id, severity, app_id FROM findings
              WHERE state = 'open' AND hold = 0 AND intent IS NULL AND watcher != 'review' AND fix IN ('deterministic', 'agent')
              ORDER BY first_seen, id`,
         )
         .all()
+        .filter((r) => !skipApps.includes(r.app_id))
         .toSorted((a, b) => rank(a.severity) - rank(b.severity))
         .map((r) => r.id)
 }
@@ -41,6 +46,7 @@ export async function processQueue(
         intents: [],
         attempts: [],
         parkedUntil: null,
+        unchosen: [],
     }
     if (isGloballyPaused(env.db)) return result
     result.watched = await watchMerged(env)
@@ -61,8 +67,24 @@ export async function processQueue(
             })
         }
     }
+    const unchosen: string[] = []
+    for (const app of listApps(env.db)) {
+        try {
+            const { modeChosen } = await resolvePolicy(ctx, app, env.configDir)
+            if (!modeChosen) unchosen.push(app.id)
+        } catch (error) {
+            if (!(error instanceof ConfigError)) throw error
+        }
+    }
+    result.unchosen = unchosen.filter((id) =>
+        env.db
+            .query(
+                "SELECT 1 FROM findings WHERE app_id = ? AND state = 'open' AND fix IN ('deterministic', 'agent') LIMIT 1",
+            )
+            .get(id),
+    )
     let started = 0
-    for (const id of nextCandidates(env.db)) {
+    for (const id of nextCandidates(env.db, unchosen)) {
         if (opts.max !== undefined && started >= opts.max) break
         if (isGloballyPaused(env.db)) break
         let attempt: AttemptResult

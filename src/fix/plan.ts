@@ -1,5 +1,6 @@
 import { getFinding } from '../core/finding.ts'
 import { loadConfigs, resolveFixLimits, resolvePolicy } from '../core/policy.ts'
+import type { Mode } from '../core/types.ts'
 import { tierDefaults } from '../core/policy-defaults.ts'
 import { loadGlobalSettings } from '../daemon/global.ts'
 import { buildLimits } from '../review/build.ts'
@@ -25,22 +26,28 @@ export async function planFix(
     env: FixEnv,
     findingId: string,
     force: boolean,
+    modeOverride?: Mode,
 ): Promise<Plan> {
     const finding = getFinding(env.db, findingId)
     if (!finding) throw new FixError(`no finding ${findingId}`)
     const app = appById(env, finding.appId)
-    const { policy } = await resolvePolicy(
+    const resolved = await resolvePolicy(
         env.ctx,
         app,
         env.configDir,
         tierDefaults,
     )
     const review = (await loadGlobalSettings(env.ctx, env.configDir)).review
-    const resolved = await resolveFixLimits(env.ctx, app, env.configDir)
+    const fixLimits = await resolveFixLimits(env.ctx, app, env.configDir)
     const limits =
-        finding.fix === 'feature' ? buildLimits(resolved, review) : resolved
+        finding.fix === 'feature' ? buildLimits(fixLimits, review) : fixLimits
+    const unchosen = !resolved.modeChosen && !modeOverride
+    const policy =
+        modeOverride ?
+            { ...resolved.policy, mode: modeOverride }
+        :   resolved.policy
     const { repo } = await loadConfigs(env.ctx, app, env.configDir)
-    const eligibility = checkEligibility(
+    const base = checkEligibility(
         env.db,
         env.ctx.now(),
         app,
@@ -50,6 +57,10 @@ export async function planFix(
         force,
         review,
     )
+    const eligibility =
+        unchosen && !force ?
+            { ok: false as const, reason: 'no mode chosen yet' }
+        :   base
     const proof = await detectProof(env.ctx, app.path, repo.verify)
     const how = finding.fix === 'agent' || !finding.recipe ? 'agent' : 'recipe'
     const parked = how === 'agent' ? parkedUntil(env) : null
@@ -59,7 +70,11 @@ export async function planFix(
             'a finding from the review is never merged without the owner',
         )
     if (policy.mode !== 'auto')
-        reasons.push(`the policy mode is ${policy.mode}`)
+        reasons.push(
+            unchosen ? 'no mode chosen yet' : (
+                `the policy mode is ${policy.mode}`
+            ),
+        )
     if (!matchesAutoMerge(policy.autoMerge, finding))
         reasons.push('the kind is not in autoMerge')
     if (proof.strength !== 'strong')

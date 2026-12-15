@@ -74,6 +74,9 @@ export const setAppPause = (id: string, paused: boolean) =>
         `/api/apps/${encodeURIComponent(id)}/${paused ? 'pause' : 'resume'}`,
     )
 
+export const setAppMode = (id: string, mode: string) =>
+    post<AppResponse>(`/api/apps/${encodeURIComponent(id)}/mode`, { mode })
+
 export type HealthCheck = {
     id: string
     label: string

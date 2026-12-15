@@ -177,11 +177,14 @@ test('a prod app defaults to auto, and an explicit propose keeps it proposed', a
     )
 })
 
-test('an archived app reports and never fixes', async () => {
-    const w = await setup({ config: `tier = "archived"\n${VERIFY}` })
+test('an app with no chosen mode is never fixed, and the queue says so once', async () => {
+    const w = await setup({ config: VERIFY, mode: null })
     const result = await attemptFix(w.env, w.findingId())
     expect(result.status).toBe('skipped')
-    expect(result.reason).toContain('report')
+    expect(result.reason).toContain('no mode chosen')
+    const queue = await processQueue(w.env.ctx, w.env)
+    expect(queue.attempts).toEqual([])
+    expect(queue.unchosen).toEqual([w.app.id])
     expect(listAttempts(w.db, w.findingId())).toEqual([])
 })
 

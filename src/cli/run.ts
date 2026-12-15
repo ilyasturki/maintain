@@ -17,12 +17,17 @@ import { ConfigError, UsageError, UserError } from '../core/errors.ts'
 import { resolveFindingId, setIntent, transition } from '../core/finding.ts'
 import { setGlobalPause } from '../core/meta.ts'
 import {
+    type App,
     addApp,
+    listApps,
     removeApp,
     requireApp,
     scannableApps,
+    setMode,
     setPaused,
+    setTier,
 } from '../core/registry.ts'
+import { resolvePolicy } from '../core/policy.ts'
 import { scan } from '../core/scan.ts'
 import {
     nextCandidates,
@@ -34,6 +39,8 @@ import type { FixEnv } from '../fix/env.ts'
 import {
     type Intent,
     type Json,
+    MODES,
+    type Mode,
     WATCHERS,
     type Watcher,
 } from '../core/types.ts'
@@ -65,7 +72,6 @@ import { listWatchers } from '../daemon/watchers.ts'
 import { channelNames } from '../notify/channels.ts'
 import { flushOutbox, digestFromState, queueDigest } from '../notify/phase.ts'
 import { TIERS, type Tier } from '../core/types.ts'
-import { setTier } from '../core/registry.ts'
 import { type Style, ago, paint, stripAnsi, table, until } from './format.ts'
 
 export type CliIo = {
@@ -126,6 +132,8 @@ Commands:
                                 health, ideas; default all three); --dry-run prints
                                 what the agent would be given and runs nothing
   reviews [app]                 past reviews with cost, time, kept and dropped items
+  mode [<app>... | --all | --tier t] <report|propose|auto>
+                                choose what the tool may do on apps
   watchers [app]                every watcher and detector: state, interval, last run
   digest [--print]              send the digest now, or only print it
   doctor                        check the tools and the state the tool needs
@@ -162,6 +170,7 @@ const VALUE_FLAGS = new Set([
     'compare',
     'for',
     'kind',
+    'tier',
 ])
 const BOOLEAN_FLAGS = new Set([
     'json',
@@ -173,6 +182,7 @@ const BOOLEAN_FLAGS = new Set([
     'dry-run',
     'next',
     'pending',
+    'all',
 ])
 
 function evidenceLines(evidence: Json): string[] {
@@ -350,10 +360,10 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                         :   table(
                                 apps.map((a) => [
                                     a.id,
+                                    a.mode ?? 'not chosen',
                                     a.tier,
                                     a.stacks.join(',') || '-',
                                     a.remote ?? '-',
-                                    a.path,
                                     a.tierReasons.join('; '),
                                 ]),
                             ),
@@ -421,6 +431,8 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                             :   table([
                                     [
                                         'APP',
+                                        'MODE',
+                                        'TIER',
                                         'CRIT',
                                         'HIGH',
                                         'MED',
@@ -431,6 +443,8 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                                     ],
                                     ...status.apps.map((a) => [
                                         a.id,
+                                        a.mode ?? 'not chosen',
+                                        a.tier,
                                         String(a.openFindings.critical),
                                         String(a.openFindings.high),
                                         String(a.openFindings.medium),
@@ -1020,6 +1034,45 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                     )
                     return 0
                 }
+                case 'mode': {
+                    const last = parsed.args.at(-1)
+                    if (!MODES.includes(last as Mode))
+                        throw new UsageError(
+                            `the last argument must be a mode: ${MODES.join(', ')}`,
+                        )
+                    const names = parsed.args.slice(0, -1)
+                    const tierFlag = flag(parsed, 'tier')
+                    if (tierFlag && !TIERS.includes(tierFlag as Tier))
+                        throw new UsageError(
+                            `unknown tier "${tierFlag}" (${TIERS.join(', ')})`,
+                        )
+                    let targets: App[]
+                    if (parsed.flags.has('all')) targets = listApps(db)
+                    else if (tierFlag) {
+                        targets = []
+                        for (const app of listApps(db)) {
+                            const resolved = await resolvePolicy(
+                                io.ctx,
+                                app,
+                                configDirectory,
+                            )
+                            if (resolved.tier === tierFlag) targets.push(app)
+                        }
+                    } else if (names.length > 0)
+                        targets = names.map((name) => requireApp(db, name))
+                    else
+                        throw new UsageError(
+                            'name the apps, or use --all or --tier <tier>',
+                        )
+                    for (const app of targets)
+                        setMode(db, io.ctx, app, last as Mode)
+                    print({ mode: last, apps: targets.map((a) => a.id) }, () =>
+                        targets.length === 0 ?
+                            'no app matches'
+                        :   `${targets.length} app${targets.length === 1 ? '' : 's'} set to ${last}: ${targets.map((a) => a.id).join(', ')}`,
+                    )
+                    return 0
+                }
                 case 'tier': {
                     const [name, tier] = need(parsed, 'an app and a tier', 2)
                     if (!TIERS.includes(tier as Tier))
@@ -1310,6 +1363,7 @@ const COMMANDS = new Set([
     'discover',
     'tier',
     'prod',
+    'mode',
     'watchers',
     'digest',
     'doctor',

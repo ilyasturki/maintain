@@ -43,7 +43,7 @@ test('add, scan, status, findings, show and log work end to end on a temp repo',
         const status = JSON.parse(cli(home, ['status', '--json']).stdout)
         expect(status.apps[0].openFindings).toMatchObject({ low: 1, high: 0 })
         expect(cli(home, ['status']).stdout).toMatch(
-            /work\s+0\s+0\s+0\s+1\s+0\s+just now/,
+            /work\s+not chosen\s+side\s+0\s+0\s+0\s+1\s+0\s+just now/,
         )
 
         const findings = JSON.parse(
@@ -315,6 +315,12 @@ test('fix, attempts, approve, undo and reject run the pipeline from the command 
         const short = (listed[0] as { id: string }).id.slice(0, 8)
         const before = repo.git('status', '--porcelain')
 
+        expect(cli(home, ['fix', short, '--dry-run']).stdout).toContain(
+            'no mode chosen yet',
+        )
+        expect(cli(home, ['mode', 'work', 'auto']).stdout).toContain(
+            '1 app set to auto',
+        )
         const plan = cli(home, ['fix', short, '--dry-run'])
         expect(plan.code).toBe(0)
         expect(plan.stdout).toContain('would run')
@@ -370,4 +376,31 @@ test('dismiss --reason is stored and shown, and cleared on reopen', () => {
         expect(cli(home, ['reopen', id]).code).toBe(0)
         expect(cli(home, ['show', id]).stdout).not.toMatch(/^reason\s/m)
     })
+})
+
+test('mode sets one app, all apps or a tier, and apps and status show it', () => {
+    const repo = makeRepo()
+    withHome((home) => {
+        cli(home, ['add', repo.path])
+        const shown = (): { mode: string | null; tier: string } =>
+            JSON.parse(cli(home, ['apps', '--json']).stdout).apps[0]
+        expect(shown().mode).toBeNull()
+        expect(cli(home, ['apps']).stdout).toContain('not chosen')
+        expect(cli(home, ['mode', 'work']).code).toBe(2)
+        expect(cli(home, ['mode', 'work', 'yolo']).code).toBe(2)
+        expect(cli(home, ['mode', '--tier', 'prod', 'auto']).stdout).toContain(
+            'no app matches',
+        )
+        expect(shown().mode).toBeNull()
+        expect(cli(home, ['mode', '--tier', 'side', 'propose']).code).toBe(0)
+        expect(shown().mode).toBe('propose')
+        expect(cli(home, ['mode', '--all', 'report']).code).toBe(0)
+        expect(cli(home, ['status']).stdout).toMatch(/work\s+report\s+side/)
+        expect(
+            JSON.parse(cli(home, ['log', 'work', '--json']).stdout)
+                .events.map((e: { action: string }) => e.action)
+                .filter((a: string) => a === 'mode_changed'),
+        ).toHaveLength(2)
+    })
+    repo.cleanup()
 })

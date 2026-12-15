@@ -154,12 +154,14 @@ export async function attemptFix(
         attempt: null,
     })
     const app = appById(env, finding.appId)
-    const { policy, tier } = await resolvePolicy(
+    const { policy, tier, modeChosen } = await resolvePolicy(
         ctx,
         app,
         env.configDir,
         tierDefaults,
     )
+    if (!modeChosen && !options.force)
+        return skipped('no mode chosen yet: `maintain mode`')
     const review = (await loadGlobalSettings(ctx, env.configDir)).review
     const resolved = await resolveFixLimits(ctx, app, env.configDir)
     const limits =
