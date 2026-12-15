@@ -126,7 +126,7 @@ test.describe('inbox', () => {
         for (const path of [
             '#/',
             '#/apps',
-            '#/apps/dashboard',
+            '#/apps/site',
             '#/activity',
             `#/f/${id}`,
             `#/f/${served.ids.ci}`,
@@ -232,7 +232,7 @@ test.describe('inbox', () => {
         await expect
             .poll(
                 async () =>
-                    (await finding(served, served.ids.ordo as string)).intent,
+                    (await finding(served, served.ids.tasks as string)).intent,
             )
             .toBe('undo')
         await expect(
@@ -339,7 +339,7 @@ test.describe('finding', () => {
     })
 
     test('dismiss with a reason then reopen', async ({ page, served }) => {
-        const id = served.ids.torsel as string
+        const id = served.ids.journal as string
         await page.goto(`${served.url}/#/f/${id}`)
         await page.getByRole('button', { name: 'Dismiss' }).click()
         await page.getByRole('textbox').fill('legacy repo')
@@ -359,7 +359,7 @@ test.describe('finding', () => {
         page,
         served,
     }) => {
-        const id = served.ids.geo as string
+        const id = served.ids.gateway as string
         await page.goto(`${served.url}/#/f/${id}`)
         await page.getByRole('button', { name: 'Reopen' }).click()
         await expect
@@ -368,7 +368,7 @@ test.describe('finding', () => {
     })
 
     test('fix now sets the fix intent', async ({ page, served }) => {
-        const id = served.ids.torsel as string
+        const id = served.ids.journal as string
         await page.goto(`${served.url}/#/f/${id}`)
         await page.getByRole('button', { name: 'Fix now' }).click()
         await expect
@@ -386,7 +386,7 @@ test.describe('finding', () => {
         page,
         served,
     }) => {
-        const id = served.ids.ordo as string
+        const id = served.ids.tasks as string
         await page.goto(`${served.url}/#/f/${id}`)
         await page.getByRole('button', { name: 'Undo merge' }).click()
         await page.getByRole('textbox').fill('broke staging')
@@ -441,10 +441,8 @@ test.describe('apps', () => {
         page,
         served,
     }) => {
-        await page.goto(`${served.url}/#/apps/kilorep`)
-        await expect(
-            page.getByRole('heading', { name: 'kilorep' }),
-        ).toBeVisible()
+        await page.goto(`${served.url}/#/apps/cli`)
+        await expect(page.getByRole('heading', { name: 'cli' })).toBeVisible()
         await expect(
             page.getByText('osv-scanner: network unreachable'),
         ).toBeVisible()
@@ -456,7 +454,7 @@ test.describe('apps', () => {
         ).toHaveAttribute('aria-pressed', 'true')
         expect(
             (
-                (await api(served, '/api/apps/kilorep')) as {
+                (await api(served, '/api/apps/cli')) as {
                     app: { mode: string }
                 }
             ).app.mode,
@@ -465,7 +463,7 @@ test.describe('apps', () => {
         await expect(
             page.getByRole('button', { name: 'Resume this app' }),
         ).toBeVisible()
-        const app = (await api(served, '/api/apps/kilorep')) as {
+        const app = (await api(served, '/api/apps/cli')) as {
             app: { paused: boolean }
         }
         expect(app.app.paused).toBe(true)
@@ -541,7 +539,7 @@ test.describe('global', () => {
         await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
         await page.evaluate(() => scrollTo(0, 120))
         const before = await page.evaluate(() => scrollY)
-        await post(served, `/api/findings/${served.ids.torsel}/dismiss`)
+        await post(served, `/api/findings/${served.ids.journal}/dismiss`)
         await page.evaluate(() => window.dispatchEvent(new Event('focus')))
         await expect(page.getByRole('heading', { level: 1 })).toHaveText(
             '6 waiting for you',
@@ -603,7 +601,7 @@ test('captures every screen', async ({ page, served }) => {
         ['finding', `#/f/${served.ids.astro}`],
         ['finding-ci', `#/f/${served.ids.ci}`],
         ['apps', '#/apps'],
-        ['app', '#/apps/kilorep'],
+        ['app', '#/apps/cli'],
         ['activity', '#/activity'],
     ]
     for (const [name, path] of screens) {

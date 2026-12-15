@@ -15,12 +15,8 @@ import {
 import { makeHome, makeRepo } from './kit.ts'
 
 test('parseRemote reads owner/name from the usual URL forms and refuses paths', () => {
-    expect(parseRemote('git@github.com:ilyasturki/maintain.git')).toBe(
-        'ilyasturki/maintain',
-    )
-    expect(parseRemote('https://github.com/ilyasturki/maintain')).toBe(
-        'ilyasturki/maintain',
-    )
+    expect(parseRemote('git@github.com:acme/shop.git')).toBe('acme/shop')
+    expect(parseRemote('https://github.com/acme/shop')).toBe('acme/shop')
     expect(parseRemote('ssh://git@github.com/o/n.git')).toBe('o/n')
     expect(parseRemote('/tmp/x/origin.git')).toBeNull()
 })

@@ -198,10 +198,10 @@ The `prod` watcher looks at an app's public urls from outside: plain GET and HEA
 [prod]
 versionLagHours = 24
 
-[prod.aplorio]
-urls = ["https://aplorio.fr"]
+[prod.shop]
+urls = ["https://shop.example.com"]
 paths = ["/", "/pricing"]
-expect = "Aplorio"
+expect = "Shop"
 version = { path = "/version.json", key = "version", compare = "package" }
 ```
 
@@ -220,7 +220,7 @@ version = { path = "/version.json", key = "version", compare = "package" }
 
 Requests carry `maintain/<version>` as user agent, time out after 10 s, follow at most 3 redirects and never go to a private address unless the configured host is one. Urls must be `https:` (or `http://localhost`). Probes run every 10 minutes; TLS, domain, headers, exposed files and assets run at most once per 24 h.
 
-A change of the deployed version writes "deploy of <app> detected: 0.6.9 → 0.7.0", reruns every check 3 times 30 seconds apart, then writes "deploy of <app> verified" and the digest says "<app> 0.7.0 is live and healthy". Only `prod/down` on a prod app pushes at once, and once more when it is back ("aplorio is back, down 14 minutes").
+A change of the deployed version writes "deploy of <app> detected: 0.6.9 → 0.7.0", reruns every check 3 times 30 seconds apart, then writes "deploy of <app> verified" and the digest says "<app> 0.7.0 is live and healthy". Only `prod/down` on a prod app pushes at once, and once more when it is back ("shop is back, down 14 minutes").
 
 `productionHealthySince(ctx, app, {since, mergedSha})` in `src/detectors/prod/health.ts` answers "is production healthy since this time" for the fix pipeline's post-merge watch; it is exported and not wired yet.
 

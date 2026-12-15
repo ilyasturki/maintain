@@ -60,27 +60,27 @@ export type Key =
     | 'astro'
     | 'flake'
     | 'ci'
-    | 'torsel'
-    | 'mvps'
-    | 'geo'
+    | 'journal'
+    | 'landing'
+    | 'gateway'
     | 'idea'
-    | 'ordo'
-    | 'aplorio'
+    | 'tasks'
+    | 'shop'
     | 'prayer'
     | 'dismissed'
 
 export const FIXTURE_KEYS: Record<Key, { app: string; subject: string }> = {
-    astro: { app: 'dashboard', subject: 'astro' },
-    flake: { app: 'kilorep', subject: 'flake-inputs' },
-    ci: { app: 'emulation-nix', subject: 'check' },
-    torsel: { app: 'torsel', subject: 'no-ci' },
-    mvps: { app: 'mvps', subject: 'no-remote' },
-    geo: { app: 'geo', subject: 'tls-key' },
-    idea: { app: 'daydo', subject: 'undo-delete' },
-    ordo: { app: 'ordo', subject: 'go-sum' },
-    aplorio: { app: 'aplorio', subject: 'flake-lock' },
-    prayer: { app: 'prayer-times', subject: 'cargo-lock' },
-    dismissed: { app: 'ordo', subject: 'old-note' },
+    astro: { app: 'site', subject: 'astro' },
+    flake: { app: 'cli', subject: 'flake-inputs' },
+    ci: { app: 'blog', subject: 'check' },
+    journal: { app: 'journal', subject: 'no-ci' },
+    landing: { app: 'landing', subject: 'no-remote' },
+    gateway: { app: 'gateway', subject: 'tls-key' },
+    idea: { app: 'todo', subject: 'undo-delete' },
+    tasks: { app: 'tasks', subject: 'go-sum' },
+    shop: { app: 'shop', subject: 'flake-lock' },
+    prayer: { app: 'clock', subject: 'cargo-lock' },
+    dismissed: { app: 'tasks', subject: 'old-note' },
 }
 
 function finding(
@@ -101,23 +101,23 @@ export function fixtureSpec(): SeedSpec {
     ]
     return {
         apps: [
-            { id: 'dashboard', stacks: ['bun'], tier: 'prod' },
-            { id: 'kilorep', stacks: ['nix'] },
-            { id: 'emulation-nix', stacks: ['nix'] },
-            { id: 'torsel', stacks: ['node'] },
-            { id: 'mvps', stacks: [] },
-            { id: 'geo', stacks: ['go'] },
-            { id: 'daydo', stacks: ['bun'] },
-            { id: 'ordo', stacks: ['go'] },
-            { id: 'aplorio', stacks: ['bun', 'nix'], tier: 'prod' },
-            { id: 'prayer-times', stacks: ['rust'] },
+            { id: 'site', stacks: ['bun'], tier: 'prod' },
+            { id: 'cli', stacks: ['nix'] },
+            { id: 'blog', stacks: ['nix'] },
+            { id: 'journal', stacks: ['node'] },
+            { id: 'landing', stacks: [] },
+            { id: 'gateway', stacks: ['go'] },
+            { id: 'todo', stacks: ['bun'] },
+            { id: 'tasks', stacks: ['go'] },
+            { id: 'shop', stacks: ['bun', 'nix'], tier: 'prod' },
+            { id: 'clock', stacks: ['rust'] },
             ...quiet,
         ],
         runs: [
-            { app: 'dashboard', watcher: 'deps', finishedAt: agoIso(90) },
-            { app: 'dashboard', watcher: 'ci', finishedAt: agoIso(7) },
+            { app: 'site', watcher: 'deps', finishedAt: agoIso(90) },
+            { app: 'site', watcher: 'ci', finishedAt: agoIso(7) },
             {
-                app: 'kilorep',
+                app: 'cli',
                 watcher: 'security',
                 finishedAt: agoIso(200),
                 ok: false,
@@ -283,7 +283,7 @@ export function fixtureSpec(): SeedSpec {
                     },
                 ],
             }),
-            finding('torsel', {
+            finding('journal', {
                 watcher: 'hygiene',
                 kind: 'ci/missing',
                 severity: 'medium',
@@ -292,15 +292,15 @@ export function fixtureSpec(): SeedSpec {
                 detail: '145 test files exist and no CI workflow runs them.',
                 evidence: { testFiles: 145, command: 'bun test' },
             }),
-            finding('mvps', {
+            finding('landing', {
                 watcher: 'hygiene',
                 kind: 'no-remote',
                 severity: 'medium',
                 fix: 'none',
-                title: '9 mvps apps have no git remote',
-                detail: '9 mvps apps have no git remote.',
+                title: '9 landing apps have no git remote',
+                detail: '9 landing apps have no git remote.',
             }),
-            finding('geo', {
+            finding('gateway', {
                 watcher: 'security',
                 kind: 'secret',
                 severity: 'high',
@@ -318,7 +318,7 @@ export function fixtureSpec(): SeedSpec {
                 title: 'Add an undo after deleting a task (3 near-identical confirmations found in the code)',
                 detail: '3 near-identical delete confirmations were found in the code.',
             }),
-            finding('ordo', {
+            finding('tasks', {
                 watcher: 'deps',
                 kind: 'outdated',
                 state: 'merged',
@@ -335,7 +335,7 @@ export function fixtureSpec(): SeedSpec {
                     },
                 ],
             }),
-            finding('aplorio', {
+            finding('shop', {
                 watcher: 'deps',
                 kind: 'flake-input-stale',
                 state: 'merged',
