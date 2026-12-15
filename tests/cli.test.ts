@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
 import { expect, test } from 'bun:test'
 import { acquireLock, daemonLockPath } from '../src/daemon/lock.ts'
 import { type Home, cli, makeHome, makeRepo, seed } from './kit.ts'
@@ -491,6 +492,39 @@ test('help: per command with the valid values, bare maintain, version, and --jso
             error: expect.stringContaining('abcdef'),
         })
         expect(failed.stderr).toBe('')
+    } finally {
+        home.cleanup()
+    }
+})
+
+test('doctor marks missing optional tools as optional, not FAIL', () => {
+    const home = makeHome()
+    try {
+        const out = cli(home, ['doctor']).stdout
+        expect(out).not.toMatch(/^FAIL (gh|osv-scanner|gitleaks|nix|claude)/m)
+    } finally {
+        home.cleanup()
+    }
+})
+
+test('an unknown key or table in config.toml is an error naming it', () => {
+    const home = makeHome()
+    try {
+        for (const [text, named] of [
+            ['[bogus]\na = 1\n', 'unknown key bogus'],
+            ['foo = 1\n', 'unknown key foo'],
+            ['[watchers]\nnope = true\n', 'unknown key watchers.nope'],
+        ] as const) {
+            const file = join(
+                home.env.XDG_CONFIG_HOME as string,
+                'maintain/config.toml',
+            )
+            mkdirSync(dirname(file), { recursive: true })
+            writeFileSync(file, text)
+            const result = cli(home, ['status'])
+            expect(result.code).toBe(1)
+            expect(result.stderr).toContain(named)
+        }
     } finally {
         home.cleanup()
     }

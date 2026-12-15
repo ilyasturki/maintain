@@ -1,8 +1,11 @@
 import { statfsSync } from 'node:fs'
+import { join } from 'node:path'
 import { SCHEMA_VERSION, type Db, schemaVersion } from '../core/db.ts'
 import type { Ctx } from '../core/ctx.ts'
 import { getMeta } from '../core/meta.ts'
 import type { HealthCheck, HealthResponse } from '../api/types.ts'
+import { ConfigError } from '../core/errors.ts'
+import { parseGlobalFull } from '../core/policy.ts'
 import { readLock, lockPath } from './lock.ts'
 
 const MIN_FREE_BYTES = 1024 ** 3
@@ -12,8 +15,22 @@ export type DoctorEnv = {
     db: Db
     ctx: Ctx
     home: string
+    configDir?: string
     env: Record<string, string | undefined>
     diskFreeBytes?: () => number
+}
+
+export function ghConfigDir(env: Record<string, string | undefined>): string {
+    return (
+        env.GH_CONFIG_DIR
+        || join(env.XDG_CONFIG_HOME || join(env.HOME ?? '~', '.config'), 'gh')
+    )
+}
+
+export function claudeConfigDir(
+    env: Record<string, string | undefined>,
+): string {
+    return env.CLAUDE_CONFIG_DIR || join(env.HOME ?? '~', '.claude')
 }
 
 type Probe = { present: boolean; code: number | null; stdout: string }
@@ -97,13 +114,13 @@ async function claudeCheck(env: DoctorEnv): Promise<HealthCheck> {
         return {
             ...base,
             ok: false,
-            detail: 'not logged in',
+            detail: `not logged in (looked in ${claudeConfigDir(env.env)})`,
             fix: 'run `claude auth login`',
         }
     return {
         ...base,
         ok: true,
-        detail: `logged in (${method}), billing: subscription`,
+        detail: `logged in (${method}, read from ${claudeConfigDir(env.env)}), billing: subscription`,
         fix: null,
     }
 }
@@ -144,6 +161,27 @@ function databaseCheck(db: Db): HealthCheck {
             fix: 'check that $MAINTAIN_HOME is readable and writable',
         }
     }
+}
+
+async function configCheck(env: DoctorEnv): Promise<HealthCheck | null> {
+    if (!env.configDir) return null
+    const file = join(env.configDir, 'config.toml')
+    const base = { id: 'config', label: 'config.toml', required: true }
+    const text = await env.ctx.readFile(file)
+    if (text === null)
+        return { ...base, ok: true, detail: 'none, defaults apply', fix: null }
+    try {
+        parseGlobalFull(file, text)
+    } catch (error) {
+        if (!(error instanceof ConfigError)) throw error
+        return {
+            ...base,
+            ok: false,
+            detail: error.message,
+            fix: `edit ${file}`,
+        }
+    }
+    return { ...base, ok: true, detail: `read ${file}`, fix: null }
 }
 
 function tickCheck(env: DoctorEnv): HealthCheck {
@@ -229,7 +267,7 @@ export async function runDoctor(env: DoctorEnv): Promise<HealthResponse> {
                 label: 'gh',
                 ok: false,
                 required: false,
-                detail: 'installed but not logged in',
+                detail: `installed but not logged in (looked in ${ghConfigDir(env.env)})`,
                 fix: 'run `gh auth login`',
             }
         :   {
@@ -237,7 +275,7 @@ export async function runDoctor(env: DoctorEnv): Promise<HealthResponse> {
                 label: 'gh',
                 ok: true,
                 required: false,
-                detail: `${gh.stdout.split('\n')[0]}, logged in`,
+                detail: `${gh.stdout.split('\n')[0]}, logged in (read from ${ghConfigDir(env.env)})`,
                 fix: null,
             },
         tool(
@@ -262,6 +300,7 @@ export async function runDoctor(env: DoctorEnv): Promise<HealthResponse> {
             'install gitleaks (the nix package or the dev shell has it)',
         ),
         await claudeCheck(env),
+        ...(await configCheck(env).then((c) => (c ? [c] : []))),
         databaseCheck(env.db),
         tickCheck(env),
         lockCheck(env),

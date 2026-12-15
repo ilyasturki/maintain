@@ -20,6 +20,24 @@ in
       description = "The maintain package the daemon runs.";
     };
 
+    extraPackages = lib.mkOption {
+      type = lib.types.listOf lib.types.package;
+      default = [
+        pkgs.git
+        pkgs.gh
+        pkgs.nix
+        pkgs.coreutils
+        pkgs.bash
+      ];
+      defaultText = lib.literalExpression "[ pkgs.git pkgs.gh pkgs.nix pkgs.coreutils pkgs.bash ]";
+      example = lib.literalExpression "[ pkgs.git pkgs.gh pkgs.nix pkgs.claude-code pkgs.bun ]";
+      description = ''
+        Programs the daemon can run: they make up its PATH, next to the maintain package's own
+        tools (osv-scanner, gitleaks). Add `claude-code` here for agent fixes, and the toolchain
+        of your apps (bun, nodejs, cargo, go, uv) for the checks that run in their repositories.
+      '';
+    };
+
     settings = lib.mkOption {
       type = toml.type;
       default = { };
@@ -48,12 +66,7 @@ in
         Type = "simple";
         ExecStart = "${lib.getExe cfg.package} daemon";
         Environment = [
-          "PATH=${
-            lib.makeBinPath [
-              pkgs.git
-              pkgs.gh
-            ]
-          }:/run/current-system/sw/bin"
+          "PATH=${lib.makeBinPath cfg.extraPackages}:/run/current-system/sw/bin:/usr/bin:/bin"
         ];
         Restart = "on-failure";
         RestartSec = 30;

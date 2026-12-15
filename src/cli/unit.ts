@@ -1,5 +1,5 @@
-import { existsSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, realpathSync, rmSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 import { UNIT_NAME, installUnit } from '../daemon/systemd.ts'
 import type { CliIo } from './run.ts'
 
@@ -7,18 +7,77 @@ export function defaultUnitDir(io: CliIo): string {
     return `${io.env.XDG_CONFIG_HOME || `${io.env.HOME ?? ''}/.config`}/systemd/user`
 }
 
+const TOOLS = [
+    'git',
+    'gh',
+    'nix',
+    'osv-scanner',
+    'gitleaks',
+    'claude',
+    'sh',
+    'bun',
+    'node',
+    'npm',
+    'pnpm',
+    'cargo',
+    'go',
+    'uv',
+    'python3',
+]
+
+const CARRIED = [
+    'MAINTAIN_HOME',
+    'XDG_CONFIG_HOME',
+    'XDG_STATE_HOME',
+    'GH_CONFIG_DIR',
+    'CLAUDE_CONFIG_DIR',
+]
+
+function whichIn(io: CliIo, tool: string): string | null {
+    return io.which ?
+            io.which(tool)
+        :   Bun.which(tool, { PATH: io.env.PATH ?? '' })
+}
+
+export function toolPath(io: CliIo): string {
+    const dirs = TOOLS.map((tool) => whichIn(io, tool))
+        .filter((found): found is string => found !== null)
+        .map((found) => dirname(found))
+    return [...new Set(dirs)].join(':') || '/usr/bin:/bin'
+}
+
+function sameFile(a: string, b: string): boolean {
+    try {
+        return realpathSync(a) === realpathSync(b)
+    } catch {
+        return false
+    }
+}
+
+// A store path or build output changes on every rebuild; the name on PATH keeps pointing at the new one.
+export function stableExec(io: CliIo, exec: string): string {
+    const onPath = whichIn(io, basename(exec))
+    return onPath && sameFile(onPath, exec) ? onPath : exec
+}
+
 export function writeUnit(
     io: CliIo,
     dir: string | undefined,
 ): { file: string; commands: string[] } {
     const bundled = io.sourceDir.startsWith('/$bunfs')
-    const exec = io.execPath ?? process.execPath
+    const exec = stableExec(io, io.execPath ?? process.execPath)
     const execStart =
         bundled ? `${exec} daemon` : `${exec} ${io.sourceDir}/cli.ts daemon`
+    const env: Record<string, string> = {}
+    for (const key of CARRIED) {
+        const value = io.env[key]
+        if (value) env[key] = value
+    }
     return installUnit({
         dir: dir ?? defaultUnitDir(io),
         execStart,
-        path: io.env.PATH ?? '/usr/bin:/bin',
+        path: toolPath(io),
+        env,
     })
 }
 

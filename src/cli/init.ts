@@ -153,11 +153,17 @@ export async function runInit(
         throw new UsageError(`--mode must be one of ${MODES.join(', ')}`)
 
     say('1. What the tool needs')
-    const health = await runDoctor({ db, ctx, home: env.home, env: io.env })
+    const health = await runDoctor({
+        db,
+        ctx,
+        home: env.home,
+        configDir: env.configDir,
+        env: io.env,
+    })
     for (const check of health.checks) {
         if (check.ok || check.id === 'tick') continue
         say(
-            `  ${check.required ? 'missing' : 'optional'}: ${check.label}: ${check.detail}${check.fix ? ` (${check.fix})` : ''}`,
+            `  ${check.required ? 'missing' : 'optional'}: ${check.label}: ${check.detail}${check.fix ? `; ${check.fix}` : ''}`,
         )
     }
     if (health.checks.every((c) => c.ok || c.id === 'tick'))

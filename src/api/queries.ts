@@ -21,6 +21,7 @@ import {
     type Policy,
     type Watcher,
 } from '../core/types.ts'
+import { DETECTORS } from '../detectors/index.ts'
 import { nextRun } from './schedule.ts'
 import type {
     AppDetail,
@@ -326,7 +327,10 @@ function watcherStatuses(env: QueryEnv, appId: string): WatcherStatus[] {
         return {
             watcher,
             lastRun: last?.at ?? null,
-            nextRun: nextRun(watcher, last?.at ?? null, now),
+            nextRun:
+                DETECTORS.some((d) => d.watcher === watcher) ?
+                    nextRun(watcher, last?.at ?? null, now)
+                :   null,
             lastError: latest && latest.ok === 0 ? latest.error : null,
         }
     })

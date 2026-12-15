@@ -181,6 +181,7 @@ async function api(
                     db,
                     ctx,
                     home: env.home,
+                    configDir: env.configDir,
                     env: process.env,
                 }),
             )

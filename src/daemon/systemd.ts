@@ -3,7 +3,18 @@ import { join } from 'node:path'
 
 export const UNIT_NAME = 'maintain.service'
 
-export function unitText(options: { execStart: string; path: string }): string {
+export type UnitOptions = {
+    execStart: string
+    path: string
+    env?: Record<string, string>
+}
+
+const quote = (pair: string): string => `"${pair.replaceAll('"', '\\"')}"`
+
+export function unitText(options: UnitOptions): string {
+    const extra = Object.entries(options.env ?? {})
+        .map(([key, value]) => `Environment=${quote(`${key}=${value}`)}\n`)
+        .join('')
     return `[Unit]
 Description=maintain: keeps your apps maintained
 After=network-online.target
@@ -11,8 +22,8 @@ After=network-online.target
 [Service]
 Type=simple
 ExecStart=${options.execStart}
-Environment=PATH=${options.path}
-Restart=on-failure
+Environment=${quote(`PATH=${options.path}`)}
+${extra}Restart=on-failure
 RestartSec=30
 Nice=10
 IOSchedulingClass=idle
@@ -31,11 +42,10 @@ WantedBy=default.target
 `
 }
 
-export function installUnit(options: {
-    dir: string
-    execStart: string
-    path: string
-}): { file: string; commands: string[] } {
+export function installUnit(options: UnitOptions & { dir: string }): {
+    file: string
+    commands: string[]
+} {
     mkdirSync(options.dir, { recursive: true })
     const file = join(options.dir, UNIT_NAME)
     writeFileSync(file, unitText(options))

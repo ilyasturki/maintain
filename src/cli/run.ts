@@ -98,6 +98,7 @@ export type CliIo = {
     version: string
     sourceDir: string
     execPath?: string
+    which?: (tool: string) => string | null
     confirm?: (question: string) => Promise<boolean>
     ask?: (question: string, fallback: string) => Promise<string>
 }
@@ -395,16 +396,15 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                     print({ apps }, () =>
                         apps.length === 0 ?
                             'no apps: `maintain add <path>`'
-                        :   table(
-                                apps.map((a) => [
+                        :   table([
+                                ['APP', 'MODE', 'TIER', 'WHY THE TIER'],
+                                ...apps.map((a) => [
                                     a.id,
                                     a.mode ?? 'not chosen',
                                     a.tier,
-                                    a.stacks.join(',') || '-',
-                                    a.remote ?? '-',
-                                    a.tierReasons.join('; '),
+                                    a.tierReasons.join('; ') || '-',
                                 ]),
-                            ),
+                            ]),
                     )
                     return 0
                 }
@@ -1383,13 +1383,19 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                         db,
                         ctx: io.ctx,
                         home,
+                        configDir: configDirectory,
                         env: io.env,
                     })
                     print(health, () =>
                         health.checks
                             .map((c) =>
                                 [
-                                    `${c.ok ? paint(style, 'green', 'ok  ') : paint(style, c.required ? 'red' : 'yellow', 'FAIL')} ${c.label}: ${c.detail}`,
+                                    `${
+                                        c.ok ? paint(style, 'green', 'ok  ')
+                                        : c.required ?
+                                            paint(style, 'red', 'FAIL')
+                                        :   paint(style, 'yellow', 'opt ')
+                                    } ${c.label}${c.ok || c.required ? '' : ' (optional)'}: ${c.detail}`,
                                     c.ok || !c.fix ?
                                         ''
                                     :   `\n     fix: ${c.fix}`,

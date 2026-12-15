@@ -100,10 +100,12 @@ export async function listWatchers(
     const rows = {
         watchers: WATCHERS.map((watcher) => {
             const off = settings.filter((s) => !s.watcherOn[watcher]).length
+            const hasDetector = detectors.some((d) => d.watcher === watcher)
             return {
                 watcher,
                 state:
-                    settings.length === 0 ?
+                    !hasDetector ? 'no detector yet'
+                    : settings.length === 0 ?
                         base.watcherOn[watcher] ?
                             'on'
                         :   'off'

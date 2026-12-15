@@ -45,6 +45,8 @@
           in
           assert nixpkgs.lib.hasSuffix "/bin/maintain daemon" Service.ExecStart;
           assert Service.NoNewPrivileges;
+          assert nixpkgs.lib.any (nixpkgs.lib.hasInfix "-gh-") Service.Environment;
+          assert nixpkgs.lib.any (nixpkgs.lib.hasInfix "/run/current-system/sw/bin") Service.Environment;
           assert evaluated.config.xdg.configFile ? "maintain/config.toml";
           pkgs.runCommand "maintain-module-eval" { } "touch $out";
       };

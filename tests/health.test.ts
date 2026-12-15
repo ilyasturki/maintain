@@ -7,10 +7,10 @@ import { type Db, openDb } from '../src/core/db.ts'
 import { setMeta } from '../src/core/meta.ts'
 import { addApp } from '../src/core/registry.ts'
 import { discover, guessTier } from '../src/daemon/discover.ts'
+import { DETECTORS } from '../src/detectors/index.ts'
 import { runDoctor } from '../src/daemon/doctor.ts'
 import { lockPath } from '../src/daemon/lock.ts'
 import { listWatchers } from '../src/daemon/watchers.ts'
-import { noReadme } from '../src/detectors/hygiene/no-readme.ts'
 import type { FakeExecHandler } from '../src/core/ctx.ts'
 import { fakeCtx, git, makeRepo } from './kit.ts'
 
@@ -186,14 +186,47 @@ test('watchers: lists each watcher and detector with its state', async () => {
                 '[watchers]\ndeps = false\n[detectors]\n"hygiene/no-readme" = false\n',
         },
     })
-    const listing = await listWatchers(db, ctx, join(dir, 'config'), [noReadme])
+    const listing = await listWatchers(db, ctx, join(dir, 'config'), DETECTORS)
     expect(listing.watchers.find((w) => w.watcher === 'deps')?.state).toBe(
         'off',
     )
     expect(listing.watchers.find((w) => w.watcher === 'ci')?.state).toBe('on')
-    expect(listing.detectors[0]).toMatchObject({
-        id: 'hygiene/no-readme',
-        state: 'off',
-    })
+    expect(listing.watchers.find((w) => w.watcher === 'review')?.state).toBe(
+        'no detector yet',
+    )
+    expect(
+        listing.detectors.find((d) => d.id === 'hygiene/no-readme'),
+    ).toMatchObject({ state: 'off' })
     expect(app).toBeTruthy()
+})
+
+test('doctor: says which gh config dir and which claude login it read', async () => {
+    const result = await doctor(TOOLS, {
+        HOME: '/home/someone',
+        GH_CONFIG_DIR: '/data/gh',
+        CLAUDE_CONFIG_DIR: '/data/claude',
+    })
+    expect(row(result, 'gh').detail).toContain('read from /data/gh')
+    expect(row(result, 'claude').detail).toContain('read from /data/claude')
+    const plain = await doctor(TOOLS, { HOME: '/home/someone' })
+    expect(row(plain, 'gh').detail).toContain('/home/someone/.config/gh')
+    expect(row(plain, 'claude').detail).toContain('/home/someone/.claude')
+})
+
+test('doctor: a config.toml with an unknown key is a required failure naming the key', async () => {
+    const configDir = join(dir, 'config')
+    const files = { [join(configDir, 'config.toml')]: '[bogus]\na = 1\n' }
+    setMeta(db, 'last_tick', NOW.toISOString())
+    const result = await runDoctor({
+        db,
+        ctx: fakeCtx({ now: NOW, exec: TOOLS, files }),
+        home: dir,
+        configDir,
+        env: {},
+        diskFreeBytes: () => 50 * 1024 ** 3,
+    })
+    const config = row(result, 'config')
+    expect(config).toMatchObject({ ok: false, required: true })
+    expect(config.detail).toContain('unknown key bogus')
+    expect(result.ok).toBe(false)
 })

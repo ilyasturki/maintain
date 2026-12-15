@@ -1,10 +1,17 @@
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
+import {
+    existsSync,
+    mkdtempSync,
+    readFileSync,
+    rmSync,
+    symlinkSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'bun:test'
 import { realCtx } from '../src/core/ctx.ts'
 import { runCli } from '../src/cli/run.ts'
 import { summaryLine } from '../src/cli/init.ts'
+import { stableExec, writeUnit } from '../src/cli/unit.ts'
 import { type Home, cli, makeHome, makeRepo } from './kit.ts'
 
 async function cliAsync(home: Home, args: string[]): Promise<string> {
@@ -209,5 +216,62 @@ test('init --dir writes the unit and uninstall removes it, keeps the state, and 
         expect(existsSync(world.home.env.MAINTAIN_HOME as string)).toBe(false)
     } finally {
         world.cleanup()
+    }
+})
+
+test('the unit gets a PATH from the tools found, carries the home and config dirs, and points at the stable path', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'maintain-unit-'))
+    try {
+        const found: Record<string, string> = {
+            git: '/nix/store/aaa-git/bin/git',
+            gh: '/nix/store/bbb-gh/bin/gh',
+            claude: '/home/me/.local/bin/claude',
+            sh: '/run/current-system/sw/bin/sh',
+        }
+        const io = {
+            env: {
+                PATH: '/a:/b:/c',
+                MAINTAIN_HOME: '/data/maintain',
+                XDG_CONFIG_HOME: '/data/config',
+                CLAUDE_CONFIG_DIR: '/data/claude',
+                HOME: '/home/me',
+            },
+            ctx: realCtx(),
+            out: () => {},
+            err: () => {},
+            color: false,
+            version: 'test',
+            sourceDir: '/$bunfs/root',
+            execPath: process.execPath,
+            which: (tool: string) => found[tool] ?? null,
+        }
+        const { file } = writeUnit(io, dir)
+        const text = readFileSync(file, 'utf8')
+        expect(text).toContain(
+            'Environment="PATH=/nix/store/aaa-git/bin:/nix/store/bbb-gh/bin:/home/me/.local/bin:/run/current-system/sw/bin"',
+        )
+        expect(text).not.toContain('/a:/b')
+        expect(text).toContain('Environment="MAINTAIN_HOME=/data/maintain"')
+        expect(text).toContain('Environment="XDG_CONFIG_HOME=/data/config"')
+        expect(text).toContain('Environment="CLAUDE_CONFIG_DIR=/data/claude"')
+        expect(text).toContain(`ExecStart=${process.execPath} daemon`)
+        const link = join(dir, 'maintain')
+        symlinkSync(process.execPath, link)
+        const stable = writeUnit(
+            {
+                ...io,
+                which: (tool) => (tool === 'maintain' ? link : null),
+                execPath: process.execPath,
+            },
+            dir,
+        )
+        expect(readFileSync(stable.file, 'utf8')).toContain(
+            `ExecStart=${process.execPath} daemon`,
+        )
+        expect(stableExec({ ...io, which: () => link }, process.execPath)).toBe(
+            link,
+        )
+    } finally {
+        rmSync(dir, { recursive: true, force: true })
     }
 })
