@@ -7,6 +7,17 @@ export type FailureClass =
     | 'lint-format'
     | 'unknown'
 
+export const FAILURE_WORDS: Record<FailureClass | 'flaky', string> = {
+    'nix-hash-mismatch': 'a nix hash is out of date',
+    permissions: 'the workflow lacks a permission',
+    oom: 'out of memory',
+    infra: 'a runner or network failure',
+    'e2e-timeout': 'a browser test timed out',
+    'lint-format': 'lint or formatting',
+    flaky: 'passes on a rerun',
+    unknown: 'cause not recognised',
+}
+
 type Entry = { class: FailureClass; pattern: RegExp }
 
 // First match wins: the specific causes come before the broad ones.

@@ -5,6 +5,7 @@ import type { Recipe } from '../../core/recipe.ts'
 import type { App } from '../../core/registry.ts'
 import type { Json } from '../../core/types.ts'
 import {
+    FAILURE_WORDS,
     type FailureClass,
     PERMISSIONS_FIX_ARGS,
     RERUN_ADVICE,
@@ -262,7 +263,7 @@ async function finding(
         kind: 'red',
         subject: path,
         severity: app.tier === 'prod' ? 'high' : 'medium',
-        title: `CI red on ${app.defaultBranch}: ${file} (${outcome.class})`,
+        title: `CI red on ${app.defaultBranch}: ${file} (${FAILURE_WORDS[outcome.class]})`,
         detail: `${file} on ${app.defaultBranch} has been failing since ${last.updatedAt}. ${outcome.advice}`,
         evidence: {
             workflow: last.workflow,

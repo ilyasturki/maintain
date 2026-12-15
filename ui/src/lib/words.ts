@@ -84,6 +84,7 @@ export const WATCHER_NAMES: Record<string, string> = {
     prod: 'Production watcher',
     release: 'Release watcher',
     review: 'Monthly review',
+    jobs: 'Your own jobs',
 }
 
 export const STATE_NAMES = STATE_WORDS
@@ -569,6 +570,23 @@ export function evidenceView(finding: FindingSummary): EvidenceView {
     return { kind: 'pairs', rows: pairs(finding.detector, object) }
 }
 
+const MERGE_KINDS: Record<string, string> = {
+    'deps/outdated:patch': 'patch updates',
+    'deps/outdated:minor': 'minor updates',
+    'deps/flake-input-stale': 'flake updates',
+    'deps/nix-hash-stale': 'nix hash refreshes',
+    'deps/lockfile-drift': 'lockfile repairs',
+    'security/vuln': 'security updates',
+    'hygiene/no-gitignore': 'a missing .gitignore',
+    'ci/bot-pr:patch': 'robot pull requests (patch)',
+    'ci/bot-pr:minor': 'robot pull requests (minor)',
+    'ci/bot-pr:close': 'closing replaced robot pull requests',
+}
+
+function mergeKindWords(kind: string): string {
+    return MERGE_KINDS[kind] ?? kind
+}
+
 export function policyLines(policy: {
     autoMerge: string[]
     maxFixesPerDay: number
@@ -580,7 +598,7 @@ export function policyLines(policy: {
             label: 'Merges alone',
             value:
                 policy.autoMerge.length ?
-                    policy.autoMerge.join(', ')
+                    policy.autoMerge.map(mergeKindWords).join(', ')
                 :   'nothing in particular',
             toml: `autoMerge = ${JSON.stringify(policy.autoMerge)}`,
         },

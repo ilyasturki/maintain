@@ -154,8 +154,8 @@
                         {#if inbox.apps.quiet === inbox.apps.total}
                             All {inbox.apps.total} apps have nothing open.
                         {:else}
-                            {inbox.apps.quiet} of {inbox.apps.total} apps have nothing
-                            open.
+                            {inbox.apps.quiet} of {inbox.apps.total} apps
+                            {inbox.apps.quiet === 1 ? 'has' : 'have'} nothing open.
                         {/if}
                         <a class="all" href="#/apps?open=1">The full list</a>
                     {/if}
