@@ -251,11 +251,11 @@ async function gitleaksCtx(extra: Record<string, string> = {}) {
     })
 }
 
-test('secret: one finding per file and rule, redacted, manual, a fixture path at info', async () => {
+test('secret: one finding per file, redacted, manual, a provider pattern stays high in a fixture path', async () => {
     const found = await secret.run(app, await gitleaksCtx())
     expect(found.map((f) => [f.subject, f.severity, f.fix])).toEqual([
-        ['tests/fixtures/k.ts:github-pat', 'info', 'manual'],
-        ['src/a.ts:github-pat', 'high', 'manual'],
+        ['tests/fixtures/k.ts', 'high', 'manual'],
+        ['src/a.ts', 'high', 'manual'],
     ])
     expect(found[0]?.evidence).toMatchObject({
         rule: 'github-pat',
@@ -271,7 +271,7 @@ test('secret: gitleaks never reads env files or untracked paths, and the allow l
         '/repo/.maintain.toml': '[security]\nallow = ["tests/fixtures/**"]\n',
     })
     const found = await secret.run(app, ctx)
-    expect(found.map((f) => f.subject)).toEqual(['src/a.ts:github-pat'])
+    expect(found.map((f) => f.subject)).toEqual(['src/a.ts'])
     const call = ctx.calls.find(
         (c) => c.kind === 'exec' && c.cmd === 'gitleaks',
     )

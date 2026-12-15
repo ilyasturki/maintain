@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import type { Ctx } from '../../core/ctx.ts'
 import { parseRepoConfig, type SecurityConfig } from '../../core/policy.ts'
 import type { App } from '../../core/registry.ts'
+import { isTestPath } from './secret-rules.ts'
 
 export async function securityConfig(
     ctx: Ctx,
@@ -31,7 +32,9 @@ export const FIXTURE_GLOBS = [
 ]
 
 export function isFixture(path: string, config: SecurityConfig): boolean {
-    return isAllowed(path, config.fixtures ?? FIXTURE_GLOBS)
+    return config.fixtures ?
+            isAllowed(path, config.fixtures)
+        :   isTestPath(path) || isAllowed(path, FIXTURE_GLOBS)
 }
 
 export const allowLine = (path: string): string =>

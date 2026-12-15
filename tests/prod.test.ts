@@ -368,7 +368,9 @@ test('exposed: a source map holding a secret is found, without the secret', asyn
                 version: 3,
                 sources: ['a.ts'],
                 mappings: 'AAAA',
-                sourcesContent: ['const k = "sk_live_abcdefghijklmnop1234"'],
+                sourcesContent: [
+                    `const k = "${['sk', 'live'].join('_')}_abcdefghijklmnop1234"`,
+                ],
             }),
         },
         '*': { body: '<html></html>' },

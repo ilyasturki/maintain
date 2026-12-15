@@ -23,6 +23,20 @@ export function sensitiveKind(path: string): string | null {
     return SENSITIVE.find(([pattern]) => pattern.test(name))?.[1] ?? null
 }
 
+const TEST_ENV = /^\.env\.(?:test|testing|ci|e2e)(?:\..+)?$/
+const FIXTURE_HEADER =
+    /test fixtures?|no real secrets?|fake (?:values?|secrets?|credentials?)|dummy (?:values?|secrets?)|not real/i
+
+function headerSaysFixture(text: string | null): boolean {
+    if (text === null) return false
+    const header = text
+        .split('\n')
+        .slice(0, 8)
+        .filter((line) => /^\s*#/.test(line))
+        .join('\n')
+    return FIXTURE_HEADER.test(header)
+}
+
 const PUBLIC_PEM = /BEGIN (?:PUBLIC KEY|CERTIFICATE|RSA PUBLIC KEY)/
 const PRIVATE_PEM = /PRIVATE KEY/
 
@@ -46,7 +60,13 @@ export const secretFile: Detector = {
                 )
                     continue
             }
-            const fixture = isFixture(path, config)
+            const fixture =
+                isFixture(path, config)
+                || (kind === 'environment file'
+                    && TEST_ENV.test(basename(path))
+                    && headerSaysFixture(
+                        await ctx.readFile(join(app.path, path)),
+                    ))
             findings.push({
                 kind: 'secret-file',
                 subject: path,

@@ -1,6 +1,7 @@
 import type { Ctx } from '../../core/ctx.ts'
 import type { Detector } from '../../core/detector.ts'
 import type { RawFinding } from '../../core/finding.ts'
+import type { SecurityConfig } from '../../core/policy.ts'
 import type { App } from '../../core/registry.ts'
 import { join } from 'node:path'
 import {
@@ -12,15 +13,13 @@ import {
     trackedFiles,
 } from './common.ts'
 import { sensitiveKind } from './secret-file.ts'
-
-type Leak = {
-    RuleID: string
-    Description?: string
-    File: string
-    StartLine: number
-    Commit?: string
-    Date?: string
-}
+import {
+    judge,
+    matchedValue,
+    redact,
+    type Leak,
+    type Verdict,
+} from './secret-rules.ts'
 
 const ENV_FILES = String.raw`(^|/)\.env(\.[^/]*)?$`
 const MAX_CONFIG_BYTES = 100_000
@@ -93,24 +92,55 @@ async function leaks(ctx: Ctx, app: App, mode: 'dir' | 'git') {
         .filter((leak) => !isAllowed(leak.File, allow))
 }
 
-const PUBLISHABLE = /^(?:pk_(?:live|test)_|sb_publishable_|phc_|ca-pub-)/
+const WINDOW = 6
 
-async function isPublicIdentifier(
+type Judged = { leak: Leak; verdict: Verdict; value: string | null }
+
+async function judged(
     ctx: Ctx,
     app: App,
-    leak: Leak,
-    tracked: string[],
-): Promise<boolean> {
-    const text = await ctx.readFile(join(app.path, leak.File))
-    const line = text?.split('\n')[leak.StartLine - 1]
-    if (!line) return false
-    if (/indexnow/i.test(line)) return true
-    const tokens = line.match(/[A-Za-z0-9_-]{16,}/g) ?? []
-    return tokens.some(
-        (token) =>
-            PUBLISHABLE.test(token)
-            || tracked.some((file) => file.endsWith(`${token}.txt`)),
-    )
+    found: Leak[],
+    securityTable: SecurityConfig,
+): Promise<Judged[]> {
+    const tracked = found.length > 0 ? await trackedFiles(ctx, app) : []
+    const lines = new Map<string, string[] | null>()
+    const out: Judged[] = []
+    for (const leak of found) {
+        if (!lines.has(leak.File)) {
+            const text = await ctx.readFile(join(app.path, leak.File))
+            lines.set(leak.File, text === null ? null : text.split('\n'))
+        }
+        const all = lines.get(leak.File) ?? null
+        const line = all?.[leak.StartLine - 1] ?? null
+        const window =
+            all
+                ?.slice(
+                    Math.max(0, leak.StartLine - 1 - WINDOW),
+                    leak.StartLine + WINDOW,
+                )
+                .join('\n') ?? ''
+        const value = matchedValue(line, leak)
+        const verdict = judge({
+            leak,
+            line,
+            window,
+            value,
+            tracked,
+            fixture: isFixture(leak.File, securityTable),
+        })
+        if (verdict.severity !== null) out.push({ leak, verdict, value })
+    }
+    return out
+}
+
+function byFile(found: Judged[]): Map<string, Judged[]> {
+    const groups = new Map<string, Judged[]>()
+    for (const item of found)
+        groups.set(item.leak.File, [
+            ...(groups.get(item.leak.File) ?? []),
+            item,
+        ])
+    return groups
 }
 
 function byFileAndRule(found: Leak[]): Map<string, Leak[]> {
@@ -128,41 +158,49 @@ export const secret: Detector = {
     title: 'No secrets in tracked files',
     applies: () => true,
     async run(app, ctx) {
-        const findings: RawFinding[] = []
         const securityTable = await securityConfig(ctx, app)
         const found = (await leaks(ctx, app, 'dir')).filter(
             (leak) => !sensitiveKind(leak.File),
         )
-        const tracked = found.length > 0 ? await trackedFiles(ctx, app) : []
-        const real: Leak[] = []
-        for (const leak of found)
-            if (!(await isPublicIdentifier(ctx, app, leak, tracked)))
-                real.push(leak)
-        for (const [subject, group] of byFileAndRule(real)) {
-            const first = group[0] as Leak
-            const fixture = isFixture(first.File, securityTable)
+        const findings: RawFinding[] = []
+        for (const [file, group] of byFile(
+            await judged(ctx, app, found, securityTable),
+        )) {
+            const ordered = group.toSorted(
+                (a, b) =>
+                    (a.verdict.severity === 'high' ? 0 : 1)
+                        - (b.verdict.severity === 'high' ? 0 : 1)
+                    || a.leak.StartLine - b.leak.StartLine,
+            )
+            const first = ordered[0] as Judged
+            const high = first.verdict.severity === 'high'
+            const lines = [
+                ...new Set(group.map((i) => i.leak.StartLine)),
+            ].toSorted((a, b) => a - b)
+            const where = `line${lines.length > 1 ? 's' : ''} ${lines.join(', ')}`
+            const match = redact(first.value)
             findings.push({
                 kind: 'secret',
-                subject,
-                severity: fixture ? 'info' : 'high',
+                subject: file,
+                severity: high ? 'high' : 'info',
                 title:
-                    fixture ?
-                        `${first.File} looks like a test fixture`
-                    :   `Possible secret (${first.RuleID}) in ${first.File}`,
+                    high ?
+                        `Possible secret in ${file}`
+                    :   `${file} looks like a test fixture`,
                 detail:
-                    fixture ?
-                        `gitleaks rule ${first.RuleID} matched in ${first.File}, which sits where test fixtures live, so it is probably not a real secret.`
-                    :   `gitleaks rule ${first.RuleID} matched in ${first.File}. Rotate it if it is real, then remove it from the file.`,
+                    high ?
+                        `${first.leak.RuleID} matched ${match} at ${where} of ${file}. Rotate it if it is real, then remove it from the file.`
+                    :   `${first.leak.RuleID} matched at ${where} of ${file}, which sits where tests, fixtures, mocks, examples or docs live, so it is probably not a real secret.`,
                 evidence: {
-                    rule: first.RuleID,
-                    description: first.Description ?? '',
-                    file: first.File,
-                    fixture,
-                    allowLine: allowLine(first.File),
-                    lines: group
-                        .map((l) => l.StartLine)
-                        .toSorted((a, b) => a - b),
-                    preview: '[redacted]',
+                    rule: first.leak.RuleID,
+                    judgedBy: first.verdict.rule,
+                    why: first.verdict.reason,
+                    description: first.leak.Description ?? '',
+                    file,
+                    fixture: !high,
+                    allowLine: allowLine(file),
+                    lines,
+                    preview: match,
                 },
                 fix: 'manual',
             })
@@ -177,11 +215,22 @@ export const historySecret: Detector = {
     title: 'No secrets in git history',
     applies: () => true,
     async run(app, ctx) {
-        if (!(await securityConfig(ctx, app)).history) return []
+        const securityTable = await securityConfig(ctx, app)
+        if (!securityTable.history) return []
         const findings: RawFinding[] = []
-        for (const [subject, group] of byFileAndRule(
-            await leaks(ctx, app, 'git'),
-        )) {
+        const history = await leaks(ctx, app, 'git')
+        const real = history.filter(
+            (leak) =>
+                judge({
+                    leak,
+                    line: null,
+                    window: '',
+                    value: null,
+                    tracked: [],
+                    fixture: isFixture(leak.File, securityTable),
+                }).severity === 'high',
+        )
+        for (const [subject, group] of byFileAndRule(real)) {
             const first = group[0] as Leak
             findings.push({
                 kind: 'history-secret',

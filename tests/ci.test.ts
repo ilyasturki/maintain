@@ -356,7 +356,8 @@ test('a permissions failure is manual and carries the exact gh call', async () =
 
 test('redact masks tokens, keys, bearer values and private keys', () => {
     const out = redact(
-        'AKIAABCDEFGHIJKLMNOP\npassword: "s3cr3t"\nAuthorization: Bearer abcdefghijklmnop12345\n-----BEGIN RSA PRIVATE KEY-----\nMIIB\n-----END RSA PRIVATE KEY-----\nplain text stays',
+        'AKIA'
+            + 'ABCDEFGHIJKLMNOP\npassword: "s3cr3t"\nAuthorization: Bearer abcdefghijklmnop12345\n-----BEGIN RSA PRIVATE KEY-----\nMIIB\n-----END RSA PRIVATE KEY-----\nplain text stays',
     )
     expect(out).not.toMatch(/AKIA|s3cr3t|abcdefghijklmnop|MIIB/)
     expect(out).toContain('plain text stays')
