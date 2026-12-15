@@ -9,8 +9,8 @@
     },
     "scripts": {
         "dev": "bun src/cli.ts serve",
-        "dev:ui": "vite --config ui/vite.config.ts",
-        "build:ui": "vite build --config ui/vite.config.ts",
+        "dev:ui": "bun --bun vite --config ui/vite.config.ts",
+        "build:ui": "bun --bun node_modules/vite/bin/vite.js build --config ui/vite.config.ts",
         "build": "bun scripts/build.ts",
         "lint": "oxlint",
         "typecheck": "tsc --noEmit && svelte-check --tsconfig ui/tsconfig.json",

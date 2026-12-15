@@ -38,7 +38,7 @@ let
     outputHashMode = "recursive";
     outputHashAlgo = "sha256";
     # Refresh after bun.lock changes: set to lib.fakeHash, build, copy the hash Nix reports.
-    outputHash = lib.fakeHash;
+    outputHash = "sha256-16Wo9T5z253ly0PVqfLCedOEzeuW636O27ic5UKphx4=";
   };
 in
 stdenv.mkDerivation {
