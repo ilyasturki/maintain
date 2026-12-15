@@ -44,8 +44,15 @@ export function makeHome(): Home {
             XDG_CONFIG_HOME: join(path, 'config'),
             XDG_STATE_HOME: join(path, 'xdg-state'),
             MAINTAIN_FAKE_MACHINE: '1',
+            GH_TELEMETRY: 'false',
         },
-        cleanup: () => rmSync(path, { recursive: true, force: true }),
+        cleanup: () =>
+            rmSync(path, {
+                recursive: true,
+                force: true,
+                maxRetries: 20,
+                retryDelay: 100,
+            }),
     }
 }
 
