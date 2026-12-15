@@ -127,6 +127,29 @@ Two scans of an unchanged repo give the same findings table and no new events.
 Every side effect goes through the injected `Ctx` (`src/core/ctx.ts`): `exec(cmd, args, opts)` (no shell string, a timeout, captured output), `fetch`, `now()`, `readFile`, `glob`, `cache` (24 h feed cache under `$MAINTAIN_HOME/cache`), `log`. `realCtx()` is the real one; `fakeCtx()` records calls and replays fixtures (exec keyed by the command line, fetch keyed by URL, files in memory).
 No global clock, no `process.env` reads in detectors, no network or real `gh`, `claude` or `nix` in tests.
 
+### The dependencies watcher
+
+`maintain scan --watcher deps` runs these detectors (plain code, no model call; registry and tool output go through `ctx`):
+
+| Detector                 | Reports                                                                                                                           | Severity                   | Fix                                                |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------- | -------------------------- | -------------------------------------------------- |
+| `deps/flake-input-stale` | a direct `flake.lock` input older than `flakeMaxAgeDays` (30)                                                                     | low, medium past 90 days   | deterministic                                      |
+| `deps/outdated`          | per manifest and class (`patch`, `minor`, `major`), the packages behind their latest release: Bun/npm/pnpm, Go, Rust, Python (uv) | info, low for major        | deterministic for patch and minor, agent for major |
+| `deps/lockfile-missing`  | `package.json`, `pyproject.toml` with dependencies, or a binary `Cargo.toml` with no lockfile                                     | medium                     | deterministic                                      |
+| `deps/lockfile-drift`    | a `package.json` dependency absent from, or with another range in, `bun.lock`, `package-lock.json` or `pnpm-lock.yaml`            | medium                     | deterministic                                      |
+| `deps/runtime-eol`       | a runtime pin (`.nvmrc`, `engines.node`, `.python-version`, `requires-python`, `go` directive, `rust-toolchain`) past end of life | medium, high past 6 months | agent                                              |
+
+An `outdated` finding has `evidence.class` and one entry per package with `current`, `wanted` (highest in-range release), `latest`, `target` and its release date. Versions come from the npm registry, crates.io, PyPI and `go list -m -u`; `0.x` minor bumps count as `major`.
+**Cooldown:** a release younger than `minReleaseAgeDays` (5) is never the target; it is listed under `evidence.waiting` as "waiting, released N days ago". `isCooledDown()` in `src/detectors/deps/cooldown.ts` is the helper the security fixes skip.
+**Recipes:** a deterministic finding carries `recipe` (`{ commands, allowedPaths }`), plain data the fix runner executes; recipes pin the exact cooled target (`bun add pkg@1.2.3`, `go get mod@v1.2.3`), so a fresh release is never pulled in. Nothing here runs them.
+`src/detectors/deps/eol.json` is the end-of-life table from endoflife.date with the date it was taken; a test fails once it is 180 days old.
+
+```toml
+[deps]
+flakeMaxAgeDays = 30
+minReleaseAgeDays = 5
+```
+
 ### The API
 
 `maintain serve` answers JSON under `/api`: `GET /status`, `/apps`, `/apps/:id`, `/findings` (filters `app`, `state`, `watcher`, `severity`), `/findings/:id`, `/events`; `POST /findings/:id/{dismiss,reopen,approve,reject,undo,fix}`, `/apps/:id/{pause,resume}`, `/pause`, `/resume`.

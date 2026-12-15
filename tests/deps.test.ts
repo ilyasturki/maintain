@@ -1,0 +1,522 @@
+import { expect, test } from 'bun:test'
+import { cli, makeHome, makeRepo } from './kit.ts'
+import { fakeCtx, type FakeCtx } from '../src/core/ctx.ts'
+import { parseRepoConfig } from '../src/core/policy.ts'
+import type { App } from '../src/core/registry.ts'
+import type { Stack } from '../src/core/types.ts'
+import { ageInDays, isCooledDown } from '../src/detectors/deps/cooldown.ts'
+import { LS_FILES_ARGS } from '../src/detectors/deps/files.ts'
+import { flakeInputStale } from '../src/detectors/deps/flake-input-stale.ts'
+import {
+    lockfileDrift,
+    lockfileMissing,
+} from '../src/detectors/deps/lockfile.ts'
+import { outdated } from '../src/detectors/deps/outdated.ts'
+import { EOL_TAKEN_ON, runtimeEol } from '../src/detectors/deps/runtime-eol.ts'
+
+const NOW = '2026-12-15T12:00:00.000Z'
+const DAY = 86_400_000
+const ago = (days: number, hours = 0): string =>
+    new Date(Date.parse(NOW) - days * DAY - hours * 3_600_000).toISOString()
+
+function app(stacks: Stack[]): App {
+    return {
+        id: 'work',
+        name: 'work',
+        path: '/repo',
+        remote: null,
+        defaultBranch: 'main',
+        stacks,
+        tier: 'prod',
+        policy: {},
+        paused: false,
+        addedAt: NOW,
+    }
+}
+
+function world(
+    files: Record<string, string>,
+    extra: {
+        exec?: Parameters<typeof fakeCtx>[0] extends infer O ?
+            NonNullable<O extends { exec?: infer E } ? E : never>
+        :   never
+        fetch?: Record<string, { status?: number; json?: unknown }>
+    } = {},
+): FakeCtx {
+    return fakeCtx({
+        now: NOW,
+        files: Object.fromEntries(
+            Object.entries(files).map(([name, text]) => [
+                `/repo/${name}`,
+                text,
+            ]),
+        ),
+        exec: {
+            [`git ${LS_FILES_ARGS.join(' ')}`]: {
+                stdout: Object.keys(files).join('\0'),
+            },
+            ...extra.exec,
+        },
+        fetch: extra.fetch,
+    })
+}
+
+const flakeLock = (days: number, input = 'nixpkgs'): string =>
+    JSON.stringify({
+        root: 'root',
+        version: 7,
+        nodes: {
+            root: { inputs: { [input]: input } },
+            [input]: {
+                locked: {
+                    lastModified: Math.floor(
+                        (Date.parse(NOW) - days * DAY) / 1000,
+                    ),
+                    rev: 'abc123',
+                    owner: 'NixOS',
+                    repo: 'nixpkgs',
+                    type: 'github',
+                },
+            },
+        },
+    })
+
+test('flake input age: 30 days is fine, 31 is low, 90 is low, 91 is medium', async () => {
+    const run = async (days: number) =>
+        flakeInputStale.run(
+            app(['nix']),
+            world({ 'flake.lock': flakeLock(days) }),
+        )
+    expect(await run(30)).toEqual([])
+    const [low] = await run(31)
+    expect(low).toMatchObject({
+        kind: 'flake-input-stale',
+        subject: 'nixpkgs',
+        severity: 'low',
+        fix: 'deterministic',
+        recipe: {
+            commands: [['nix', 'flake', 'update', 'nixpkgs']],
+            allowedPaths: ['flake.lock'],
+        },
+        evidence: { rev: 'abc123', ageDays: 31, url: 'github:NixOS/nixpkgs' },
+    })
+    expect((await run(90))[0]!.severity).toBe('low')
+    expect((await run(91))[0]!.severity).toBe('medium')
+})
+
+test('flakeMaxAgeDays in .maintain.toml moves the flake threshold', async () => {
+    const ctx = world({
+        'flake.lock': flakeLock(10),
+        '.maintain.toml': '[deps]\nflakeMaxAgeDays = 7\n',
+    })
+    expect(await flakeInputStale.run(app(['nix']), ctx)).toHaveLength(1)
+})
+
+test('a malformed [deps] table is an error naming the key', () => {
+    expect(() =>
+        parseRepoConfig('.maintain.toml', '[deps]\nflakeMaxAgeDays = "x"'),
+    ).toThrow('deps.flakeMaxAgeDays')
+    expect(() => parseRepoConfig('.maintain.toml', '[deps]\nnope = 1')).toThrow(
+        'deps.nope',
+    )
+})
+
+test('cooldown edges: five days old is proposed, four days and 23 hours is not', () => {
+    const now = new Date(NOW)
+    expect(isCooledDown(ago(5), now, 5)).toBe(true)
+    expect(isCooledDown(ago(4, 23), now, 5)).toBe(false)
+    expect(ageInDays(ago(4, 23), now)).toBe(4)
+})
+
+const packument = (versions: Record<string, string>, latest: string) => ({
+    json: {
+        'dist-tags': { latest },
+        time: versions,
+        versions: Object.fromEntries(Object.keys(versions).map((v) => [v, {}])),
+    },
+})
+
+const bunLock = `{
+  "lockfileVersion": 1,
+  "workspaces": { "": { "name": "x", "dependencies": { "a": "^1.0.0", "b": "^1.2.0", "c": "^0.3.0" }, "devDependencies": { "@t/d": "2.0.0" } } },
+  "packages": {
+    "a": ["a@1.0.0", "", {}, "x"],
+    "b": ["b@1.2.0", "", {}, "x"],
+    "c": ["c@0.3.0", "", {}, "x"],
+    "@t/d": ["@t/d@2.0.0", "", {}, "x"],
+  },
+}`
+
+function npmWorld() {
+    return world(
+        {
+            'package.json': JSON.stringify({
+                dependencies: { a: '^1.0.0', b: '^1.2.0', c: '^0.3.0' },
+                devDependencies: { '@t/d': '2.0.0' },
+            }),
+            'bun.lock': bunLock,
+        },
+        {
+            fetch: {
+                'https://registry.npmjs.org/a': packument(
+                    {
+                        '1.0.0': ago(400),
+                        '1.0.1': ago(30),
+                        '1.1.0': ago(20),
+                        '3.0.0': ago(10),
+                    },
+                    '3.0.0',
+                ),
+                'https://registry.npmjs.org/b': packument(
+                    { '1.2.0': ago(400), '1.2.1': ago(5), '1.2.2': ago(4, 23) },
+                    '1.2.2',
+                ),
+                'https://registry.npmjs.org/c': packument(
+                    { '0.3.0': ago(400), '0.4.0': ago(40) },
+                    '0.4.0',
+                ),
+                'https://registry.npmjs.org/@t%2Fd': packument(
+                    { '2.0.0': ago(400), '2.0.1': ago(1) },
+                    '2.0.1',
+                ),
+            },
+        },
+    )
+}
+
+test('outdated groups npm packages per update class with cooldown and explicit-target recipes', async () => {
+    const findings = await outdated.run(app(['bun']), npmWorld())
+    expect(findings.map((f) => f.subject)).toEqual([
+        'package.json:patch',
+        'package.json:minor',
+        'package.json:major',
+    ])
+    const [patch, minor, major] = findings as [
+        (typeof findings)[0],
+        (typeof findings)[0],
+        (typeof findings)[0],
+    ]
+    expect(patch).toMatchObject({
+        severity: 'info',
+        fix: 'deterministic',
+        evidence: { class: 'patch' },
+    })
+    expect(patch.evidence).toMatchObject({
+        packages: [
+            {
+                name: 'b',
+                current: '1.2.0',
+                wanted: '1.2.1',
+                latest: '1.2.2',
+                target: '1.2.1',
+                targetReleased: ago(5).slice(0, 10),
+            },
+        ],
+        waiting: [
+            { name: '@t/d', version: '2.0.1' },
+            {
+                name: 'b',
+                version: '1.2.2',
+                note: 'waiting, released 4 days ago',
+            },
+        ].toSorted((x, y) => (x.name < y.name ? -1 : 1)),
+    })
+    expect(patch.recipe).toEqual({
+        commands: [['bun', 'add', 'b@1.2.1']],
+        allowedPaths: ['package.json', 'bun.lock'],
+    })
+    expect(minor.evidence).toMatchObject({
+        packages: [{ name: 'a', target: '1.1.0' }],
+    })
+    expect(major).toMatchObject({ severity: 'low', fix: 'agent' })
+    expect(major.recipe).toBeUndefined()
+    expect(major.evidence).toMatchObject({
+        packages: [
+            { name: 'a', target: '3.0.0' },
+            { name: 'c', target: '0.4.0' },
+        ],
+    })
+})
+
+test('two outdated scans of the same world are identical', async () => {
+    expect(await outdated.run(app(['bun']), npmWorld())).toEqual(
+        await outdated.run(app(['bun']), npmWorld()),
+    )
+})
+
+test('an exact-pinned dev dependency is bumped with --dev --exact', async () => {
+    const ctx = npmWorld()
+    ctx.advance(4 * DAY)
+    const patch = (await outdated.run(app(['bun']), ctx)).find(
+        (f) => f.subject === 'package.json:patch',
+    )!
+    expect(patch.recipe!.commands).toContainEqual([
+        'bun',
+        'add',
+        '--dev',
+        '--exact',
+        '@t/d@2.0.1',
+    ])
+})
+
+test('a registry failure is a failed run, not an empty result', async () => {
+    const ctx = world(
+        {
+            'package.json': '{"dependencies":{"a":"^1.0.0"}}',
+            'bun.lock': bunLock,
+        },
+        { fetch: { 'https://registry.npmjs.org/a': { status: 503 } } },
+    )
+    await expect(outdated.run(app(['bun']), ctx)).rejects.toThrow('503')
+})
+
+const goList = `{"Path":"example.com/me","Main":true}
+{"Path":"github.com/x/lib","Version":"v1.2.0","Update":{"Path":"github.com/x/lib","Version":"v1.2.5","Time":"${ago(40)}"}}
+{"Path":"github.com/x/young","Version":"v1.0.0","Update":{"Path":"github.com/x/young","Version":"v1.0.1","Time":"${ago(2)}"}}
+{"Path":"github.com/x/ind","Version":"v1.0.0","Indirect":true,"Update":{"Path":"github.com/x/ind","Version":"v1.1.0"}}
+`
+const GO = 'go list -m -u -json all'
+
+test('outdated reads go list output, skips indirect modules and applies the cooldown', async () => {
+    const ctx = world(
+        { 'go.mod': 'module example.com/me\n\ngo 1.26\n' },
+        { exec: { [GO]: { stdout: goList } } },
+    )
+    const findings = await outdated.run(app(['go']), ctx)
+    expect(findings).toHaveLength(1)
+    expect(findings[0]).toMatchObject({
+        subject: 'go.mod:patch',
+        recipe: {
+            commands: [
+                ['go', 'get', 'github.com/x/lib@v1.2.5'],
+                ['go', 'mod', 'tidy'],
+            ],
+            allowedPaths: ['go.mod', 'go.sum'],
+        },
+    })
+    expect(
+        (findings[0]!.evidence as { waiting: unknown[] }).waiting,
+    ).toMatchObject([{ name: 'github.com/x/young', version: 'v1.0.1' }])
+})
+
+test('a failing go list is a failed run', async () => {
+    const ctx = world(
+        { 'go.mod': 'module x\n' },
+        { exec: { [GO]: { code: 1, stderr: 'no network' } } },
+    )
+    await expect(outdated.run(app(['go']), ctx)).rejects.toThrow('no network')
+})
+
+test('outdated reads Cargo.toml and Cargo.lock against the crates.io listing', async () => {
+    const ctx = world(
+        {
+            'Cargo.toml':
+                '[package]\nname = "x"\n\n[dependencies]\nserde = "1.0.100"\nclap = { version = "4.0.0", features = ["derive"] }\nlocal = { path = "../local" }\n',
+            'Cargo.lock':
+                '[[package]]\nname = "serde"\nversion = "1.0.100"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n\n[[package]]\nname = "clap"\nversion = "4.0.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n',
+        },
+        {
+            fetch: {
+                'https://crates.io/api/v1/crates/serde': {
+                    json: {
+                        crate: { max_stable_version: '1.0.200' },
+                        versions: [
+                            {
+                                num: '1.0.200',
+                                created_at: ago(30),
+                                yanked: false,
+                            },
+                            {
+                                num: '1.0.150',
+                                created_at: ago(90),
+                                yanked: true,
+                            },
+                        ],
+                    },
+                },
+                'https://crates.io/api/v1/crates/clap': {
+                    json: {
+                        crate: { max_stable_version: '5.0.0' },
+                        versions: [
+                            {
+                                num: '5.0.0',
+                                created_at: ago(60),
+                                yanked: false,
+                            },
+                        ],
+                    },
+                },
+            },
+        },
+    )
+    const findings = await outdated.run(app(['rust']), ctx)
+    expect(findings.map((f) => f.subject)).toEqual([
+        'Cargo.toml:patch',
+        'Cargo.toml:major',
+    ])
+    expect(findings[0]!.recipe!.commands).toEqual([
+        [
+            'cargo',
+            'update',
+            '--package',
+            'serde@1.0.100',
+            '--precise',
+            '1.0.200',
+        ],
+    ])
+    expect(findings[0]!.recipe!.allowedPaths).toEqual([
+        'Cargo.toml',
+        'Cargo.lock',
+    ])
+})
+
+test('outdated reads pyproject.toml and uv.lock against PyPI', async () => {
+    const ctx = world(
+        {
+            'pyproject.toml':
+                '[project]\nname = "x"\nrequires-python = ">=3.12"\ndependencies = ["Requests>=2.30,<3", "attrs"]\n',
+            'uv.lock':
+                '[[package]]\nname = "requests"\nversion = "2.31.0"\n\n[[package]]\nname = "attrs"\nversion = "23.1.0"\n',
+        },
+        {
+            fetch: {
+                'https://pypi.org/pypi/requests/json': {
+                    json: {
+                        info: { version: '3.0.0' },
+                        releases: {
+                            '2.31.0': [{ upload_time_iso_8601: ago(500) }],
+                            '2.32.0': [{ upload_time_iso_8601: ago(60) }],
+                            '3.0.0': [{ upload_time_iso_8601: ago(9) }],
+                        },
+                    },
+                },
+                'https://pypi.org/pypi/attrs/json': {
+                    json: {
+                        info: { version: '23.1.0' },
+                        releases: {
+                            '23.1.0': [{ upload_time_iso_8601: ago(500) }],
+                        },
+                    },
+                },
+            },
+        },
+    )
+    const findings = await outdated.run(app(['python']), ctx)
+    expect(findings.map((f) => f.subject)).toEqual([
+        'pyproject.toml:minor',
+        'pyproject.toml:major',
+    ])
+    expect(findings[0]!.recipe!.commands).toEqual([
+        ['uv', 'lock', '--upgrade-package', 'Requests==2.32.0'],
+    ])
+})
+
+test('lockfile-missing covers package.json, pyproject.toml and binary Cargo.toml', async () => {
+    const ctx = world({
+        'package.json': '{"dependencies":{"a":"1.0.0"}}',
+        'lib/package.json': '{}',
+        'pyproject.toml': '[project]\nname="x"\ndependencies=["attrs"]\n',
+        'Cargo.toml': '[package]\nname="x"\n',
+        'src/main.rs': 'fn main() {}',
+        'tool/Cargo.toml': '[package]\nname="lib"\n',
+        'tool/src/lib.rs': '',
+    })
+    const found = await lockfileMissing.run(app(['bun', 'python', 'rust']), ctx)
+    expect(found.map((f) => f.subject)).toEqual([
+        'package.json',
+        'pyproject.toml',
+        'Cargo.toml',
+    ])
+    expect(found[0]).toMatchObject({
+        severity: 'medium',
+        fix: 'deterministic',
+        recipe: { commands: [['bun', 'install']] },
+    })
+})
+
+test('lockfile-drift names dependencies absent from or changed in the lockfile', async () => {
+    const ctx = world({
+        'package.json': JSON.stringify({
+            dependencies: { a: '^1.0.0', b: '^1.2.0', c: '^2.0.0', d: '1.0.0' },
+            devDependencies: { '@t/d': '2.0.0' },
+        }),
+        'bun.lock': bunLock,
+    })
+    const [finding] = await lockfileDrift.run(app(['bun']), ctx)
+    expect(finding).toMatchObject({
+        kind: 'lockfile-drift',
+        evidence: { missing: ['d'], changed: ['c'] },
+        recipe: { commands: [['bun', 'install']] },
+    })
+    const clean = world({
+        'package.json': JSON.stringify({
+            dependencies: { a: '^1.0.0', b: '^1.2.0', c: '^0.3.0' },
+            devDependencies: { '@t/d': '2.0.0' },
+        }),
+        'bun.lock': bunLock,
+    })
+    expect(await lockfileDrift.run(app(['bun']), clean)).toEqual([])
+})
+
+test('runtime-eol flags pinned runtimes past end of life and ignores ranges that allow a supported one', async () => {
+    const ctx = world({
+        '.nvmrc': 'v18.19.0\n',
+        '.python-version': '3.9\n',
+        'go.mod': 'module x\n\ngo 1.18\n',
+        'package.json': '{"engines":{"node":">=18"}}',
+        'pyproject.toml': '[project]\nrequires-python = ">=3.8"\n',
+        'rust-toolchain.toml': '[toolchain]\nchannel = "stable"\n',
+    })
+    const found = await runtimeEol.run(app(['node']), ctx)
+    expect(found.map((f) => `${f.subject} ${f.severity}`).toSorted()).toEqual([
+        '.nvmrc:node high',
+        '.python-version:python high',
+        'go.mod:go high',
+    ])
+    expect(found[0]).toMatchObject({
+        fix: 'agent',
+        evidence: { tableTakenOn: EOL_TAKEN_ON },
+    })
+})
+
+test('runtime-eol severity turns high six months after end of life', async () => {
+    const files = { '.nvmrc': '25\n' }
+    const at = async (now: string) => {
+        const ctx = world(files)
+        ctx.setNow(now)
+        return runtimeEol.run(app(['node']), ctx)
+    }
+    expect((await at('2026-06-02T00:00:00Z'))[0]!.severity).toBe('medium')
+    expect((await at('2026-12-15T00:00:00Z'))[0]!.severity).toBe('high')
+})
+
+test('the end-of-life table is refreshed within 180 days of the build date', () => {
+    const age = (Date.now() - Date.parse(EOL_TAKEN_ON)) / DAY
+    expect(age).toBeLessThan(180)
+})
+
+test('maintain scan --watcher deps on a temp repo lists a stale flake input', () => {
+    const repo = makeRepo({
+        files: {
+            'flake.nix': '{}',
+            'flake.lock': flakeLock(200),
+            '.nvmrc': '18\n',
+        },
+    })
+    const home = makeHome()
+    try {
+        cli(home, ['add', repo.path])
+        const scan = cli(home, ['scan', '--watcher', 'deps', '--json'])
+        expect(scan.code).toBe(0)
+        const found = JSON.parse(
+            cli(home, ['findings', '--watcher', 'deps', '--json']).stdout,
+        ).findings
+        expect(found.map((f: { kind: string }) => f.kind).toSorted()).toEqual([
+            'flake-input-stale',
+            'runtime-eol',
+        ])
+    } finally {
+        home.cleanup()
+        repo.cleanup()
+    }
+})

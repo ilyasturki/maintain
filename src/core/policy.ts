@@ -14,10 +14,18 @@ export const DEFAULT_POLICY: Policy = {
 
 export type SecurityConfig = { allow: string[]; history: boolean }
 
+export type DepsConfig = { flakeMaxAgeDays: number; minReleaseAgeDays: number }
+
+export const DEFAULT_DEPS: DepsConfig = {
+    flakeMaxAgeDays: 30,
+    minReleaseAgeDays: 5,
+}
+
 export type RepoConfig = {
     tier?: Tier
     policy: Partial<Policy>
     security: SecurityConfig
+    deps: Partial<DepsConfig>
 }
 
 type Table = Record<string, unknown>
@@ -107,12 +115,30 @@ function parseSecurityTable(file: string, value: unknown): SecurityConfig {
     return { allow: allow as string[], history }
 }
 
+export function parseDepsTable(
+    file: string,
+    value: unknown,
+): Partial<DepsConfig> {
+    if (!isTable(value)) return fail(file, 'deps', 'a table')
+    rejectUnknown(file, value, 'deps.', Object.keys(DEFAULT_DEPS))
+    const out: Partial<DepsConfig> = {}
+    for (const key of Object.keys(DEFAULT_DEPS) as (keyof DepsConfig)[]) {
+        const entry = value[key]
+        if (entry === undefined) continue
+        if (typeof entry !== 'number' || !Number.isInteger(entry) || entry < 0)
+            fail(file, `deps.${key}`, 'a whole number of days, 0 or more')
+        out[key] = entry
+    }
+    return out
+}
+
 export function parseRepoConfig(file: string, text: string): RepoConfig {
     const table = parseToml(file, text)
-    rejectUnknown(file, table, '', ['tier', 'policy', 'security'])
+    rejectUnknown(file, table, '', ['tier', 'policy', 'security', 'deps'])
     const config: RepoConfig = {
         policy: {},
         security: { allow: [], history: false },
+        deps: {},
     }
     if (table.security !== undefined)
         config.security = parseSecurityTable(file, table.security)
@@ -123,6 +149,7 @@ export function parseRepoConfig(file: string, text: string): RepoConfig {
     }
     if (table.policy !== undefined)
         config.policy = parsePolicyTable(file, table.policy)
+    if (table.deps !== undefined) config.deps = parseDepsTable(file, table.deps)
     return config
 }
 
@@ -147,10 +174,20 @@ export async function resolvePolicy(
         globalText === null ? {} : parseGlobalConfig(globalFile, globalText)
     const repo: RepoConfig =
         repoText === null ?
-            { policy: {}, security: { allow: [], history: false } }
+            { policy: {}, security: { allow: [], history: false }, deps: {} }
         :   parseRepoConfig(repoFile, repoText)
     return {
         policy: { ...DEFAULT_POLICY, ...global, ...app.policy, ...repo.policy },
         tier: repo.tier ?? app.tier,
     }
+}
+
+export async function resolveDepsConfig(
+    ctx: Ctx,
+    app: App,
+): Promise<DepsConfig> {
+    const file = join(app.path, '.maintain.toml')
+    const text = await ctx.readFile(file)
+    const repo = text === null ? null : parseRepoConfig(file, text)
+    return { ...DEFAULT_DEPS, ...repo?.deps }
 }
