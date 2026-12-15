@@ -26,6 +26,7 @@ import {
     isNotice,
     limitedPlatform,
     osvFailure,
+    updateCommand,
     vuln,
 } from '../src/detectors/security/vuln.ts'
 import { workflowRisk } from '../src/detectors/security/workflow-risk.ts'
@@ -692,4 +693,19 @@ test('detectors learn which packages an open vulnerability finding covers', asyn
     await scan(db, fakeCtx(), [real], { detectors: [probe] })
     expect(seen).toEqual(['bun.lock', null])
     repo.cleanup()
+})
+
+test('a package installed at two versions is updated once, by its highest fix', () => {
+    expect(
+        updateCommand(
+            'bun',
+            'bun.lock',
+            [],
+            [
+                { name: 'nanoid', installed: '3.3.7', to: '3.3.8' },
+                { name: 'nanoid', installed: '5.0.1', to: '5.0.9' },
+                { name: 'tar', installed: '7.5.16', to: '7.5.24' },
+            ],
+        ),
+    ).toEqual([['bun', 'update', 'nanoid', 'tar']])
 })

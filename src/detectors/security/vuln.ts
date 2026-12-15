@@ -236,12 +236,26 @@ function sameMajor(a: string, b: string): boolean {
     return numbers(a)[0] === numbers(b)[0]
 }
 
-function updateCommand(
+type Bump = { name: string; to: string; installed: string }
+
+function oncePerName(list: Bump[]): Bump[] {
+    const best = new Map<string, Bump>()
+    for (const item of list) {
+        const seen = best.get(item.name)
+        if (!seen || compareVersions(item.to, seen.to) > 0)
+            best.set(item.name, item)
+    }
+    return [...best.values()]
+}
+
+export function updateCommand(
     manager: Manager,
     lockfile: string,
-    direct: { name: string; to: string; installed: string }[],
-    indirect: { name: string; to: string; installed: string }[],
+    directBumps: Bump[],
+    indirectBumps: Bump[],
 ): string[][] {
+    const direct = oncePerName(directBumps)
+    const indirect = oncePerName(indirectBumps)
     const dir = dirOf(lockfile)
     const all = [...direct, ...indirect]
     if (all.length === 0) return []
@@ -511,7 +525,7 @@ function planUpdate(
         notFixableByUpdate: left,
         why:
             left.length > 0 ?
-                `${plural(left.length, 'advisory')} stay open after the update`
+                `${left.length} ${left.length === 1 ? 'advisory stays' : 'advisories stay'} open after the update`
             :   null,
     }
 }
