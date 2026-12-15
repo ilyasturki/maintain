@@ -84,6 +84,7 @@ import {
     table,
     until,
     wrap,
+    couldNotRunLines,
 } from './format.ts'
 import { COMMAND_HELP } from './help.ts'
 import type { RunSummary } from '../core/scan.ts'
@@ -1504,22 +1505,7 @@ function scanSummary(runs: RunSummary[]): string {
         ([id, row]) =>
             `${id}: ${row.found} finding${row.found === 1 ? '' : 's'} from ${row.checks} check${row.checks === 1 ? '' : 's'}`,
     )
-    const causes = new Map<string, { checks: Set<string>; apps: Set<string> }>()
-    for (const run of runs) {
-        if (run.ok) continue
-        const reason = plainReason(run.error)
-        const cause = causes.get(reason) ?? {
-            checks: new Set<string>(),
-            apps: new Set<string>(),
-        }
-        cause.checks.add(run.detector)
-        cause.apps.add(run.appId)
-        causes.set(reason, cause)
-    }
-    for (const [reason, cause] of causes)
-        lines.push(
-            `${cause.checks.size} check${cause.checks.size === 1 ? '' : 's'} could not run on ${cause.apps.size} app${cause.apps.size === 1 ? '' : 's'}: ${reason}`,
-        )
+    lines.push(...couldNotRunLines(runs))
     return lines.join('\n')
 }
 

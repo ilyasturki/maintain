@@ -1,3 +1,4 @@
+import { plainReason } from '../notify/text.ts'
 export type Style = { color: boolean }
 
 const CODES = { red: 31, yellow: 33, green: 32, dim: 2, bold: 1, cyan: 36 }
@@ -119,4 +120,32 @@ export function until(iso: string | null, now: Date): string {
     if (seconds < 3600) return `in ${Math.ceil(seconds / 60)}m`
     if (seconds < 86400) return `in ${Math.floor(seconds / 3600)}h`
     return `in ${Math.floor(seconds / 86400)}d`
+}
+
+export function couldNotRunLines(
+    runs: {
+        ok: boolean
+        error?: string | null
+        detector: string
+        appId: string
+    }[],
+): string[] {
+    const out: string[] = []
+    const causes = new Map<string, { checks: Set<string>; apps: Set<string> }>()
+    for (const run of runs) {
+        if (run.ok) continue
+        const reason = plainReason(run.error ?? null)
+        const cause = causes.get(reason) ?? {
+            checks: new Set<string>(),
+            apps: new Set<string>(),
+        }
+        cause.checks.add(run.detector)
+        cause.apps.add(run.appId)
+        causes.set(reason, cause)
+    }
+    for (const [reason, cause] of causes)
+        out.push(
+            `${cause.checks.size} check${cause.checks.size === 1 ? '' : 's'} could not run on ${cause.apps.size} app${cause.apps.size === 1 ? '' : 's'}: ${reason}`,
+        )
+    return out
 }

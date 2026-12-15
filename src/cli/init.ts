@@ -23,7 +23,8 @@ import { type FixEnv } from '../fix/env.ts'
 import { planFix } from '../fix/index.ts'
 import { deliver } from '../notify/channels.ts'
 import { type Message } from '../notify/types.ts'
-import { table } from './format.ts'
+import type { Ctx } from '../core/ctx.ts'
+import { couldNotRunLines, table } from './format.ts'
 import { writeUnit } from './unit.ts'
 import type { CliIo } from './run.ts'
 
@@ -229,12 +230,17 @@ export async function runInit(
 
     say()
     say('3. A first look (reads only: nothing is changed)')
-    const runs = await scan(db, ctx, apps, { detectors: DETECTORS })
+    const quiet: Ctx = {
+        ...ctx,
+        log: (level, message) => {
+            if (level === 'error') ctx.log(level, message)
+        },
+    }
+    const runs = await scan(db, quiet, apps, { detectors: DETECTORS })
     const failed = runs.filter((r) => !r.ok).length
     const total = runs.reduce((sum, r) => sum + r.found, 0)
-    say(
-        `  ${total} findings on ${apps.length} apps${failed > 0 ? `, ${failed} checks could not run (see \`maintain doctor\`)` : ''}`,
-    )
+    say(`  ${total} findings on ${apps.length} apps`)
+    if (failed > 0) for (const line of couldNotRunLines(runs)) say(`  ${line}`)
     for (const mode of ['report', 'propose', 'auto'] as const)
         say(`  ${summaryLine(await summarise(fixEnv, apps, mode))}`)
 
