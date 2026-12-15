@@ -360,11 +360,9 @@ export async function getInbox(env: QueryEnv): Promise<InboxResponse> {
     const since = new Date(now.getTime() - 7 * 24 * 3600_000).toISOString()
     const mergedRows = db
         .query<{ id: string; at: string }, [string]>(
-            `SELECT f.id AS id, MAX(e.ts) AS at FROM findings f
-             JOIN events e ON e.finding_id = f.id AND json_extract(e.detail, '$.to') = 'merged'
-             WHERE f.state = 'merged'
-             GROUP BY f.id HAVING MAX(e.ts) >= ?
-             ORDER BY at DESC, f.id LIMIT 50`,
+            `SELECT id, merged_at AS at FROM findings
+             WHERE state = 'merged' AND merged_alone = 1 AND merged_at >= ?
+             ORDER BY merged_at DESC, id LIMIT 50`,
         )
         .all(since)
     const done = mergedRows.map((row) => inboxItem(db, row.id, row.at))

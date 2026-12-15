@@ -64,6 +64,8 @@ function setup(token: string | null = null, host = '127.0.0.1') {
                 app: 'two',
                 state: 'merged',
                 title: 'merged recently',
+                mergedAlone: true,
+                mergedAt: hoursAgo(5),
                 events: [
                     {
                         ts: hoursAgo(5),
@@ -78,7 +80,15 @@ function setup(token: string | null = null, host = '127.0.0.1') {
             {
                 app: 'two',
                 state: 'merged',
+                title: 'merged after approval',
+                mergedAt: hoursAgo(3),
+            },
+            {
+                app: 'two',
+                state: 'merged',
                 title: 'merged long ago',
+                mergedAlone: true,
+                mergedAt: hoursAgo(24 * 9),
                 events: [
                     {
                         ts: hoursAgo(24 * 9),

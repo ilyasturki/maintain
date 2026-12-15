@@ -306,6 +306,8 @@ export function fixtureSpec(): SeedSpec {
                 state: 'merged',
                 fix: 'deterministic',
                 title: 'go.sum minor updates (4 modules) merged, tests 261 passed',
+                mergedAlone: true,
+                mergedAt: agoIso(60 * 20),
                 events: merged(60 * 20),
                 attempts: [
                     {
@@ -321,6 +323,8 @@ export function fixtureSpec(): SeedSpec {
                 state: 'merged',
                 fix: 'deterministic',
                 title: 'flake.lock updated, merged after CI green',
+                mergedAlone: true,
+                mergedAt: agoIso(60 * 30),
                 events: merged(60 * 30),
                 attempts: [
                     {
@@ -336,6 +340,8 @@ export function fixtureSpec(): SeedSpec {
                 state: 'merged',
                 fix: 'deterministic',
                 title: 'Cargo.lock patch updates merged',
+                mergedAlone: true,
+                mergedAt: agoIso(60 * 50),
                 events: merged(60 * 50),
             }),
             finding('dismissed', {

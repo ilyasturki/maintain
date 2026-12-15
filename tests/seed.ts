@@ -36,6 +36,8 @@ export type SeedFinding = {
     branch?: string | null
     prUrl?: string | null
     mergedSha?: string | null
+    mergedAlone?: boolean
+    mergedAt?: string | null
     dismissReason?: string | null
     firstSeen?: string
     events?: {
@@ -97,8 +99,8 @@ export function seedDb(db: Db, spec: SeedSpec): string[] {
             const id = fingerprint(finding.app, detector, kind, subject)
             const state = finding.state ?? 'open'
             db.query(
-                `INSERT INTO findings (id, app_id, watcher, detector, kind, subject, severity, title, detail, evidence, fix, recipe, state, intent, first_seen, last_seen, resolved_at, attempts, branch, pr_url, merged_sha, dismiss_reason)
-                 VALUES ($id, $app, $watcher, $detector, $kind, $subject, $severity, $title, $detail, $evidence, $fix, $recipe, $state, $intent, $first, $at, $resolvedAt, $attempts, $branch, $prUrl, $mergedSha, $dismissReason)`,
+                `INSERT INTO findings (id, app_id, watcher, detector, kind, subject, severity, title, detail, evidence, fix, recipe, state, intent, first_seen, last_seen, resolved_at, attempts, branch, pr_url, merged_sha, dismiss_reason, merged_alone, merged_at)
+                 VALUES ($id, $app, $watcher, $detector, $kind, $subject, $severity, $title, $detail, $evidence, $fix, $recipe, $state, $intent, $first, $at, $resolvedAt, $attempts, $branch, $prUrl, $mergedSha, $dismissReason, $mergedAlone, $mergedAt)`,
             ).run({
                 id,
                 app: finding.app,
@@ -122,6 +124,8 @@ export function seedDb(db: Db, spec: SeedSpec): string[] {
                 branch: finding.branch ?? null,
                 prUrl: finding.prUrl ?? null,
                 mergedSha: finding.mergedSha ?? null,
+                mergedAlone: finding.mergedAlone ? 1 : 0,
+                mergedAt: finding.mergedAt ?? null,
             })
             recordEvent(db, {
                 ts: AT,
