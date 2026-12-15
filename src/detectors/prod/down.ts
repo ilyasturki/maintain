@@ -46,7 +46,12 @@ export async function checkDown(
     const now = new Date(nowMs).toISOString()
     const failing = snap.pages.filter((page) => page.reply.failure)
     let counting = mode === 'count'
-    if (counting && strikes && failing.length > 0 && !(await networkUp(input))) {
+    if (
+        counting
+        && strikes
+        && failing.length > 0
+        && !(await networkUp(input))
+    ) {
         input.ctx.log('info', `${input.app.id}: no network here, not counting`)
         counting = false
     }

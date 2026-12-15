@@ -87,9 +87,9 @@ const TRANSITIONS: Record<FindingState, Set<FindingState>> = {
     queued: new Set(['fixing']),
     fixing: new Set(['proposed', 'merged', 'needs_you', 'gave_up', 'open']),
     proposed: new Set(['merged', 'open', 'needs_you']),
-    merged: new Set(['reverted']),
+    merged: new Set(['reverted', 'needs_you']),
     reverted: new Set(['open', 'needs_you']),
-    needs_you: new Set(['queued', 'open']),
+    needs_you: new Set(['queued', 'open', 'reverted']),
     gave_up: new Set(['open']),
     dismissed: new Set(['open']),
     resolved: new Set(['open']),
@@ -268,7 +268,7 @@ export function transition(
 const INTENT_FROM: Record<Intent, FindingState[]> = {
     approve: ['proposed'],
     reject: ['proposed'],
-    undo: ['merged'],
+    undo: ['merged', 'needs_you'],
     fix: ['open', 'needs_you', 'gave_up'],
 }
 
@@ -294,7 +294,18 @@ export function setIntent(
         const finding = getFinding(db, id)
         if (!finding) throw new UserError(`no finding ${id}`)
         const allowed = intent ? intentStates(intent, finding.fix) : []
-        if (intent && !allowed.includes(finding.state))
+        const undoable =
+            intent !== 'undo'
+            || finding.state !== 'needs_you'
+            || (finding.mergedSha !== null
+                && (
+                    db
+                        .query<{ detail: string }, [string]>(
+                            "SELECT detail FROM events WHERE finding_id = ? AND action = 'needs_you' ORDER BY id DESC LIMIT 1",
+                        )
+                        .get(id)?.detail ?? ''
+                ).includes('"command":"maintain undo'))
+        if (intent && (!allowed.includes(finding.state) || !undoable))
             throw new TransitionError(
                 `${intent} applies to a ${allowed.map(words).join(' or ')} finding, this one is ${words(finding.state)}`,
             )

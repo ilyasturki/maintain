@@ -82,7 +82,23 @@ export const prodPhase: Phase = {
                                 `SELECT COUNT(*) AS n FROM findings WHERE app_id = ? AND detector IN ('prod/down', 'prod/content', 'prod/assets') AND state IN (${marks})`,
                             )
                             .get(app.id, ...ACTIVE_STATES)?.n ?? 0
-                    if (open === 0) {
+                    const told =
+                        db
+                            .query<{ n: number }, [string, string, string]>(
+                                `SELECT COUNT(*) AS n FROM events WHERE app_id = ? AND action = 'deploy_verified' AND ts >= ? AND json_extract(detail, '$.version') = ?`,
+                            )
+                            .get(
+                                app.id,
+                                new Date(
+                                    now.getTime() - 3_600_000,
+                                ).toISOString(),
+                                verify.to,
+                            )?.n ?? 0
+                    if (open === 0 && told > 0)
+                        did.push(
+                            `${app.id}: deploy already verified (${verify.to})`,
+                        )
+                    else if (open === 0) {
                         recordEvent(db, {
                             ts: ctx.now().toISOString(),
                             appId: app.id,

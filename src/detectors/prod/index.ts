@@ -3,6 +3,7 @@ import type { RawFinding } from '../../core/finding.ts'
 import { assets, checkAssets } from './assets.ts'
 import type { Input } from './common.ts'
 import { checkContent, content } from './content.ts'
+import { deploy } from './deploy.ts'
 import { checkDomain, domain } from './domain.ts'
 import { checkDown, down } from './down.ts'
 import { checkExposed, exposed } from './exposed.ts'
@@ -19,6 +20,7 @@ export const PROD_DETECTORS: Detector[] = [
     version,
     headers,
     exposed,
+    deploy,
 ]
 
 export type NamedCheck = {

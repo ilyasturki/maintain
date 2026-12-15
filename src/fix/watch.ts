@@ -11,6 +11,7 @@ import { isPaused } from './eligibility.ts'
 import type { FixEnv } from './env.ts'
 import { git } from './git.ts'
 import { revertMerged } from './intents.ts'
+import { watchDeploys } from './deploy-watch.ts'
 import { acquireLock } from './lock.ts'
 import { gh } from './publish.ts'
 
@@ -33,6 +34,10 @@ export type WatchResult = {
         | 'waiting'
         | 'expired'
         | 'blocked'
+        | 'deploy-waiting'
+        | 'deploy-verified'
+        | 'deploy-unhealthy'
+        | 'deploy-late'
     detail: string
 }
 
@@ -242,5 +247,12 @@ export async function watchMerged(env: FixEnv): Promise<WatchResult[]> {
             lock.release()
         }
     }
+    for (const deploy of await watchDeploys(env))
+        if (deploy.outcome !== 'skipped')
+            results.push({
+                findingId: deploy.findingId,
+                outcome: `deploy-${deploy.outcome}`,
+                detail: deploy.detail,
+            })
     return results
 }
