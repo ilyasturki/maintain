@@ -131,7 +131,7 @@ function fixedVersion(vuln: OsvVuln, name: string, installed: string) {
 }
 
 const WINDOWS_ONLY =
-    /\bon windows\b|\bwindows[- ]only\b|\bwindows (systems?|platforms?|hosts?)\b|\bwin32\b/i
+    /(?<!non-)\b(on windows|windows[- ]only|windows (systems?|platforms?|hosts?)|win32)\b/i
 const OTHER_PLATFORMS = /\b(linux|unix|posix|macos|darwin|all platforms)\b/i
 
 export function limitedPlatform(vuln: OsvVuln): string | null {
@@ -144,7 +144,8 @@ export function limitedPlatform(vuln: OsvVuln): string | null {
             .toSorted()
             .join(' and ')
     const text = `${vuln.summary ?? ''}\n${(vuln.details ?? '').slice(0, 400)}`
-    if (WINDOWS_ONLY.test(vuln.summary ?? '') && !OTHER_PLATFORMS.test(text))
+    const headline = (vuln.summary ?? '').replaceAll(/\([^)]*\)/g, '')
+    if (WINDOWS_ONLY.test(headline) && !OTHER_PLATFORMS.test(text))
         return 'windows'
     return null
 }

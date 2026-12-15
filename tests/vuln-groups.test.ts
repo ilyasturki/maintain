@@ -253,6 +253,18 @@ test('platform and notice detection read the advisory', () => {
     ).toBeNull()
     expect(
         limitedPlatform({
+            id: 'GHSA-4',
+            summary: 'node-tar: SymbolicLink escape on non-Windows hosts',
+        }),
+    ).toBeNull()
+    expect(
+        limitedPlatform({
+            id: 'GHSA-5',
+            summary: 'Newline injection enables forgery (RCE on Windows)',
+        }),
+    ).toBeNull()
+    expect(
+        limitedPlatform({
             id: 'RUSTSEC-1',
             affected: [
                 { ecosystem_specific: { affects: { os: ['windows'] } } },
