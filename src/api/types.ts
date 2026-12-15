@@ -191,7 +191,7 @@ export type InboxResponse = {
     }
 }
 
-export type ActionBody = { reason?: string }
+export type ActionBody = { reason?: string; mode?: string }
 export type PauseResponse = { paused: boolean }
 export type ErrorResponse = { error: string }
 
