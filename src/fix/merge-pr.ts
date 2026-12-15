@@ -69,6 +69,21 @@ function gateProofs(a: Assessment): Proof[] {
     }))
 }
 
+function stillSettling(a: Assessment | null): boolean {
+    if (!a || a.action !== 'none') return false
+    const failed = a.gates.filter((g) => !g.ok)
+    return (
+        failed.length > 0
+        && failed.every(
+            (g) =>
+                g.name === 'old enough'
+                || (g.name === 'every check is green'
+                    && a.checks.state === 'pending')
+                || (g.name === 'can be merged' && a.mergeable === null),
+        )
+    )
+}
+
 function failedWords(a: Assessment | null): string {
     if (!a) return 'the pull request is no longer open'
     return a.gates
@@ -146,6 +161,7 @@ export async function runMergePr(
                 : outcome === 'error' ? 'error'
                 : outcome === 'failed_gate' ? 'failed_gate'
                 : outcome === 'proposed' ? 'proposed'
+                : outcome === 'parked' ? 'parked'
                 : 'merged',
             reason: detail.reason ?? null,
             attempt: n,
@@ -155,6 +171,10 @@ export async function runMergePr(
         const a = await assess(env, app, Number(wanted.number))
         if (a) proofs = gateProofs(a)
         updateAttempt(db, finding.id, n, { proofs })
+        if (stillSettling(a))
+            return conclude('parked', 'open', {
+                reason: failedWords(a),
+            })
         if (!a || a.action === 'none' || a.action !== wanted.action)
             return conclude('failed_gate', 'open', {
                 reason: failedWords(a) || a?.reason || 'it is no longer safe',

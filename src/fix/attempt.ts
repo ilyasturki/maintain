@@ -803,7 +803,12 @@ async function runLocked(
                     patch: { branch, prUrl },
                 })
             checkPause()
-            const merged = await mergePullRequest(env, dir, prUrl)
+            const merged = await mergePullRequest(
+                env,
+                dir,
+                prUrl,
+                headSha ?? undefined,
+            )
             if ('error' in merged)
                 return await conclude('proposed', 'proposed', {
                     reason: `the merge failed: ${merged.error}`,

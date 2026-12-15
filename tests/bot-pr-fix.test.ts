@@ -388,3 +388,37 @@ test('the plan for a robot pull request says merge or close, with no agent step'
     const plan = await planFix(proposed.w.env, proposed.ids[1] as string, true)
     expect(plan.outcome).toBe('proposed only: the policy mode is propose')
 })
+
+test('checks that are still running park the attempt without counting it, and the queue goes on', async () => {
+    const { w, hub, ids } = await setup([
+        PATCH,
+        { n: 2, ageDays: 3, after: { shop: '1.0.1' } },
+    ])
+    hub.state.checks = {
+        ...hub.state.checks,
+        h1: [{ name: 'check', status: 'in_progress', conclusion: null }],
+    }
+    const parked = await attemptFix(w.env, ids[1] as string)
+    expect(parked.status).toBe('parked')
+    expect(getFinding(w.db, ids[1] as string)).toMatchObject({
+        state: 'open',
+        attempts: 0,
+    })
+    const result = await processQueue(w.ctx, w.env)
+    expect(result.attempts.map((a) => a.status)).toContain('merged')
+    expect(hub.merged.some((m) => m.includes('/pull/2'))).toBe(true)
+})
+
+test('a pull request with a full page of files is never judged only dependency files', async () => {
+    const { w, hub, ids } = await setup([PATCH])
+    hub.state.pullFiles = {
+        1: Array.from({ length: 100 }, () => ({
+            filename: 'package-lock.json',
+            status: 'modified',
+        })),
+    }
+    const result = await attemptFix(w.env, ids[1] as string)
+    expect(result.status).toBe('failed_gate')
+    expect(result.reason).toContain('only dependency files change')
+    expect(hub.merged).toEqual([])
+})

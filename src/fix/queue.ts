@@ -1,6 +1,7 @@
 import type { Ctx } from '../core/ctx.ts'
 import type { Db } from '../core/db.ts'
 import { ConfigError } from '../core/errors.ts'
+import { getFinding } from '../core/finding.ts'
 import { isGloballyPaused } from '../core/meta.ts'
 import { resolvePolicy } from '../core/policy.ts'
 import { listApps } from '../core/registry.ts'
@@ -100,7 +101,11 @@ export async function processQueue(
         }
         result.attempts.push(attempt)
         if (attempt.status !== 'skipped') started++
-        if (attempt.status === 'parked') break
+        if (
+            attempt.status === 'parked'
+            && getFinding(env.db, id)?.fix !== 'merge-pr'
+        )
+            break
     }
     result.parkedUntil = parkedUntil(env)
     return result

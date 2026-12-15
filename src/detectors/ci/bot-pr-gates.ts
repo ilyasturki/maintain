@@ -253,6 +253,8 @@ async function readChanges(
     return { packages: [...seen.values()], unreadable }
 }
 
+const PAGE = 100
+
 export async function assessPull(
     ctx: Ctx,
     app: App,
@@ -268,11 +270,11 @@ export async function assessPull(
     ])
     const files = await ghJson<PullFile[]>(ctx, [
         'api',
-        `repos/${repo}/pulls/${pull.number}/files?per_page=100`,
+        `repos/${repo}/pulls/${pull.number}/files?per_page=${PAGE}`,
     ])
     const commits = await ghJson<PullCommit[]>(ctx, [
         'api',
-        `repos/${repo}/pulls/${pull.number}/commits?per_page=100`,
+        `repos/${repo}/pulls/${pull.number}/commits?per_page=${PAGE}`,
     ])
     const sha = detail.head.sha
     const checks = await checksState(ctx, repo, sha)
@@ -299,11 +301,14 @@ export async function assessPull(
     )
     gate(
         'only the robot pushed',
-        foreign.length === 0 && commits.length > 0,
+        foreign.length === 0 && commits.length > 0 && commits.length < PAGE,
         commits.length === 1 ?
             `the only commit is by ${pull.author}`
         :   `all ${commits.length} commits are by ${pull.author}`,
-        `${plural(foreign.length, 'commit', 'commits')} on the branch ${foreign.length === 1 ? 'is' : 'are'} not by ${pull.author}`,
+        commits.length === 0 ? 'the pull request has no commit'
+        : foreign.length === 0 ?
+            `${commits.length} commits are too many to check`
+        :   `${plural(foreign.length, 'commit', 'commits')} on the branch ${foreign.length === 1 ? 'is' : 'are'} not by ${pull.author}`,
     )
     const stray = files.filter(
         (f) =>
@@ -312,11 +317,11 @@ export async function assessPull(
     )
     gate(
         'only dependency files change',
-        files.length > 0 && stray.length === 0,
+        files.length > 0 && files.length < PAGE && stray.length === 0,
         `${plural(files.length, 'file', 'files')}, all manifests, lockfiles or pinned hashes`,
-        files.length === 0 ?
-            'the pull request changes no file'
-        :   `it also changes ${stray
+        files.length === 0 ? 'the pull request changes no file'
+        : stray.length === 0 ? `${files.length} files are too many to check`
+        : `it also changes ${stray
                 .slice(0, 3)
                 .map((f) => f.filename)
                 .join(', ')}`,
