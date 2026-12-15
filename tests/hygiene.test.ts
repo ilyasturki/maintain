@@ -291,7 +291,12 @@ test('maintain scan --watcher hygiene and --watcher ci work on temp repos', asyn
             'ci/not-running',
         ])
         expect(runs.find((run) => run.detector === 'ci/missing')?.found).toBe(1)
-        const listed = cli(home, ['findings', '--watcher', 'ci']).stdout
+        const listed = cli(home, [
+            'findings',
+            '--watcher',
+            'ci',
+            '--json',
+        ]).stdout
         expect(listed).toContain('Tests exist but no CI workflow runs them')
     } finally {
         home.cleanup()

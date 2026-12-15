@@ -76,7 +76,18 @@ import { channelNames } from '../notify/channels.ts'
 import { flushOutbox, digestFromState, queueDigest } from '../notify/phase.ts'
 import { TIERS, type Tier } from '../core/types.ts'
 import { rmSync as trashDir } from 'node:fs'
-import { type Style, ago, paint, stripAnsi, table, until } from './format.ts'
+import {
+    type Style,
+    ago,
+    paint,
+    stripAnsi,
+    table,
+    until,
+    wrap,
+} from './format.ts'
+import { COMMAND_HELP } from './help.ts'
+import type { RunSummary } from '../core/scan.ts'
+import { plainReason } from '../notify/text.ts'
 
 export type CliIo = {
     env: Record<string, string | undefined>
@@ -197,6 +208,7 @@ const BOOLEAN_FLAGS = new Set([
     'pending',
     'all',
     'data',
+    'verbose',
 ])
 
 function evidenceLines(evidence: Json): string[] {
@@ -309,13 +321,25 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
             return 0
         }
         const [command, ...rest] = parsed.args
+        if (command === 'version') {
+            io.out(`${io.version}\n`)
+            return 0
+        }
+        const helpFor = command === 'help' ? rest[0] : command
         if (
             parsed.flags.has('help')
             || command === undefined
             || command === 'help'
         ) {
-            io.out(HELP)
-            return command === undefined && !parsed.flags.has('help') ? 2 : 0
+            if (helpFor !== undefined && helpFor !== 'help') {
+                const text = COMMAND_HELP[helpFor]
+                if (!text)
+                    throw new UsageError(
+                        `unknown command "${helpFor}": see \`maintain --help\``,
+                    )
+                io.out(`${text}\n`)
+            } else io.out(HELP)
+            return 0
         }
         parsed.args = rest
         const json = parsed.flags.has('json')
@@ -407,10 +431,10 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                         detectors: DETECTORS,
                         watchers: watcher ? [watcher as Watcher] : undefined,
                     })
-                    print({ runs }, () =>
-                        runs.length === 0 ?
-                            'nothing to scan'
-                        :   table(
+                    print({ runs }, () => {
+                        if (runs.length === 0) return 'nothing to scan'
+                        if (parsed.flags.has('verbose'))
+                            return table(
                                 runs.map((r) => [
                                     r.appId,
                                     r.detector,
@@ -419,12 +443,13 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                                     :   paint(
                                             style,
                                             'red',
-                                            `failed: ${r.error}`,
+                                            `failed: ${plainReason(r.error)}`,
                                         ),
                                 ]),
                                 stripAnsi,
-                            ),
-                    )
+                            )
+                        return scanSummary(runs)
+                    })
                     return runs.some((r) => !r.ok) ? 1 : 0
                 }
                 case 'status': {
@@ -574,7 +599,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                                 ]),
                             ),
                         )
-                        return lines.join('\n')
+                        return wrap(lines.join('\n'))
                     })
                     return 0
                 }
@@ -1399,16 +1424,24 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
             if (command !== 'serve' && command !== 'daemon') db.close()
         }
     } catch (error) {
+        const known =
+            error instanceof UsageError
+            || error instanceof UserError
+            || error instanceof ConfigError
+        if (argv.includes('--json')) {
+            io.out(
+                `${JSON.stringify({ error: error instanceof Error ? error.message : String(error) })}\n`,
+            )
+            return 1
+        }
         if (error instanceof UsageError) {
             io.err(`maintain: ${error.message}\n`)
             return 2
         }
-        if (error instanceof UserError || error instanceof ConfigError) {
-            io.err(`maintain: ${error.message}\n`)
-            return 1
-        }
         io.err(
-            `maintain: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`,
+            known ?
+                `maintain: ${(error as Error).message}\n`
+            :   `maintain: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`,
         )
         return 1
     }
@@ -1449,6 +1482,39 @@ const COMMANDS = new Set([
     'review',
     'reviews',
 ])
+
+function scanSummary(runs: RunSummary[]): string {
+    const perApp = new Map<string, { checks: number; found: number }>()
+    for (const run of runs) {
+        const row = perApp.get(run.appId) ?? { checks: 0, found: 0 }
+        if (run.ok) {
+            row.checks++
+            row.found += run.found
+        }
+        perApp.set(run.appId, row)
+    }
+    const lines = [...perApp].map(
+        ([id, row]) =>
+            `${id}: ${row.found} finding${row.found === 1 ? '' : 's'} from ${row.checks} check${row.checks === 1 ? '' : 's'}`,
+    )
+    const causes = new Map<string, { checks: Set<string>; apps: Set<string> }>()
+    for (const run of runs) {
+        if (run.ok) continue
+        const reason = plainReason(run.error)
+        const cause = causes.get(reason) ?? {
+            checks: new Set<string>(),
+            apps: new Set<string>(),
+        }
+        cause.checks.add(run.detector)
+        cause.apps.add(run.appId)
+        causes.set(reason, cause)
+    }
+    for (const [reason, cause] of causes)
+        lines.push(
+            `${cause.checks.size} check${cause.checks.size === 1 ? '' : 's'} could not run on ${cause.apps.size} app${cause.apps.size === 1 ? '' : 's'}: ${reason}`,
+        )
+    return lines.join('\n')
+}
 
 function planText(plan: Awaited<ReturnType<typeof planFix>>): string {
     return [

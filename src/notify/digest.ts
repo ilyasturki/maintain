@@ -6,7 +6,7 @@ import {
     SEVERITIES,
     type Tier,
 } from '../core/types.ts'
-import { appLink, findingLink, plain } from './text.ts'
+import { appLink, findingLink, plain, plainReason } from './text.ts'
 import type { Item, Message } from './types.ts'
 
 const MAX_PER_SECTION = 5
@@ -92,13 +92,6 @@ function severityRank(severity: string): number {
     return at === -1 ? SEVERITIES.length : at
 }
 
-function reasonOf(error: string | null): string {
-    const line = (error ?? 'unknown error').split('\n')[0] ?? ''
-    if (/not logged in|gh auth login|Bad credentials|HTTP 401/i.test(line))
-        return 'gh is not logged in'
-    return line.replace(/^[\w/.-]+ on [\w./-]+: /, '').slice(0, 100)
-}
-
 function couldNotRun(db: Db, sinceIso: string | null): string | null {
     const rows = db
         .query<
@@ -114,7 +107,7 @@ function couldNotRun(db: Db, sinceIso: string | null): string | null {
     const apps = new Set(rows.map((r) => r.appId)).size
     const reasons = new Map<string, number>()
     for (const row of rows) {
-        const reason = reasonOf(row.error)
+        const reason = plainReason(row.error)
         reasons.set(reason, (reasons.get(reason) ?? 0) + 1)
     }
     const [top] = [...reasons.entries()].toSorted((a, b) => b[1] - a[1])

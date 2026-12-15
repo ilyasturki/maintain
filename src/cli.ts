@@ -48,4 +48,5 @@ const code = await runCli(process.argv.slice(2), {
             }
         :   undefined,
 })
-process.exit(code)
+process.exitCode = code
+setTimeout(() => process.exit(code), 5000).unref()

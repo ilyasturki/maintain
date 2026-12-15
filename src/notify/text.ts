@@ -40,3 +40,10 @@ export function proofLine(db: Db, finding: Finding): string {
     }
     return plain(firstLine(finding.detail)) || finding.severity
 }
+
+export function plainReason(error: string | null): string {
+    const line = (error ?? 'unknown error').split('\n')[0] ?? ''
+    if (/not logged in|gh auth login|Bad credentials|HTTP 401/i.test(line))
+        return 'gh is not logged in'
+    return line.replace(/^[\w/.-]+ on [\w./-]+: /, '').slice(0, 100)
+}

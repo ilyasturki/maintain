@@ -142,13 +142,13 @@ test('exit codes: 0 fine, 1 error, 2 usage', () => {
             /^\d+\.\d+\.\d+$/,
         )
         expect(cli(home, ['--help']).code).toBe(0)
-        expect(cli(home, []).code).toBe(2)
+        expect(cli(home, []).code).toBe(0)
         expect(cli(home, ['frobnicate']).code).toBe(2)
         expect(cli(home, ['scan', '--watcher', 'nonsense']).code).toBe(2)
         expect(cli(home, ['findings', '--bogus']).code).toBe(2)
         expect(cli(home, ['add']).code).toBe(2)
         expect(cli(home, ['log', '--limit', 'abc']).code).toBe(2)
-        expect(cli(home, ['findings', '--state', '--json']).code).toBe(2)
+        expect(cli(home, ['findings', '--state', '--json']).code).toBe(1)
         expect(cli(home, ['add', '-x']).code).toBe(2)
         const missing = cli(home, ['show', 'abcdef'])
         expect(missing.code).toBe(1)
@@ -420,6 +420,77 @@ test('a second daemon exits at once and names the process that holds the lock', 
             `another daemon is already running (process ${process.pid}`,
         )
         held.release()
+    } finally {
+        home.cleanup()
+    }
+})
+
+test('tables fit 80 columns by eliding the middle of the longest cell, and show wraps', () => {
+    const home = makeHome()
+    try {
+        const long = `Update ${'very-long-package-name-'.repeat(8)}to the latest release`
+        seed(home, {
+            apps: [{ id: 'wide' }],
+            findings: [
+                { app: 'wide', title: long, detail: `${'word '.repeat(60)}` },
+            ],
+        })
+        const listed = cli(home, ['findings']).stdout
+        for (const line of listed.split('\n'))
+            expect(line.length).toBeLessThanOrEqual(80)
+        expect(listed).toContain('…')
+        expect(listed).toContain('Update very')
+        expect(listed).toContain('latest release')
+        const id = JSON.parse(cli(home, ['findings', '--json']).stdout)
+            .findings[0].id as string
+        const shown = cli(home, ['show', id.slice(0, 8)]).stdout
+        for (const line of shown.split('\n'))
+            expect(line.length).toBeLessThanOrEqual(80)
+        expect(shown).toContain('very-long-package-name')
+    } finally {
+        home.cleanup()
+    }
+})
+
+test('scan prints a line per app, a line per cause, and everything with --verbose', () => {
+    const home = makeHome()
+    const repo = makeRepo({
+        name: 'TEST-scan',
+        files: { 'package.json': '{}' },
+    })
+    try {
+        cli(home, ['add', repo.path])
+        const plain = cli(home, ['scan'])
+        expect(plain.stdout).toMatch(
+            /^test-scan: \d+ findings? from \d+ checks?$/m,
+        )
+        expect(plain.stdout).not.toContain('hygiene/')
+        const verbose = cli(home, ['scan', '--verbose'])
+        expect(verbose.stdout).toContain('hygiene/')
+    } finally {
+        repo.cleanup()
+        home.cleanup()
+    }
+})
+
+test('help: per command with the valid values, bare maintain, version, and --json errors', () => {
+    const home = makeHome()
+    try {
+        expect(cli(home, ['mode', '--help']).stdout).toContain(
+            'Modes: report, propose, auto',
+        )
+        expect(cli(home, ['help', 'scan']).stdout).toContain(
+            'one of: security, deps, ci, hygiene, review',
+        )
+        expect(cli(home, ['help', 'nope']).code).toBe(2)
+        expect(cli(home, []).stdout).toContain('Usage: maintain')
+        expect(cli(home, ['version']).stdout.trim()).toMatch(/^\d+\.\d+\.\d+$/)
+        const failed = cli(home, ['show', 'abcdef', '--json'])
+        expect(failed.code).toBe(1)
+        expect(JSON.parse(failed.stdout)).toEqual({
+            error: expect.stringContaining('abcdef'),
+        })
+        expect(failed.stderr).toBe('')
     } finally {
         home.cleanup()
     }

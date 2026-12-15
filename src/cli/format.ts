@@ -10,28 +10,88 @@ export function paint(
     return style.color ? `\x1b[${CODES[name]}m${text}\x1b[0m` : text
 }
 
+export const WIDTH = 80
+const MIN_COLUMN = 12
+
+export function elide(text: string, width: number): string {
+    if (text.length <= width) return text
+    const head = Math.ceil((width - 1) / 2)
+    const tail = Math.floor((width - 1) / 2)
+    return `${text.slice(0, head)}…${tail > 0 ? text.slice(-tail) : ''}`
+}
+
 // Pads on the plain text, so ANSI codes in a cell do not break the alignment.
+// The widest column gives up space (its middle is elided) to keep rows within `max`.
 export function table(
     rows: string[][],
     plain: (cell: string) => string = (c) => c,
+    max = WIDTH,
 ): string {
     const widths: number[] = []
     for (const row of rows)
         row.forEach((cell, i) => {
             widths[i] = Math.max(widths[i] ?? 0, plain(cell).length)
         })
+    const gaps = Math.max(0, widths.length - 1) * 2
+    const excess = widths.reduce((n, w) => n + w, 0) + gaps - max
+    let flex = -1
+    if (excess > 0) {
+        flex = widths.indexOf(Math.max(...widths))
+        widths[flex] = Math.max(MIN_COLUMN, (widths[flex] as number) - excess)
+    }
+    const fit = (cell: string, i: number): string =>
+        i === flex && plain(cell) === cell ?
+            elide(cell, widths[i] as number)
+        :   cell
     return rows
         .map((row) =>
             row
-                .map((cell, i) =>
-                    i === row.length - 1 ?
-                        cell
-                    :   cell
-                        + ' '.repeat((widths[i] ?? 0) - plain(cell).length),
-                )
+                .map((raw, i) => {
+                    const cell = fit(raw, i)
+                    return i === row.length - 1 ?
+                            cell
+                        :   cell
+                                + ' '.repeat(
+                                    Math.max(
+                                        0,
+                                        (widths[i] ?? 0) - plain(cell).length,
+                                    ),
+                                )
+                })
                 .join('  ')
                 .trimEnd(),
         )
+        .join('\n')
+}
+
+export function wrap(text: string, width = WIDTH): string {
+    return text
+        .split('\n')
+        .map((line) => {
+            if (line.length <= width) return line
+            const indent = /^\s*/.exec(line)?.[0] ?? ''
+            const out: string[] = []
+            let current = indent
+            const room = Math.max(MIN_COLUMN, width - indent.length)
+            const words = line
+                .trim()
+                .split(/\s+/)
+                .flatMap((word) =>
+                    word.length > room ?
+                        (word.match(new RegExp(`.{1,${room}}`, 'gs')) ?? [])
+                    :   [word],
+                )
+            for (const word of words) {
+                const next =
+                    current.trim() === '' ? indent + word : `${current} ${word}`
+                if (next.length > width && current.trim() !== '') {
+                    out.push(current)
+                    current = indent + word
+                } else current = next
+            }
+            out.push(current)
+            return out.join('\n')
+        })
         .join('\n')
 }
 
