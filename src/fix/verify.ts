@@ -1,0 +1,207 @@
+import type { DiffSummary, Proof } from '../core/attempts.ts'
+import type { Ctx } from '../core/ctx.ts'
+import { type Finding, fingerprint } from '../core/finding.ts'
+import type { FixLimits } from '../core/policy.ts'
+import type { App } from '../core/registry.ts'
+import type { FixEnv } from './env.ts'
+import {
+    type CiCheck,
+    type Diff,
+    type ScanResult,
+    gateDetector,
+    gateNoNew,
+    gatePaths,
+    gateSecrets,
+    gateTestIntegrity,
+    gateTests,
+    pathPolicyFor,
+} from './gates.ts'
+import { type ProofCommand, type ProofRun, tail } from './proof.ts'
+
+export const GATE_WORDS: Record<string, string> = {
+    'gate:paths': 'it changed files it may not touch',
+    'gate:tests-kept': 'it removed or skipped tests',
+    'gate:no-secret': 'it would have committed a secret',
+    'gate:proof': "the app's own checks fail after the change",
+    'gate:detector-clean': 'the problem is still reported after the change',
+    'gate:no-new-findings': 'the change creates a new problem',
+    'gate:test-integrity': 'the agent weakened the tests',
+}
+
+export const gateWords = (name: string): string => GATE_WORDS[name] ?? name
+
+export type GateInput = {
+    env: FixEnv
+    finding: Finding
+    app: App
+    dir: string
+    base: string
+    diff: Diff
+    how: 'recipe' | 'agent'
+    agentTouched: boolean
+    extraPaths: string[]
+    limits: FixLimits
+    verifyText: string
+    command: ProofCommand
+    baseline: ProofRun | null
+    after: ProofRun | null
+    before: ScanResult
+    scanAfter: () => Promise<ScanResult>
+    add: (proof: Proof) => Proof
+}
+
+export function diffFiles(summary: DiffSummary): string[] {
+    return summary.files.map((f) => f.path)
+}
+
+async function ciCheck(ctx: Ctx, input: GateInput): Promise<CiCheck | null> {
+    const { finding, after, verifyText, dir } = input
+    if (!finding.detector.startsWith('ci/')) return null
+    if (finding.detector === 'ci/red') {
+        if (!after)
+            return {
+                ok: true,
+                notRun: true,
+                detail: 'not run: no proof command to rerun',
+            }
+        return {
+            ok: after.ok,
+            detail:
+                after.ok ?
+                    `${verifyText} passes, the check the red run was running`
+                :   `${verifyText} still fails`,
+        }
+    }
+    if (finding.detector === 'ci/missing') {
+        const files = await ctx.glob('.github/workflows/*.{yml,yaml}', dir)
+        if (files.length === 0)
+            return { ok: false, detail: 'no workflow file was written' }
+        for (const file of files) {
+            const text = (await ctx.readFile(`${dir}/${file}`)) ?? ''
+            try {
+                const parsed = Bun.YAML.parse(text) as Record<
+                    string,
+                    unknown
+                > | null
+                if (
+                    !parsed
+                    || typeof parsed !== 'object'
+                    || !('jobs' in parsed)
+                    || !('on' in parsed || 'true' in parsed)
+                )
+                    return {
+                        ok: false,
+                        detail: `${file} has no trigger or no jobs`,
+                    }
+            } catch (error) {
+                return {
+                    ok: false,
+                    detail: `${file} is not valid YAML: ${(error as Error).message.slice(0, 120)}`,
+                }
+            }
+        }
+        return {
+            ok: true,
+            detail: `${files.join(', ')} written and parsed as a workflow`,
+        }
+    }
+    return {
+        ok: true,
+        notRun: true,
+        detail: 'not run: the post-merge watch reads this one',
+    }
+}
+
+export async function runGates(input: GateInput): Promise<boolean> {
+    const { env, finding, app, dir, base, diff, add } = input
+    const gates: Proof[] = []
+    const record = (proof: Proof): Proof => {
+        gates.push(proof)
+        return add(proof)
+    }
+    const statics = [
+        record(
+            gatePaths(
+                diff,
+                pathPolicyFor(finding, input.how, input.extraPaths),
+                input.limits,
+            ),
+        ),
+        record(gateTests(diff)),
+        record(gateSecrets(diff)),
+        ...(input.agentTouched ?
+            [record(await gateTestIntegrity(env, dir, base, diff, finding))]
+        :   []),
+    ]
+    const skip = (name: string): Proof =>
+        record({
+            name,
+            ok: false,
+            detail: 'not run: an earlier gate failed',
+            durationMs: 0,
+            level: 'not-run',
+        })
+    if (!statics.every((g) => g.ok)) {
+        skip('gate:proof')
+        skip('gate:detector-clean')
+        skip('gate:no-new-findings')
+        return false
+    }
+    const { after, baseline, verifyText } = input
+    let proofOk = true
+    let proofDetail = 'not run: there is no proof command for this app'
+    let notRun = true
+    if (after && baseline) {
+        notRun = false
+        proofOk = after.ok
+        proofDetail =
+            after.ok ? `${verifyText} passes`
+            : after.timedOut ? `${verifyText} timed out`
+            : `${verifyText} fails:\n${tail(after.output, 12)}`
+        if (after.ok && baseline.passed !== null && after.passed !== null) {
+            if (after.passed < baseline.passed) {
+                proofOk = false
+                proofDetail = `fewer tests pass than at baseline (${after.passed} against ${baseline.passed})`
+            } else
+                proofDetail += `, ${after.passed} tests pass (baseline ${baseline.passed})`
+        }
+        if (after.ok && after.warnings > baseline.warnings)
+            proofDetail += `; ${after.warnings - baseline.warnings} new warnings against the baseline`
+    } else if (after) {
+        notRun = false
+        proofOk = after.ok
+        proofDetail = after.ok ? `${verifyText} passes` : `${verifyText} fails`
+    }
+    record({
+        name: 'gate:proof',
+        ok: proofOk,
+        detail: proofDetail,
+        durationMs: after?.durationMs ?? 0,
+        ...(notRun ? { level: 'not-run' as const } : {}),
+    })
+    const afterScan = await input.scanAfter()
+    const fixedKey = fingerprint(
+        app.id,
+        finding.detector,
+        finding.kind,
+        finding.subject,
+    )
+    record(
+        gateDetector(
+            finding,
+            afterScan,
+            fixedKey,
+            await ciCheck(env.ctx, input),
+        ),
+    )
+    record(
+        gateNoNew(
+            input.before,
+            afterScan,
+            finding.detector === 'ci/missing' && !app.remote ?
+                ['ci/not-running']
+            :   [],
+        ),
+    )
+    return gates.every((p) => p.ok)
+}

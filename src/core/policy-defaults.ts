@@ -12,6 +12,7 @@ export const DEFAULT_AUTO_MERGE = [
     'deps/flake-input-stale',
     'deps/lockfile-drift',
     'security/vuln',
+    'hygiene/no-gitignore',
 ]
 
 export function tierDefaults(tier: Tier): Partial<Policy> {

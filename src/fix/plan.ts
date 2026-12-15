@@ -61,7 +61,7 @@ export async function planFix(
         unchosen && !force ?
             { ok: false as const, reason: 'no mode chosen yet' }
         :   base
-    const proof = await detectProof(env.ctx, app.path, repo.verify)
+    const proof = await detectProof(env.ctx, app.path, repo.verify, app.stacks)
     const how = finding.fix === 'agent' || !finding.recipe ? 'agent' : 'recipe'
     const parked = how === 'agent' ? parkedUntil(env) : null
     const reasons: string[] = []

@@ -1,7 +1,9 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { FixEnv } from './env.ts'
+import { isSecretFile } from './gates.ts'
 import { git } from './git.ts'
+import { repairable } from './paths.ts'
 
 export type Repair = {
     rule: string
@@ -24,7 +26,10 @@ const nixHashMismatch: RepairRule = {
         if (!match) return null
         const [, specified, got] = match as unknown as [string, string, string]
         const found = await git(env, cwd, ['grep', '-l', '-F', specified])
-        const files = found.stdout.split('\n').filter(Boolean)
+        const files = found.stdout
+            .split('\n')
+            .filter(Boolean)
+            .filter((file) => repairable(file) && !isSecretFile(file))
         if (files.length === 0) return null
         for (const file of files) {
             const path = join(cwd, file)

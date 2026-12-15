@@ -20,6 +20,7 @@ function npmInstallRecipe(pm: string, dir: string, lock: string): Recipe {
         : ['bun', 'install']
     return {
         commands: [command],
+        network: true,
         allowedPaths: [lock, inRepo(dir, 'package.json')],
     }
 }
@@ -72,6 +73,7 @@ export const lockfileMissing: Detector = {
             const lock = inRepo(dir, 'uv.lock')
             report(path, lock, {
                 commands: [['uv', 'lock']],
+                network: true,
                 allowedPaths: [lock, path],
             })
         }
@@ -87,6 +89,7 @@ export const lockfileMissing: Detector = {
             const lock = inRepo(dir, 'Cargo.lock')
             report(path, lock, {
                 commands: [['cargo', 'generate-lockfile']],
+                network: true,
                 allowedPaths: [lock],
             })
         }

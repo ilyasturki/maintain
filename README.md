@@ -16,33 +16,33 @@ nix build .#default                  # ./result/bin/maintain, one executable wit
 maintain init ~/Projects
 ```
 
-| Command                                                               | What it does                                                           |
-| --------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `maintain add <path>...`                                              | register git repositories (twice is a no-op)                           |
-| `maintain apps` / `remove <app>`                                      | list or unregister apps                                                |
-| `maintain scan [app...] [--watcher w]`                                | run the detectors now                                                  |
-| `maintain status`                                                     | open findings per severity, last scan, paused                          |
-| `maintain findings [app] [--state s] [--watcher w]`                   | list findings; `--state` is a state, `active` (default) or `all`       |
-| `maintain show <finding>`                                             | one finding with events and attempts; an id prefix works               |
-| `maintain dismiss` / `reopen <finding>`                               | ignore a finding (`--for 90d` lets it lapse) / bring it back           |
-| `maintain approve` / `reject` / `undo <finding>`                      | merge a proposed fix, close it, or revert a merged one                 |
-| `maintain fix [<finding> \| --next \| --pending]`                     | prove and propose a fix now; `--dry-run` prints the plan only          |
-| `maintain attempts <finding>`                                         | every attempt with its proofs                                          |
-| `maintain review <app> [--kind k] [--dry-run]`                        | run the monthly agent review now; `--dry-run` prints what it would get |
-| `maintain reviews [app]`                                              | past reviews with cost, time, kept and dropped items                   |
-| `maintain pause` / `resume [app]`                                     | no app means everything                                                |
-| `maintain log [app] [--limit n]`                                      | the audit log, oldest first                                            |
-| `maintain serve [--port n] [--host h]`                                | web app and JSON API, `127.0.0.1:4680` by default                      |
-| `maintain run`                                                        | one tick: scan what is due, then notify                                |
-| `maintain due`                                                        | per app and watcher: last run, next run, why                           |
-| `maintain daemon [--interval s]`                                      | tick every minute until SIGTERM or SIGINT                              |
-| `maintain install --systemd [--dir d]`                                | write the user unit and print the commands to enable it                |
-| `maintain discover <dir>... [--depth 2] [--yes]`                      | find git repos and add them after confirmation                         |
-| `maintain tier <app> <tier>`                                          | `prod`, `side` or `archived`                                           |
-| `maintain prod add\|list\|remove\|check`                              | watch an app in production, public urls only, see Production           |
-| `maintain watchers [app]`                                             | every watcher and detector with its state and last run                 |
-| `maintain digest [--print]`                                           | build the digest now; `--print` shows it without sending               |
-| `maintain doctor`                                                     | health checks with a fix per failure, exit 1 if a required one fails   |
+| Command                                                               | What it does                                                                          |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `maintain add <path>...`                                              | register git repositories (twice is a no-op)                                          |
+| `maintain apps` / `remove <app>`                                      | list or unregister apps                                                               |
+| `maintain scan [app...] [--watcher w]`                                | run the detectors now                                                                 |
+| `maintain status`                                                     | open findings per severity, last scan, paused                                         |
+| `maintain findings [app] [--state s] [--watcher w]`                   | list findings; `--state` is a state, `active` (default) or `all`                      |
+| `maintain show <finding>`                                             | one finding with events and attempts; an id prefix works                              |
+| `maintain dismiss` / `reopen <finding>`                               | ignore a finding (`--for 90d` lets it lapse) / bring it back, also one waiting on you |
+| `maintain approve` / `reject` / `undo <finding>`                      | merge a proposed fix, close it, or revert a merged one                                |
+| `maintain fix [<finding> \| --next \| --pending]`                     | prove and propose a fix now; `--dry-run` prints the plan only                         |
+| `maintain attempts <finding>`                                         | every attempt with its proofs                                                         |
+| `maintain review <app> [--kind k] [--dry-run]`                        | run the monthly agent review now; `--dry-run` prints what it would get                |
+| `maintain reviews [app]`                                              | past reviews with cost, time, kept and dropped items                                  |
+| `maintain pause` / `resume [app]`                                     | no app means everything                                                               |
+| `maintain log [app] [--limit n]`                                      | the audit log, oldest first                                                           |
+| `maintain serve [--port n] [--host h]`                                | web app and JSON API, `127.0.0.1:4680` by default                                     |
+| `maintain run`                                                        | one tick: scan what is due, then notify                                               |
+| `maintain due`                                                        | per app and watcher: last run, next run, why                                          |
+| `maintain daemon [--interval s]`                                      | tick every minute until SIGTERM or SIGINT                                             |
+| `maintain install --systemd [--dir d]`                                | write the user unit and print the commands to enable it                               |
+| `maintain discover <dir>... [--depth 2] [--yes]`                      | find git repos and add them after confirmation                                        |
+| `maintain tier <app> <tier>`                                          | `prod`, `side` or `archived`                                                          |
+| `maintain prod add\|list\|remove\|check`                              | watch an app in production, public urls only, see Production                          |
+| `maintain watchers [app]`                                             | every watcher and detector with its state and last run                                |
+| `maintain digest [--print]`                                           | build the digest now; `--print` shows it without sending                              |
+| `maintain doctor`                                                     | health checks with a fix per failure, exit 1 if a required one fails                  |
 | `maintain init` walks you through six steps and is safe to run twice: |
 
 1. Checks the tools it needs (`git`, and optionally `gh`, `nix`, `osv-scanner`, `gitleaks`, `claude`) and says how to get each missing one.
@@ -110,7 +110,7 @@ Your repositories are never touched by any of these. A second `maintain daemon` 
 | `maintain doctor`                                   | health checks with a fix per failure, exit 1 if a required one fails |
 
 Every read command takes `--json`: the output is complete before the process exits (pipes are safe), an error is `{ "error": "…" }` on stdout with exit 1, and the shape is the same as as the matching API response (`src/api/types.ts`): `add` gives `{added}`, `apps` `{apps}`, `scan` `{runs}`, `status` the status response, `findings` `{findings}`, `show` `{finding}`, `log` `{events}`.
-Exit codes: 0 fine, 1 error, 2 usage; a bare `maintain` prints help and exits 0. Colour only on a TTY, tables fit 80 columns, app ids match in any case, and `scan` prints one line per app (`--verbose` for the table).
+Exit codes: 0 fine, 1 error, 2 usage, 3 a fix skipped or parked; a bare `maintain` prints help and exits 0. Colour only on a TTY, tables fit 80 columns, app ids match in any case, and `scan` prints one line per app (`--verbose` for the table).
 
 Data lives in `$MAINTAIN_HOME` (default `$XDG_STATE_HOME/maintain`, file `maintain.db`).
 An optional `$XDG_CONFIG_HOME/maintain/config.toml` sets the default policy and an optional `.maintain.toml` at a repo root overrides the policy and tier of that app:
@@ -255,31 +255,36 @@ A fix never runs in your checkout. The tool works in its own clone at `$MAINTAIN
 
 Before anything runs, the code checks, in this order: the policy mode (`report` does nothing), the app and global pause, `maxAttempts`, `maxFixesPerDay`, the daily agent budget and attempt cap, that no other attempt runs on the app (a lock file; a stale one is taken over), and the backoff since the last attempt. `maintain fix <finding>` queues past the daily cap but never past a pause.
 
-The proof command is `[verify] command` from `.maintain.toml`, else detected by stack (`bun run check` or `bun test`, `nix flake check`, `go test ./...`, `cargo test`, `pytest`). Its strength is `strong` when it ran at least one test, `weak` for build or lint only, `none` when nothing was found. Only `strong` can be merged without you.
+The proof command is `[verify] command` from `.maintain.toml`, else detected by stack (`bun run check`, `bun run test` or `bun test` for a Bun project with test files, `nix flake check`, `go test ./...`, `cargo test`, `pytest`). Its strength is `strong` when it ran at least one test, `weak` for build or lint only, `none` when nothing was found. Only `strong` can be merged without you. A step that could not run shows as `not run` in the attempt, the pull request and the web app, and is never counted as passed.
+
+Every command run in a clone (install, baseline, recipe, proof, repair) gets a cleaned environment: `PATH`, locale, `TZ`, `TMPDIR`, the certificate and nix variables, `CI=1` and a `HOME` that is a scratch directory inside `$MAINTAIN_HOME`. `GH_TOKEN`, `ANTHROPIC_*` and everything else in the daemon's environment are left out; the tool's own `gh` and `git push` keep what they need. When `bwrap` is on `PATH`, proofs and recipes also run in a sandbox: the whole file system read-only except the clone and the scratch home, your secret folders (`.ssh`, `.gnupg`, `.aws`, `.config/gh`, `.config/claude`) hidden, and no network unless the recipe says `network = true` (dependency recipes do; the install step always has it). `maintain doctor` says whether the sandbox is active.
 
 The steps, each one an audit event, each gate a row of the attempt's proofs:
 
-1. Baseline: the proof command on the untouched base. A red baseline stops the fix and asks you (unless the finding is a CI one). With a GitHub remote, a red default-branch CI stops it too.
-2. Apply: the recipe's commands (deterministic fix) or one headless `claude -p` run (agent fix). A nix `hash mismatch` is repaired by a table rule before the agent is asked.
-3. Gates, all required:
-    1. the diff stays inside the allowed paths and under the size cap; an agent never touches a workflow file (unless the finding is CI), a lockfile (unless deps or security), `.git` or a secret file name;
-    2. no test file deleted, no test newly skipped;
-    3. the proof passes, with at least as many passing tests as the baseline;
-    4. the finding's own detector no longer reports it on the clone;
-    5. a scan of the clone by every detector shows no new finding at medium or higher than a scan of the base;
-    6. no secret pattern in the added lines.
-4. Any red gate deletes the branch and records `failed_gate` with the failing proofs. The finding goes back to `open`, or to `gave_up` once the attempts are used up.
-5. All green: one Conventional Commit naming the finding.
+1. Baseline: the proof command on the untouched base. A red baseline stops the fix: the finding goes to `needs_you` ("the app is already failing its own checks"), no branch is made, and `maintain fix` exits 3 (unless the finding is a CI one). With a GitHub remote, a red default-branch CI stops it too.
+2. Apply: the recipe's commands (deterministic fix) or one headless `claude -p` run (agent fix). The agent runs with `--safe-mode` (the repository's `CLAUDE.md`, hooks, settings and MCP servers are not loaded), a clean environment, and only `Read`, `Edit`, `Write`, `Glob` and `Grep`, each limited to the clone (`./**`). It has no shell, so it cannot run the repository's code: the proof runs after it answers. A read outside the clone is denied and counted in the attempt. A nix `hash mismatch` is repaired by a table rule before the agent is asked; the rule may only edit tracked files that hold the exact hash, never `.git`, `.github`, `.maintain.toml` or a secret file name. When the proof fails after a recipe, one agent repair step may follow, limited to the recipe's paths plus the files the repair rule edited.
+3. Gates, all required, in this order:
+    1. `gate:paths`: the diff stays under the size cap and inside the paths allowed for the finding. A recipe fix may touch what the recipe lists. An agent fix may touch the manifests, lockfiles and source files of a deps or security finding, the workflow files and source of a CI finding, `README*` and `docs/` for a missing README. Nobody may touch `.git`, `.maintain.toml`, a secret file name or a path outside the repository, and a workflow file is only allowed for a CI finding;
+    2. `gate:tests-kept`: no test file deleted, no test newly skipped;
+    3. `gate:no-secret`: no secret pattern in the added lines;
+    4. `gate:test-integrity`, only when an agent wrote any part of the diff: it counts `expect(`, `assert` and `t.Error`/`t.Fatal` per test file before and after. A modified test file or snapshot is flagged amber ("the agent changed 2 test files"); a deleted test file, fewer assertions or a changed snapshot is red, unless the finding is a red CI run naming that file, which stays amber;
+    5. `gate:proof`: the proof passes, with at least as many passing tests as the baseline;
+    6. `gate:detector-clean`: the finding's own detector no longer reports it on the clone. For a red CI run it reruns the proof command; for a missing workflow it checks that a workflow file exists and parses with a trigger and jobs;
+    7. `gate:no-new-findings`: a scan of the clone by every detector shows no new finding at medium or higher than a scan of the base (a missing-workflow fix on an app with no GitHub remote does not count its own "workflows can never run" finding).
+4. A gate after a red one shows `not run`. Any red gate deletes the branch and records `failed_gate` with the failing proofs; the finding goes back to `open`, or to `gave_up` once the attempts are used up. `maintain fix` says `fix refused: <the gate in plain words>` and exits 1.
+5. All green: one Conventional Commit naming the finding, with the commit it proved recorded as the attempt's `head_sha`.
 
 Then it proposes or merges, failing closed:
 
 - With a GitHub remote it pushes the branch and opens a pull request whose body lists what was found, the fix, the proofs, the diff stat and how to undo it. Without one it pushes the branch to your repo as a ref only.
-- It merges alone only when the policy mode is `auto`, the kind is in `autoMerge`, the proof is `strong`, every gate is green, and the pull request checks are green (or the repo has no workflow). An app has no mode until you choose one. Default `autoMerge`: patch and minor dependency updates, stale flake inputs, lockfile drift, vulnerabilities with a deterministic fix. Your config overrides all of it.
-- Without a remote it merges by pushing to the default branch only when that branch is not checked out in your repo, or by `git merge --ff-only` only when your checkout is clean. Otherwise the finding goes to `needs_you` with the command to run.
-- `approve` merges a proposed fix through the same checks minus the policy mode. `reject [--reason]` closes it and the finding is not retried without a `fix`. `undo [--reason]` reverts the merge. The reason is stored, shown by `maintain show`, and given to the next agent attempt as data.
-- After a merge it did alone, the tool reads the default branch CI for the merged commit. A red run within 24 hours, with no human commit since, reverts it by itself, holds the finding and flags it `needs_you`. A green run closes the watch. An app with no CI has no watch, and the pull request says so.
+- It merges alone only when the policy mode is `auto`, the kind is in `autoMerge`, the proof is `strong`, every gate is green and none is amber, and the pull request checks are green (or the repo has no workflow). A fix an agent wrote any part of, a repair step included, is only proposed unless `[policy] agentAutoMerge = true`. An app has no mode until you choose one. Default `autoMerge`: patch and minor dependency updates, stale flake inputs, lockfile drift, vulnerabilities with a deterministic fix, a missing `.gitignore`. Your config overrides all of it.
+- Without a remote it merges alone by pushing to the default branch only when that branch is not checked out in your repo. When it is checked out, the fix stays proposed and says the exact command (`git -C <repo> merge --ff-only <branch>`); only an explicit `approve` fast-forwards it, and only when your checkout is clean.
+- `approve` merges what was proven: the branch tip must equal the attempt's `head_sha`. When it moved, every gate runs again on the new tip and the merge is refused with the reason if one is red. Through a pull request the merge is pinned to that commit. `reject [--reason]` closes it and the finding is not retried without a `fix`. `undo [--reason]` reverts the merge. The reason is stored, shown by `maintain show`, and given to the next agent attempt as data.
+- After a merge it did alone, the tool reads the default branch CI for the merged commit. A red run within 24 hours, with no human commit since, reverts it by itself, holds the finding and flags it `needs_you`. A green run closes the watch. An app with no CI has no watch, and the pull request says so. A scan that no longer reports a merged finding does not resolve it while its watch is open, nor for 7 days after a merge done alone, so `undo` and the watch keep working and the web app keeps it under "Done alone" with its Undo.
 
-The tool never: works in or modifies your checkout, merges a weak or unproven fix alone, merges on a red default-branch CI, kills or restarts a process it did not start, binds a port in your dev range, opens a GUI or plays a sound, deletes or skips a test to make a fix pass, retries a rejected or reverted fix by itself, or acts while paused. `maintain scan <app>` still works on a paused app.
+`maintain fix` exits 0 when the fix was merged (`fixed and merged`) or proposed (`fix proposed`), 1 when a gate failed or the attempt errored, and 3 when it was skipped, parked or waits for you. `maintain log` names the proof on each proof event, and `maintain run` reports a skipped fix once per reason, not once per app.
+
+The tool never: modifies your checkout on its own (only an explicit `approve` fast-forwards it, and only when it is clean), merges a weak or unproven fix alone, merges an agent-written fix alone unless `agentAutoMerge` is on, merges on a red default-branch CI, kills or restarts a process it did not start, binds a port in your dev range, opens a GUI or plays a sound, deletes or skips a test to make a fix pass, retries a rejected or reverted fix by itself, or acts while paused. `maintain scan <app>` still works on a paused app.
 
 ## The monthly review
 

@@ -78,6 +78,7 @@ export type Policy = {
     maxFixesPerDay: number
     maxAttempts: number
     budgetUsdPerFix: number
+    agentAutoMerge: boolean
 }
 
 export type Json =

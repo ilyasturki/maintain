@@ -224,6 +224,7 @@ test('outdated groups npm packages per update class with cooldown and explicit-t
     expect(patch.recipe).toEqual({
         commands: [['bun', 'add', 'b@1.2.1']],
         allowedPaths: ['package.json', 'bun.lock'],
+        network: true,
     })
     expect(minor.evidence).toMatchObject({
         packages: [{ name: 'a', target: '1.1.0' }],

@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
-import { runAgent } from '../agent/run.ts'
+import { AGENT_TOOLS, runAgent } from '../agent/run.ts'
 import { NIX_HASH_STEP } from '../detectors/deps/nix-hash.ts'
 import { refreshNixHashes } from './nix-hash.ts'
 import { fixPrompt } from '../agent/prompt.ts'
@@ -31,15 +31,12 @@ import {
     tierDefaults,
 } from './eligibility.ts'
 import { CI_ENV, FixError, type FixEnv } from './env.ts'
+import { cloneCtx, sandboxActive } from './sandbox.ts'
+import { gateWords, runGates } from './verify.ts'
 import {
     type Diff,
     type ScanResult,
     computeDiff,
-    gateDetector,
-    gateNoNew,
-    gatePaths,
-    gateSecrets,
-    gateTests,
     pathPolicyFor,
     scanClone,
 } from './gates.ts'
@@ -56,11 +53,13 @@ import {
 } from './proof.ts'
 import {
     defaultBranchCiRed,
+    checkedOutAt,
     deleteRemoteBranch,
     fastForwardDefault,
     hasWorkflow,
     mergePullRequest,
     openPullRequest,
+    checksWords,
     pullRequestChecks,
     pushBranch,
 } from './publish.ts'
@@ -327,12 +326,21 @@ async function runLocked(
         prepared = true
         note(env, finding, 'clone_ready', { attempt: n, branch, base })
 
-        const command: ProofCommand = await detectProof(ctx, dir, repo.verify)
+        const sandbox = await sandboxActive(env)
+        const recipeNetwork =
+            how === 'recipe' && finding.recipe?.network === true
+        const proofCtx = cloneCtx(env, { network: recipeNetwork, sandbox })
+        const installCtx = cloneCtx(env, { network: true, sandbox })
+        const command: ProofCommand = await detectProof(
+            ctx,
+            dir,
+            repo.verify,
+            app.stacks,
+        )
         const verifyText = displayCommand(command.argv)
         const timeout = limits.proofTimeoutMinutes * 60_000
-        const detector = env.detectors.find((d) => d.id === finding.detector)
 
-        const install = await installDependencies(ctx, dir, timeout)
+        const install = await installDependencies(installCtx, dir, timeout)
         if (install)
             add({
                 name: 'install',
@@ -349,11 +357,12 @@ async function runLocked(
             add({
                 name: 'baseline',
                 ok: true,
-                detail: 'no proof command found for this app: a fix can be proposed, never merged alone',
+                detail: 'not run: no proof command found for this app, so a fix can be proposed but never merged alone',
                 durationMs: 0,
+                level: 'not-run',
             })
         else {
-            baseline = await runProof(ctx, command, dir, timeout)
+            baseline = await runProof(proofCtx, command, dir, timeout)
             add({
                 name: 'baseline',
                 ok: baseline.ok,
@@ -393,6 +402,7 @@ async function runLocked(
         checkPause()
 
         const extraPaths: string[] = []
+        let agentTouched = how === 'agent'
         let summary: string | null = null
         const dossierText =
             finding.fix === 'feature' ?
@@ -409,8 +419,8 @@ async function runLocked(
             failure?: string,
         ): Promise<'ok' | AttemptResult> => {
             const prior = await previousReason(env, finding.id)
-            const pathPolicy = pathPolicyFor(finding, true, [])
-            const bashRule = verifyText ? [`Bash(${verifyText}:*)`] : []
+            agentTouched = true
+            const pathPolicy = pathPolicyFor(finding, how, extraPaths)
             const result = await runAgent<FixVerdict>(ctx, {
                 cwd: dir,
                 prompt:
@@ -419,15 +429,9 @@ async function runLocked(
                             finding,
                             dossier: dossierText,
                             paths: pathPolicy.allowed,
-                            verify:
-                                verifyText
-                                || 'none: there is no check command, do not run anything',
                         })
                     :   fixPrompt({
                             finding,
-                            verify:
-                                verifyText
-                                || 'none: there is no check command, do not run anything',
                             paths: pathPolicy.allowed,
                             failure,
                             previous: prior ?? undefined,
@@ -435,14 +439,7 @@ async function runLocked(
                 schema: FIX_SCHEMA,
                 budgetUsd: Math.max(0.01, budgetUsd - cost),
                 timeoutMs: env.agentTimeoutMs ?? 15 * 60_000,
-                allowedTools: [
-                    'Read',
-                    'Edit',
-                    'Write',
-                    'Glob',
-                    'Grep',
-                    ...bashRule,
-                ],
+                allowedTools: AGENT_TOOLS,
                 model: AGENT_MODEL,
                 bin: env.claudeBin,
             })
@@ -512,10 +509,14 @@ async function runLocked(
                 await mkdir(dirname(target), { recursive: true })
                 await writeFile(target, content)
             }
+            const recipeCtx = cloneCtx(env, {
+                network: finding.recipe?.network === true,
+                sandbox,
+            })
             for (const argv of finding.recipe?.commands ?? []) {
                 if (argv[0] === NIX_HASH_STEP) {
                     const step = await refreshNixHashes(
-                        ctx,
+                        cloneCtx(env, { network: true, sandbox }),
                         dir,
                         argv.slice(1),
                         timeout,
@@ -532,12 +533,16 @@ async function runLocked(
                         reason: 'the nix hash could not be refreshed',
                     })
                 }
-                const run = await ctx.exec(argv[0] as string, argv.slice(1), {
-                    cwd: dir,
-                    env: CI_ENV,
-                    timeoutMs: timeout,
-                    group: true,
-                })
+                const run = await recipeCtx.exec(
+                    argv[0] as string,
+                    argv.slice(1),
+                    {
+                        cwd: dir,
+                        env: CI_ENV,
+                        timeoutMs: timeout,
+                        group: true,
+                    },
+                )
                 if (run.code !== 0) {
                     add({
                         name: 'apply',
@@ -600,7 +605,7 @@ async function runLocked(
 
         let after: ProofRun | null = null
         if (command.strength !== 'none') {
-            after = await runProof(ctx, command, dir, timeout)
+            after = await runProof(proofCtx, command, dir, timeout)
             let repairs = 0
             let agentRepaired = false
             while (!after.ok && !after.timedOut) {
@@ -618,7 +623,7 @@ async function runLocked(
                         durationMs: 0,
                     })
                     await gitOut(env, dir, ['add', '-A'])
-                    after = await runProof(ctx, command, dir, timeout)
+                    after = await runProof(proofCtx, command, dir, timeout)
                     continue
                 }
                 if (how === 'recipe' && !agentRepaired && budgetUsd > 0) {
@@ -626,7 +631,7 @@ async function runLocked(
                     const step = await runAgentStep(tail(after.output, 40))
                     if (step !== 'ok') return step
                     diff = await stage()
-                    after = await runProof(ctx, command, dir, timeout)
+                    after = await runProof(proofCtx, command, dir, timeout)
                     continue
                 }
                 break
@@ -636,81 +641,36 @@ async function runLocked(
         diffSummary = diff.summary
         checkPause()
 
-        const pathGate = gatePaths(
-            diff,
+        const green = await runGates({
+            env,
             finding,
-            pathPolicyFor(
-                finding,
-                how === 'agent' || proofs.some((p) => p.name === 'agent'),
-                extraPaths,
-            ),
+            app,
+            dir,
+            base,
+            diff,
+            how,
+            agentTouched,
+            extraPaths,
             limits,
-        )
-        const staticGates = [
-            add(pathGate),
-            add(gateTests(diff)),
-            add(gateSecrets(diff)),
-        ]
-        const skip = (name: string): Proof =>
-            add({
-                name,
-                ok: false,
-                detail: 'not run: an earlier gate failed',
-                durationMs: 0,
-            })
-        let green = staticGates.every((g) => g.ok)
-        let afterScan: ScanResult | null = null
-        if (!green) {
-            skip('gate:proof')
-            skip('gate:detector-clean')
-            skip('gate:no-new-findings')
-        } else {
-            let proofOk = true
-            let proofDetail = 'no proof command: nothing could be run'
-            if (after && baseline) {
-                proofOk = after.ok
-                proofDetail =
-                    after.ok ? `${verifyText} passes`
-                    : after.timedOut ? `${verifyText} timed out`
-                    : `${verifyText} fails:\n${tail(after.output, 12)}`
-                if (
-                    after.ok
-                    && baseline.passed !== null
-                    && after.passed !== null
-                ) {
-                    if (after.passed < baseline.passed) {
-                        proofOk = false
-                        proofDetail = `fewer tests pass than at baseline (${after.passed} against ${baseline.passed})`
-                    } else
-                        proofDetail += `, ${after.passed} tests pass (baseline ${baseline.passed})`
-                }
-                if (after.ok && after.warnings > baseline.warnings)
-                    proofDetail += `; ${after.warnings - baseline.warnings} new warnings against the baseline`
-            } else if (after && !baseline) {
-                proofOk = after.ok
-                proofDetail =
-                    after.ok ? `${verifyText} passes` : `${verifyText} fails`
-            }
-            add({
-                name: 'gate:proof',
-                ok: proofOk,
-                detail: proofDetail,
-                durationMs: after?.durationMs ?? 0,
-            })
-            afterScan = await scanClone(ctx, env.detectors, app, dir)
-            const fixedKey = detector ? await fingerprintKey(app, finding) : ''
-            add(gateDetector(finding, afterScan, fixedKey))
-            add(gateNoNew(before, afterScan))
-            green = proofs
-                .filter((p) => p.name.startsWith('gate:'))
-                .every((p) => p.ok)
-        }
+            verifyText,
+            command,
+            baseline,
+            after,
+            before,
+            scanAfter: () => scanClone(ctx, env.detectors, app, dir),
+            add,
+        })
         if (!green) {
             const red = proofs
-                .filter((p) => p.name.startsWith('gate:') && !p.ok)
+                .filter(
+                    (p) =>
+                        p.name.startsWith('gate:')
+                        && !p.ok
+                        && p.level !== 'not-run',
+                )
                 .map((p) => p.name)
             return await conclude('failed_gate', 'open', {
-                reason: `gates red: ${red.join(', ')}`,
+                reason: red.map(gateWords).join('; '),
             })
         }
         checkPause()
@@ -729,13 +689,27 @@ async function runLocked(
         if (command.strength !== 'strong')
             reasons.push(`the proof is ${command.strength}`)
         if (mergeBlocked) reasons.push(mergeBlocked)
+        if (proofs.some((p) => p.level === 'amber'))
+            reasons.push('a check was flagged amber and needs a human look')
+        if (agentTouched && !policy.agentAutoMerge)
+            reasons.push(
+                'an agent wrote part of this fix, and agentAutoMerge is off for this app',
+            )
+        const ownerCheckout =
+            !app.remote ?
+                await checkedOutAt(env, app.path, app.defaultBranch)
+            :   null
+        if (ownerCheckout !== null)
+            reasons.push(
+                `merging would move your checkout of ${app.defaultBranch}: run git -C ${ownerCheckout} merge --ff-only ${branch}, or approve`,
+            )
         const mergeNote =
             reasons.length === 0 ?
                 'Eligible to merge alone when the checks of this pull request are green.'
             :   `Waits for the owner: ${reasons.join('; ')}.`
         const body = prBody({
             finding,
-            how: proofs.some((p) => p.name === 'agent') ? 'agent' : 'recipe',
+            how: agentTouched ? 'agent' : 'recipe',
             proofs,
             diff: diff.summary,
             branch,
@@ -809,16 +783,16 @@ async function runLocked(
             const checks = await pullRequestChecks(env, dir, prUrl, workflow)
             add({
                 name: 'pr-checks',
-                ok: checks === 'green' || checks === 'none',
+                ok: checks.state === 'green' || checks.state === 'none',
                 detail:
-                    checks === 'none' ?
+                    checks.state === 'none' ?
                         'the repository has no workflow'
-                    :   `the pull request checks are ${checks}`,
+                    :   checksWords(checks),
                 durationMs: 0,
             })
-            if (checks === 'red' || checks === 'timeout')
+            if (checks.state === 'red' || checks.state === 'timeout')
                 return await conclude('proposed', 'proposed', {
-                    reason: `the pull request checks are ${checks}`,
+                    reason: checksWords(checks),
                     patch: { branch, prUrl },
                 })
             checkPause()
@@ -862,11 +836,6 @@ async function runLocked(
         const message = error instanceof Error ? error.message : String(error)
         return await conclude('error', 'open', { error: message })
     }
-}
-
-async function fingerprintKey(app: App, finding: Finding): Promise<string> {
-    const { fingerprint } = await import('../core/finding.ts')
-    return fingerprint(app.id, finding.detector, finding.kind, finding.subject)
 }
 
 export async function previousReason(

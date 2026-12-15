@@ -14,14 +14,19 @@ export type BodyInput = {
     verify?: string
 }
 
+const proofWord = (p: Proof): string =>
+    p.level === 'not-run' ? 'not run'
+    : p.level === 'amber' ? 'AMBER'
+    : p.ok ? 'pass'
+    : 'FAIL'
+
 const cell = (text: string): string =>
     text.replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim().slice(0, 160)
 
 export function prBody(input: BodyInput): string {
     const { finding, proofs, diff } = input
     const rows = proofs.map(
-        (p) =>
-            `| ${cell(p.name)} | ${p.ok ? 'pass' : 'FAIL'} | ${cell(p.detail)} |`,
+        (p) => `| ${cell(p.name)} | ${proofWord(p)} | ${cell(p.detail)} |`,
     )
     const files = diff.files.map(
         (f) => `- \`${f.path}\` +${f.added} -${f.removed}`,
@@ -90,7 +95,11 @@ export function commitMessage(finding: Finding): string {
         .replace(/[.,;:]+$/, '')
     const type = finding.fix === 'feature' ? 'feat' : 'fix'
     const scope = finding.watcher === 'review' ? finding.kind : finding.watcher
-    const line = `${type}(${scope}): ${title.charAt(0).toLowerCase()}${title.slice(1)}`
+    const first =
+        /^[A-Z][a-z]/.test(title) ?
+            title.charAt(0).toLowerCase()
+        :   title.charAt(0)
+    const line = `${type}(${scope}): ${first}${title.slice(1)}`
     const tag = ` [${finding.id.slice(0, 8)}]`
     const room = 72 - tag.length
     if (line.length <= room) return line + tag

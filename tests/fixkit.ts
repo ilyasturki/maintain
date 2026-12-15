@@ -1,3 +1,4 @@
+import type { Proof } from '../src/core/attempts.ts'
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
@@ -163,6 +164,7 @@ export type WorldOptions = {
     remote?: boolean
     config?: string
     mode?: Mode | null
+    ownerCheckedOut?: boolean
 }
 
 export async function makeWorld(options: WorldOptions = {}): Promise<World> {
@@ -185,6 +187,7 @@ export async function makeWorld(options: WorldOptions = {}): Promise<World> {
         options.mode === null ?
             chosen
         :   setMode(db, ctx, chosen, options.mode ?? 'auto')
+    if (!options.ownerCheckedOut) repo.git('checkout', '-q', '-b', 'wip')
     const stubDir = join(home.path, 'stub')
     mkdirSync(stubDir)
     const bin = join(stubDir, 'claude')
@@ -239,6 +242,7 @@ cat "$d/$mode.json"
             configDir: join(home.path, 'config'),
             detectors,
             claudeBin: bin,
+            sandbox: false,
             sleep: async () => {},
             checksPollMs: 1,
             checksDeadlineMs: 50,
@@ -295,18 +299,13 @@ export function branches(path: string, prefix = 'maintain/'): string[] {
         .filter(Boolean)
 }
 
-export function proofNames(
-    db: Db,
-    findingId: string,
-): { name: string; ok: boolean }[] {
+export function proofNames(db: Db, findingId: string): Proof[] {
     const row = db
         .query<{ proofs: string }, [string]>(
             'SELECT proofs FROM attempts WHERE finding_id = ? ORDER BY n DESC LIMIT 1',
         )
         .get(findingId)
-    return row ?
-            (JSON.parse(row.proofs) as { name: string; ok: boolean }[])
-        :   []
+    return row ? (JSON.parse(row.proofs) as Proof[]) : []
 }
 
 export function eventActions(db: Db, findingId: string): string[] {
@@ -324,14 +323,29 @@ export function fakeSecret(): string {
 
 export function fakeGithub(
     world: World,
-    options: { checks?: string; ci?: string } = {},
-): { merged: string[]; created: string[] } {
+    options: { checks?: string; ci?: string; existing?: boolean } = {},
+): { merged: string[]; created: string[]; edited: string[] } {
     const bare = world.repo.remotePath as string
-    const state = { merged: [] as string[], created: [] as string[], head: '' }
+    const state = {
+        merged: [] as string[],
+        created: [] as string[],
+        edited: [] as string[],
+        head: '',
+    }
     world.gh.handler = ({ args }) => {
         const [group, action] = args
         const arg = (name: string): string =>
             args[args.indexOf(name) + 1] as string
+        if (group === 'pr' && action === 'create' && options.existing) {
+            state.head = arg('--head')
+            return fail(
+                `a pull request for branch "${state.head}" into branch "main" already exists:\nhttps://github.com/TEST/app/pull/9`,
+            )
+        }
+        if (group === 'pr' && action === 'edit') {
+            state.edited.push(args[2] as string)
+            return ok()
+        }
         if (group === 'pr' && action === 'create') {
             state.head = arg('--head')
             state.created.push(state.head)
@@ -355,6 +369,13 @@ export function fakeGithub(
             git(bare, 'update-ref', '-d', `refs/heads/${state.head}`)
             return ok()
         }
+        if (group === 'pr' && action === 'view' && args.includes('url,state'))
+            return ok(
+                JSON.stringify({
+                    url: 'https://github.com/TEST/app/pull/9',
+                    state: 'OPEN',
+                }),
+            )
         if (group === 'pr' && action === 'view')
             return ok(
                 JSON.stringify({

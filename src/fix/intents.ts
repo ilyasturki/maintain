@@ -1,12 +1,13 @@
+import { listAttempts } from '../core/attempts.ts'
 import { type Finding, getFinding, transition } from '../core/finding.ts'
 import type { App } from '../core/registry.ts'
-import { appById, note } from './attempt.ts'
-import { attemptFix } from './attempt.ts'
+import { type AttemptResult, appById, attemptFix, note } from './attempt.ts'
 import { isPaused } from './eligibility.ts'
 import type { FixEnv } from './env.ts'
 import { git, gitOut } from './git.ts'
 import { acquireLock } from './lock.ts'
 import { prepareClone, syncClone } from './clone.ts'
+import { reprove } from './reprove.ts'
 import {
     deleteRemoteBranch,
     fastForwardDefault,
@@ -14,6 +15,7 @@ import {
     hasWorkflow,
     mergePullRequest,
     openPullRequest,
+    checksWords,
     pullRequestChecks,
     pushBranch,
 } from './publish.ts'
@@ -23,6 +25,7 @@ export type IntentResult = {
     intent: string
     status: 'done' | 'skipped' | 'needs_you'
     reason: string | null
+    attempt?: AttemptResult['status']
 }
 
 export type RevertOutcome =
@@ -89,6 +92,54 @@ export async function approve(
             await git(env, dir, ['reset', '--hard', '-q'])
             await git(env, dir, ['clean', '-fdxq'])
             await git(env, dir, ['checkout', '-q', '--detach'])
+            if (!(await fetchBranch(env, app, dir, branch)))
+                return skipped(
+                    finding,
+                    'approve',
+                    `the branch ${branch} is gone`,
+                )
+            const proven = listAttempts(env.db, finding.id).findLast(
+                (a) => a.outcome === 'proposed',
+            )
+            if (!proven?.headSha)
+                return skipped(
+                    finding,
+                    'approve',
+                    'the commit that was proven is unknown, so nothing can be checked against it',
+                )
+            const tip = (
+                await gitOut(env, dir, ['rev-parse', `refs/heads/${branch}`])
+            ).trim()
+            if (tip !== proven.headSha) {
+                const again = await reprove(
+                    env,
+                    finding,
+                    app,
+                    dir,
+                    branch,
+                    proven,
+                )
+                note(
+                    env,
+                    finding,
+                    again.ok ? 'approve_reproved' : 'approve_blocked',
+                    {
+                        proven: proven.headSha,
+                        tip,
+                        reason: again.reason,
+                        proofs: again.proofs.map((p) => ({
+                            name: p.name,
+                            ok: p.ok,
+                        })),
+                    },
+                )
+                if (!again.ok)
+                    return skipped(
+                        finding,
+                        'approve',
+                        `the branch moved after it was proven (${proven.headSha.slice(0, 8)} to ${tip.slice(0, 8)}) and the checks fail on the new commit: ${again.reason}`,
+                    )
+            }
             let sha: string
             if (app.remote && finding.prUrl) {
                 const workflow = await hasWorkflow(env, dir)
@@ -98,25 +149,22 @@ export async function approve(
                     finding.prUrl,
                     workflow,
                 )
-                if (checks === 'red' || checks === 'timeout') {
-                    note(env, finding, 'approve_blocked', { checks })
-                    return skipped(
-                        finding,
-                        'approve',
-                        `the pull request checks are ${checks}`,
-                    )
+                if (checks.state === 'red' || checks.state === 'timeout') {
+                    note(env, finding, 'approve_blocked', {
+                        checks: checks.state,
+                    })
+                    return skipped(finding, 'approve', checksWords(checks))
                 }
-                const merged = await mergePullRequest(env, dir, finding.prUrl)
+                const merged = await mergePullRequest(
+                    env,
+                    dir,
+                    finding.prUrl,
+                    tip,
+                )
                 if ('error' in merged)
                     return skipped(finding, 'approve', merged.error)
                 sha = merged.sha
             } else {
-                if (!(await fetchBranch(env, app, dir, branch)))
-                    return skipped(
-                        finding,
-                        'approve',
-                        `the branch ${branch} is gone`,
-                    )
                 const forward = await fastForwardDefault(env, app, dir, branch)
                 if (!forward.ok) {
                     transition(env.db, finding.id, 'needs_you', {
@@ -412,6 +460,7 @@ export async function processIntent(
                 intent: 'fix',
                 status: result.status === 'skipped' ? 'skipped' : 'done',
                 reason: result.reason,
+                attempt: result.status,
             }
         }
     }

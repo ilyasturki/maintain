@@ -11,11 +11,21 @@
         <li>
             <span class="k">{proof.name}</span>
             <span class="v" class:red={!proof.ok}>
-                <Icon name={proof.ok ? 'check' : 'cross'} />
-                {proof.ok ? proof.detail || 'pass' : 'failed'}
+                <Icon
+                    name={proof.level ? 'dash'
+                    : proof.ok ? 'check'
+                    : 'cross'}
+                />
+                {#if proof.level === 'not-run'}
+                    not run{proof.detail ? `: ${proof.detail}` : ''}
+                {:else if proof.level === 'amber'}
+                    flagged: {proof.detail}
+                {:else}
+                    {proof.ok ? proof.detail || 'pass' : 'failed'}
+                {/if}
                 <span class="time">{duration(proof.durationMs)}</span>
             </span>
-            {#if !proof.ok && proof.detail}
+            {#if !proof.ok && !proof.level && proof.detail}
                 <pre class="detail mono">{proof.detail}</pre>
             {/if}
         </li>

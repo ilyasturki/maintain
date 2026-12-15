@@ -114,6 +114,7 @@ export function flakeUpdateRecipe(lockDir: string, input: string): Recipe {
                 ['nix', 'flake', 'update', input]
             :   ['nix', 'flake', 'update', input, '--flake', lockDir],
         ],
+        network: true,
         allowedPaths: [inRepo(lockDir, 'flake.lock')],
     }
 }

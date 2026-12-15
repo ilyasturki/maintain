@@ -277,6 +277,11 @@
                         <Button variant="main" onclick={() => run('fix')}>
                             Fix now
                         </Button>
+                        {#if finding.state === 'needs_you'}
+                            <Button onclick={() => run('reopen')}>
+                                Reopen
+                            </Button>
+                        {/if}
                         <Button onclick={() => (asking = 'dismiss')}>
                             Dismiss
                         </Button>

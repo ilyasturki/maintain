@@ -115,7 +115,7 @@ for (const [name, bad, gate] of gateTable()) {
         expect(w.repo.git('ls-remote', w.repo.remotePath as string)).toBe(
             bareBefore,
         )
-        expect(w.repo.git('show', 'HEAD:VERSION')).toBe('1.0.0')
+        expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.0')
     })
 }
 
@@ -128,7 +128,7 @@ test('a recipe fix on a side app is merged alone by fast-forward in a clean chec
     expect(finding?.state).toBe('merged')
     expect(finding?.mergedAlone).toBe(true)
     expect(finding?.watch).toBe('none')
-    expect(w.repo.git('show', 'HEAD:VERSION')).toBe('1.0.1')
+    expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.1')
     expect(w.repo.git('status', '--porcelain')).toBe('')
     expect(branches(w.repo.path)).toEqual([])
     const names = proofNames(w.db, id).map((p) => p.name)
@@ -153,7 +153,7 @@ test('a proposed fix waits, and approve merges it through the same checks', asyn
     const result = await attemptFix(w.env, id)
     expect(result.status).toBe('proposed')
     expect(getFinding(w.db, id)?.state).toBe('proposed')
-    expect(w.repo.git('show', 'HEAD:VERSION')).toBe('1.0.0')
+    expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.0')
     const branch = getFinding(w.db, id)?.branch as string
     expect(branches(w.repo.path)).toEqual([branch])
     setIntent(w.db, id, 'approve', { actor: 'user', now: w.ctx.now() })
@@ -161,7 +161,7 @@ test('a proposed fix waits, and approve merges it through the same checks', asyn
     expect(approved.status).toBe('done')
     expect(getFinding(w.db, id)?.state).toBe('merged')
     expect(getFinding(w.db, id)?.mergedAlone).toBe(false)
-    expect(w.repo.git('show', 'HEAD:VERSION')).toBe('1.0.1')
+    expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.1')
     expect(branches(w.repo.path)).toEqual([])
 })
 
@@ -194,7 +194,7 @@ test('an app with no proof command gets a proposal, never a merge', async () => 
     const result = await attemptFix(w.env, id)
     expect(result.status).toBe('proposed')
     expect(result.reason).toContain('the proof is none')
-    expect(w.repo.git('show', 'HEAD:VERSION')).toBe('1.0.0')
+    expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.0')
 })
 
 test('a kind outside autoMerge is proposed even with a strong proof', async () => {
@@ -232,7 +232,7 @@ test('a pause set mid-run stops the attempt before it publishes', async () => {
     expect(result.status).toBe('parked')
     expect(getFinding(w.db, id)?.state).toBe('open')
     expect(getFinding(w.db, id)?.attempts).toBe(0)
-    expect(w.repo.git('show', 'HEAD:VERSION')).toBe('1.0.0')
+    expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.0')
 })
 
 test('a paused app and a global pause both refuse an attempt', async () => {
@@ -309,30 +309,47 @@ test('undo reverts a merged fix, remembers why and holds the finding', async () 
     const finding = getFinding(w.db, id)
     expect(finding?.state).toBe('open')
     expect(finding?.hold).toBe(true)
-    expect(w.repo.git('show', 'HEAD:VERSION')).toBe('1.0.0')
+    expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.0')
     expect(w.repo.git('status', '--porcelain')).toBe('')
     expect(eventActions(w.db, id)).toContain('reverted')
 })
 
-test('a dirty owner checkout blocks the merge and names the command to run', async () => {
-    const w = await setup()
+test('a checked-out default branch is never moved alone: the fix waits with the command to run', async () => {
+    const w = await setup({ ownerCheckedOut: true })
+    const id = w.findingId()
+    const result = await attemptFix(w.env, id)
+    expect(result.status).toBe('proposed')
+    const branch = getFinding(w.db, id)?.branch as string
+    expect(result.reason).toContain(
+        `git -C ${w.repo.path} merge --ff-only ${branch}`,
+    )
+    expect(w.repo.git('show', 'HEAD:VERSION')).toBe('1.0.0')
+    expect(w.repo.git('status', '--porcelain')).toBe('')
+    setIntent(w.db, id, 'approve', { actor: 'user', now: w.ctx.now() })
+    expect((await processIntent(w.env, id)).status).toBe('done')
+    expect(w.repo.git('show', 'HEAD:VERSION')).toBe('1.0.1')
+    expect(getFinding(w.db, id)?.mergedAlone).toBe(false)
+})
+
+test('approve on a dirty owner checkout refuses and names the command to run', async () => {
+    const w = await setup({ ownerCheckedOut: true })
+    const id = w.findingId()
+    await attemptFix(w.env, id)
     w.repo.write('scratch.txt', 'mine\n')
-    const result = await attemptFix(w.env, w.findingId())
-    expect(result.status).toBe('needs_you')
-    expect(result.reason).toContain('git -C')
+    setIntent(w.db, id, 'approve', { actor: 'user', now: w.ctx.now() })
+    const approved = await processIntent(w.env, id)
+    expect(approved.status).toBe('needs_you')
+    expect(approved.reason).toContain('git -C')
     expect(w.repo.git('status', '--porcelain')).toBe('?? scratch.txt')
     expect(w.repo.git('show', 'HEAD:VERSION')).toBe('1.0.0')
 })
 
 test('a default branch that is not checked out is moved by a push', async () => {
     const w = await setup()
-    w.repo.git('checkout', '-q', '-b', 'work-in-progress')
     const result = await attemptFix(w.env, w.findingId())
     expect(result.status).toBe('merged')
     expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.1')
-    expect(w.repo.git('rev-parse', '--abbrev-ref', 'HEAD')).toBe(
-        'work-in-progress',
-    )
+    expect(w.repo.git('rev-parse', '--abbrev-ref', 'HEAD')).toBe('wip')
 })
 
 test('the attempt cap, the backoff and the fix intent', async () => {
@@ -429,11 +446,16 @@ test('red pull request checks leave the fix proposed', async () => {
         remote: true,
         files: { '.github/workflows/ci.yml': 'name: ci\n' },
     })
-    fakeGithub(w, { checks: JSON.stringify([{ bucket: 'fail' }]) })
+    fakeGithub(w, {
+        checks: JSON.stringify([
+            { name: 'lint', bucket: 'pass' },
+            { name: 'test', bucket: 'fail' },
+        ]),
+    })
     const id = w.findingId()
     const result = await attemptFix(w.env, id)
     expect(result.status).toBe('proposed')
-    expect(result.reason).toContain('red')
+    expect(result.reason).toContain('red (test)')
     expect(w.gh.calls.some((c) => c.args[1] === 'merge')).toBe(false)
 })
 

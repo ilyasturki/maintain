@@ -19,6 +19,7 @@ const NOW = new Date('2026-02-01T00:00:00.000Z')
 const ALLOWED: [FindingState, FindingState][] = [
     ['open', 'queued'],
     ['needs_you', 'queued'],
+    ['needs_you', 'open'],
     ['queued', 'fixing'],
     ['fixing', 'proposed'],
     ['fixing', 'merged'],
@@ -266,4 +267,22 @@ test('a refused move says it in plain words', () => {
     expect(() => transition(db, id, 'merged', actor)).toThrow(
         'this finding is queued, so it cannot become merged',
     )
+})
+
+test('reopening a finding that waits on you brings it back open with its hold and writes an event', () => {
+    const db = openDb(':memory:')
+    const [id] = seedDb(db, {
+        apps: [{ id: 'a' }],
+        findings: [{ app: 'a', state: 'needs_you' }],
+    }) as [string]
+    db.query('UPDATE findings SET hold = 1 WHERE id = ?').run(id)
+    const reopened = transition(db, id, 'open', { actor: 'user', now: NOW })
+    expect(reopened.state).toBe('open')
+    expect(reopened.hold).toBe(true)
+    const last = db
+        .query<{ actor: string; action: string }, [string]>(
+            'SELECT actor, action FROM events WHERE finding_id = ? ORDER BY id DESC LIMIT 1',
+        )
+        .get(id)
+    expect(last).toEqual({ actor: 'user', action: 'open' })
 })

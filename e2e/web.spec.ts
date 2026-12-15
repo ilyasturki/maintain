@@ -355,6 +355,18 @@ test.describe('finding', () => {
             .toBe('open')
     })
 
+    test('a finding that waits on you can be reopened', async ({
+        page,
+        served,
+    }) => {
+        const id = served.ids.geo as string
+        await page.goto(`${served.url}/#/f/${id}`)
+        await page.getByRole('button', { name: 'Reopen' }).click()
+        await expect
+            .poll(async () => (await finding(served, id)).state)
+            .toBe('open')
+    })
+
     test('fix now sets the fix intent', async ({ page, served }) => {
         const id = served.ids.torsel as string
         await page.goto(`${served.url}/#/f/${id}`)

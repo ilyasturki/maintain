@@ -4,7 +4,6 @@ import { render } from './run.ts'
 
 export type FixPrompt = {
     finding: Finding
-    verify: string
     paths: string[]
     failure?: string
     previous?: string
@@ -24,7 +23,6 @@ export function fixPrompt(input: FixPrompt): string {
         detail: finding.detail,
         evidence: JSON.stringify(finding.evidence),
         paths: input.paths.join(', '),
-        verify: input.verify,
         failure: block('failure', input.failure),
         previous: block('previous', input.previous),
     })

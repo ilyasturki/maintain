@@ -155,6 +155,7 @@ export const collectRust: Collector = async (app, ctx, files) => {
                             `${entry.name}@${entry.target}`,
                         ],
                 ),
+                network: true,
                 allowedPaths: [
                     inRepo(dir, 'Cargo.toml'),
                     lockPath ?? inRepo(dir, 'Cargo.lock'),

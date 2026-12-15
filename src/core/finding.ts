@@ -89,7 +89,7 @@ const TRANSITIONS: Record<FindingState, Set<FindingState>> = {
     proposed: new Set(['merged', 'open', 'needs_you']),
     merged: new Set(['reverted']),
     reverted: new Set(['open', 'needs_you']),
-    needs_you: new Set(['queued']),
+    needs_you: new Set(['queued', 'open']),
     gave_up: new Set(['open']),
     dismissed: new Set(['open']),
     resolved: new Set(['open']),
@@ -395,6 +395,8 @@ export function upsertDetected(
     return { id, outcome: 'touched' }
 }
 
+export const UNDO_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
+
 function members(evidence: Json): string[] | null {
     const list = (evidence as { members?: unknown } | null)?.members
     return Array.isArray(list) ? list.map(String) : null
@@ -454,13 +456,15 @@ export function resolveMissing(
     seen: Set<string>,
     now: Date,
 ): number {
+    const keepSince = new Date(now.getTime() - UNDO_WINDOW_MS).toISOString()
     const rows = db
-        .query<{ id: string }, [string, string]>(
+        .query<{ id: string }, [string, string, string]>(
             `SELECT id FROM findings
              WHERE app_id = ? AND detector = ? AND state NOT IN ('dismissed', 'resolved')
+               AND NOT (state = 'merged' AND (watch = 'open' OR (merged_alone = 1 AND merged_at >= ?)))
              ORDER BY id`,
         )
-        .all(appId, detector)
+        .all(appId, detector, keepSince)
     let resolved = 0
     for (const { id } of rows) {
         if (seen.has(id)) continue

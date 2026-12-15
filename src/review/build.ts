@@ -30,7 +30,6 @@ export function buildPrompt(input: {
     finding: Finding
     dossier: string
     paths: string[]
-    verify: string
 }): string {
     const { finding } = input
     const evidence = (finding.evidence ?? {}) as Evidence
@@ -46,6 +45,5 @@ export function buildPrompt(input: {
         size: evidence.size ?? 'unknown',
         dossier: input.dossier,
         paths: input.paths.join(', '),
-        verify: input.verify,
     })
 }

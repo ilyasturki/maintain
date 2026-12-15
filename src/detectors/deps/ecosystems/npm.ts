@@ -138,6 +138,7 @@ export const collectNpm: Collector = async (app, ctx, files) => {
                     })
                 return {
                     commands,
+                    network: true,
                     allowedPaths: [path, ...(lockPath ? [lockPath] : [])],
                 }
             },

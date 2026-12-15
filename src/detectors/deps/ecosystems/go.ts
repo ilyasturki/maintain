@@ -81,6 +81,7 @@ export const collectGo: Collector = async (app, ctx, files) => {
                     ],
                     ['go', 'mod', 'tidy'],
                 ],
+                network: true,
                 allowedPaths: [inRepo(dir, 'go.mod'), inRepo(dir, 'go.sum')],
             }),
         })

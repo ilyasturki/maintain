@@ -183,7 +183,7 @@ test('the fix runner writes the recipe files before its commands and merges them
     const id = world.findingId()
     const result = await attemptFix(world.env, id)
     expect(result.status).toBe('merged')
-    expect(world.repo.git('show', 'HEAD:VERSION')).toBe('1.0.1')
+    expect(world.repo.git('show', 'main:VERSION')).toBe('1.0.1')
 })
 
 test('a recipe that writes outside the repository is refused', async () => {

@@ -11,6 +11,7 @@ export const DEFAULT_POLICY: Policy = {
     maxFixesPerDay: 5,
     maxAttempts: 2,
     budgetUsdPerFix: 2,
+    agentAutoMerge: false,
 }
 
 export type FixLimits = {
@@ -67,6 +68,7 @@ export function parsePolicyTable(
         'maxFixesPerDay',
         'maxAttempts',
         'budgetUsdPerFix',
+        'agentAutoMerge',
     ])
     const out: Partial<Policy> = {}
     if (value.mode !== undefined) {
@@ -96,6 +98,11 @@ export function parsePolicyTable(
         )
             fail(file, `${prefix}budgetUsdPerFix`, 'a number, 0 or more')
         out.budgetUsdPerFix = value.budgetUsdPerFix
+    }
+    if (value.agentAutoMerge !== undefined) {
+        if (typeof value.agentAutoMerge !== 'boolean')
+            fail(file, `${prefix}agentAutoMerge`, 'true or false')
+        out.agentAutoMerge = value.agentAutoMerge
     }
     return out
 }

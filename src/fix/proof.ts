@@ -52,16 +52,28 @@ async function hasTests(ctx: Ctx, root: string): Promise<boolean> {
     return false
 }
 
+async function importsBunTest(ctx: Ctx, root: string): Promise<boolean> {
+    for (const pattern of TEST_GLOBS.slice(0, 2)) {
+        for (const file of (await ctx.glob(pattern, root)).slice(0, 5)) {
+            if (file.includes('node_modules/')) continue
+            const text = await ctx.readFile(join(root, file))
+            if (text && /from\s+['"]bun:test['"]/.test(text)) return true
+        }
+    }
+    return false
+}
+
 export async function detectProof(
     ctx: Ctx,
     root: string,
     configured?: string[],
+    stacks: readonly string[] = [],
 ): Promise<ProofCommand> {
     if (configured)
         return { argv: configured, source: 'config', strength: 'strong' }
     const present = new Set(
         await ctx.glob(
-            '{package.json,bun.lock,bun.lockb,flake.nix,go.mod,Cargo.toml,pyproject.toml,pytest.ini,setup.cfg}',
+            '{package.json,bun.lock,bun.lockb,bunfig.toml,package-lock.json,pnpm-lock.yaml,yarn.lock,flake.nix,go.mod,Cargo.toml,pyproject.toml,pytest.ini,setup.cfg}',
             root,
         ),
     )
@@ -77,7 +89,18 @@ export async function detectProof(
             pkg = JSON.parse(text ?? '{}') as Pkg
         } catch {}
         const scripts = pkg.scripts ?? {}
-        const bun = present.has('bun.lock') || present.has('bun.lockb')
+        const otherLock =
+            present.has('package-lock.json')
+            || present.has('pnpm-lock.yaml')
+            || present.has('yarn.lock')
+        const bun =
+            present.has('bun.lock')
+            || present.has('bun.lockb')
+            || (!otherLock
+                && (stacks.includes('bun')
+                    || present.has('bunfig.toml')
+                    || /\bbun\b/.test(text ?? '')
+                    || (tests && (await importsBunTest(ctx, root)))))
         const run = bun ? ['bun', 'run'] : ['npm', 'run']
         if (scripts.check)
             detected(

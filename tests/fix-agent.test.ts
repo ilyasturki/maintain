@@ -34,9 +34,11 @@ async function setup(
 }
 
 const FIX = 'cp latest.txt VERSION'
+const AGENT_MERGES =
+    '[verify]\ncommand = "sh test.sh"\n[policy]\nagentAutoMerge = true\n'
 
 test('an agent fix is checked by the same gates and merged', async () => {
-    const w = await setup()
+    const w = await setup({ config: AGENT_MERGES })
     w.stub.mode('success', FIX)
     const id = w.findingId()
     const result = await attemptFix(w.env, id)
@@ -50,8 +52,11 @@ test('an agent fix is checked by the same gates and merged', async () => {
     expect(args).toContain('--permission-mode dontAsk')
     expect(args).toContain('--safe-mode')
     expect(args).toContain('--max-budget-usd 2')
-    expect(args).toContain('Bash(sh test.sh:*)')
-    expect(w.repo.git('show', 'HEAD:VERSION')).toBe('1.0.1')
+    expect(args).toContain('--tools Read,Edit,Write,Glob,Grep')
+    expect(args).toContain('Read(./**)')
+    expect(args).toContain('--disallowedTools Bash WebFetch')
+    expect(args).not.toContain('Bash(')
+    expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.1')
 })
 
 test('an agent that claims fixed on a broken tree is refused by the gates', async () => {
@@ -105,7 +110,7 @@ for (const [mode, status, state] of [
 }
 
 test('a usage limit parks the queue without counting an attempt', async () => {
-    const w = await setup()
+    const w = await setup({ config: AGENT_MERGES })
     w.stub.mode('limit')
     const id = w.findingId()
     const result = await attemptFix(w.env, id)
@@ -155,6 +160,7 @@ test('a failing recipe proof gets one agent repair step before the gates', async
     }
     world = await makeWorld({
         detectors: [staleVersion(broken), noLicense],
+        config: AGENT_MERGES,
     })
     const w = world
     await w.scanAll()

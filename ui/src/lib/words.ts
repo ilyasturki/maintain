@@ -83,9 +83,12 @@ export function proofChips(proofs: Proof[]): { text: string; ok: boolean }[] {
             .replace(/^(pass|green|clean|ok)$/i, '')
             .trim()
         const entry = merged.get(base) ?? { text: base, ok: true, details: [] }
-        entry.ok &&= proof.ok
-        if (detail && !entry.details.includes(detail))
-            entry.details.push(detail)
+        entry.ok &&= proof.ok && !proof.level
+        const shown =
+            proof.level === 'not-run' ? 'not run'
+            : proof.level === 'amber' ? 'flagged'
+            : detail
+        if (shown && !entry.details.includes(shown)) entry.details.push(shown)
         merged.set(base, entry)
     }
     return [...merged.values()].map((entry) => ({

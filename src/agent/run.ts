@@ -45,6 +45,19 @@ export function agentEnv(
     return env
 }
 
+const NEVER_TOOLS = ['Bash', 'WebFetch', 'WebSearch', 'NotebookEdit']
+
+export const AGENT_TOOLS = [
+    'Read(./**)',
+    'Edit(./**)',
+    'Write(./**)',
+    'Glob(./**)',
+    'Grep(./**)',
+]
+
+const toolNames = (rules: string[]): string =>
+    [...new Set(rules.map((rule) => rule.replace(/\(.*$/, '')))].join(',')
+
 export function agentArgs(request: AgentRequest): string[] {
     return [
         '-p',
@@ -57,8 +70,12 @@ export function agentArgs(request: AgentRequest): string[] {
         'dontAsk',
         '--permission-prompts',
         'none',
+        '--tools',
+        toolNames(request.allowedTools),
         '--allowedTools',
         ...request.allowedTools,
+        '--disallowedTools',
+        ...NEVER_TOOLS,
         '--max-budget-usd',
         String(request.budgetUsd),
         '--model',

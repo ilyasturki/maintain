@@ -6,6 +6,7 @@ import { getMeta } from '../core/meta.ts'
 import type { HealthCheck, HealthResponse } from '../api/types.ts'
 import { ConfigError } from '../core/errors.ts'
 import { parseGlobalFull } from '../core/policy.ts'
+import { sandboxAvailable } from '../fix/sandbox.ts'
 import { readLock, lockPath } from './lock.ts'
 
 const MIN_FREE_BYTES = 1024 ** 3
@@ -299,6 +300,23 @@ export async function runDoctor(env: DoctorEnv): Promise<HealthResponse> {
             await probe(ctx, 'gitleaks', ['version']),
             'install gitleaks (the nix package or the dev shell has it)',
         ),
+        (await sandboxAvailable(ctx)) ?
+            {
+                id: 'sandbox',
+                label: 'sandbox',
+                ok: true,
+                required: false,
+                detail: 'active: proofs and recipes run without network unless a recipe needs it, with your secret folders hidden',
+                fix: null,
+            }
+        :   {
+                id: 'sandbox',
+                label: 'sandbox',
+                ok: false,
+                required: false,
+                detail: 'inactive: proofs and recipes run without a sandbox, with a cleaned environment only',
+                fix: 'install bubblewrap (`bwrap`) and make sure it can create user namespaces',
+            },
         await claudeCheck(env),
         ...(await configCheck(env).then((c) => (c ? [c] : []))),
         databaseCheck(env.db),

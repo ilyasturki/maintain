@@ -30,7 +30,11 @@ export type {
     Watcher,
 }
 
-export type Recipe = { commands: string[][]; allowedPaths: string[] }
+export type Recipe = {
+    commands: string[][]
+    allowedPaths: string[]
+    network?: boolean
+}
 
 export type Disabled = { watchers: Watcher[]; detectors: string[] }
 
@@ -125,6 +129,7 @@ export type Proof = {
     ok: boolean
     detail: string
     durationMs: number
+    level?: 'amber' | 'not-run'
 }
 
 export type DiffSummary = {

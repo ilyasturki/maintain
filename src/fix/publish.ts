@@ -75,22 +75,58 @@ export async function openPullRequest(
         body,
     ])
     const url = result.stdout.trim().split('\n').pop() ?? ''
-    if (result.code !== 0 || !/^https?:\/\//.test(url))
-        return { error: (result.stderr || result.stdout).trim().slice(0, 400) }
-    return { url }
+    if (result.code === 0 && /^https?:\/\//.test(url)) return { url }
+    const error = (result.stderr || result.stdout).trim().slice(0, 400)
+    if (!/already exists/.test(error)) return { error }
+    const open = await gh(env, dir, [
+        'pr',
+        'view',
+        branch,
+        '--repo',
+        app.remote as string,
+        '--json',
+        'url,state',
+    ])
+    let found: { url?: string; state?: string } | null = null
+    try {
+        found = JSON.parse(open.stdout) as { url?: string; state?: string }
+    } catch {
+        found = null
+    }
+    if (open.code !== 0 || found?.state !== 'OPEN' || !found.url)
+        return { error }
+    const edited = await gh(env, dir, [
+        'pr',
+        'edit',
+        found.url,
+        '--title',
+        title,
+        '--body',
+        body,
+    ])
+    if (edited.code !== 0)
+        return {
+            error: (edited.stderr || edited.stdout).trim().slice(0, 400),
+        }
+    return { url: found.url }
 }
 
 export type ChecksState = 'green' | 'red' | 'timeout' | 'none'
 
-type Check = { bucket?: string; state?: string }
+type Check = { name?: string; bucket?: string; state?: string }
+
+export type ChecksResult = { state: ChecksState; failing: string[] }
+
+export const checksWords = ({ state, failing }: ChecksResult): string =>
+    `the pull request checks are ${state}${failing.length > 0 ? ` (${failing.join(', ')})` : ''}`
 
 export async function pullRequestChecks(
     env: FixEnv,
     dir: string,
     url: string,
     workflow: boolean,
-): Promise<ChecksState> {
-    if (!workflow) return 'none'
+): Promise<ChecksResult> {
+    if (!workflow) return { state: 'none', failing: [] }
     const sleep =
         env.sleep
         ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
@@ -102,25 +138,26 @@ export async function pullRequestChecks(
             'checks',
             url,
             '--json',
-            'bucket,state',
+            'name,bucket,state',
         ])
         let checks: Check[] = []
         try {
             checks = JSON.parse(result.stdout) as Check[]
         } catch {}
         if (checks.length > 0) {
-            if (
-                checks.some((c) => c.bucket === 'fail' || c.bucket === 'cancel')
-            )
-                return 'red'
+            const failing = checks
+                .filter((c) => c.bucket === 'fail' || c.bucket === 'cancel')
+                .map((c) => c.name ?? 'unnamed check')
+            if (failing.length > 0) return { state: 'red', failing }
             if (
                 checks.every(
                     (c) => c.bucket === 'pass' || c.bucket === 'skipping',
                 )
             )
-                return 'green'
+                return { state: 'green', failing: [] }
         }
-        if (env.ctx.now().getTime() >= deadline) return 'timeout'
+        if (env.ctx.now().getTime() >= deadline)
+            return { state: 'timeout', failing: [] }
         await sleep(env.checksPollMs ?? 30_000)
     }
 }
@@ -129,11 +166,19 @@ export async function mergePullRequest(
     env: FixEnv,
     dir: string,
     url: string,
+    matchHead?: string,
 ): Promise<{ sha: string } | { error: string }> {
     const merged = await gh(
         env,
         dir,
-        ['pr', 'merge', url, '--squash', '--delete-branch'],
+        [
+            'pr',
+            'merge',
+            url,
+            '--squash',
+            '--delete-branch',
+            ...(matchHead ? ['--match-head-commit', matchHead] : []),
+        ],
         120_000,
     )
     if (merged.code !== 0)
@@ -155,7 +200,7 @@ export async function mergePullRequest(
     return { error: 'merged, but the merge commit could not be read' }
 }
 
-async function checkedOutAt(
+export async function checkedOutAt(
     env: FixEnv,
     appPath: string,
     branch: string,

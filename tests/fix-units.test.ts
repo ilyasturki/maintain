@@ -14,6 +14,7 @@ import {
     gateSecrets,
     gateTests,
     type Diff,
+    pathPolicyFor,
 } from '../src/fix/gates.ts'
 import { acquireLock } from '../src/fix/lock.ts'
 import {
@@ -277,67 +278,91 @@ const finding = (over: Partial<Finding> = {}): Finding =>
         ...over,
     }) as Finding
 
+const allowedFor = (
+    f: Finding,
+    how: 'recipe' | 'agent' = 'agent',
+    extra: string[] = [],
+) => pathPolicyFor(f, how, extra)
+const pathsOk = (
+    paths: string[],
+    f: Finding,
+    how: 'recipe' | 'agent' = 'agent',
+    extra: string[] = [],
+) => gatePaths(diffOf(paths), allowedFor(f, how, extra), DEFAULT_FIX_LIMITS)
+
 test('the path gate names every offending file and honours the size caps', () => {
-    const policy = { allowed: ['package.json'], agent: false, extra: [] }
-    expect(
-        gatePaths(
-            diffOf(['package.json']),
-            finding(),
-            policy,
-            DEFAULT_FIX_LIMITS,
-        ).ok,
-    ).toBe(true)
-    const bad = gatePaths(
-        diffOf(['package.json', 'src/x.ts', '.env', '.git/config']),
-        finding(),
-        policy,
-        DEFAULT_FIX_LIMITS,
+    const recipe = finding({
+        recipe: { commands: [], allowedPaths: ['package.json'] },
+    })
+    expect(pathsOk(['package.json'], recipe, 'recipe').ok).toBe(true)
+    const bad = pathsOk(
+        ['package.json', 'notes.xyz', '.env', '.git/config'],
+        recipe,
+        'recipe',
     )
     expect(bad.ok).toBe(false)
-    expect(bad.detail).toContain('src/x.ts')
+    expect(bad.detail).toContain('notes.xyz')
     expect(bad.detail).toContain('secret file name')
-    expect(bad.detail).toContain('inside .git')
-    const agent = { allowed: ['**'], agent: true, extra: [] }
-    expect(
-        gatePaths(
-            diffOf(['.github/workflows/ci.yml']),
-            finding(),
-            agent,
-            DEFAULT_FIX_LIMITS,
-        ).ok,
-    ).toBe(false)
-    expect(
-        gatePaths(
-            diffOf(['.github/workflows/ci.yml']),
-            finding({ watcher: 'ci' }),
-            agent,
-            DEFAULT_FIX_LIMITS,
-        ).ok,
-    ).toBe(true)
-    expect(
-        gatePaths(
-            diffOf(['bun.lock']),
-            finding({ watcher: 'hygiene' }),
-            agent,
-            DEFAULT_FIX_LIMITS,
-        ).ok,
-    ).toBe(false)
-    expect(
-        gatePaths(diffOf(['bun.lock']), finding(), agent, DEFAULT_FIX_LIMITS)
-            .ok,
-    ).toBe(true)
+    expect(bad.detail).toContain('never edits')
     const big = diffOf(Array.from({ length: 25 }, (_, i) => `f${i}.txt`))
     expect(
-        gatePaths(big, finding(), agent, DEFAULT_FIX_LIMITS).detail,
+        gatePaths(big, allowedFor(finding()), DEFAULT_FIX_LIMITS).detail,
     ).toContain('files, over')
+})
+
+test('an agent fix is held to a per-kind table of paths', () => {
     expect(
-        gatePaths(
-            diffOf(['.env.example']),
-            finding(),
-            agent,
-            DEFAULT_FIX_LIMITS,
+        pathsOk(['package.json', 'bun.lock', 'src/a.ts'], finding()).ok,
+    ).toBe(true)
+    expect(pathsOk(['.github/workflows/ci.yml'], finding()).ok).toBe(false)
+    expect(
+        pathsOk(
+            ['.github/workflows/ci.yml'],
+            finding({ watcher: 'ci', detector: 'ci/red' }),
         ).ok,
     ).toBe(true)
+    expect(
+        pathsOk(
+            ['.maintain.toml'],
+            finding({ watcher: 'ci', detector: 'ci/red' }),
+        ).ok,
+    ).toBe(false)
+    expect(pathsOk(['sub/.maintain.toml'], finding()).ok).toBe(false)
+    expect(
+        pathsOk(
+            ['bun.lock'],
+            finding({ watcher: 'hygiene', detector: 'hygiene/x' }),
+        ).ok,
+    ).toBe(false)
+    expect(pathsOk(['.env'], finding()).ok).toBe(false)
+    expect(pathsOk(['../outside.ts'], finding()).detail).toContain(
+        'outside the repository',
+    )
+    expect(pathsOk(['/etc/passwd'], finding()).ok).toBe(false)
+    expect(
+        pathsOk(
+            ['README.md', 'docs/a.md'],
+            finding({ watcher: 'hygiene', detector: 'hygiene/no-readme' }),
+        ).ok,
+    ).toBe(true)
+    expect(
+        pathsOk(
+            ['src/a.ts'],
+            finding({ watcher: 'hygiene', detector: 'hygiene/no-readme' }),
+        ).ok,
+    ).toBe(false)
+})
+
+test('a repair after a recipe keeps the recipe paths plus only the extra paths it names', () => {
+    const recipe = finding({
+        recipe: { commands: [], allowedPaths: ['flake.lock'] },
+    })
+    expect(
+        pathsOk(['flake.lock', 'pkg.nix'], recipe, 'recipe', ['pkg.nix']).ok,
+    ).toBe(true)
+    expect(
+        pathsOk(['flake.lock', 'src/a.ts'], recipe, 'recipe', ['pkg.nix']).ok,
+    ).toBe(false)
 })
 
 test('the test gate catches deleted and skipped tests across stacks', () => {
@@ -393,6 +418,9 @@ test('branch names and commit messages follow the conventions', () => {
     )
     const message = commitMessage(finding())
     expect(message).toBe('fix(deps): update left-pad to 1.3.1 [abcdef01]')
+    expect(commitMessage(finding({ title: 'CI red on main' }))).toContain(
+        'fix(deps): CI red on main',
+    )
     expect(
         commitMessage(finding({ title: 'x'.repeat(200) })).length,
     ).toBeLessThanOrEqual(72)
@@ -419,7 +447,7 @@ echo " $n pass"
     const id = w.findingId()
     const result = await attemptFix(w.env, id)
     expect(result.status).toBe('merged')
-    expect(w.repo.git('show', 'HEAD:hash.txt')).toBe(NEW)
+    expect(w.repo.git('show', 'main:hash.txt')).toBe(NEW)
     const proofs = w.db
         .query<{ proofs: string }, [string]>(
             'SELECT proofs FROM attempts WHERE finding_id = ?',

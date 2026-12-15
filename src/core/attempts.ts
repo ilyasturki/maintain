@@ -6,6 +6,7 @@ export type Proof = {
     ok: boolean
     detail: string
     durationMs: number
+    level?: 'amber' | 'not-run'
 }
 
 export type DiffSummary = {

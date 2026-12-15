@@ -34,6 +34,7 @@ const TOOLS: Record<string, FakeExecHandler> = {
     'nix --version': { stdout: 'nix (Nix) 2.30\n' },
     'osv-scanner --version': { stdout: 'osv-scanner 2.0\n' },
     'gitleaks version': { stdout: '8.28\n' },
+    'bwrap --unshare-net --ro-bind / / true': {},
     'gitleaks --version': { stdout: '8.28\n' },
     'claude --version': { stdout: '2.1.0 (Claude Code)\n' },
     'claude auth status': {
@@ -58,6 +59,18 @@ async function doctor(
 
 const row = (r: Awaited<ReturnType<typeof doctor>>, id: string) =>
     r.checks.find((c) => c.id === id)!
+
+test('doctor says whether the sandbox is active', async () => {
+    const on = await doctor(TOOLS)
+    expect(row(on, 'sandbox').ok).toBe(true)
+    expect(row(on, 'sandbox').detail).toContain('active')
+    const { 'bwrap --unshare-net --ro-bind / / true': _, ...without } = TOOLS
+    const off = await doctor(without)
+    expect(row(off, 'sandbox').ok).toBe(false)
+    expect(row(off, 'sandbox').detail).toContain('inactive')
+    expect(row(off, 'sandbox').fix).toContain('bubblewrap')
+    expect(off.ok).toBe(true)
+})
 
 test('doctor: everything present is ok', async () => {
     const result = await doctor(TOOLS)

@@ -151,6 +151,7 @@ export const collectPython: Collector = async (app, ctx, files) => {
                         ]
                     :   ['uv', 'add', `${entry.name}>=${entry.target}`],
                 ),
+                network: true,
                 allowedPaths: [inRepo(dir, 'pyproject.toml'), lockPath],
             }),
         })

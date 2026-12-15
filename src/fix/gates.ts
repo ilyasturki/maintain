@@ -7,6 +7,7 @@ import type { App } from '../core/registry.ts'
 import { SEVERITIES, type Severity } from '../core/types.ts'
 import type { FixEnv } from './env.ts'
 import { gitOut } from './git.ts'
+import { NEVER, isOutsideRepo, kindPaths } from './paths.ts'
 import { isTestFile } from './proof.ts'
 
 export type Change = { path: string; status: string }
@@ -106,39 +107,21 @@ const SECRET_NAMES = [
 
 const SECRET_OK = /\.env\.(example|sample|template)$/
 
-const LOCKFILES = [
-    '**/bun.lock',
-    '**/bun.lockb',
-    '**/package-lock.json',
-    '**/pnpm-lock.yaml',
-    '**/yarn.lock',
-    '**/flake.lock',
-    '**/go.sum',
-    '**/Cargo.lock',
-    '**/uv.lock',
-    '**/poetry.lock',
-]
-
-export const KIND_ALLOW: Record<string, string[]> = {
-    'hygiene/no-readme': ['README*', 'docs/**'],
-}
-
 export function isSecretFile(path: string): boolean {
     return !SECRET_OK.test(path) && globMatch(SECRET_NAMES, path)
 }
 
-export type PathPolicy = { allowed: string[]; agent: boolean; extra: string[] }
+export type PathPolicy = { allowed: string[]; deny: string[]; extra: string[] }
 
 export function pathPolicyFor(
     finding: Finding,
-    agent: boolean,
+    how: 'recipe' | 'agent',
     extra: string[],
 ): PathPolicy {
-    const allowed =
-        !agent && finding.recipe ?
-            finding.recipe.allowedPaths
-        :   (KIND_ALLOW[finding.detector] ?? ['**'])
-    return { allowed, agent, extra }
+    if (how === 'recipe' && finding.recipe)
+        return { allowed: finding.recipe.allowedPaths, deny: [], extra }
+    const row = kindPaths(finding)
+    return { allowed: row.allow, deny: row.deny, extra }
 }
 
 function proof(name: string, ok: boolean, detail: string, ms = 0): Proof {
@@ -147,39 +130,19 @@ function proof(name: string, ok: boolean, detail: string, ms = 0): Proof {
 
 export function gatePaths(
     diff: Diff,
-    finding: Finding,
     policy: PathPolicy,
     limits: FixLimits,
 ): Proof {
     const bad: string[] = []
     for (const { path } of diff.changes) {
         const reasons: string[] = []
-        if (
-            path === '.git'
-            || path.startsWith('.git/')
-            || path.includes('/.git/')
-        )
-            reasons.push('inside .git')
+        if (isOutsideRepo(path)) reasons.push('outside the repository')
+        if (globMatch(NEVER, path)) reasons.push('a file the tool never edits')
         if (isSecretFile(path)) reasons.push('a secret file name')
+        if (globMatch(policy.deny, path))
+            reasons.push('not allowed for this kind')
         if (!globMatch([...policy.allowed, ...policy.extra], path))
             reasons.push('outside the allowed paths')
-        if (policy.agent) {
-            if (
-                path.startsWith('.github/workflows/')
-                && finding.watcher !== 'ci'
-            )
-                reasons.push('a workflow file')
-            if (
-                globMatch(LOCKFILES, path)
-                && finding.watcher !== 'deps'
-                && finding.watcher !== 'security'
-                && !(
-                    finding.fix === 'feature'
-                    && /dependenc/i.test(finding.detail)
-                )
-            )
-                reasons.push('a lockfile')
-        }
         if (reasons.length) bad.push(`${path} (${reasons.join(', ')})`)
     }
     const lines = diff.summary.total.added + diff.summary.total.removed
@@ -220,6 +183,79 @@ export function gateTests(diff: Diff): Proof {
             'no test file deleted, no test newly skipped'
         :   problems.join('; '),
     )
+}
+
+const ASSERTION = /\bexpect\(|\bassert|\bt\.(?:Error|Fatal)/g
+const SNAPSHOT = /(^|\/)__snapshots__\/|\.snap$|\.snapshot$/
+
+const count = (text: string): number => text.match(ASSERTION)?.length ?? 0
+
+const plural = (n: number, word: string): string =>
+    `${n} ${word}${n === 1 ? '' : 's'}`
+
+function failingTestNamed(finding: Finding, path: string): boolean {
+    if (finding.detector !== 'ci/red') return false
+    const text = JSON.stringify(finding.evidence)
+    return text.includes(path) || text.includes(path.split('/').pop() ?? path)
+}
+
+export async function gateTestIntegrity(
+    env: FixEnv,
+    dir: string,
+    base: string,
+    diff: Diff,
+    finding: Finding,
+): Promise<Proof> {
+    const touched = diff.changes.filter(
+        (c) =>
+            c.status !== 'A' && (isTestFile(c.path) || SNAPSHOT.test(c.path)),
+    )
+    if (touched.length === 0)
+        return proof(
+            'gate:test-integrity',
+            true,
+            'the agent changed no test file and no snapshot',
+        )
+    const red: string[] = []
+    const amber: string[] = []
+    const snapshots = touched.filter((c) => SNAPSHOT.test(c.path))
+    const tests = touched.filter((c) => !SNAPSHOT.test(c.path))
+    for (const change of tests) {
+        const before = await gitOut(env, dir, [
+            'show',
+            `${base}:${change.path}`,
+        ])
+        const after =
+            change.status === 'D' ?
+                ''
+            :   await gitOut(env, dir, ['show', `:${change.path}`])
+        const was = count(before)
+        const now = count(after)
+        const named = failingTestNamed(finding, change.path)
+        if (change.status === 'D')
+            (named ? amber : red).push(`deleted ${change.path}`)
+        else if (now < was)
+            (named ? amber : red).push(
+                `${change.path} has ${plural(now, 'assertion')} instead of ${was}`,
+            )
+    }
+    for (const change of snapshots)
+        (failingTestNamed(finding, change.path) ? amber : red).push(
+            `changed the snapshot ${change.path}`,
+        )
+    const changed = [
+        tests.length > 0 ? plural(tests.length, 'test file') : '',
+        snapshots.length > 0 ? plural(snapshots.length, 'snapshot') : '',
+    ].filter(Boolean)
+    const headline = `the agent changed ${changed.join(' and ')}`
+    const level = red.length > 0 ? null : 'amber'
+    const detail =
+        red.length > 0 ? `${headline}: ${red.join('; ')}`
+        : amber.length > 0 ?
+            `${headline}: ${amber.join('; ')}, in the test this finding is about`
+        :   `${headline}, with no assertion removed`
+    const result = proof('gate:test-integrity', red.length === 0, detail)
+    return level ? { ...result, level } : result
 }
 
 const SECRET_PATTERNS: [string, RegExp][] = [
@@ -286,10 +322,13 @@ export async function scanClone(
     return result
 }
 
+export type CiCheck = { ok: boolean; detail: string; notRun?: boolean }
+
 export function gateDetector(
     finding: Finding,
     after: ScanResult,
     fixedKey: Key,
+    ci: CiCheck | null,
 ): Proof {
     if (finding.watcher === 'review')
         return proof(
@@ -297,6 +336,10 @@ export function gateDetector(
             true,
             'a review finding has no detector to rerun: the proof command and the other gates decide',
         )
+    if (ci) {
+        const result = proof('gate:detector-clean', ci.ok, ci.detail)
+        return ci.notRun ? { ...result, level: 'not-run' } : result
+    }
     if (finding.detector.startsWith('ci/'))
         return proof(
             'gate:detector-clean',
@@ -320,11 +363,16 @@ export function gateDetector(
     )
 }
 
-export function gateNoNew(before: ScanResult, after: ScanResult): Proof {
+export function gateNoNew(
+    before: ScanResult,
+    after: ScanResult,
+    ignore: string[] = [],
+): Proof {
     const floor = SEVERITIES.indexOf('medium')
     const fresh = [...after.findings.entries()].filter(
         ([key, f]) =>
             !before.findings.has(key)
+            && !ignore.includes(f.detector)
             && SEVERITIES.indexOf(f.severity) <= floor,
     )
     const broken = [...after.errors.entries()].filter(

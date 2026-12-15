@@ -444,7 +444,8 @@ test('the agent is read only, runs in the tool clone and leaves the owner repo a
     expect(args).toContain('--allowedTools Read Glob Grep')
     expect(args).toContain('--model sonnet')
     expect(args).toContain('--max-budget-usd 2')
-    expect(args).not.toContain('Bash')
+    expect(args).toContain('--tools Read,Glob,Grep')
+    expect(args).not.toContain('Bash(')
     expect(w.owner()).toBe(before)
     expect(
         existsSync(join(w.home.path, 'state/review', w.app.id, '.git')),

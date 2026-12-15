@@ -68,6 +68,7 @@ import { listReviews, spentThisMonth } from '../review/store.ts'
 import { REVIEW_KINDS, type ReviewKind } from '../review/types.ts'
 import { runInit } from './init.ts'
 import { removeUnit, writeUnit } from './unit.ts'
+import { eventLabel, intentExit, intentText } from './words.ts'
 import { describeTick, runTick } from '../daemon/tick.ts'
 import type { TickEnv } from '../daemon/types.ts'
 import { listWatchers } from '../daemon/watchers.ts'
@@ -119,7 +120,7 @@ Commands:
   dismiss <finding> [--reason r] [--for 90d]
                                 ignore a finding, even while detectors report it;
                                 --for ends the dismissal after that long
-  reopen <finding>              reopen a dismissed finding
+  reopen <finding>              bring back a dismissed finding, or one waiting on you
   approve <finding>             approve a proposed fix and merge it
   reject <finding> [--reason t] close a proposed fix and remember why
   undo <finding> [--reason t]   revert a merged fix and remember why
@@ -162,7 +163,7 @@ Options:
   --help       show this help
   --version    show the version
 
-Exit codes: 0 fine, 1 error, 2 usage.
+Exit codes: 0 fine, 1 error, 2 usage; 3 for a fix that was skipped or parked.
 Environment: MAINTAIN_HOME holds the database (default $XDG_STATE_HOME/maintain).
 `
 
@@ -675,7 +676,14 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                                         `#${a.n} ${a.how} ${a.outcome ?? 'running'}${a.costUsd ? ` ${a.costUsd.toFixed(2)} $` : ''}`,
                                         ...a.proofs.map(
                                             (p) =>
-                                                `  ${p.ok ? 'pass' : 'FAIL'} ${p.name}: ${p.detail.split('\n')[0]}`,
+                                                `  ${
+                                                    p.level === 'not-run' ?
+                                                        'not run'
+                                                    : p.level === 'amber' ?
+                                                        'AMBER'
+                                                    : p.ok ? 'pass'
+                                                    : 'FAIL'
+                                                } ${p.name}: ${p.detail.split('\n')[0]}`,
                                         ),
                                         ...(a.error ?
                                             [
@@ -740,12 +748,10 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                         reason: flag(parsed, 'reason'),
                     })
                     const result = await processIntent(fixEnv, finding.id)
-                    print(
-                        { result },
-                        () =>
-                            `${finding.id.slice(0, 8)}: ${command} ${result.status}${result.reason ? `: ${result.reason}` : ''}`,
+                    print({ result }, () =>
+                        intentText(finding.id, command, result),
                     )
-                    return result.status === 'done' ? 0 : 1
+                    return intentExit(command, result)
                 }
                 case 'pause':
                 case 'resume': {
@@ -787,7 +793,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                                     e.ts,
                                     e.appId ?? '-',
                                     e.actor,
-                                    e.action,
+                                    eventLabel(e),
                                     e.findingId?.slice(0, 8)
                                         ?? ((
                                             typeof e.detail === 'object'

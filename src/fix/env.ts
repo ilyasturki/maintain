@@ -14,6 +14,7 @@ export type FixEnv = {
     checksPollMs?: number
     agentTimeoutMs?: number
     projectRoot?: string
+    sandbox?: boolean
 }
 
 export class FixError extends Error {}
