@@ -57,6 +57,16 @@ export type Finding = {
     dismissUntil: string | null
 }
 
+export function waitsForOwner(finding: {
+    watcher: Watcher
+    kind: string
+}): boolean {
+    return (
+        finding.watcher === 'review'
+        || (finding.watcher === 'jobs' && finding.kind === 'agent')
+    )
+}
+
 export function fingerprint(
     appId: string,
     detector: string,

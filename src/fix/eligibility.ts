@@ -1,5 +1,5 @@
 import type { Db } from '../core/db.ts'
-import type { Finding } from '../core/finding.ts'
+import { type Finding, waitsForOwner } from '../core/finding.ts'
 import { isGloballyPaused } from '../core/meta.ts'
 import type { FixLimits } from '../core/policy.ts'
 import type { App } from '../core/registry.ts'
@@ -83,7 +83,7 @@ export function checkEligibility(
     if (!startable.includes(finding.state))
         return no(`a ${finding.state} finding cannot be fixed now`)
     if (!force) {
-        if (finding.watcher === 'review')
+        if (waitsForOwner(finding))
             return no('a finding from the review waits for the owner to ask')
         if (finding.state !== 'open' && finding.state !== 'queued')
             return no(`a ${finding.state} finding waits for the fix intent`)

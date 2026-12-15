@@ -61,6 +61,25 @@ Revert a merged fix and remember why.`,
 Fix one finding now, the next eligible one, or run the whole queue.
 --dry-run only prints the plan. A fix you ask for by name ignores "no mode
 chosen yet".`,
+    jobs: `maintain jobs [list]
+maintain jobs run <job> [<app>] [--dry-run]
+maintain jobs new <check|agent> <name>
+maintain jobs lint [<job> | <file>]
+maintain jobs trust <app> <job>
+maintain jobs retry <job>
+maintain jobs disable <job> | enable <job>
+
+Your own always-on jobs. A job is one file in the jobs folder of your config
+folder; a repo may also propose jobs in .maintain/jobs, which run only after
+you trust that exact file.
+  list      every job: kind, apps, last run, next run, last result, cost
+  run       run a job now; --dry-run prints the command, or the prompt and
+            what the agent would be given, and runs nothing
+  new       write a template with every key
+  lint      check the files without running them
+  trust     accept a job a repo proposed, as the file is now
+  retry     switch a job that failed three times in a row back on
+  disable   switch a job off until you enable it`,
     attempts: `maintain attempts <finding>
 
 Every fix attempt with its checks.`,

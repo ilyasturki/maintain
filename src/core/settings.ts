@@ -17,6 +17,7 @@ export const DEFAULT_INTERVAL_MS: Record<Watcher, number> = {
     hygiene: DAY_MS,
     review: 30 * DAY_MS,
     prod: 10 * MINUTE_MS,
+    jobs: 15 * MINUTE_MS,
 }
 
 export const GLOBAL_SECTIONS = [

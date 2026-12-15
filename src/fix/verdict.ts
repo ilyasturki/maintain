@@ -1,4 +1,4 @@
-import type { Finding } from '../core/finding.ts'
+import { type Finding, waitsForOwner } from '../core/finding.ts'
 import type { Mode, Policy } from '../core/types.ts'
 import { matchesAutoMerge } from './eligibility.ts'
 
@@ -23,7 +23,7 @@ export function modeOf(policy: { mode: Mode }, chosen: boolean): string {
 export function decide(input: VerdictInput): Verdict {
     const { finding, policy } = input
     const reasons: string[] = []
-    if (finding.watcher === 'review')
+    if (waitsForOwner(finding))
         reasons.push(
             'a finding from the review is never merged without the owner',
         )

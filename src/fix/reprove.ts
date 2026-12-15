@@ -13,6 +13,7 @@ import {
     runProof,
 } from './proof.ts'
 import { cloneCtx, sandboxActive } from './sandbox.ts'
+import { detectorsFor } from '../jobs/detector.ts'
 import { runGates } from './verify.ts'
 
 export type Reproof = { ok: boolean; reason: string; proofs: Proof[] }
@@ -61,7 +62,8 @@ export async function reprove(
                     proofs,
                 }
         }
-        const before = await scanClone(ctx, env.detectors, app, dir)
+        const detectors = await detectorsFor(env, finding)
+        const before = await scanClone(ctx, detectors, app, dir)
         await checkout(branch)
         await installDependencies(installCtx, dir, timeout)
         await gitOut(env, dir, ['reset', '--soft', base])
@@ -89,7 +91,7 @@ export async function reprove(
             baseline,
             after,
             before,
-            scanAfter: () => scanClone(ctx, env.detectors, app, dir),
+            scanAfter: () => scanClone(ctx, detectors, app, dir),
             add: (proof) => {
                 proofs.push(proof)
                 return proof

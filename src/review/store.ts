@@ -145,11 +145,12 @@ export function monthStart(now: Date): string {
 }
 
 export function spentThisMonth(db: Db, now: Date): number {
-    return (
+    const since = monthStart(now)
+    const total = (table: string): number =>
         db
             .query<{ total: number | null }, [string]>(
-                'SELECT SUM(cost_usd) AS total FROM reviews WHERE started_at >= ?',
+                `SELECT SUM(cost_usd) AS total FROM ${table} WHERE started_at >= ?`,
             )
-            .get(monthStart(now))?.total ?? 0
-    )
+            .get(since)?.total ?? 0
+    return total('reviews') + total('job_runs')
 }

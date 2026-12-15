@@ -8,6 +8,7 @@ export const WATCHERS = [
     'hygiene',
     'review',
     'prod',
+    'jobs',
 ] as const
 export type Watcher = (typeof WATCHERS)[number]
 

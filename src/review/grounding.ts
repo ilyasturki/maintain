@@ -59,7 +59,9 @@ export function safePath(file: string): boolean {
     return !file.split('/').some((part) => part === '..' || part === '')
 }
 
-type Git = (args: string[]) => Promise<{ code: number | null; stdout: string }>
+export type Git = (
+    args: string[],
+) => Promise<{ code: number | null; stdout: string }>
 
 export function gitAt(ctx: Ctx, dir: string): Git {
     return (args) =>
@@ -70,7 +72,7 @@ export function gitAt(ctx: Ctx, dir: string): Git {
         })
 }
 
-async function blobLines(
+export async function blobLines(
     git: Git,
     ref: string,
     file: string,
@@ -83,6 +85,39 @@ async function blobLines(
     if (shown.code !== 0) return 'file'
     if (shown.stdout.includes('\0')) return 'file'
     return shown.stdout.split('\n')
+}
+
+export type Span = {
+    file: string
+    lineStart: number
+    lineEnd: number
+    quote: string
+}
+
+export async function spanProblem(
+    git: Git,
+    ref: string,
+    files: Map<string, string[] | DropReason>,
+    span: Span,
+): Promise<DropReason | null> {
+    if (!safePath(span.file)) return 'path'
+    if (!files.has(span.file))
+        files.set(span.file, await blobLines(git, ref, span.file))
+    const lines = files.get(span.file) as string[] | DropReason
+    if (typeof lines === 'string') return lines
+    if (
+        span.lineStart < 1
+        || span.lineEnd < span.lineStart
+        || span.lineEnd - span.lineStart >= MAX_SPAN
+        || span.lineEnd > lines.length
+    )
+        return 'range'
+    const quote = normalise(span.quote)
+    const text = normalise(
+        lines.slice(span.lineStart - 1, span.lineEnd).join('\n'),
+    )
+    if (quote.length < MIN_QUOTE || !text.includes(quote)) return 'quote'
+    return null
 }
 
 export async function ground(
@@ -109,32 +144,9 @@ export async function ground(
             drop('kind')
             continue
         }
-        if (!safePath(item.file)) {
-            drop('path')
-            continue
-        }
-        if (!files.has(item.file))
-            files.set(item.file, await blobLines(git, ref, item.file))
-        const lines = files.get(item.file) as string[] | DropReason
-        if (typeof lines === 'string') {
-            drop(lines)
-            continue
-        }
-        if (
-            item.lineStart < 1
-            || item.lineEnd < item.lineStart
-            || item.lineEnd - item.lineStart >= MAX_SPAN
-            || item.lineEnd > lines.length
-        ) {
-            drop('range')
-            continue
-        }
-        const quote = normalise(item.quote)
-        const span = normalise(
-            lines.slice(item.lineStart - 1, item.lineEnd).join('\n'),
-        )
-        if (quote.length < MIN_QUOTE || !span.includes(quote)) {
-            drop('quote')
+        const reason = await spanProblem(git, ref, files, item)
+        if (reason) {
+            drop(reason)
             continue
         }
         kept.push(item)

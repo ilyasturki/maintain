@@ -27,7 +27,7 @@ export function nextCandidates(db: Db, skipApps: string[] = []): string[] {
     return db
         .query<{ id: string; severity: string; app_id: string }, []>(
             `SELECT id, severity, app_id FROM findings
-             WHERE state = 'open' AND hold = 0 AND intent IS NULL AND watcher != 'review' AND fix IN ('deterministic', 'agent')
+             WHERE state = 'open' AND hold = 0 AND intent IS NULL AND watcher != 'review' AND NOT (watcher = 'jobs' AND kind = 'agent') AND fix IN ('deterministic', 'agent')
              ORDER BY first_seen, id`,
         )
         .all()

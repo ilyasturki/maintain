@@ -12,7 +12,12 @@ import {
     updateAttempt,
 } from '../core/attempts.ts'
 import { recordEvent } from '../core/events.ts'
-import { type Finding, getFinding, transition } from '../core/finding.ts'
+import {
+    type Finding,
+    getFinding,
+    transition,
+    waitsForOwner,
+} from '../core/finding.ts'
 import { getMeta, setMeta } from '../core/meta.ts'
 import {
     type FixLimits,
@@ -28,6 +33,7 @@ import { checkEligibility, isPaused, tierDefaults } from './eligibility.ts'
 import { CI_ENV, FixError, type FixEnv } from './env.ts'
 import { cloneCtx, sandboxActive } from './sandbox.ts'
 import { decide } from './verdict.ts'
+import { detectorsFor } from '../jobs/detector.ts'
 import { gateWords, runGates } from './verify.ts'
 import {
     type Diff,
@@ -394,7 +400,8 @@ async function runLocked(
         }
         await gitOut(env, dir, ['reset', '--hard', '-q'])
         await gitOut(env, dir, ['clean', '-fdq'])
-        const before: ScanResult = await scanClone(ctx, env.detectors, app, dir)
+        const detectors = await detectorsFor(env, finding)
+        const before: ScanResult = await scanClone(ctx, detectors, app, dir)
         checkPause()
 
         const extraPaths: string[] = []
@@ -653,7 +660,7 @@ async function runLocked(
             baseline,
             after,
             before,
-            scanAfter: () => scanClone(ctx, env.detectors, app, dir),
+            scanAfter: () => scanClone(ctx, detectors, app, dir),
             add,
         })
         if (!green) {
@@ -716,7 +723,7 @@ async function runLocked(
             '-q',
             '-m',
             commitMessage(finding),
-            ...(finding.watcher === 'review' ? ['-m', body] : []),
+            ...(waitsForOwner(finding) ? ['-m', body] : []),
         ])
         headSha = await gitOut(env, dir, ['rev-parse', 'HEAD'])
         note(env, finding, 'committed', { attempt: n, sha: headSha })
@@ -735,7 +742,7 @@ async function runLocked(
         }
         note(env, finding, 'branch_pushed', { attempt: n, branch })
 
-        if (finding.watcher === 'review')
+        if (waitsForOwner(finding))
             note(env, finding, 'proposal_body', { attempt: n, body })
         let prUrl: string | null = null
         if (app.remote) {

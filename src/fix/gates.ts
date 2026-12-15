@@ -1,7 +1,7 @@
 import type { DiffSummary, Proof } from '../core/attempts.ts'
 import type { Ctx } from '../core/ctx.ts'
 import type { Detector } from '../core/detector.ts'
-import { type Finding, fingerprint } from '../core/finding.ts'
+import { type Finding, fingerprint, waitsForOwner } from '../core/finding.ts'
 import type { FixLimits } from '../core/policy.ts'
 import type { App } from '../core/registry.ts'
 import { SEVERITIES, type Severity } from '../core/types.ts'
@@ -330,7 +330,7 @@ export function gateDetector(
     fixedKey: Key,
     ci: CiCheck | null,
 ): Proof {
-    if (finding.watcher === 'review')
+    if (waitsForOwner(finding))
         return proof(
             'gate:detector-clean',
             true,

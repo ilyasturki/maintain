@@ -1,0 +1,57 @@
+import type { Detector } from '../core/detector.ts'
+import type { Finding } from '../core/finding.ts'
+import { listApps } from '../core/registry.ts'
+import type { FixEnv } from '../fix/env.ts'
+import { cloneCtx, sandboxActive } from '../fix/sandbox.ts'
+import { execCheck } from './check.ts'
+import { REPO_JOBS_DIR, jobByName, loadJobs } from './load.ts'
+import { expandArg } from './parse.ts'
+import { checkRaw, detectorIdOf, stateDir } from './run.ts'
+import { join } from 'node:path'
+
+export async function detectorsFor(
+    env: FixEnv,
+    finding: Finding,
+): Promise<Detector[]> {
+    if (finding.watcher !== 'jobs' || finding.kind !== 'check')
+        return env.detectors
+    const name = finding.detector.replace(/^job\//, '')
+    const apps = listApps(env.db)
+    const loaded = await loadJobs(env.ctx, env.db, env.configDir, apps)
+    const entry = jobByName(loaded, name, finding.appId)
+    const id = detectorIdOf(name)
+    const job = entry?.job.kind === 'check' ? entry.job : null
+    const detector: Detector = {
+        id,
+        watcher: 'jobs',
+        title: `your job ${name}`,
+        applies: () => true,
+        async run(app) {
+            if (!job) throw new Error(`the job ${name} is not there any more`)
+            const run = cloneCtx(env, {
+                network: job.network,
+                sandbox: await sandboxActive(env),
+            })
+            const dir =
+                job.source === 'repo' ? join(app.path, REPO_JOBS_DIR) : job.dir
+            const outcome = await execCheck(
+                run,
+                job,
+                job.run.map((arg) => expandArg(arg, { dir })),
+                {
+                    cwd: app.path,
+                    env: {
+                        MAINTAIN_JOB: job.name,
+                        MAINTAIN_APP: finding.appId,
+                        MAINTAIN_STATE: stateDir(env, job, app),
+                    },
+                },
+            )
+            if (outcome.status === 'broken') throw new Error(outcome.reason)
+            return outcome.status === 'green' ?
+                    []
+                :   outcome.findings.map((found) => checkRaw(job, found))
+        },
+    }
+    return [...env.detectors, detector]
+}

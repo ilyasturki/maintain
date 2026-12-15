@@ -74,6 +74,7 @@ import { dueRows } from '../daemon/scan-phase.ts'
 import { expiryFrom } from '../core/expiry.ts'
 import { planNext, reviewPlan } from '../review/due.ts'
 import { runReview } from '../review/run.ts'
+import { jobDueRows, jobsCommand, listRows } from './jobs.ts'
 import { listReviews, spentThisMonth } from '../review/store.ts'
 import { REVIEW_KINDS, type ReviewKind } from '../review/types.ts'
 import { evidenceRows } from '../core/evidence.ts'
@@ -173,6 +174,9 @@ Commands:
                                 what the agent would be given and runs nothing
   reviews [app]                 past reviews with cost, time, kept and dropped items;
                                 --plan lists the next ten planned reviews
+  jobs [list | run <job> [app] [--dry-run] | new <check|agent> <name>
+       | lint [file] | trust <app> <job> | retry <job> | disable <job> | enable <job>]
+                                your own always-on jobs, from files in your config folder
   mode [<app>... | --all | --tier t] <report|propose|auto>
                                 choose what the tool may do on apps
   watchers [app]                every watcher and detector: state, interval, last run
@@ -988,8 +992,13 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                         configDirectory,
                         DETECTORS,
                     )
-                    print({ due: rows }, () =>
-                        rows.length === 0 ?
+                    const jobRows = await jobDueRows(
+                        db,
+                        io.ctx,
+                        configDirectory,
+                    )
+                    print({ due: rows, jobs: jobRows }, () =>
+                        rows.length === 0 && jobRows.length === 0 ?
                             'nothing to schedule: `maintain add <path>`'
                         :   table(
                                 [
@@ -1006,6 +1015,13 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                                         ago(r.lastRun, now()),
                                         r.due ? 'now' : until(r.nextRun, now()),
                                         `${r.reason}: ${r.detail}`,
+                                    ]),
+                                    ...jobRows.map((r) => [
+                                        label(r.appId),
+                                        `job ${r.job}`,
+                                        ago(r.lastRun, now()),
+                                        r.due ? 'now' : until(r.nextRun, now()),
+                                        r.why,
                                     ]),
                                 ],
                                 undefined,
@@ -1075,6 +1091,17 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                             1
                         :   0
                 }
+                case 'jobs':
+                    return await jobsCommand({
+                        db,
+                        ctx: io.ctx,
+                        home,
+                        configDir: configDirectory,
+                        claudeBin: io.env.MAINTAIN_CLAUDE_BIN,
+                        args: parsed.args,
+                        dryRun: parsed.flags.has('dry-run'),
+                        print,
+                    })
                 case 'reviews': {
                     const app =
                         parsed.args[0] ? requireApp(db, parsed.args[0]) : null
@@ -1593,7 +1620,14 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                         DETECTORS,
                         only,
                     )
-                    print(listing, () =>
+                    const jobList = (
+                        await listRows({
+                            db,
+                            ctx: io.ctx,
+                            configDir: configDirectory,
+                        })
+                    ).rows
+                    print({ ...listing, jobs: jobList }, () =>
                         [
                             table([
                                 [
@@ -1621,6 +1655,20 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                                     String(d.open),
                                 ]),
                             ]),
+                            ...(jobList.length === 0 ?
+                                []
+                            :   [
+                                    '',
+                                    table([
+                                        ['JOB', 'KIND', 'LAST RUN', 'RESULT'],
+                                        ...jobList.map((j) => [
+                                            j.name,
+                                            j.kind,
+                                            ago(j.lastRun, now()),
+                                            j.result,
+                                        ]),
+                                    ]),
+                                ]),
                         ].join('\n'),
                     )
                     return 0
@@ -1767,6 +1815,7 @@ const COMMANDS = new Set([
     'doctor',
     'review',
     'reviews',
+    'jobs',
 ])
 
 function scanSummary(runs: RunSummary[]): string {
