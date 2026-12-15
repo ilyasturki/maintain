@@ -243,18 +243,27 @@ const BOOLEAN_FLAGS = new Set([
     'verbose',
 ])
 
-function evidenceLines(detector: string, evidence: Json): string[] {
+export function evidenceLines(detector: string, evidence: Json): string[] {
     if (typeof evidence !== 'object' || evidence === null) return []
     if (Array.isArray(evidence)) return []
-    const { severityRules, advisories, allowLine, packages } = evidence
+    const { severityRules, advisories, allowLine, packages, gates } = evidence
     const lines = ['', 'evidence:']
-    for (const row of evidenceRows(detector, evidence))
+    for (const row of evidenceRows(detector, evidence, ['gates']))
         lines.push(`  ${row.label}: ${row.value}`)
     if (typeof allowLine === 'string')
         lines.push(
             '',
             `not a secret? add this line under [security] in .maintain.toml: ${allowLine}`,
         )
+    if (Array.isArray(gates)) {
+        lines.push('', 'gates:')
+        for (const item of gates) {
+            const g = item as Record<string, Json>
+            lines.push(
+                `  ${g.ok ? 'passed' : 'failed'}: ${String(g.name)}, ${String(g.detail)}`,
+            )
+        }
+    }
     if (Array.isArray(severityRules)) {
         lines.push('', 'severity rules:')
         for (const rule of severityRules) lines.push(`  ${String(rule)}`)

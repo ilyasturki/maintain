@@ -300,7 +300,9 @@ export async function assessPull(
     gate(
         'only the robot pushed',
         foreign.length === 0 && commits.length > 0,
-        `all ${plural(commits.length, 'commit', 'commits')} are by ${pull.author}`,
+        commits.length === 1 ?
+            `the only commit is by ${pull.author}`
+        :   `all ${commits.length} commits are by ${pull.author}`,
         `${plural(foreign.length, 'commit', 'commits')} on the branch ${foreign.length === 1 ? 'is' : 'are'} not by ${pull.author}`,
     )
     const stray = files.filter(

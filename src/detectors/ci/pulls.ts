@@ -116,7 +116,7 @@ export const ciBotPr: Detector = {
                 headRef: a.headRef,
                 action: a.action,
                 class: a.action === 'none' ? null : a.class,
-                packages: a.packages,
+                updates: a.packages,
                 gates: a.gates,
                 reason: a.reason,
                 replacedBy: a.replacedBy,

@@ -3,7 +3,8 @@ import { listAttempts } from '../src/core/attempts.ts'
 import { getFinding, setIntent } from '../src/core/finding.ts'
 import type { Detector } from '../src/core/detector.ts'
 import { ciBotPr } from '../src/detectors/ci/pulls.ts'
-import { attemptFix, processIntent } from '../src/fix/index.ts'
+import { evidenceLines } from '../src/cli/run.ts'
+import { attemptFix, processIntent, processQueue } from '../src/fix/index.ts'
 import { type GhWorld, ghCtx } from './gh-kit.ts'
 import {
     type GhCall,
@@ -338,4 +339,31 @@ test('reject keeps the robot pull request open and holds the finding', async () 
     expect(hub.closed).toEqual([])
     expect(hub.merged).toEqual([])
     expect(getFinding(w.db, id)).toMatchObject({ state: 'open', hold: true })
+})
+
+test('the queue closes a superseded pull request before it merges the one that replaces it', async () => {
+    const { w, hub, ids } = await setup([
+        { n: 1, ageDays: 5, after: { shop: '1.0.1' } },
+        { n: 2, ageDays: 2, after: { shop: '1.0.2' } },
+    ])
+    const queue = await processQueue(w.ctx, w.env)
+    expect(queue.attempts.map((a) => a.status)).toEqual(['merged', 'merged'])
+    expect(hub.closed.map((c) => c.url)).toEqual([
+        'https://github.com/TEST/app/pull/1',
+    ])
+    expect(hub.merged).toHaveLength(1)
+    expect(getFinding(w.db, ids[1] as string)?.state).toBe('resolved')
+    expect(getFinding(w.db, ids[2] as string)?.state).toBe('merged')
+})
+
+test('show lists every gate in plain words and the packages stay readable', async () => {
+    const { w, ids } = await setup([PATCH])
+    const lines = evidenceLines(
+        'ci/bot-pr',
+        getFinding(w.db, ids[1] as string)?.evidence ?? null,
+    ).join('\n')
+    expect(lines).toContain(
+        'passed: every check is green, every check on the head commit passed',
+    )
+    expect(lines).toContain('updates: [{"name":"shop"')
 })

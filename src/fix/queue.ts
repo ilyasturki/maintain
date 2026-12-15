@@ -28,7 +28,7 @@ export function nextCandidates(db: Db, skipApps: string[] = []): string[] {
         .query<{ id: string; severity: string; app_id: string }, []>(
             `SELECT id, severity, app_id FROM findings
              WHERE state = 'open' AND hold = 0 AND intent IS NULL AND watcher != 'review' AND NOT (watcher = 'jobs' AND kind = 'agent') AND fix IN ('deterministic', 'agent', 'merge-pr')
-             ORDER BY first_seen, id`,
+             ORDER BY (fix = 'merge-pr' AND json_extract(evidence, '$.action') = 'close') DESC, first_seen, id`,
         )
         .all()
         .filter((r) => !skipApps.includes(r.app_id))
