@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { resolve } from 'node:path'
 import {
     type Home,
@@ -566,6 +567,13 @@ export function fixtureSpec(store?: ShopRepo): SeedSpec {
     }
 }
 
+export async function stopServe(child: ChildProcess): Promise<void> {
+    if (child.exitCode !== null || child.signalCode !== null) return
+    const exited = once(child, 'exit')
+    child.kill()
+    await exited
+}
+
 export async function serveFixture(
     spec?: SeedSpec,
     options: { host?: string; token?: string; daemon?: boolean } = {},
@@ -596,8 +604,8 @@ export async function serveFixture(
         repo: store?.repo ?? null,
         ids,
         child,
-        stop: () => {
-            child.kill()
+        stop: async () => {
+            await stopServe(child)
             store?.repo.cleanup()
             home.cleanup()
         },

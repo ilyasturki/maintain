@@ -8,6 +8,7 @@ import {
     fixtureSpec,
     serveFixture,
     startServe,
+    stopServe,
 } from './support.ts'
 import { makeHome, seed } from '../tests/kit.ts'
 
@@ -17,12 +18,12 @@ const test = base.extend<Fixtures>({
     served: async ({ browserName: _b }, use) => {
         const served = await serveFixture()
         await use(served)
-        served.stop()
+        await served.stop()
     },
     queued: async ({ browserName: _b }, use) => {
         const served = await serveFixture(undefined, { daemon: true })
         await use(served)
-        served.stop()
+        await served.stop()
     },
     errors: async ({ page }, use) => {
         const errors: string[] = []
@@ -225,7 +226,7 @@ test.describe('inbox', () => {
             await expect(page).toHaveTitle('maintain')
             expect(await noSideways(page)).toBe(true)
         } finally {
-            child.kill()
+            await stopServe(child)
             home.cleanup()
         }
     })
@@ -247,7 +248,7 @@ test.describe('inbox', () => {
                 page.getByText('Nothing has been scanned yet.'),
             ).toHaveCount(0)
         } finally {
-            child.kill()
+            await stopServe(child)
             home.cleanup()
         }
     })
@@ -1099,7 +1100,7 @@ test.describe('token gate', () => {
             )
             expect(violations).toEqual([])
         } finally {
-            child.kill()
+            await stopServe(child)
             home.cleanup()
         }
     })
@@ -1123,7 +1124,7 @@ test.describe('token gate', () => {
             expect(cookie?.httpOnly).toBe(true)
             expect(cookie?.sameSite).toBe('Strict')
         } finally {
-            child.kill()
+            await stopServe(child)
             home.cleanup()
         }
     })
