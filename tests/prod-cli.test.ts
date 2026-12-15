@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { openDb } from '../src/core/db.ts'
+import { Database } from 'bun:sqlite'
+import { SCHEMA_VERSION, migrate, openDb } from '../src/core/db.ts'
 import {
     parseProdApp,
     withProdBlock,
@@ -178,15 +179,15 @@ test('block helpers replace and remove one app without touching the others', () 
 
 test('the database migration keeps attempts and accepts the prod watcher', () => {
     const path = join(home.path, 'migrate.db')
-    const db = openDb(path)
+    const db = new Database(path, { create: true, strict: true })
+    migrate(db, 4)
     db.run(
         "INSERT INTO apps (id, name, path, stacks, tier, policy, added_at, default_branch, paused) VALUES ('a','a','/a','[]','prod','{}','t','main',0)",
     )
-    db.run('PRAGMA user_version = 4')
     db.close()
     const reopened = openDb(path)
     expect(reopened.query('PRAGMA user_version').get()).toMatchObject({
-        user_version: 5,
+        user_version: SCHEMA_VERSION,
     })
     expect(
         reopened.query("SELECT id FROM apps WHERE id = 'a'").get(),
