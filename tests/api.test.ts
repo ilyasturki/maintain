@@ -174,3 +174,11 @@ test('dismiss, reopen, intents, pause and resume work through POST', async () =>
     ).toBe(true)
     expect(await (await post('/api/resume')).json()).toEqual({ paused: false })
 })
+
+test('a request whose Host is not loopback is refused, and a bad limit is a 400', async () => {
+    const rebound = await fetch(`${base}/api/status`, {
+        headers: { host: 'evil.example' },
+    })
+    expect(rebound.status).toBe(403)
+    expect((await fetch(`${base}/api/events?limit=abc`)).status).toBe(400)
+})

@@ -81,7 +81,7 @@ const TRANSITIONS: Record<FindingState, Set<FindingState>> = {
     proposed: new Set(['merged', 'open']),
     merged: new Set(['reverted']),
     reverted: new Set(['open']),
-    needs_you: new Set(),
+    needs_you: new Set(['queued']),
     gave_up: new Set(),
     dismissed: new Set(['open']),
     resolved: new Set(['open']),
@@ -141,11 +141,14 @@ export function resolveFindingId(db: Db, idOrPrefix: string): Finding {
         throw new UserError(
             `finding id prefix "${idOrPrefix}" is too short (4 characters at least)`,
         )
+    const prefix = idOrPrefix.toLowerCase()
+    if (!/^[0-9a-f]+$/.test(prefix))
+        throw new UserError(`no finding matches "${idOrPrefix}"`)
     const rows = db
         .query<Row, [string]>(
             `SELECT ${ROW} FROM findings WHERE id LIKE ? || '%' ORDER BY id LIMIT 3`,
         )
-        .all(idOrPrefix.toLowerCase())
+        .all(prefix)
     if (rows.length === 0)
         throw new UserError(`no finding matches "${idOrPrefix}"`)
     if (rows.length > 1)
@@ -173,6 +176,7 @@ export function transition(
         db.query(
             `UPDATE findings SET
                 state = $to,
+                intent = NULL,
                 resolved_at = $resolvedAt,
                 attempts = $attempts,
                 branch = $branch,
@@ -200,6 +204,7 @@ export function transition(
             detail: {
                 from: finding.state,
                 to,
+                ...(finding.intent ? { clearedIntent: finding.intent } : {}),
                 ...(options.detail as object | undefined),
             },
         })

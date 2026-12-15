@@ -1,5 +1,5 @@
 import { existsSync, statSync } from 'node:fs'
-import { extname, join, normalize } from 'node:path'
+import { extname, join, normalize, sep } from 'node:path'
 import { UsageError, UserError } from '../core/errors.ts'
 import {
     TransitionError,
@@ -36,6 +36,14 @@ function json(body: unknown, status = 200): Response {
             'cache-control': 'no-store',
         },
     })
+}
+
+const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
+
+function hostIsAllowed(request: Request, boundHost: string): boolean {
+    if (!LOOPBACK.has(boundHost) && boundHost !== '::1') return true
+    const host = request.headers.get('host') ?? ''
+    return LOOPBACK.has(host.replace(/:\d+$/, ''))
 }
 
 function sameOrigin(request: Request): boolean {
@@ -172,9 +180,10 @@ function serveUi(uiDir: string | null, pathname: string): Response {
         return new Response('The UI is not built: run `bun run build:ui`.', {
             status: 404,
         })
-    const target = normalize(join(uiDir, pathname))
+    const root = normalize(uiDir)
+    const target = normalize(join(root, pathname))
     const path =
-        target.startsWith(uiDir) && isFile(target) ?
+        target.startsWith(root + sep) && isFile(target) ?
             target
         :   join(uiDir, 'index.html')
     return new Response(Bun.file(path), {
@@ -191,8 +200,17 @@ export function startServer(options: ServerOptions): Bun.Server<undefined> {
         async fetch(request) {
             const url = new URL(request.url)
             try {
-                if (url.pathname === '/api' || url.pathname.startsWith('/api/'))
+                if (
+                    url.pathname === '/api'
+                    || url.pathname.startsWith('/api/')
+                ) {
+                    if (!hostIsAllowed(request, options.host))
+                        return json(
+                            { error: 'forbidden: unexpected Host header' },
+                            403,
+                        )
                     return await api(request, url, options.env)
+                }
                 if (request.method !== 'GET' && request.method !== 'HEAD')
                     return new Response('Method not allowed', { status: 405 })
                 return serveUi(options.uiDir, url.pathname)

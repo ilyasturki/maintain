@@ -5,6 +5,7 @@ import {
     canTransition,
     fingerprint,
     getFinding,
+    resolveFindingId,
     setIntent,
     transition,
     upsertDetected,
@@ -17,6 +18,7 @@ const NOW = new Date('2026-02-01T00:00:00.000Z')
 
 const ALLOWED: [FindingState, FindingState][] = [
     ['open', 'queued'],
+    ['needs_you', 'queued'],
     ['queued', 'fixing'],
     ['fixing', 'proposed'],
     ['fixing', 'merged'],
@@ -192,4 +194,29 @@ test('an intent is accepted only from the states where it makes sense, and write
         .all(proposed)
         .map((e) => e.action)
     expect(actions).toEqual(['detected', 'approve', 'reject'])
+})
+
+test('a transition clears the intent it consumes and records it', () => {
+    const db = openDb(':memory:')
+    const [id] = seedDb(db, {
+        apps: [{ id: 'a' }],
+        findings: [{ app: 'a', state: 'needs_you', intent: 'fix' }],
+    }) as [string]
+    const queued = transition(db, id, 'queued', { actor: 'runner', now: NOW })
+    expect(queued.intent).toBeNull()
+    const event = db
+        .query<{ detail: string }, [string]>(
+            "SELECT detail FROM events WHERE finding_id = ? AND action = 'queued'",
+        )
+        .get(id)
+    expect(JSON.parse(event?.detail ?? '{}')).toMatchObject({
+        clearedIntent: 'fix',
+    })
+})
+
+test('a finding id prefix with SQL wildcards matches nothing', () => {
+    const db = openDb(':memory:')
+    seedDb(db, { apps: [{ id: 'a' }], findings: [{ app: 'a' }] })
+    expect(() => resolveFindingId(db, '%%%%')).toThrow(/no finding matches/)
+    expect(() => resolveFindingId(db, 'a_b_')).toThrow(/no finding matches/)
 })

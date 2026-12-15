@@ -140,6 +140,9 @@ export function listEvents(
     db: Db,
     filters: { app?: string; finding?: string; limit?: number } = {},
 ): EventRecord[] {
+    const limit = filters.limit ?? 200
+    if (!Number.isInteger(limit) || limit < 1)
+        throw new UsageError('limit must be a whole number, 1 or more')
     const where: string[] = []
     const params: string[] = []
     if (filters.app) {
@@ -154,7 +157,7 @@ export function listEvents(
         .query<EventRow, string[]>(
             `SELECT id, ts, app_id AS appId, finding_id AS findingId, actor, action, detail
              FROM events ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-             ORDER BY id DESC LIMIT ${Math.floor(filters.limit ?? 200)}`,
+             ORDER BY id DESC LIMIT ${limit}`,
         )
         .all(...params)
         .map((row) => ({ ...row, detail: JSON.parse(row.detail) as Json }))

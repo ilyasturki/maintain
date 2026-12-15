@@ -82,6 +82,7 @@ Severities: `critical`, `high`, `medium`, `low`, `info`. Fix kinds: `determinist
 open -> queued -> fixing -> proposed -> merged -> reverted -> open
                     |  \-> merged (policy auto-merges)
                     |  \-> needs_you | gave_up
+needs_you -> queued       (the owner asked for a fix)
 proposed -> open          (the owner rejected the fix)
 non-final state -> dismissed -> open
 any state but dismissed -> resolved   (a successful run no longer reports it)
@@ -130,6 +131,7 @@ No global clock, no `process.env` reads in detectors, no network or real `gh`, `
 
 `maintain serve` answers JSON under `/api`: `GET /status`, `/apps`, `/apps/:id`, `/findings` (filters `app`, `state`, `watcher`, `severity`), `/findings/:id`, `/events`; `POST /findings/:id/{dismiss,reopen,approve,reject,undo,fix}`, `/apps/:id/{pause,resume}`, `/pause`, `/resume`.
 A POST needs the header `x-maintain: 1` and an `Origin` that matches the host, so another site open in the browser cannot trigger one.
+A request whose `Host` is not loopback is refused while the server is bound to loopback, which stops DNS rebinding.
 Errors are `{ "error": "..." }` with 400, 403, 404 or 409.
 
 ### The test kit

@@ -83,6 +83,8 @@ function parse(argv: string[]): Parsed {
         const arg = argv[i] as string
         if (arg === '-h') flags.set('help', true)
         else if (arg === '-V') flags.set('version', true)
+        else if (/^-[A-Za-z]/.test(arg))
+            throw new UsageError(`unknown option ${arg}`)
         else if (arg.startsWith('--')) {
             const [name, inline] = arg.slice(2).split(/=(.*)/s, 2) as [
                 string,
@@ -91,7 +93,7 @@ function parse(argv: string[]): Parsed {
             if (BOOLEAN_FLAGS.has(name)) flags.set(name, true)
             else if (VALUE_FLAGS.has(name)) {
                 const value = inline ?? argv[++i]
-                if (value === undefined)
+                if (value === undefined || value.startsWith('--'))
                     throw new UsageError(`--${name} needs a value`)
                 flags.set(name, value)
             } else throw new UsageError(`unknown option --${name}`)
