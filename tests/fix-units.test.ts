@@ -16,7 +16,12 @@ import {
     type Diff,
 } from '../src/fix/gates.ts'
 import { acquireLock } from '../src/fix/lock.ts'
-import { countWarnings, detectProof, parseCounts } from '../src/fix/proof.ts'
+import {
+    countWarnings,
+    detectProof,
+    installDependencies,
+    parseCounts,
+} from '../src/fix/proof.ts'
 import { attemptFix } from '../src/fix/index.ts'
 import {
     TransitionError,
@@ -438,4 +443,22 @@ test('a gave_up finding comes back only through the fix path', () => {
         transition(db, id, 'open', { actor: 'runner', now, viaFix: true })
             .state,
     ).toBe('open')
+})
+
+test('dependencies are installed from the lockfile in the clone, and only when there is one', async () => {
+    const ctx = realCtx({ quiet: true })
+    expect(await installDependencies(ctx, temp(), 60_000)).toBeNull()
+    expect(
+        await installDependencies(ctx, temp({ 'package.json': '{}' }), 60_000),
+    ).toBeNull()
+    const dir = temp({
+        'package.json': '{"name":"x"}',
+        'package-lock.json': JSON.stringify({
+            name: 'x',
+            lockfileVersion: 3,
+            packages: { '': { name: 'x' } },
+        }),
+    })
+    const run = await installDependencies(ctx, dir, 60_000)
+    expect(run?.ok).toBe(true)
 })

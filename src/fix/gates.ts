@@ -71,7 +71,7 @@ export async function computeDiff(
             }),
         addedLines: patch
             .split('\n')
-            .filter((line) => line.startsWith('+') && !line.startsWith('+++'))
+            .filter((line) => line.startsWith('+') && !line.startsWith('+++ '))
             .map((line) => line.slice(1)),
     }
 }

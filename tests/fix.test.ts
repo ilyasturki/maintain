@@ -495,6 +495,31 @@ test('the watch reverts a merge by itself when the default branch CI turns red',
     expect(eventActions(w.db, id)).toContain('reverted_by_watch')
 })
 
+test('a cancelled run is not a failure for the watch', async () => {
+    const w = await setup({
+        remote: true,
+        files: { '.github/workflows/ci.yml': 'name: ci\n' },
+    })
+    fakeGithub(w)
+    const id = w.findingId()
+    await attemptFix(w.env, id)
+    const mergedSha = getFinding(w.db, id)?.mergedSha as string
+    fakeGithub(w, {
+        ci: JSON.stringify([
+            {
+                headSha: mergedSha,
+                status: 'completed',
+                conclusion: 'cancelled',
+                url: 'https://github.com/TEST/app/actions/runs/1',
+                workflowName: 'ci',
+            },
+        ]),
+    })
+    const queue = await processQueue(w.ctx, w.env)
+    expect(queue.watched[0]?.outcome).not.toBe('red-reverted')
+    expect(getFinding(w.db, id)?.state).toBe('merged')
+})
+
 test('the watch closes on a green run and keeps the merge when a human commit followed a red one', async () => {
     const w = await setup({
         remote: true,

@@ -46,6 +46,7 @@ import {
     type ProofRun,
     detectProof,
     displayCommand,
+    installDependencies,
     runProof,
     tail,
 } from './proof.ts'
@@ -318,6 +319,18 @@ async function runLocked(
         const timeout = limits.proofTimeoutMinutes * 60_000
         const detector = env.detectors.find((d) => d.id === finding.detector)
 
+        const install = await installDependencies(ctx, dir, timeout)
+        if (install)
+            add({
+                name: 'install',
+                ok: install.ok,
+                detail:
+                    install.ok ?
+                        'dependencies installed in the clone'
+                    :   `installing dependencies failed:\n${tail(install.output, 8)}`,
+                durationMs: install.durationMs,
+            })
+
         let baseline: ProofRun | null = null
         if (command.strength === 'none')
             add({
@@ -361,6 +374,8 @@ async function runLocked(
                 durationMs: 0,
             })
         }
+        await gitOut(env, dir, ['reset', '--hard', '-q'])
+        await gitOut(env, dir, ['clean', '-fdq'])
         const before: ScanResult = await scanClone(ctx, env.detectors, app, dir)
         checkPause()
 

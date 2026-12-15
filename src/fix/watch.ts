@@ -116,10 +116,7 @@ async function watchOne(
         }
     }
     const failed = completed.filter(
-        (r) =>
-            r.conclusion === 'failure'
-            || r.conclusion === 'cancelled'
-            || r.conclusion === 'timed_out',
+        (r) => r.conclusion === 'failure' || r.conclusion === 'timed_out',
     )
     if (failed.length === 0) {
         patchFinding(

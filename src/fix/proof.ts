@@ -179,3 +179,27 @@ export function displayCommand(argv: string[]): string {
             (argv[2] as string)
         :   argv.join(' ')
 }
+
+const INSTALLS: { lock: string; argv: string[] }[] = [
+    { lock: 'bun.lock', argv: ['bun', 'install', '--frozen-lockfile'] },
+    { lock: 'bun.lockb', argv: ['bun', 'install', '--frozen-lockfile'] },
+    { lock: 'pnpm-lock.yaml', argv: ['pnpm', 'install', '--frozen-lockfile'] },
+    { lock: 'package-lock.json', argv: ['npm', 'ci'] },
+]
+
+export async function installDependencies(
+    ctx: Ctx,
+    cwd: string,
+    timeoutMs: number,
+): Promise<ProofRun | null> {
+    const present = new Set(await ctx.glob('{package.json,*lock*}', cwd))
+    if (!present.has('package.json')) return null
+    const install = INSTALLS.find((entry) => present.has(entry.lock))
+    if (!install) return null
+    return runProof(
+        ctx,
+        { argv: install.argv, strength: 'none', source: 'detected' },
+        cwd,
+        timeoutMs,
+    )
+}
