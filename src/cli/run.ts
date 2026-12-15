@@ -66,6 +66,7 @@ import { expiryFrom } from '../core/expiry.ts'
 import { runReview } from '../review/run.ts'
 import { listReviews, spentThisMonth } from '../review/store.ts'
 import { REVIEW_KINDS, type ReviewKind } from '../review/types.ts'
+import { evidenceRows } from '../core/evidence.ts'
 import { runInit } from './init.ts'
 import { removeUnit, writeUnit } from './unit.ts'
 import { actorLabel, eventLabel, intentExit, intentText } from './words.ts'
@@ -215,15 +216,13 @@ const BOOLEAN_FLAGS = new Set([
     'verbose',
 ])
 
-function evidenceLines(evidence: Json): string[] {
+function evidenceLines(detector: string, evidence: Json): string[] {
     if (typeof evidence !== 'object' || evidence === null) return []
     if (Array.isArray(evidence)) return []
-    const { severityRules, advisories, allowLine, packages, members, ...rest } =
-        evidence
-    void members
+    const { severityRules, advisories, allowLine, packages } = evidence
     const lines = ['', 'evidence:']
-    for (const [key, value] of Object.entries(rest))
-        lines.push(`  ${key}: ${JSON.stringify(value)}`)
+    for (const row of evidenceRows(detector, evidence))
+        lines.push(`  ${row.label}: ${row.value}`)
     if (typeof allowLine === 'string')
         lines.push(
             '',
@@ -236,18 +235,35 @@ function evidenceLines(evidence: Json): string[] {
     if (Array.isArray(packages)) {
         lines.push('', 'packages:')
         for (const item of packages) {
+            if (
+                typeof item !== 'object'
+                || item === null
+                || Array.isArray(item)
+            )
+                continue
             const p = item as Record<string, Json>
+            if (!Array.isArray(p.advisories)) {
+                const move =
+                    p.current !== undefined && p.target !== undefined ?
+                        `${String(p.current)} to ${String(p.target)}`
+                    :   ''
+                lines.push(`  ${String(p.name)} ${move}`.trimEnd())
+                continue
+            }
             const how =
                 p.direct === true ? 'direct'
-                : p.direct === false ?
-                    `brought in by ${(p.path as string[]).join(' > ')}`
+                : p.direct === false && Array.isArray(p.path) ?
+                    `brought in by ${p.path.join(' > ')}`
                 :   'path unknown'
             lines.push(
                 `  ${String(p.name)} ${String(p.installed)}: ${String(p.severity)} (${String(p.rule)}), ${String(p.scope)}, ${how}`,
                 `    ${p.fixedIn ? `fixed by updating to ${String(p.fixedIn)}` : 'not fixable by an update'}${p.why ? `: ${String(p.why)}` : ''}`,
             )
             for (const advisory of p.advisories as Record<string, Json>[]) {
-                const aliases = (advisory.aliases as string[]).join(', ')
+                const aliases =
+                    Array.isArray(advisory.aliases) ?
+                        advisory.aliases.join(', ')
+                    :   ''
                 lines.push(
                     `    ${String(advisory.id)}${aliases ? ` (${aliases})` : ''}: ${String(advisory.summary)}`,
                     `      CVSS ${advisory.cvss ?? 'unknown'}, fixed in ${advisory.fixed ?? 'no release'}, ${String(advisory.severity)} by ${String(advisory.rule)}`,
@@ -258,8 +274,14 @@ function evidenceLines(evidence: Json): string[] {
     if (Array.isArray(advisories)) {
         lines.push('', 'advisories:')
         for (const item of advisories) {
+            if (
+                typeof item !== 'object'
+                || item === null
+                || Array.isArray(item)
+            )
+                continue
             const a = item as Record<string, Json>
-            const aliases = (a.aliases as string[]).join(', ')
+            const aliases = Array.isArray(a.aliases) ? a.aliases.join(', ') : ''
             lines.push(
                 `  ${String(a.id)}${aliases ? ` (${aliases})` : ''}`,
                 `    ${String(a.summary)}`,
@@ -604,7 +626,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                             ]),
                             '',
                             detail.detail,
-                            ...evidenceLines(detail.evidence),
+                            ...evidenceLines(detail.detector, detail.evidence),
                         ]
                         if (detail.attemptLog.length > 0)
                             lines.push(

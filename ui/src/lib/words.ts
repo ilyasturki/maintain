@@ -1,3 +1,4 @@
+import { evidenceRows } from '../../../src/core/evidence.ts'
 import type {
     EventRecord,
     FindingSummary,
@@ -277,15 +278,14 @@ function pick(
 }
 
 function pairs(
+    detector: string,
     object: Record<string, Json>,
     skip: string[] = [],
 ): [string, string][] {
-    return Object.entries(object)
-        .filter(([key, value]) => !skip.includes(key) && value !== null)
-        .map(([key, value]) => [
-            key.replaceAll(/([a-z])([A-Z])/g, '$1 $2').replaceAll('_', ' '),
-            text(value) ?? '',
-        ])
+    return evidenceRows(detector, object, skip).map((row) => [
+        row.label,
+        row.value,
+    ])
 }
 
 export function trimLog(log: string, lines = 40): string {
@@ -332,7 +332,11 @@ export function evidenceView(finding: FindingSummary): EvidenceView {
     if (
         Array.isArray(packages)
         && packages.length > 0
-        && packages.every((row) => asDetail(row)?.name !== undefined)
+        && packages.every(
+            (row) =>
+                asDetail(row)?.name !== undefined
+                && Array.isArray(asDetail(row)?.advisories),
+        )
     )
         return { kind: 'packages', rows: packages.map(packageView) }
     const list =
@@ -387,7 +391,7 @@ export function evidenceView(finding: FindingSummary): EvidenceView {
                 text(pick(object, 'input', 'name', 'package'))
                 ?? finding.subject,
             days: age,
-            extra: pairs(object, [
+            extra: pairs(finding.detector, object, [
                 'ageDays',
                 'age_days',
                 'age',
@@ -405,7 +409,7 @@ export function evidenceView(finding: FindingSummary): EvidenceView {
             cls: text(cls),
             step: text(step),
             log: typeof log === 'string' ? trimLog(log) : null,
-            extra: pairs(object, [
+            extra: pairs(finding.detector, object, [
                 'log',
                 'logTail',
                 'log_tail',
@@ -420,7 +424,7 @@ export function evidenceView(finding: FindingSummary): EvidenceView {
     const path = pick(object, 'path', 'file')
     if (keys.length === 1 && typeof path === 'string')
         return { kind: 'path', path }
-    return { kind: 'pairs', rows: pairs(object) }
+    return { kind: 'pairs', rows: pairs(finding.detector, object) }
 }
 
 export function policyLines(policy: {
