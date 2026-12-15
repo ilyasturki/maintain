@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { plainReason } from '../src/notify/text.ts'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -418,4 +419,12 @@ test('the first heartbeat does not use up the day: a digest still goes out that 
     walk(proposed, ['queued', 'fixing', 'proposed'], ctx.now())
     await notifyPhase.run(env(ctx))
     expect(titles()).toEqual(['maintain is alive', 'maintain: 1 needs you'])
+})
+
+test('plainReason names a missing tool in plain words', () => {
+    expect(
+        plainReason(
+            'gitleaks could not run (Executable not found in $PATH: "gitleaks"): install it',
+        ),
+    ).toBe('gitleaks is not installed')
 })

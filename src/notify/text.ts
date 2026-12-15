@@ -45,5 +45,7 @@ export function plainReason(error: string | null): string {
     const line = (error ?? 'unknown error').split('\n')[0] ?? ''
     if (/not logged in|gh auth login|Bad credentials|HTTP 401/i.test(line))
         return 'gh is not logged in'
+    const missing = /Executable not found in \$PATH: "([^"]+)"/.exec(line)
+    if (missing) return `${missing[1]} is not installed`
     return line.replace(/^[\w/.-]+ on [\w./-]+: /, '').slice(0, 100)
 }

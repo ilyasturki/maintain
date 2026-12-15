@@ -24,7 +24,7 @@ import { planFix } from '../fix/index.ts'
 import { deliver } from '../notify/channels.ts'
 import { type Message } from '../notify/types.ts'
 import type { Ctx } from '../core/ctx.ts'
-import { couldNotRunLines, table } from './format.ts'
+import { couldNotRunLines, table, wrap } from './format.ts'
 import { writeUnit } from './unit.ts'
 import type { CliIo } from './run.ts'
 
@@ -240,7 +240,9 @@ export async function runInit(
     const failed = runs.filter((r) => !r.ok).length
     const total = runs.reduce((sum, r) => sum + r.found, 0)
     say(`  ${total} findings on ${apps.length} apps`)
-    if (failed > 0) for (const line of couldNotRunLines(runs)) say(`  ${line}`)
+    if (failed > 0)
+        for (const line of couldNotRunLines(runs))
+            say(wrap(line, 76).replaceAll('\n', '\n    ').replace(/^/, '  '))
     for (const mode of ['report', 'propose', 'auto'] as const)
         say(`  ${summaryLine(await summarise(fixEnv, apps, mode))}`)
 

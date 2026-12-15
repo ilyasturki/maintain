@@ -1534,7 +1534,7 @@ function scanSummary(runs: RunSummary[]): string {
         ([id, row]) =>
             `${id}: ${row.found} finding${row.found === 1 ? '' : 's'} from ${row.checks} check${row.checks === 1 ? '' : 's'}`,
     )
-    lines.push(...couldNotRunLines(runs))
+    lines.push(...couldNotRunLines(runs).map((l) => wrap(l)))
     return lines.join('\n')
 }
 
