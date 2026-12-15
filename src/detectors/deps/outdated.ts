@@ -1,14 +1,15 @@
 import type { Ctx } from '../../core/ctx.ts'
-import type { Detector } from '../../core/detector.ts'
+import type { Detector, Known } from '../../core/detector.ts'
 import type { RawFinding } from '../../core/finding.ts'
 import { resolveDepsConfig } from '../../core/policy.ts'
-import { ageInDays, isCooledDown, waitingNote } from './cooldown.ts'
+import { isCooledDown, waitingNote } from './cooldown.ts'
 import { collectGo } from './ecosystems/go.ts'
 import { collectNpm } from './ecosystems/npm.ts'
 import { collectPython } from './ecosystems/python.ts'
 import { collectRust } from './ecosystems/rust.ts'
 import type { Collector, Entry, Manifest, Pkg, Release } from './types.ts'
 import { repoFiles } from './files.ts'
+import { refreshingNixHash } from './nix-hash.ts'
 import {
     compareVersions,
     parseVersion,
@@ -128,13 +129,21 @@ export async function outdatedFindings(
     manifests: Manifest[],
     ctx: Ctx,
     minReleaseAgeDays: number,
+    known?: Known,
 ): Promise<RawFinding[]> {
     const now = ctx.now()
     const findings: RawFinding[] = []
     for (const manifest of manifests) {
         const classified = classify(manifest.packages, now, minReleaseAgeDays)
         for (const cls of CLASSES) {
-            const entries = classified.entries[cls].toSorted(byName)
+            const all = classified.entries[cls].toSorted(byName)
+            const coverage = new Map(
+                all.map((entry) => [
+                    entry.name,
+                    known?.vulnerable(entry.name, entry.current) ?? null,
+                ]),
+            )
+            const entries = all.filter((entry) => !coverage.get(entry.name))
             const waiting = classified.waiting[cls].toSorted(byName)
             for (const item of waiting)
                 ctx.log(
@@ -142,19 +151,20 @@ export async function outdatedFindings(
                     `${manifest.path}: ${item.name} ${item.version} ${item.note}`,
                 )
             if (entries.length === 0) continue
-            const count = entries.length
-            const names = entries.map((entry) => entry.name)
+            const covered = all.length - entries.length
+            const count = all.length
+            const names = all.map((entry) => entry.name)
             findings.push({
                 kind: 'outdated',
                 subject: `${manifest.path}:${cls}`,
                 severity: cls === 'major' ? 'low' : 'info',
                 title: `${count} ${manifest.ecosystem} ${count === 1 ? 'package has' : 'packages have'} a ${cls} update in ${manifest.path}`,
-                detail: `${manifest.path}: ${names.slice(0, 8).join(', ')}${count > 8 ? ` and ${count - 8} more` : ''} can move to a newer ${cls} release.`,
+                detail: `${manifest.path}: ${names.slice(0, 8).join(', ')}${count > 8 ? ` and ${count - 8} more` : ''} can move to a newer ${cls} release.${covered > 0 ? ` ${covered} of them ${covered === 1 ? 'is' : 'are'} already part of a vulnerability finding, so this fix does not touch ${covered === 1 ? 'it' : 'them'}.` : ''}`,
                 evidence: {
                     manifest: manifest.path,
                     ecosystem: manifest.ecosystem,
                     class: cls,
-                    packages: entries.map((entry) => ({
+                    packages: all.map((entry) => ({
                         name: entry.name,
                         group: entry.group,
                         current: entry.current,
@@ -163,10 +173,7 @@ export async function outdatedFindings(
                         target: entry.target,
                         targetReleased:
                             entry.release.releasedAt?.slice(0, 10) ?? null,
-                        targetAgeDays:
-                            entry.release.releasedAt ?
-                                ageInDays(entry.release.releasedAt, now)
-                            :   null,
+                        coveredBy: coverage.get(entry.name) ?? null,
                     })),
                     waiting,
                 },
@@ -195,12 +202,22 @@ export const outdated: Detector = {
         app.stacks.some((stack) =>
             ['bun', 'node', 'go', 'rust', 'python'].includes(stack),
         ),
-    async run(app, ctx) {
+    async run(app, ctx, known) {
         const config = await resolveDepsConfig(ctx, app)
         const files = await repoFiles(ctx, app)
         const manifests: Manifest[] = []
         for (const { collect } of COLLECTORS)
             manifests.push(...(await collect(app, ctx, files)))
-        return outdatedFindings(manifests, ctx, config.minReleaseAgeDays)
+        return refreshingNixHash(
+            ctx,
+            app,
+            files,
+            await outdatedFindings(
+                manifests,
+                ctx,
+                config.minReleaseAgeDays,
+                known,
+            ),
+        )
     },
 }

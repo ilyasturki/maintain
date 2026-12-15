@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import { fakeCtx, realCtx, type FakeCtx } from '../src/core/ctx.ts'
 import { openDb } from '../src/core/db.ts'
+import type { Known } from '../src/core/detector.ts'
 import { addApp, type App } from '../src/core/registry.ts'
 import { scan } from '../src/core/scan.ts'
 import { upsertDetected } from '../src/core/finding.ts'
@@ -27,6 +28,7 @@ import {
     osvFailure,
     vuln,
 } from '../src/detectors/security/vuln.ts'
+import { workflowRisk } from '../src/detectors/security/workflow-risk.ts'
 import { makeRepo } from './kit.ts'
 
 const app: App = {
@@ -581,4 +583,101 @@ snapshots:
         runtime: false,
         via: 'mocha',
     })
+})
+
+test('workflow risks are one finding per app, and old per-file findings are resolved into it', async () => {
+    const repo = makeRepo({ files: { 'package.json': '{}' } })
+    const db = openDb(':memory:')
+    const { app: real } = await addApp(db, realCtx(), repo.path)
+    const old = upsertDetected(
+        db,
+        real.id,
+        'security',
+        'security/workflow-risk',
+        {
+            kind: 'workflow-risk',
+            subject: '.github/workflows/ci.yml:mutable-action-tag',
+            severity: 'low',
+            title: '.github/workflows/ci.yml: mutable-action-tag',
+            detail: '',
+            evidence: {},
+            fix: 'manual',
+        },
+        new Date('2026-12-01T00:00:00Z'),
+    )
+    const ctx = fakeCtx({
+        files: {
+            [`${real.path}/.github/workflows/ci.yml`]:
+                'on: push\njobs:\n  a:\n    steps:\n      - uses: oven-sh/setup-bun@v2\n',
+            [`${real.path}/.github/workflows/deploy.yml`]:
+                'on: push\npermissions: write-all\njobs: {}\n',
+        },
+        exec: {
+            'git ls-files -z': names(
+                '.github/workflows/ci.yml',
+                '.github/workflows/deploy.yml',
+            ),
+        },
+    })
+    const detectors = [workflowRisk]
+    await scan(db, ctx, [real], { detectors })
+    const rows = db
+        .query<{ state: string; title: string }, []>(
+            'SELECT state, title FROM findings ORDER BY title',
+        )
+        .all()
+    expect(rows.map((r) => [r.state, r.title])).toEqual([
+        ['resolved', '.github/workflows/ci.yml: mutable-action-tag'],
+        ['open', '2 risky patterns in 2 workflows'],
+    ])
+    expect(
+        db
+            .query<{ n: number }, [string]>(
+                "SELECT count(*) AS n FROM events WHERE finding_id = ? AND action = 'grouped'",
+            )
+            .get(old.id)?.n,
+    ).toBe(1)
+    const first = snapshot(db)
+    await scan(db, ctx, [real], { detectors })
+    expect(snapshot(db)).toEqual(first)
+    repo.cleanup()
+})
+
+test('detectors learn which packages an open vulnerability finding covers', async () => {
+    const repo = makeRepo({ files: { 'package.json': '{}' } })
+    const db = openDb(':memory:')
+    const { app: real } = await addApp(db, realCtx(), repo.path)
+    upsertDetected(
+        db,
+        real.id,
+        'security',
+        'security/vuln',
+        {
+            kind: 'vuln',
+            subject: 'bun.lock',
+            severity: 'high',
+            title: '1 vulnerable package: astro',
+            detail: '',
+            evidence: { packages: [{ name: 'astro', installed: '7.4.0' }] },
+            fix: 'deterministic',
+        },
+        new Date('2026-12-01T00:00:00Z'),
+    )
+    const seen: (string | null)[] = []
+    const probe = {
+        id: 'deps/probe',
+        watcher: 'deps' as const,
+        title: 'probe',
+        applies: () => true,
+        async run(_app: App, _ctx: unknown, known?: Known) {
+            seen.push(
+                known?.vulnerable('astro', '7.4.0') ?? null,
+                known?.vulnerable('astro', '7.4.1') ?? null,
+            )
+            return []
+        },
+    }
+    await scan(db, fakeCtx(), [real], { detectors: [probe] })
+    expect(seen).toEqual(['bun.lock', null])
+    repo.cleanup()
 })

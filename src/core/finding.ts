@@ -430,7 +430,10 @@ export function resolveSuperseded(
              ORDER BY id`,
         )
         .all(appId, detector, rule.kind)
-        .filter((row) => row.subject.endsWith(rule.subjectSuffix))
+        .filter(
+            (row) =>
+                row.id !== groupId && row.subject.endsWith(rule.subjectSuffix),
+        )
     for (const { id } of rows)
         transition(db, id, 'resolved', {
             actor: 'watcher',

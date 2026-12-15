@@ -6,10 +6,7 @@ import { ConfigError } from '../src/core/errors.ts'
 import { addApp, type App } from '../src/core/registry.ts'
 import { scan } from '../src/core/scan.ts'
 import { historySecret, secret } from '../src/detectors/security/gitleaks.ts'
-import {
-    KEV_URL,
-    epssUrl,
-} from '../src/detectors/security/ranking.ts'
+import { KEV_URL, epssUrl } from '../src/detectors/security/ranking.ts'
 import {
     secretFile,
     sensitiveKind,
@@ -406,8 +403,8 @@ jobs:
           ref: \${{ github.event.pull_request.head.sha }}
 `),
     )
-    expect(found.map((f) => [f.subject, f.severity])).toEqual([
-        ['.github/workflows/ci.yml:pull-request-target-checkout', 'high'],
+    expect(found.map((f) => [f.subject, f.severity, f.title])).toEqual([
+        ['workflows', 'high', '1 risky pattern in .github/workflows/ci.yml'],
     ])
 })
 
@@ -442,9 +439,21 @@ jobs:
     )
     expect(found).toHaveLength(1)
     expect(found[0]).toMatchObject({
-        subject: '.github/workflows/ci.yml:mutable-action-tag',
+        subject: 'workflows',
         severity: 'low',
-        evidence: { items: ['oven-sh/setup-bun@v2'] },
+        evidence: {
+            workflows: [
+                {
+                    path: '.github/workflows/ci.yml',
+                    rules: [
+                        {
+                            rule: 'mutable-action-tag',
+                            items: ['oven-sh/setup-bun@v2'],
+                        },
+                    ],
+                },
+            ],
+        },
     })
 })
 
@@ -463,10 +472,15 @@ jobs:
           TOKEN: \${{ secrets.TOKEN }}
 `),
     )
-    expect(found.map((f) => f.subject)).toEqual([
-        '.github/workflows/ci.yml:write-all-permissions',
-        '.github/workflows/ci.yml:echoed-secret',
-    ])
+    expect(found).toHaveLength(1)
+    expect(found[0]?.title).toBe('2 risky patterns in .github/workflows/ci.yml')
+    expect(found[0]?.severity).toBe('high')
+    expect(found[0]?.evidence).toMatchObject({
+        members: [
+            '.github/workflows/ci.yml: write-all-permissions',
+            '.github/workflows/ci.yml: echoed-secret',
+        ],
+    })
 })
 
 test('workflow-risk: invalid YAML fails the run', async () => {

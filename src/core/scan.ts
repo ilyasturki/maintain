@@ -1,6 +1,6 @@
 import type { Ctx } from './ctx.ts'
 import type { Db } from './db.ts'
-import type { Detector } from './detector.ts'
+import type { Detector, Known } from './detector.ts'
 import {
     type RawFinding,
     fingerprint,
@@ -112,7 +112,7 @@ async function runDetector(
     }
     try {
         const reported = await withTimeout(
-            detector.run(app, ctx),
+            detector.run(app, ctx, knownFor(db, app)),
             timeoutMs,
             detector.id,
         )
@@ -166,4 +166,26 @@ async function runDetector(
         runId,
     )
     return summary
+}
+
+function knownFor(db: Db, app: App): Known {
+    const covered = new Map<string, string>()
+    const rows = db
+        .query<{ subject: string; evidence: string }, [string]>(
+            `SELECT subject, evidence FROM findings
+             WHERE app_id = ? AND detector = 'security/vuln'
+               AND state NOT IN ('dismissed', 'resolved')`,
+        )
+        .all(app.id)
+    for (const row of rows) {
+        const { packages } = JSON.parse(row.evidence) as {
+            packages?: { name: string; installed: string }[]
+        }
+        for (const pkg of packages ?? [])
+            covered.set(`${pkg.name}@${pkg.installed}`, row.subject)
+    }
+    return {
+        vulnerable: (name, version) =>
+            covered.get(`${name}@${version}`) ?? null,
+    }
 }

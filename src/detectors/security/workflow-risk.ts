@@ -1,7 +1,7 @@
 import type { Detector } from '../../core/detector.ts'
-import type { RawFinding } from '../../core/finding.ts'
 import type { Severity } from '../../core/types.ts'
 import { securityConfig, isAllowed, trackedFiles } from './common.ts'
+import { worst } from './ranking.ts'
 
 type Obj = Record<string, unknown>
 
@@ -113,6 +113,17 @@ export function workflowRisks(
     return risks
 }
 
+const plural = (n: number, one: string, many: string) =>
+    `${n} ${n === 1 ? one : many}`
+
+type Listed = {
+    path: string
+    rule: string
+    severity: Severity
+    message: string
+    items: string[]
+}
+
 export const workflowRisk: Detector = {
     id: 'security/workflow-risk',
     watcher: 'security',
@@ -120,7 +131,7 @@ export const workflowRisk: Detector = {
     applies: () => true,
     async run(app, ctx) {
         const { allow } = await securityConfig(ctx, app)
-        const findings: RawFinding[] = []
+        const listed: Listed[] = []
         for (const path of (await trackedFiles(ctx, app)).filter((p) =>
             WORKFLOW.test(p),
         )) {
@@ -136,21 +147,39 @@ export const workflowRisk: Detector = {
                     { cause: error },
                 )
             }
-            for (const risk of risks)
-                findings.push({
-                    kind: 'workflow-risk',
-                    subject: `${path}:${risk.rule}`,
-                    severity: risk.severity,
-                    title: `${path}: ${risk.rule}`,
-                    detail: risk.message,
-                    evidence: {
-                        file: path,
-                        rule: risk.rule,
-                        items: risk.items,
-                    },
-                    fix: 'manual',
-                })
+            for (const risk of risks) listed.push({ path, ...risk })
         }
-        return findings
+        if (listed.length === 0) return []
+        const files = [...new Set(listed.map((r) => r.path))]
+        const worstSeverity = worst(listed.map((r) => r.severity))
+        const title =
+            files.length === 1 ?
+                `${plural(listed.length, 'risky pattern', 'risky patterns')} in ${files[0]}`
+            :   `${plural(listed.length, 'risky pattern', 'risky patterns')} in ${files.length} workflows`
+        return [
+            {
+                kind: 'workflow-risk',
+                subject: 'workflows',
+                severity: worstSeverity,
+                title,
+                detail: listed.map((r) => r.message).join('\n'),
+                evidence: {
+                    members: listed.map((r) => `${r.path}: ${r.rule}`),
+                    workflows: files.map((path) => ({
+                        path,
+                        rules: listed
+                            .filter((r) => r.path === path)
+                            .map(({ rule, severity, message, items }) => ({
+                                rule,
+                                severity,
+                                message,
+                                items,
+                            })),
+                    })),
+                },
+                fix: 'manual',
+                replaces: { kind: 'workflow-risk', subjectSuffix: '' },
+            },
+        ]
     },
 }

@@ -244,6 +244,60 @@ test('two outdated scans of the same world are identical', async () => {
     )
 })
 
+test('a package that security/vuln already covers is listed as covered and left out of the recipe', async () => {
+    const known = {
+        vulnerable: (name: string, version: string) =>
+            name === 'b' && version === '1.2.0' ? 'bun.lock' : null,
+    }
+    const findings = await outdated.run(app(['bun']), npmWorld(), known)
+    expect(findings.map((f) => f.subject)).toEqual([
+        'package.json:minor',
+        'package.json:major',
+    ])
+})
+
+test('a covered package next to an uncovered one is named in the detail and absent from the recipe', async () => {
+    const known = {
+        vulnerable: (name: string) => (name === 'a' ? 'bun.lock' : null),
+    }
+    const findings = await outdated.run(app(['bun']), npmWorld(), known)
+    const major = findings.find((f) => f.subject === 'package.json:major')!
+    expect(major.detail).toContain(
+        '1 of them is already part of a vulnerability finding',
+    )
+    expect(major.evidence).toMatchObject({
+        packages: [
+            { name: 'a', coveredBy: 'bun.lock' },
+            { name: 'c', coveredBy: null },
+        ],
+    })
+})
+
+test('every deps recipe refreshes the nix hash when the repo pins one', async () => {
+    const ctx = world(
+        {
+            'package.json': JSON.stringify({ dependencies: { b: '^1.2.0' } }),
+            'bun.lock': bunLock,
+            'nix/package.nix':
+                'outputHash = "sha256-16Wo9T5z253ly0PVqfLCedOEzeuW636O27ic5UKphx4=";',
+        },
+        {
+            fetch: {
+                'https://registry.npmjs.org/b': packument(
+                    { '1.2.0': ago(400), '1.2.1': ago(30) },
+                    '1.2.1',
+                ),
+            },
+        },
+    )
+    const [patch] = await outdated.run(app(['bun']), ctx)
+    expect(patch?.recipe?.commands.at(-1)).toEqual([
+        '@maintain/nix-hash',
+        'nix/package.nix',
+    ])
+    expect(patch?.recipe?.allowedPaths).toContain('nix/package.nix')
+})
+
 test('an exact-pinned dev dependency is bumped with --dev --exact', async () => {
     const ctx = npmWorld()
     ctx.advance(4 * DAY)

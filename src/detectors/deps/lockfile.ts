@@ -5,6 +5,7 @@ import type { Recipe } from '../../core/recipe.ts'
 import { declaredRequirements } from './ecosystems/python.ts'
 import { dirOf, filesNamed, inRepo, nearestFile, repoFiles } from './files.ts'
 import { manifestSpecs, NPM_LOCKFILES, readNpmLock } from './npm-lock.ts'
+import { refreshingNixHash } from './nix-hash.ts'
 
 const MANAGES = new Set(['bun', 'node', 'rust', 'python'])
 
@@ -89,7 +90,7 @@ export const lockfileMissing: Detector = {
                 allowedPaths: [lock],
             })
         }
-        return findings
+        return refreshingNixHash(ctx, app, files, findings)
     },
 }
 
@@ -137,6 +138,6 @@ export const lockfileDrift: Detector = {
                 recipe: npmInstallRecipe(lock.pm, dirOf(path), lock.file),
             })
         }
-        return findings
+        return refreshingNixHash(ctx, app, files, findings)
     },
 }

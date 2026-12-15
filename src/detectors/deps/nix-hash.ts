@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import type { Ctx } from '../../core/ctx.ts'
 import type { Recipe } from '../../core/recipe.ts'
+import type { RawFinding } from '../../core/finding.ts'
 import type { App } from '../../core/registry.ts'
 
 export const NIX_HASH_STEP = '@maintain/nix-hash'
@@ -27,4 +28,19 @@ export function withNixHash(recipe: Recipe, nixFiles: string[]): Recipe {
         commands: [...recipe.commands, [NIX_HASH_STEP, ...nixFiles]],
         allowedPaths: [...recipe.allowedPaths, ...nixFiles],
     }
+}
+
+export async function refreshingNixHash(
+    ctx: Ctx,
+    app: App,
+    files: string[],
+    findings: RawFinding[],
+): Promise<RawFinding[]> {
+    if (!findings.some((finding) => finding.recipe)) return findings
+    const nixFiles = await nixHashFiles(ctx, app, files)
+    return findings.map((finding) =>
+        finding.recipe ?
+            { ...finding, recipe: withNixHash(finding.recipe, nixFiles) }
+        :   finding,
+    )
 }
