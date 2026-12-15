@@ -251,6 +251,8 @@ model = "sonnet"
 timeoutMinutes = 20
 ```
 
+`model` and `timeoutMinutes` apply to reviews only; builds run on the same model as agent fixes.
+
 **Building an idea.** `approve` on an idea (CLI, API or the web inbox) queues one agent run in a clone, on a branch `maintain/idea-<8 chars>`. The prompt is fixed: the proposal, the dossier, and "write the feature with its tests, keep the diff small, stop and say so if it needs a decision". The build has its own budget (`budgetUsdPerBuild`) and diff cap (`maxBuildLines`), and passes the same gates as an agent fix: a green baseline, a green proof after, no test deleted or skipped, no secret, and only source, tests and docs touched (a lockfile only when the proposal names a dependency). The result is always a proposed branch or pull request with the agent's summary, the proofs and a "How to try it" section, and it is never merged alone. `reject --reason` is remembered and given to later `ideas` reviews. Approving a proposed idea afterwards merges it like any other fix.
 
 ## Architecture
