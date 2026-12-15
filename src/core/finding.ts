@@ -53,6 +53,7 @@ export type Finding = {
     mergedAlone: boolean
     watch: 'open' | 'green' | 'red' | 'none' | null
     dismissReason: string | null
+    dismissUntil: string | null
 }
 
 export function fingerprint(
@@ -126,6 +127,7 @@ export type TransitionOptions = {
     patch?: FindingPatch
     viaFix?: boolean
     reason?: string
+    until?: string
 }
 
 const ROW = `
@@ -134,7 +136,7 @@ const ROW = `
     last_seen AS lastSeen, resolved_at AS resolvedAt, attempts, branch,
     pr_url AS prUrl, merged_sha AS mergedSha, hold, intent_reason AS intentReason,
     merged_at AS mergedAt, merged_alone AS mergedAlone, watch,
-    dismiss_reason AS dismissReason`
+    dismiss_reason AS dismissReason, dismiss_until AS dismissUntil`
 
 type Row = Omit<Finding, 'evidence' | 'recipe' | 'hold' | 'mergedAlone'> & {
     evidence: string
@@ -215,12 +217,14 @@ export function transition(
                 merged_at = $mergedAt,
                 merged_alone = $mergedAlone,
                 watch = $watch,
-                dismiss_reason = $dismissReason
+                dismiss_reason = $dismissReason,
+                dismiss_until = $dismissUntil
              WHERE id = $id`,
         ).run({
             id,
             to,
             dismissReason: to === 'dismissed' ? (options.reason ?? null) : null,
+            dismissUntil: to === 'dismissed' ? (options.until ?? null) : null,
             resolvedAt: to === 'resolved' ? ts : null,
             attempts: patch.attempts ?? finding.attempts,
             branch: patch.branch === undefined ? finding.branch : patch.branch,
@@ -248,6 +252,7 @@ export function transition(
                 to,
                 ...(finding.intent ? { clearedIntent: finding.intent } : {}),
                 ...(options.reason ? { reason: options.reason } : {}),
+                ...(options.until ? { until: options.until } : {}),
                 ...(options.detail as object | undefined),
             },
         })
@@ -262,6 +267,18 @@ const INTENT_FROM: Record<Intent, FindingState[]> = {
     fix: ['open', 'needs_you', 'gave_up'],
 }
 
+const FEATURE_INTENT_FROM: Partial<Record<Intent, FindingState[]>> = {
+    approve: ['open', 'needs_you', 'gave_up', 'proposed'],
+    reject: ['open', 'needs_you', 'gave_up', 'proposed'],
+}
+
+export function intentStates(intent: Intent, fix: Fix): FindingState[] {
+    return (
+        (fix === 'feature' ? FEATURE_INTENT_FROM[intent] : undefined)
+        ?? INTENT_FROM[intent]
+    )
+}
+
 export function setIntent(
     db: Db,
     id: string,
@@ -271,9 +288,10 @@ export function setIntent(
     return db.transaction(() => {
         const finding = getFinding(db, id)
         if (!finding) throw new UserError(`no finding ${id}`)
-        if (intent && !INTENT_FROM[intent].includes(finding.state))
+        const allowed = intent ? intentStates(intent, finding.fix) : []
+        if (intent && !allowed.includes(finding.state))
             throw new TransitionError(
-                `${intent} applies to a ${INTENT_FROM[intent].join(' or ')} finding, this one is ${finding.state}`,
+                `${intent} applies to a ${allowed.join(' or ')} finding, this one is ${finding.state}`,
             )
         db.query(
             'UPDATE findings SET intent = ?, intent_reason = ? WHERE id = ?',

@@ -16,7 +16,9 @@ export function configDir(env: Record<string, string | undefined>): string {
     return join(config, 'maintain')
 }
 
-const MIGRATIONS: string[] = [
+type Migration = string | { sql: string; foreignKeysOff: true }
+
+const MIGRATIONS: Migration[] = [
     `
     CREATE TABLE meta (
         key TEXT PRIMARY KEY,
@@ -141,7 +143,9 @@ const MIGRATIONS: string[] = [
     `
     ALTER TABLE findings ADD COLUMN dismiss_reason TEXT;
     `,
-    `
+    {
+        foreignKeysOff: true,
+        sql: `
     CREATE TABLE findings_new (
         id TEXT PRIMARY KEY,
         app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
@@ -178,6 +182,71 @@ const MIGRATIONS: string[] = [
     CREATE INDEX findings_app_state ON findings (app_id, state);
     CREATE INDEX findings_detector ON findings (app_id, detector);
     `,
+    },
+    {
+        foreignKeysOff: true,
+        sql: `
+    CREATE TABLE findings_new (
+        id TEXT PRIMARY KEY,
+        app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+        watcher TEXT NOT NULL CHECK (watcher IN ('security', 'deps', 'ci', 'hygiene', 'review', 'prod')),
+        detector TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        severity TEXT NOT NULL CHECK (severity IN ('critical', 'high', 'medium', 'low', 'info')),
+        title TEXT NOT NULL,
+        detail TEXT NOT NULL DEFAULT '',
+        evidence TEXT NOT NULL DEFAULT 'null',
+        fix TEXT NOT NULL CHECK (fix IN ('deterministic', 'agent', 'feature', 'manual', 'none')),
+        state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'queued', 'fixing', 'proposed', 'merged', 'needs_you', 'gave_up', 'reverted', 'dismissed', 'resolved')),
+        intent TEXT CHECK (intent IN ('approve', 'reject', 'undo', 'fix')),
+        recipe TEXT,
+        first_seen TEXT NOT NULL,
+        last_seen TEXT NOT NULL,
+        resolved_at TEXT,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        branch TEXT,
+        pr_url TEXT,
+        merged_sha TEXT,
+        hold INTEGER NOT NULL DEFAULT 0,
+        intent_reason TEXT,
+        merged_at TEXT,
+        merged_alone INTEGER NOT NULL DEFAULT 0,
+        watch TEXT CHECK (watch IN ('open', 'green', 'red', 'none')),
+        dismiss_reason TEXT,
+        dismiss_until TEXT
+    );
+    INSERT INTO findings_new (id, app_id, watcher, detector, kind, subject, severity, title, detail, evidence, fix, state, intent, recipe, first_seen, last_seen, resolved_at, attempts, branch, pr_url, merged_sha, hold, intent_reason, merged_at, merged_alone, watch, dismiss_reason)
+    SELECT id, app_id, watcher, detector, kind, subject, severity, title, detail, evidence, fix, state, intent, recipe, first_seen, last_seen, resolved_at, attempts, branch, pr_url, merged_sha, hold, intent_reason, merged_at, merged_alone, watch, dismiss_reason FROM findings;
+    DROP TABLE findings;
+    ALTER TABLE findings_new RENAME TO findings;
+    CREATE INDEX findings_app_state ON findings (app_id, state);
+    CREATE INDEX findings_detector ON findings (app_id, detector);
+
+    CREATE TABLE reviews (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('security', 'health', 'ideas')),
+        started_at TEXT NOT NULL,
+        finished_at TEXT,
+        status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'ok', 'failed', 'limited', 'skipped')),
+        head_sha TEXT,
+        dossier_hash TEXT,
+        prompt_version INTEGER,
+        prompt_hash TEXT,
+        model TEXT,
+        cost_usd REAL NOT NULL DEFAULT 0,
+        duration_ms INTEGER,
+        kept INTEGER NOT NULL DEFAULT 0,
+        dropped INTEGER NOT NULL DEFAULT 0,
+        drops TEXT NOT NULL DEFAULT '{}',
+        answer TEXT,
+        error TEXT,
+        manual INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX reviews_app ON reviews (app_id, kind, id);
+    `,
+    },
 ]
 
 export const SCHEMA_VERSION = MIGRATIONS.length
@@ -196,22 +265,30 @@ export function openHome(home: string): Db {
     return openDb(join(home, 'maintain.db'))
 }
 
-function migrate(db: Db): void {
+export function migrate(db: Db, upTo = MIGRATIONS.length): void {
     const current =
         db.query<{ user_version: number }, []>('PRAGMA user_version').get()
             ?.user_version ?? 0
-    if (current >= MIGRATIONS.length) return
-    db.exec('PRAGMA foreign_keys = OFF')
-    try {
-        for (let version = current; version < MIGRATIONS.length; version++) {
-            const sql = MIGRATIONS[version] as string
+    for (let version = current; version < upTo; version++) {
+        const migration = MIGRATIONS[version] as Migration
+        const sql = typeof migration === 'string' ? migration : migration.sql
+        const rebuild = typeof migration !== 'string'
+        if (rebuild) db.exec('PRAGMA foreign_keys = OFF')
+        try {
             db.transaction(() => {
                 db.exec(sql)
                 db.exec(`PRAGMA user_version = ${version + 1}`)
+                if (
+                    rebuild
+                    && db.query('PRAGMA foreign_key_check').all().length
+                )
+                    throw new Error(
+                        `migration ${version + 1} broke a foreign key`,
+                    )
             })()
+        } finally {
+            if (rebuild) db.exec('PRAGMA foreign_keys = ON')
         }
-    } finally {
-        db.exec('PRAGMA foreign_keys = ON')
     }
 }
 

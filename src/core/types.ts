@@ -11,7 +11,13 @@ export const WATCHERS = [
 ] as const
 export type Watcher = (typeof WATCHERS)[number]
 
-export const FIXES = ['deterministic', 'agent', 'manual', 'none'] as const
+export const FIXES = [
+    'deterministic',
+    'agent',
+    'feature',
+    'manual',
+    'none',
+] as const
 export type Fix = (typeof FIXES)[number]
 
 export const STATES = [

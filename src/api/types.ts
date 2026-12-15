@@ -103,6 +103,7 @@ export type FindingSummary = {
     mergedAlone: boolean
     watch: 'open' | 'green' | 'red' | 'none' | null
     dismissReason: string | null
+    dismissUntil: string | null
 }
 
 export type EventRecord = {

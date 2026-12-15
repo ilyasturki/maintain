@@ -27,6 +27,7 @@ export const GLOBAL_SECTIONS = [
     'web',
     'daemon',
     'prod',
+    'review',
 ] as const
 export const REPO_SECTIONS = [
     'schedule',
@@ -48,10 +49,31 @@ export type NotifySettings = {
     webhook: { url: string } | null
 }
 
+export type ReviewSettings = {
+    maxPerTick: number
+    budgetUsdPerMonth: number
+    budgetUsdPerRun: number
+    budgetUsdPerBuild: number
+    maxBuildLines: number
+    model: string
+    timeoutMinutes: number
+}
+
+export const DEFAULT_REVIEW: ReviewSettings = {
+    maxPerTick: 1,
+    budgetUsdPerMonth: 20,
+    budgetUsdPerRun: 2,
+    budgetUsdPerBuild: 5,
+    maxBuildLines: 1500,
+    model: 'sonnet',
+    timeoutMinutes: 20,
+}
+
 export type GlobalSettings = Sections & {
     notify: NotifySettings
     baseUrl: string | null
     retentionDays: number
+    review: ReviewSettings
 }
 
 const UNIT_MS = { s: 1000, m: MINUTE_MS, h: HOUR_MS, d: DAY_MS } as const
@@ -157,6 +179,36 @@ function parseNotify(file: string, value: Table): NotifySettings {
     return out
 }
 
+function parseReview(file: string, value: Table): ReviewSettings {
+    rejectUnknown(file, value, 'review.', Object.keys(DEFAULT_REVIEW))
+    const out = { ...DEFAULT_REVIEW }
+    for (const key of [
+        'maxPerTick',
+        'maxBuildLines',
+        'timeoutMinutes',
+    ] as const) {
+        const entry = value[key]
+        if (entry === undefined) continue
+        if (typeof entry !== 'number' || !Number.isInteger(entry) || entry < 1)
+            fail(file, `review.${key}`, 'a whole number, 1 or more')
+        out[key] = entry
+    }
+    for (const key of [
+        'budgetUsdPerMonth',
+        'budgetUsdPerRun',
+        'budgetUsdPerBuild',
+    ] as const) {
+        const entry = value[key]
+        if (entry === undefined) continue
+        if (typeof entry !== 'number' || entry < 0)
+            fail(file, `review.${key}`, 'a number of dollars, 0 or more')
+        out[key] = entry
+    }
+    if (value.model !== undefined)
+        out.model = string(file, 'review.model', value.model)
+    return out
+}
+
 export function parseSections(
     file: string,
     table: Table,
@@ -197,6 +249,8 @@ export function parseSections(
         if (web.baseUrl !== undefined)
             out.baseUrl = url(file, 'web.baseUrl', web.baseUrl)
     }
+    const review = section(file, table, 'review')
+    if (review) out.review = parseReview(file, review)
     const daemon = section(file, table, 'daemon')
     if (daemon) {
         rejectUnknown(file, daemon, 'daemon.', ['retentionDays'])
@@ -221,6 +275,7 @@ export const DEFAULT_SETTINGS: GlobalSettings = {
     notify: { digestHour: 9, heartbeat: false, ntfy: null, webhook: null },
     baseUrl: null,
     retentionDays: 30,
+    review: DEFAULT_REVIEW,
 }
 
 export type Effective = {
