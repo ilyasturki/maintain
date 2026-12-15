@@ -285,11 +285,12 @@ There are three kinds, each a fixed prompt file in `src/review/prompts/` with a 
 - **Caps and severity.** The caps above apply, strongest first. A `high` from the model alone is lowered to `medium` unless a scanner finding already points at the same file. Ideas are always `info`.
 - **Never twice.** An item is dropped when it matches a dismissed or rejected finding: the same id (a hash of the app, the kind, the file and the normalised quote, so moving code does not change it), or the same file and kind with a quote that overlaps by more than 60%. `maintain dismiss <finding> --for 90d` lets a dismissal lapse after that long; without `--for` it is forever. Your reasons go to later reviews as data.
 - **The list.** Kept items become findings of the `review` watcher, detectors `review/security`, `review/health` and `review/ideas`, with finding kinds `security`, `health` and `idea`. Security and health findings use the normal agent fix (`fix = agent`), and ideas a build (`fix = feature`). They are never queued by themselves: you ask.
-- **Budget and cadence.** One review per app per kind per 30 days, on `prod` and `side` apps, at most `maxPerTick` per tick (default 1), through the daemon's `review` schedule, so `maintain due` and `maintain watchers` tell the truth. A monthly dollar cap across all reviews (`budgetUsdPerMonth`, default 20) is checked before a run starts. A usage-limit answer parks reviews and fixes until the reset. Every run is a row of `maintain reviews`: cost, duration, model, prompt hash, kept and dropped counts.
+- **Budget and cadence.** One review per app per kind per 30 days, on `prod` and `side` apps. On first start nothing is due at once: each app and kind gets a first date spread over the next 30 days by a stable hash, production apps in the first half. At most `maxPerTick` per tick (default 1) and `maxPerDay` per day (default 2); when the budget ends the order is kept, so the same apps are not always last. `maintain reviews --plan` lists the next ten planned reviews, through the daemon's `review` schedule, so `maintain due` and `maintain watchers` tell the truth. A monthly dollar cap across all reviews (`budgetUsdPerMonth`, default 20) is checked before a run starts. A usage-limit answer parks reviews and fixes until the reset. Every run is a row of `maintain reviews`: cost, duration, model, prompt hash, kept and dropped counts.
 
 ```toml
 [review]
 maxPerTick = 1
+maxPerDay = 2
 budgetUsdPerMonth = 20
 budgetUsdPerRun = 2
 budgetUsdPerBuild = 5

@@ -51,6 +51,7 @@ export type NotifySettings = {
 
 export type ReviewSettings = {
     maxPerTick: number
+    maxPerDay: number
     budgetUsdPerMonth: number
     budgetUsdPerRun: number
     budgetUsdPerBuild: number
@@ -61,6 +62,7 @@ export type ReviewSettings = {
 
 export const DEFAULT_REVIEW: ReviewSettings = {
     maxPerTick: 1,
+    maxPerDay: 2,
     budgetUsdPerMonth: 20,
     budgetUsdPerRun: 2,
     budgetUsdPerBuild: 5,
@@ -184,6 +186,7 @@ function parseReview(file: string, value: Table): ReviewSettings {
     const out = { ...DEFAULT_REVIEW }
     for (const key of [
         'maxPerTick',
+        'maxPerDay',
         'maxBuildLines',
         'timeoutMinutes',
     ] as const) {

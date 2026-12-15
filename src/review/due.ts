@@ -2,7 +2,7 @@ import type { Db } from '../core/db.ts'
 import type { DueReason, DueRow } from '../daemon/due.ts'
 import type { AppPlan } from '../daemon/scan-phase.ts'
 import { DAY_MS } from '../core/settings.ts'
-import { type KindSchedule, appSchedule } from './schedule.ts'
+import { type KindSchedule, appSchedule, reviewAnchor } from './schedule.ts'
 
 export type ReviewPlan = {
     appId: string
@@ -46,7 +46,10 @@ export function reviewPlan(db: Db, plan: AppPlan, now: Date): ReviewPlan {
     return {
         ...base,
         blocked: null,
-        kinds: appSchedule(db, app.id, now, settings.intervalMs.review),
+        kinds: appSchedule(db, app.id, now, settings.intervalMs.review, {
+            anchor: reviewAnchor(db, now),
+            tier: due.tier,
+        }),
     }
 }
 
@@ -86,4 +89,56 @@ export function reviewRow(plan: ReviewPlan): DueRow {
 
 export function reviewRows(db: Db, plans: AppPlan[], now: Date): DueRow[] {
     return plans.map((plan) => reviewRow(reviewPlan(db, plan, now)))
+}
+
+export type PlannedReview = { appId: string; kind: string; date: string }
+
+export function reviewsToday(db: Db, now: Date): number {
+    return (
+        db
+            .query<{ n: number }, [string]>(
+                'SELECT COUNT(*) AS n FROM reviews WHERE started_at >= ?',
+            )
+            .get(new Date(now.getTime() - DAY_MS).toISOString())?.n ?? 0
+    )
+}
+
+export function planNext(
+    db: Db,
+    plans: ReviewPlan[],
+    now: Date,
+    maxPerDay: number,
+    count = 10,
+): PlannedReview[] {
+    const entries = plans
+        .flatMap((plan) =>
+            plan.kinds.map((k) => ({
+                appId: plan.appId,
+                kind: k.kind,
+                at: Math.max(Date.parse(k.nextRun), now.getTime()),
+            })),
+        )
+        .toSorted(
+            (a, b) =>
+                a.at - b.at
+                || a.appId.localeCompare(b.appId)
+                || a.kind.localeCompare(b.kind),
+        )
+    const used = new Map<number, number>()
+    const today = Math.floor(now.getTime() / DAY_MS)
+    used.set(today, reviewsToday(db, now))
+    const out: PlannedReview[] = []
+    for (const entry of entries) {
+        let day = Math.max(Math.floor(entry.at / DAY_MS), today)
+        while ((used.get(day) ?? 0) >= maxPerDay) day++
+        used.set(day, (used.get(day) ?? 0) + 1)
+        out.push({
+            appId: entry.appId,
+            kind: entry.kind,
+            date: new Date(
+                day === Math.floor(entry.at / DAY_MS) ? entry.at : day * DAY_MS,
+            ).toISOString(),
+        })
+    }
+    return out.toSorted((a, b) => a.date.localeCompare(b.date)).slice(0, count)
 }

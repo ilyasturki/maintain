@@ -68,9 +68,11 @@ import { acquireLock, daemonLockPath, readLock } from '../daemon/lock.ts'
 import { abortableSleep, runDaemon } from '../daemon/daemon.ts'
 import { discover } from '../daemon/discover.ts'
 import { loadGlobalSettings } from '../daemon/global.ts'
+import { planApp } from '../daemon/scan-phase.ts'
 import { lowerPriority } from '../daemon/priority.ts'
 import { dueRows } from '../daemon/scan-phase.ts'
 import { expiryFrom } from '../core/expiry.ts'
+import { planNext, reviewPlan } from '../review/due.ts'
 import { runReview } from '../review/run.ts'
 import { listReviews, spentThisMonth } from '../review/store.ts'
 import { REVIEW_KINDS, type ReviewKind } from '../review/types.ts'
@@ -169,7 +171,8 @@ Commands:
                                 run the monthly agent review now (kinds: security,
                                 health, ideas; default all three); --dry-run prints
                                 what the agent would be given and runs nothing
-  reviews [app]                 past reviews with cost, time, kept and dropped items
+  reviews [app]                 past reviews with cost, time, kept and dropped items;
+                                --plan lists the next ten planned reviews
   mode [<app>... | --all | --tier t] <report|propose|auto>
                                 choose what the tool may do on apps
   watchers [app]                every watcher and detector: state, interval, last run
@@ -228,6 +231,7 @@ const BOOLEAN_FLAGS = new Set([
     'print',
     'systemd',
     'dry-run',
+    'plan',
     'next',
     'pending',
     'all',
@@ -1080,6 +1084,43 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                         configDirectory,
                     )
                     const spent = spentThisMonth(db, now())
+                    if (parsed.flags.has('plan')) {
+                        const plans = []
+                        for (const candidate of listApps(db))
+                            if (!app || candidate.id === app.id)
+                                plans.push(
+                                    reviewPlan(
+                                        db,
+                                        await planApp(
+                                            io.ctx,
+                                            candidate,
+                                            configDirectory,
+                                            global,
+                                            DETECTORS,
+                                        ),
+                                        now(),
+                                    ),
+                                )
+                        const next = planNext(
+                            db,
+                            plans,
+                            now(),
+                            global.review.maxPerDay,
+                        )
+                        print({ plan: next }, () =>
+                            next.length === 0 ?
+                                'no review is planned'
+                            :   table([
+                                    ['APP', 'KIND', 'PLANNED'],
+                                    ...next.map((r) => [
+                                        r.appId,
+                                        r.kind,
+                                        r.date.slice(0, 10),
+                                    ]),
+                                ]),
+                        )
+                        return 0
+                    }
                     print(
                         {
                             reviews: rows,
