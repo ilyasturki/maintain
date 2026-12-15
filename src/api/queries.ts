@@ -6,6 +6,7 @@ import { UsageError, UserError } from '../core/errors.ts'
 import { type Finding, getFinding } from '../core/finding.ts'
 import { isGloballyPaused } from '../core/meta.ts'
 import { ConfigError } from '../core/errors.ts'
+import { compareRanked } from '../core/rank.ts'
 import { DEFAULT_POLICY, resolvePolicy } from '../core/policy.ts'
 import { type Effective, effective, loadAppSettings } from '../core/settings.ts'
 import { loadGlobalSettings } from '../daemon/global.ts'
@@ -463,13 +464,23 @@ function attentionRows(
             production,
         }
     })
+    const heads = new Map(
+        [...groups].map(([key, members]) => [
+            key,
+            members.toSorted(
+                (a, b) =>
+                    SEVERITIES.indexOf(a.severity)
+                    - SEVERITIES.indexOf(b.severity),
+            )[0] as Finding,
+        ]),
+    )
+    const ranked = (row: AttentionRow) => ({
+        finding: heads.get(row.key) as Finding,
+        tier: row.tier,
+    })
     return rows.toSorted(
         (a, b) =>
-            SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity)
-            || Number(b.tier === 'prod') - Number(a.tier === 'prod')
-            || b.production - a.production
-            || a.appId.localeCompare(b.appId)
-            || a.key.localeCompare(b.key),
+            compareRanked(ranked(a), ranked(b)) || a.key.localeCompare(b.key),
     )
 }
 
