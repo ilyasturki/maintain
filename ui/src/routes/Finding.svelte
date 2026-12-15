@@ -173,7 +173,7 @@
                         {#if finding.branch}<span class="mono">
                                 {finding.branch}
                             </span>{/if}
-                        {#if finding.prUrl}
+                        {#if finding.prUrl?.startsWith('https://')}
                             <a
                                 href={finding.prUrl}
                                 target="_blank"
@@ -181,6 +181,8 @@
                             >
                                 Pull request
                             </a>
+                        {:else if finding.prUrl}
+                            <span>Pull request</span>
                         {/if}
                     </p>
                 {/if}
