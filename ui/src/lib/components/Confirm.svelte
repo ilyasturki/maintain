@@ -17,7 +17,6 @@
 <dialog
     bind:this={dialog}
     aria-labelledby="confirm-title"
-    onclose={() => confirmation.open && answer(false)}
     oncancel={() => answer(false)}
 >
     <h2 id="confirm-title">{confirmation.title}</h2>

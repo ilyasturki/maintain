@@ -81,6 +81,7 @@ export type Key =
     | 'store'
     | 'vuln'
     | 'secret'
+    | 'license'
 
 export const FIXTURE_KEYS: Record<Key, { app: string; subject: string }> = {
     astro: { app: 'site', subject: 'astro' },
@@ -97,6 +98,7 @@ export const FIXTURE_KEYS: Record<Key, { app: string; subject: string }> = {
     store: { app: 'store', subject: 'package-lock' },
     vuln: { app: 'shop', subject: 'bun.lock' },
     secret: { app: 'gateway', subject: 'prod-key' },
+    license: { app: 'site', subject: 'no-license' },
 }
 
 export type ShopRepo = { path: string; base: string; head: string }
@@ -410,6 +412,14 @@ export function fixtureSpec(store?: ShopRepo): SeedSpec {
                 fix: 'none',
                 title: '9 landing apps have no git remote',
                 detail: '9 landing apps have no git remote.',
+            }),
+            finding('license', {
+                watcher: 'hygiene',
+                kind: 'no-license',
+                severity: 'low',
+                fix: 'manual',
+                title: 'No licence file',
+                detail: 'The repository has no licence file.',
             }),
             finding('gateway', {
                 watcher: 'security',

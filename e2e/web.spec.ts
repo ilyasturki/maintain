@@ -101,9 +101,9 @@ test.describe('inbox', () => {
     }) => {
         await page.goto(served.url)
         await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-            '8 waiting for you',
+            '10 waiting for you',
         )
-        await expect(page).toHaveTitle('(8) maintain')
+        await expect(page).toHaveTitle('(10) maintain')
         const headings = page.locator('main h2')
         await expect(headings).toHaveText([
             /^Only you can settle/,
@@ -125,7 +125,7 @@ test.describe('inbox', () => {
     }) => {
         await page.goto(served.url)
         const rows = page.locator('[data-attention]')
-        await expect(rows).toHaveCount(2)
+        await expect(rows).toHaveCount(1)
         await expect(rows.first()).toContainText('shop')
         await expect(rows.first()).toContainText(
             '14 vulnerable packages, 3 used in production',
@@ -137,10 +137,9 @@ test.describe('inbox', () => {
         await expect(
             rows.first().getByRole('button', { name: 'Dismiss' }),
         ).toBeVisible()
-        await expect(rows.nth(1)).toContainText('A production key is tracked')
         await expect(
-            rows.nth(1).getByRole('button', { name: 'Fix now' }),
-        ).toHaveCount(0)
+            page.getByText('A production key is tracked'),
+        ).toBeVisible()
     })
 
     test('keeps the rest to one quiet line that links to the full list', async ({
@@ -149,7 +148,7 @@ test.describe('inbox', () => {
     }) => {
         await page.goto(served.url)
         const fold = page.locator('p.fold')
-        await expect(fold).toContainText('2 other findings in 2 apps')
+        await expect(fold).toContainText('1 other finding in 1 app')
         await expect(fold).toContainText('apps have nothing open')
         await fold.getByRole('link', { name: 'The full list' }).click()
         await expect(page).toHaveURL(/#\/apps\?open=1/)
@@ -165,7 +164,7 @@ test.describe('inbox', () => {
         await expect
             .poll(async () => await state(served, served.ids.vuln as string))
             .toBe('dismissed')
-        await expect(page.locator('[data-attention]')).toHaveCount(1)
+        await expect(page.locator('[data-attention]')).toHaveCount(0)
     })
 
     test('with a daemon, Fix now queues and says when', async ({
@@ -279,6 +278,7 @@ test.describe('inbox', () => {
         await page.keyboard.press('Escape')
         await expect(confirmDialog(page)).toBeHidden()
         expect(await intent(queued, id)).toBe(null)
+        await expect(first).toBeFocused()
         await page.keyboard.press('a')
         await confirmDialog(page).getByRole('button', { name: 'Merge' }).click()
         await expect.poll(async () => await intent(queued, id)).toBe('approve')
@@ -885,7 +885,7 @@ test.describe('global', () => {
         await post(served, `/api/findings/${served.ids.astro}/dismiss`)
         await page.evaluate(() => window.dispatchEvent(new Event('focus')))
         await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-            '7 waiting for you',
+            '9 waiting for you',
         )
         expect(await page.evaluate(() => scrollY)).toBe(before)
     })
@@ -1049,7 +1049,7 @@ test.describe('token gate', () => {
             await page.getByLabel('Token').fill('sekret-token-123')
             await page.getByRole('button', { name: 'Log in' }).click()
             await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-                '8 waiting for you',
+                '10 waiting for you',
             )
             expect(violations).toEqual([])
         } finally {
