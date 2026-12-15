@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { expect, test } from 'bun:test'
 import { type Home, cli, makeHome, makeRepo, seed } from './kit.ts'
 
@@ -139,4 +141,92 @@ test('seeded findings in any state show up with their attempts through the CLI',
             .findings[0].id
         expect(cli(home, ['show', id]).stdout).toContain('agent_failed')
     })
+})
+
+test('due, tier, watchers, digest --print and doctor work through the CLI', () => {
+    const repo = makeRepo({ files: { 'package.json': '{}' } })
+    withHome((home) => {
+        expect(cli(home, ['add', repo.path]).code).toBe(0)
+        const due = JSON.parse(cli(home, ['due', '--json']).stdout).due
+        expect(
+            due.some(
+                (r: { watcher: string; reason: string }) =>
+                    r.watcher === 'hygiene' && r.reason === 'never run',
+            ),
+        ).toBe(true)
+        expect(cli(home, ['due']).stdout).toContain('NEXT RUN')
+
+        expect(cli(home, ['tier', 'work', 'prod']).stdout).toContain(
+            'work is now prod',
+        )
+        expect(cli(home, ['tier', 'work', 'huge']).code).toBe(2)
+
+        const watchers = cli(home, ['watchers']).stdout
+        expect(watchers).toContain('hygiene/no-readme')
+
+        expect(cli(home, ['digest', '--print']).stdout).toContain(
+            'nothing to report',
+        )
+        expect(cli(home, ['digest']).stderr).toContain('no channel configured')
+
+        const doctor = cli(home, ['doctor', '--json'])
+        const health = JSON.parse(doctor.stdout)
+        expect(health.checks.map((c: { id: string }) => c.id)).toEqual(
+            expect.arrayContaining(['git', 'database', 'tick', 'disk']),
+        )
+        expect(doctor.code).toBe(health.ok ? 0 : 1)
+    })
+    repo.cleanup()
+})
+
+test('run ticks once, scans what is due, and says nothing when there is nothing to do', () => {
+    const repo = makeRepo()
+    withHome((home) => {
+        expect(cli(home, ['add', repo.path]).code).toBe(0)
+        const first = cli(home, ['run'])
+        expect(first.code).toBe(0)
+        expect(first.stdout).toContain('scan')
+        expect(cli(home, ['run']).stdout).toContain('nothing to do')
+        expect(
+            JSON.parse(cli(home, ['findings', '--json']).stdout).findings,
+        ).toHaveLength(1)
+    })
+    repo.cleanup()
+})
+
+test('install --systemd writes the unit to --dir, prints the two commands and enables nothing', () => {
+    withHome((home) => {
+        const dir = `${home.path}/units`
+        const result = cli(home, ['install', '--systemd', '--dir', dir])
+        expect(result.code).toBe(0)
+        expect(result.stdout).toContain('systemctl --user daemon-reload')
+        expect(result.stdout).toContain(
+            'systemctl --user enable --now maintain.service',
+        )
+        const unit = readFileSync(`${dir}/maintain.service`, 'utf8')
+        expect(unit).toContain('NoNewPrivileges=yes')
+        expect(unit).toMatch(/ExecStart=.*cli\.ts daemon/)
+        expect(cli(home, ['install']).code).toBe(2)
+    })
+})
+
+test('discover prints a table and adds nothing without --yes, then adds with --yes', () => {
+    const repo = makeRepo({ files: { 'package.json': '{}' } })
+    withHome((home) => {
+        const parent = dirname(repo.path)
+        const dry = cli(home, ['discover', parent, '--depth', '1'])
+        expect(dry.code).toBe(0)
+        expect(dry.stdout).toContain('work')
+        expect(dry.stdout).toContain('nothing added')
+        expect(
+            JSON.parse(cli(home, ['apps', '--json']).stdout).apps,
+        ).toHaveLength(0)
+        expect(
+            cli(home, ['discover', parent, '--depth', '1', '--yes']).stdout,
+        ).toContain('added 1: work')
+        expect(
+            JSON.parse(cli(home, ['apps', '--json']).stdout).apps,
+        ).toHaveLength(1)
+    })
+    repo.cleanup()
 })

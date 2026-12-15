@@ -14,8 +14,39 @@
         default = maintain;
       };
 
+      homeManagerModules.default = import ./nix/module.nix self;
+
       checks.x86_64-linux = {
         inherit (self.packages.x86_64-linux) maintain;
+
+        module-eval =
+          let
+            evaluated = nixpkgs.lib.evalModules {
+              modules = [
+                (import ./nix/module.nix self)
+                {
+                  options.xdg.configFile = nixpkgs.lib.mkOption {
+                    type = nixpkgs.lib.types.attrsOf nixpkgs.lib.types.anything;
+                  };
+                  options.systemd.user.services = nixpkgs.lib.mkOption {
+                    type = nixpkgs.lib.types.attrsOf nixpkgs.lib.types.anything;
+                  };
+                  config = {
+                    _module.args.pkgs = pkgs;
+                    services.maintain = {
+                      enable = true;
+                      settings.notify.digestHour = 8;
+                    };
+                  };
+                }
+              ];
+            };
+            inherit (evaluated.config.systemd.user.services.maintain) Service;
+          in
+          assert nixpkgs.lib.hasSuffix "/bin/maintain daemon" Service.ExecStart;
+          assert Service.NoNewPrivileges;
+          assert evaluated.config.xdg.configFile ? "maintain/config.toml";
+          pkgs.runCommand "maintain-module-eval" { } "touch $out";
       };
 
       devShells.x86_64-linux.default = pkgs.mkShellNoCC {

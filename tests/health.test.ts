@@ -1,0 +1,199 @@
+import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { realCtx } from '../src/core/ctx.ts'
+import { type Db, openDb } from '../src/core/db.ts'
+import { setMeta } from '../src/core/meta.ts'
+import { addApp } from '../src/core/registry.ts'
+import { discover, guessTier } from '../src/daemon/discover.ts'
+import { runDoctor } from '../src/daemon/doctor.ts'
+import { lockPath } from '../src/daemon/lock.ts'
+import { listWatchers } from '../src/daemon/watchers.ts'
+import { noReadme } from '../src/detectors/hygiene/no-readme.ts'
+import type { FakeExecHandler } from '../src/core/ctx.ts'
+import { fakeCtx, git, makeRepo } from './kit.ts'
+
+let dir: string
+let db: Db
+beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'maintain-health-'))
+    db = openDb(join(dir, 'maintain.db'))
+})
+afterEach(() => {
+    db.close()
+    rmSync(dir, { recursive: true, force: true })
+})
+
+const NOW = new Date('2026-03-02T12:00:00.000Z')
+
+const TOOLS: Record<string, FakeExecHandler> = {
+    'git --version': { stdout: 'git version 2.50.0\n' },
+    'gh --version': { stdout: 'gh version 2.70.0\n' },
+    'gh auth status': {},
+    'nix --version': { stdout: 'nix (Nix) 2.30\n' },
+    'osv-scanner --version': { stdout: 'osv-scanner 2.0\n' },
+    'gitleaks version': { stdout: '8.28\n' },
+    'gitleaks --version': { stdout: '8.28\n' },
+    'claude --version': { stdout: '2.1.0 (Claude Code)\n' },
+    'claude auth status': {
+        stdout: JSON.stringify({ loggedIn: true, authMethod: 'claude.ai' }),
+    },
+}
+
+async function doctor(
+    exec: Record<string, FakeExecHandler>,
+    env: Record<string, string | undefined> = {},
+    free = 50 * 1024 ** 3,
+) {
+    setMeta(db, 'last_tick', NOW.toISOString())
+    return runDoctor({
+        db,
+        ctx: fakeCtx({ now: NOW, exec }),
+        home: dir,
+        env,
+        diskFreeBytes: () => free,
+    })
+}
+
+const row = (r: Awaited<ReturnType<typeof doctor>>, id: string) =>
+    r.checks.find((c) => c.id === id)!
+
+test('doctor: everything present is ok', async () => {
+    const result = await doctor(TOOLS)
+    expect(result.checks.filter((c) => !c.ok)).toEqual([])
+    expect(result.ok).toBe(true)
+    expect(row(result, 'claude').detail).toContain('billing: subscription')
+})
+
+for (const [id, keys] of [
+    ['git', ['git --version']],
+    ['gh', ['gh --version', 'gh auth status']],
+    ['nix', ['nix --version']],
+    ['osv-scanner', ['osv-scanner --version']],
+    ['gitleaks', ['gitleaks version', 'gitleaks --version']],
+    ['claude', ['claude --version', 'claude auth status']],
+] as const) {
+    test(`doctor: ${id} missing is reported with a fix`, async () => {
+        const exec = { ...TOOLS }
+        for (const key of keys) delete exec[key]
+        const result = await doctor(exec)
+        const check = row(result, id)
+        expect(check.ok).toBe(false)
+        expect(check.fix).toBeTruthy()
+        expect(result.checks.filter((c) => !c.ok).map((c) => c.id)).toEqual([
+            id,
+        ])
+        expect(result.ok).toBe(id !== 'git')
+    })
+}
+
+test('doctor: gh present but not logged in, claude not logged in', async () => {
+    const result = await doctor({
+        ...TOOLS,
+        'gh auth status': { code: 1 },
+        'claude auth status': {
+            stdout: JSON.stringify({ loggedIn: false }),
+            code: 1,
+        },
+    })
+    expect(row(result, 'gh').detail).toContain('not logged in')
+    expect(row(result, 'claude').fix).toContain('claude auth login')
+})
+
+test('doctor: ANTHROPIC_API_KEY overrides the subscription and says so', async () => {
+    const result = await doctor(TOOLS, { ANTHROPIC_API_KEY: 'sk-x' })
+    const claude = row(result, 'claude')
+    expect(claude.ok).toBe(false)
+    expect(claude.detail).toContain('ANTHROPIC_API_KEY')
+    expect(JSON.stringify(result)).not.toContain('sk-x')
+})
+
+test('doctor: database, tick age, stale lock and low disk', async () => {
+    writeFileSync(
+        lockPath(dir),
+        JSON.stringify({ pid: 999999, startedAt: 'x' }),
+    )
+    const result = await doctor(TOOLS, {}, 100 * 1024 ** 2)
+    expect(row(result, 'database').detail).toContain('integrity ok')
+    expect(row(result, 'lock').detail).toContain('stale')
+    expect(row(result, 'disk').ok).toBe(false)
+    setMeta(db, 'last_tick', new Date(NOW.getTime() - 3_600_000).toISOString())
+    const old = await runDoctor({
+        db,
+        ctx: fakeCtx({ now: NOW, exec: TOOLS }),
+        home: dir,
+        env: {},
+        diskFreeBytes: () => 2 ** 40,
+    })
+    expect(row(old, 'tick').detail).toContain('60 min ago')
+    expect(row(old, 'tick').ok).toBe(false)
+})
+
+test('guessTier: recent is side, quiet for 90 days or empty is archived', () => {
+    expect(guessTier('2026-02-20T00:00:00Z', NOW)).toBe('side')
+    expect(guessTier('2025-11-01T00:00:00Z', NOW)).toBe('archived')
+    expect(guessTier(null, NOW)).toBe('archived')
+})
+
+function moveRepo(name: string, where: string): string {
+    const repo = makeRepo({ files: { 'package.json': '{}' } })
+    const target = join(where, name)
+    Bun.spawnSync(['mv', repo.path, target])
+    return target
+}
+
+test('discover: finds repos, skips worktrees, submodules, nested depth and added ones', async () => {
+    const root = join(dir, 'projects')
+    mkdirSync(root)
+    const alpha = moveRepo('alpha', root)
+    const beta = moveRepo('beta', root)
+    mkdirSync(join(root, 'group'))
+    moveRepo('nested', join(root, 'group'))
+    mkdirSync(join(root, 'a', 'b', 'c'), { recursive: true })
+    moveRepo('too-deep', join(root, 'a', 'b', 'c'))
+    git(alpha, 'worktree', 'add', '-q', join(root, 'alpha-wt'), '-b', 'wt')
+    mkdirSync(join(root, 'sub'))
+    writeFileSync(
+        join(root, 'sub', '.git'),
+        'gitdir: ../alpha/.git/modules/sub\n',
+    )
+    mkdirSync(join(root, 'node_modules', 'dep'), { recursive: true })
+    const ctx = realCtx({ quiet: true })
+    await addApp(db, ctx, beta)
+    const found = await discover(db, ctx, [root], 2)
+    expect(found.candidates.map((c) => c.name)).toEqual(['alpha', 'nested'])
+    expect(found.candidates[0]).toMatchObject({
+        stacks: ['node'],
+        remote: null,
+        tier: 'side',
+    })
+    expect(found.alreadyAdded).toEqual([beta])
+    expect(found.skipped.map((s) => s.why).toSorted()).toEqual([
+        'submodule',
+        'worktree',
+    ])
+    const shallow = await discover(db, ctx, [root], 1)
+    expect(shallow.candidates.map((c) => c.name)).toEqual(['alpha'])
+})
+
+test('watchers: lists each watcher and detector with its state', async () => {
+    const app = await addApp(db, realCtx({ quiet: true }), makeRepo().path)
+    const ctx = fakeCtx({
+        now: NOW,
+        files: {
+            [join(dir, 'config', 'config.toml')]:
+                '[watchers]\ndeps = false\n[detectors]\n"hygiene/no-readme" = false\n',
+        },
+    })
+    const listing = await listWatchers(db, ctx, join(dir, 'config'), [noReadme])
+    expect(listing.watchers.find((w) => w.watcher === 'deps')?.state).toBe(
+        'off',
+    )
+    expect(listing.watchers.find((w) => w.watcher === 'ci')?.state).toBe('on')
+    expect(listing.detectors[0]).toMatchObject({
+        id: 'hygiene/no-readme',
+        state: 'off',
+    })
+    expect(app).toBeTruthy()
+})

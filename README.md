@@ -25,19 +25,28 @@ nix build .#default      # ./result/bin/maintain, one executable with the web ap
 bun install && bun run dev   # or run from source: bun src/cli.ts <command>
 ```
 
-| Command                                                  | What it does                                                     |
-| -------------------------------------------------------- | ---------------------------------------------------------------- |
-| `maintain add <path>...`                                 | register git repositories (twice is a no-op)                     |
-| `maintain apps` / `remove <app>`                         | list or unregister apps                                          |
-| `maintain scan [app...] [--watcher w]`                   | run the detectors now                                            |
-| `maintain status`                                        | open findings per severity, last scan, paused                    |
-| `maintain findings [app] [--state s] [--watcher w]`      | list findings; `--state` is a state, `active` (default) or `all` |
-| `maintain show <finding>`                                | one finding with events and attempts; an id prefix works         |
-| `maintain dismiss` / `reopen <finding>`                  | ignore a finding / bring it back                                 |
-| `maintain approve` / `reject` / `undo` / `fix <finding>` | set the owner's intent (see below)                               |
-| `maintain pause` / `resume [app]`                        | no app means everything                                          |
-| `maintain log [app] [--limit n]`                         | the audit log, oldest first                                      |
-| `maintain serve [--port n] [--host h]`                   | web app and JSON API, `127.0.0.1:4680` by default                |
+| Command                                                  | What it does                                                         |
+| -------------------------------------------------------- | -------------------------------------------------------------------- |
+| `maintain add <path>...`                                 | register git repositories (twice is a no-op)                         |
+| `maintain apps` / `remove <app>`                         | list or unregister apps                                              |
+| `maintain scan [app...] [--watcher w]`                   | run the detectors now                                                |
+| `maintain status`                                        | open findings per severity, last scan, paused                        |
+| `maintain findings [app] [--state s] [--watcher w]`      | list findings; `--state` is a state, `active` (default) or `all`     |
+| `maintain show <finding>`                                | one finding with events and attempts; an id prefix works             |
+| `maintain dismiss` / `reopen <finding>`                  | ignore a finding / bring it back                                     |
+| `maintain approve` / `reject` / `undo` / `fix <finding>` | set the owner's intent (see below)                                   |
+| `maintain pause` / `resume [app]`                        | no app means everything                                              |
+| `maintain log [app] [--limit n]`                         | the audit log, oldest first                                          |
+| `maintain serve [--port n] [--host h]`                   | web app and JSON API, `127.0.0.1:4680` by default                    |
+| `maintain run`                                           | one tick: scan what is due, then notify                              |
+| `maintain due`                                           | per app and watcher: last run, next run, why                         |
+| `maintain daemon [--interval s]`                         | tick every minute until SIGTERM or SIGINT                            |
+| `maintain install --systemd [--dir d]`                   | write the user unit and print the commands to enable it              |
+| `maintain discover <dir>... [--depth 2] [--yes]`         | find git repos and add them after confirmation                       |
+| `maintain tier <app> <tier>`                             | `prod`, `side` or `archived`                                         |
+| `maintain watchers [app]`                                | every watcher and detector with its state and last run               |
+| `maintain digest [--print]`                              | build the digest now; `--print` shows it without sending             |
+| `maintain doctor`                                        | health checks with a fix per failure, exit 1 if a required one fails |
 
 Every read command takes `--json`; the output is the same shape as the matching API response (`src/api/types.ts`): `add` gives `{added}`, `apps` `{apps}`, `scan` `{runs}`, `status` the status response, `findings` `{findings}`, `show` `{finding}`, `log` `{events}`.
 Exit codes: 0 fine, 1 error, 2 usage. Colour only on a TTY.
@@ -55,7 +64,79 @@ maxAttempts = 2
 budgetUsdPerFix = 2
 ```
 
-An invalid file is an error that names the key.
+An invalid global file is an error that names the key. An invalid `.maintain.toml` only takes that app out of the tick: `status`, `apps` and `/api/status` list the app with the error, and a `hygiene/config-invalid` finding names the key.
+
+## Running it always on
+
+`maintain run` is one tick. It takes a global lock (a second tick exits 0 and says so), waits while the load average is above the CPU count, then runs the phases in order: scan, then notify. Pause, global or per app, is checked before each phase and each app. Apps are scanned one at a time at low priority (`nice`, `ionice` when present), and `nix` never runs during the scan phase. Clones and logs older than `[daemon] retentionDays` (default 30) are removed.
+
+`maintain daemon` ticks every minute until SIGTERM or SIGINT, finishes the current step, and logs one line per tick that did something (priority-prefixed when journald runs it).
+
+**systemd.** `maintain install --systemd` writes `~/.config/systemd/user/maintain.service` (no new privileges, 2 GB memory cap, restart on failure), prints the two commands that enable it and enables nothing:
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now maintain.service
+```
+
+**home-manager.** The flake exports `homeManagerModules.default`; `settings` is written to `config.toml`:
+
+```nix
+{
+  imports = [ inputs.maintain.homeManagerModules.default ];
+  services.maintain = {
+    enable = true;
+    settings.notify.digestHour = 8;
+  };
+}
+```
+
+`maintain doctor` (and `GET /api/health`) checks git, gh, nix, osv-scanner, gitleaks, claude (and whether `ANTHROPIC_API_KEY` would override your subscription), the database, the age of the last tick, the lock and the disk under `$MAINTAIN_HOME`.
+
+## Schedules
+
+| Watcher  | Every |
+| -------- | ----- |
+| ci       | 15m   |
+| security | 6h    |
+| deps     | 24h   |
+| hygiene  | 24h   |
+| review   | 30d   |
+
+A missed slot (machine off) runs once on return. A failed run backs off: the interval doubles per consecutive failure, capped at one day. Archived apps run only security. `maintain due` shows the schedule and the reason for each row.
+
+```toml
+# config.toml, and the same tables in a repo's .maintain.toml (the repo wins)
+[schedule]
+deps = "12h"             # 15m, 6h, 30d
+[watchers]
+review = false           # switch a watcher off
+[detectors]
+"hygiene/no-license" = false
+```
+
+`maintain watchers` lists every watcher and detector with its state; `maintain status` shows what is switched off.
+
+## Notifications
+
+At most one digest a day, at `digestHour` local time (default 9), built by code from the events since the last digest, in this order: needs you (proposed, needs_you), merged alone, failed, new findings high or above, then one counts line. Nothing changed means nothing sent. Immediate pushes exist only for a new critical, a revert, and a needs_you on a `prod` app; a finding is pushed once per reason. A failed send is retried on the next tick and recorded. `heartbeat = true` sends a short alive line when a week passes with nothing sent.
+
+```toml
+[web]
+baseUrl = "https://maintain.example.org"    # adds a link to each finding
+
+[notify]
+digestHour = 9
+heartbeat = true
+[notify.ntfy]
+url = "https://ntfy.example.org"
+topic = "maintain"
+tokenFile = "/run/secrets/ntfy-token"       # optional, the file holds the token
+[notify.webhook]
+url = "https://example.org/hook"            # JSON POST
+```
+
+`maintain digest --print` shows the digest on stdout without sending or advancing anything.
 
 ## Architecture
 

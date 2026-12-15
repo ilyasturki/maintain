@@ -3,6 +3,7 @@ import { startServer } from '../src/api/server.ts'
 import type {
     FindingDetail,
     FindingsResponse,
+    HealthResponse,
     StatusResponse,
 } from '../src/api/types.ts'
 import { fakeCtx } from '../src/core/ctx.ts'
@@ -182,4 +183,14 @@ test('a request whose Host is not loopback is refused, and a bad limit is a 400'
     })
     expect(rebound.status).toBe(403)
     expect((await fetch(`${base}/api/events?limit=abc`)).status).toBe(400)
+})
+
+test('GET /api/health returns the doctor rows', async () => {
+    const health = (await (
+        await fetch(`${base}/api/health`)
+    ).json()) as HealthResponse
+    expect(health.checks.map((c) => c.id)).toEqual(
+        expect.arrayContaining(['git', 'database', 'tick', 'lock', 'disk']),
+    )
+    expect(typeof health.ok).toBe('boolean')
 })
