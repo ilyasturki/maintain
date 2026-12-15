@@ -653,11 +653,10 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                         print({ plan }, () => planText(plan))
                         return 0
                     }
-                    const reason = flag(parsed, 'reason')
                     setIntent(db, finding.id, command as Intent, {
                         actor: 'user',
                         now: now(),
-                        reason,
+                        reason: flag(parsed, 'reason'),
                     })
                     const result = await processIntent(fixEnv, finding.id)
                     print(
@@ -1352,9 +1351,9 @@ function queueText(result: Awaited<ReturnType<typeof processQueue>>): string {
 }
 
 function eventReason(detail: unknown): string {
-    const reason =
+    const text =
         detail && typeof detail === 'object' ?
             (detail as { reason?: unknown }).reason
         :   null
-    return typeof reason === 'string' ? `reason: ${reason}` : ''
+    return typeof text === 'string' ? `reason: ${text}` : ''
 }

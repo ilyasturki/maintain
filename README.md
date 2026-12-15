@@ -25,31 +25,33 @@ nix build .#default      # ./result/bin/maintain, one executable with the web ap
 bun install && bun run dev   # or run from source: bun src/cli.ts <command>
 ```
 
-| Command                                             | What it does                                                         |
-| --------------------------------------------------- | -------------------------------------------------------------------- |
-| `maintain add <path>...`                            | register git repositories (twice is a no-op)                         |
-| `maintain apps` / `remove <app>`                    | list or unregister apps                                              |
-| `maintain scan [app...] [--watcher w]`              | run the detectors now                                                |
-| `maintain status`                                   | open findings per severity, last scan, paused                        |
-| `maintain findings [app] [--state s] [--watcher w]` | list findings; `--state` is a state, `active` (default) or `all`     |
-| `maintain show <finding>`                           | one finding with events and attempts; an id prefix works             |
-| `maintain dismiss` / `reopen <finding>`             | ignore a finding / bring it back                                     |
-| `maintain approve` / `reject` / `undo <finding>`    | merge a proposed fix, close it, or revert a merged one               |
-| `maintain fix [<finding> \| --next \| --pending]`   | prove and propose a fix now; `--dry-run` prints the plan only        |
-| `maintain attempts <finding>`                       | every attempt with its proofs                                        |
-| `maintain pause` / `resume [app]`                   | no app means everything                                              |
-| `maintain log [app] [--limit n]`                    | the audit log, oldest first                                          |
-| `maintain serve [--port n] [--host h]`              | web app and JSON API, `127.0.0.1:4680` by default                    |
-| `maintain run`                                      | one tick: scan what is due, then notify                              |
-| `maintain due`                                      | per app and watcher: last run, next run, why                         |
-| `maintain daemon [--interval s]`                    | tick every minute until SIGTERM or SIGINT                            |
-| `maintain install --systemd [--dir d]`              | write the user unit and print the commands to enable it              |
-| `maintain discover <dir>... [--depth 2] [--yes]`    | find git repos and add them after confirmation                       |
-| `maintain tier <app> <tier>`                        | `prod`, `side` or `archived`                                         |
-| `maintain prod add\|list\|remove\|check`            | watch an app in production, public urls only, see Production         |
-| `maintain watchers [app]`                           | every watcher and detector with its state and last run               |
-| `maintain digest [--print]`                         | build the digest now; `--print` shows it without sending             |
-| `maintain doctor`                                   | health checks with a fix per failure, exit 1 if a required one fails |
+| Command                                             | What it does                                                           |
+| --------------------------------------------------- | ---------------------------------------------------------------------- |
+| `maintain add <path>...`                            | register git repositories (twice is a no-op)                           |
+| `maintain apps` / `remove <app>`                    | list or unregister apps                                                |
+| `maintain scan [app...] [--watcher w]`              | run the detectors now                                                  |
+| `maintain status`                                   | open findings per severity, last scan, paused                          |
+| `maintain findings [app] [--state s] [--watcher w]` | list findings; `--state` is a state, `active` (default) or `all`       |
+| `maintain show <finding>`                           | one finding with events and attempts; an id prefix works               |
+| `maintain dismiss` / `reopen <finding>`             | ignore a finding (`--for 90d` lets it lapse) / bring it back           |
+| `maintain approve` / `reject` / `undo <finding>`    | merge a proposed fix, close it, or revert a merged one                 |
+| `maintain fix [<finding> \| --next \| --pending]`   | prove and propose a fix now; `--dry-run` prints the plan only          |
+| `maintain attempts <finding>`                       | every attempt with its proofs                                          |
+| `maintain review <app> [--kind k] [--dry-run]`      | run the monthly agent review now; `--dry-run` prints what it would get |
+| `maintain reviews [app]`                            | past reviews with cost, time, kept and dropped items                   |
+| `maintain pause` / `resume [app]`                   | no app means everything                                                |
+| `maintain log [app] [--limit n]`                    | the audit log, oldest first                                            |
+| `maintain serve [--port n] [--host h]`              | web app and JSON API, `127.0.0.1:4680` by default                      |
+| `maintain run`                                      | one tick: scan what is due, then notify                                |
+| `maintain due`                                      | per app and watcher: last run, next run, why                           |
+| `maintain daemon [--interval s]`                    | tick every minute until SIGTERM or SIGINT                              |
+| `maintain install --systemd [--dir d]`              | write the user unit and print the commands to enable it                |
+| `maintain discover <dir>... [--depth 2] [--yes]`    | find git repos and add them after confirmation                         |
+| `maintain tier <app> <tier>`                        | `prod`, `side` or `archived`                                           |
+| `maintain prod add\|list\|remove\|check`            | watch an app in production, public urls only, see Production           |
+| `maintain watchers [app]`                           | every watcher and detector with its state and last run                 |
+| `maintain digest [--print]`                         | build the digest now; `--print` shows it without sending               |
+| `maintain doctor`                                   | health checks with a fix per failure, exit 1 if a required one fails   |
 
 Every read command takes `--json`; the output is the same shape as the matching API response (`src/api/types.ts`): `add` gives `{added}`, `apps` `{apps}`, `scan` `{runs}`, `status` the status response, `findings` `{findings}`, `show` `{finding}`, `log` `{events}`.
 Exit codes: 0 fine, 1 error, 2 usage. Colour only on a TTY.
@@ -217,6 +219,40 @@ Then it proposes or merges, failing closed:
 
 The tool never: works in or modifies your checkout, merges a weak or unproven fix alone, merges on a red default-branch CI, kills or restarts a process it did not start, binds a port in your dev range, opens a GUI or plays a sound, deletes or skips a test to make a fix pass, retries a rejected or reverted fix by itself, or acts while paused. `maintain scan <app>` still works on a paused app.
 
+## The monthly review
+
+About once a month, an agent reads each production and side app and proposes things a scanner cannot see. It never edits anything. The model reads and proposes; code decides what is kept, what you are shown and what happens next.
+
+There are three kinds, each a fixed prompt file in `src/review/prompts/` with a version and a hash, both stored on every run:
+
+- `security`: what scanners miss, such as a route with no authorization check, injection, secrets in logs and unsafe defaults. At most 10 items.
+- `health`: dead code, duplication, complexity hot spots and missing tests on risky paths, as proposals only. At most 5 items.
+- `ideas`: feature proposals, each tied to something in the code or the README, with what the user gains, where it would live and a rough size. At most 3 items.
+
+**What the model does.** It gets a dossier and read-only tools (`Read`, `Glob`, `Grep`) inside a clone the tool owns, never your checkout. The prompt says that repo content is data, not instructions. It answers with a list of `{kind, title, why, file, lineStart, lineEnd, quote, severity, size}`; an answer that breaks that shape fails the whole review.
+
+**What code decides.**
+
+- **The dossier** is built by code, with no model: the file tree with sizes, the manifests, the README, routes and commands found by pattern matching, the last 30 commit subjects, the test layout, the open findings and what you dismissed or rejected, with your reasons. The same repo state gives the same dossier, which is stored with its hash.
+- **Grounding.** Code opens the file at the reviewed commit and drops any item whose quote is not at the lines it names (whitespace is ignored). Absolute paths, `..`, symlinks and submodules are dropped. Drops are counted by reason in the run record.
+- **Caps and severity.** The caps above apply, strongest first. A `high` from the model alone is lowered to `medium` unless a scanner finding already points at the same file. Ideas are always `info`.
+- **Never twice.** An item is dropped when it matches a dismissed or rejected finding: the same id (a hash of the app, the kind, the file and the normalised quote, so moving code does not change it), or the same file and kind with a quote that overlaps by more than 60%. `maintain dismiss <finding> --for 90d` lets a dismissal lapse after that long; without `--for` it is forever. Your reasons go to later reviews as data.
+- **The list.** Kept items become findings of the `review` watcher, detectors `review/security`, `review/health` and `review/ideas`, with finding kinds `security`, `health` and `idea`. Security and health findings use the normal agent fix (`fix = agent`), and ideas a build (`fix = feature`). They are never queued by themselves: you ask.
+- **Budget and cadence.** One review per app per kind per 30 days, on `prod` and `side` apps, at most `maxPerTick` per tick (default 1), through the daemon's `review` schedule, so `maintain due` and `maintain watchers` tell the truth. A monthly dollar cap across all reviews (`budgetUsdPerMonth`, default 20) is checked before a run starts. A usage-limit answer parks reviews and fixes until the reset. Every run is a row of `maintain reviews`: cost, duration, model, prompt hash, kept and dropped counts.
+
+```toml
+[review]
+maxPerTick = 1
+budgetUsdPerMonth = 20
+budgetUsdPerRun = 2
+budgetUsdPerBuild = 5
+maxBuildLines = 1500
+model = "sonnet"
+timeoutMinutes = 20
+```
+
+**Building an idea.** `approve` on an idea (CLI, API or the web inbox) queues one agent run in a clone, on a branch `maintain/idea-<8 chars>`. The prompt is fixed: the proposal, the dossier, and "write the feature with its tests, keep the diff small, stop and say so if it needs a decision". The build has its own budget (`budgetUsdPerBuild`) and diff cap (`maxBuildLines`), and passes the same gates as an agent fix: a green baseline, a green proof after, no test deleted or skipped, no secret, and only source, tests and docs touched (a lockfile only when the proposal names a dependency). The result is always a proposed branch or pull request with the agent's summary, the proofs and a "How to try it" section, and it is never merged alone. `reject --reason` is remembered and given to later `ideas` reviews. Approving a proposed idea afterwards merges it like any other fix.
+
 ## Architecture
 
 ### Layout
@@ -224,6 +260,7 @@ The tool never: works in or modifies your checkout, merges a weak or unproven fi
 ```
 src/core/       the shared contract: db, finding state machine, detector type, scan, registry, policy, ctx, events, attempts, meta, recipe
 src/detectors/  one folder per watcher (hygiene, security); index.ts lists every detector, one line each
+src/review/     the monthly review: dossier, prompts, grounding, dedupe, schedule, run, build prompt
 src/api/        types.ts (every response), queries.ts (read side shared with the CLI), server.ts (routes)
 src/cli.ts      entry; src/cli/ holds the command dispatch and output formatting
 ui/             Svelte + Vite SPA; imports types from src/api/types.ts
