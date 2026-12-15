@@ -139,6 +139,7 @@ export function queueImmediate(
         )
         .all(options.cursor)
     const groups = new Map<string, Member[]>()
+    let queued = 0
     for (const event of events) {
         if (event.id <= baselineOf(event.appId)) continue
         if (options.now.getTime() - Date.parse(event.ts) > FRESH_MS) continue
@@ -178,7 +179,6 @@ export function queueImmediate(
         })
         groups.set(key, members)
     }
-    let queued = 0
     for (const [key, members] of groups) {
         const [appId, reason] = key.split('\u0000') as [string, string]
         const [first] = members as [Member]

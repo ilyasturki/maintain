@@ -181,7 +181,9 @@ const MIGRATIONS: Migration[] = [
     ALTER TABLE findings_new RENAME TO findings;
     CREATE INDEX findings_app_state ON findings (app_id, state);
     CREATE INDEX findings_detector ON findings (app_id, detector);
-    CREATE TABLE pushed (
+    `,
+    `
+    CREATE TABLE IF NOT EXISTS pushed (
         finding_id TEXT NOT NULL,
         reason TEXT NOT NULL,
         PRIMARY KEY (finding_id, reason)

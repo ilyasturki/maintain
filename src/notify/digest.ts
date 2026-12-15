@@ -70,10 +70,11 @@ function alreadyPushed(db: Db, findingId: string, reason: string): boolean {
     return (
         db
             .query(
-                `SELECT 1 FROM notifications WHERE finding_id = ? AND (reason = ? OR reason LIKE 'down:%')`,
+                `SELECT 1 FROM pushed WHERE finding_id = ? AND reason = ?
+                 UNION ALL
+                 SELECT 1 FROM notifications WHERE finding_id = ? AND reason LIKE 'down:%'`,
             )
-            .query('SELECT 1 FROM pushed WHERE finding_id = ? AND reason = ?')
-            .get(findingId, reason) !== null
+            .get(findingId, reason, findingId) !== null
     )
 }
 
@@ -203,6 +204,8 @@ export function buildDigest(db: Db, options: DigestOptions): Digest | null {
                 findingId: null,
                 text: `${event.appId} ${version ?? 'a new version'} is live and healthy`,
                 link: null,
+                severity: 0,
+                tier: 0,
             })
             deployed++
             continue

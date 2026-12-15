@@ -1,7 +1,6 @@
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { connect, checkServerIdentity } from 'node:tls'
 import { availableParallelism, loadavg } from 'node:os'
-import { availableParallelism, loadavg } from 'node:os'
 import { join } from 'node:path'
 
 export type ExecOptions = {
