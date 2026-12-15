@@ -560,7 +560,10 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                                             style,
                                             'red',
                                             `failed: ${plainReason(r.error)}`,
-                                        ),
+                                        )
+                                        + (r.error?.includes('\n') ?
+                                            `\n${r.error.split('\n').slice(1).join('\n')}`
+                                        :   ''),
                                 ]),
                                 stripAnsi,
                             )

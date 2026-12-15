@@ -43,6 +43,9 @@ export const RED_CONCLUSIONS = ['failure', 'timed_out', 'startup_failure']
 
 export class GhError extends Error {}
 
+export const GH_NO_ANSWER =
+    'GitHub does not answer for its remote (not found or no access)'
+
 export async function githubRepo(app: App, ctx: Ctx): Promise<string | null> {
     if (!app.remote) return null
     const result = await ctx.exec('git', ['remote', 'get-url', 'origin'], {
@@ -71,9 +74,10 @@ export async function gh(ctx: Ctx, args: string[]): Promise<string> {
         )
     )
         throw new GhError('gh is not logged in: run `gh auth login`')
-    throw new GhError(
-        `gh ${args.slice(0, 2).join(' ')} failed: ${stderr || `exit ${result.code}`}`,
-    )
+    const failure = `gh ${args.slice(0, 2).join(' ')} failed: ${stderr || `exit ${result.code}`}`
+    if (/HTTP 404|Not Found/i.test(stderr))
+        throw new GhError(`${GH_NO_ANSWER}\n${failure}`)
+    throw new GhError(failure)
 }
 
 export async function ghJson<T>(ctx: Ctx, args: string[]): Promise<T> {

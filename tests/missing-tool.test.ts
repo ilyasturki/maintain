@@ -12,6 +12,7 @@ import { GhError, gh } from '../src/detectors/ci/gh.ts'
 import { run } from '../src/detectors/security/common.ts'
 import { sandboxAvailable } from '../src/fix/sandbox.ts'
 import { runProof } from '../src/fix/proof.ts'
+import { couldNotRunLines } from '../src/cli/format.ts'
 import { plainReason } from '../src/notify/text.ts'
 
 const gone = (cmd: string): ExecResult => ({
@@ -107,4 +108,34 @@ test('doctor reports every missing tool instead of failing', async () => {
         db.close()
         rmSync(dir, { recursive: true, force: true })
     }
+})
+
+test('a GitHub 404 is one plain line per app, with no url, and the detail kept below it', async () => {
+    const ctx: Ctx = {
+        ...fakeCtx(),
+        exec: async () => ({
+            code: 1,
+            stdout: '',
+            stderr: 'gh: Not Found (HTTP 404)',
+            timedOut: false,
+        }),
+    }
+    const error = (await gh(ctx, [
+        'api',
+        'repos/acme/shop/actions/runs?branch=main&per_page=100',
+    ]).catch((e: Error) => e)) as Error
+    const runs = ['ci/red', 'ci/not-running', 'hygiene/no-license'].flatMap(
+        (detector) =>
+            ['shop', 'blog'].map((appId) => ({
+                ok: false,
+                error: error.message,
+                detector,
+                appId,
+            })),
+    )
+    expect(couldNotRunLines(runs)).toEqual([
+        'shop: GitHub does not answer for its remote (not found or no access): CI and pull request checks skipped',
+        'blog: GitHub does not answer for its remote (not found or no access): CI and pull request checks skipped',
+    ])
+    expect(error.message).toContain('HTTP 404')
 })

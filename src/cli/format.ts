@@ -1,3 +1,4 @@
+import { GH_NO_ANSWER } from '../detectors/ci/gh.ts'
 import { plainReason } from '../notify/text.ts'
 export type Style = { color: boolean }
 
@@ -205,6 +206,7 @@ export function couldNotRunLines(
     const out: string[] = []
     const causes = new Map<string, { checks: Set<string>; apps: Set<string> }>()
     const skips = new Map<string, Set<string>>()
+    const noAnswer = new Set<string>()
     for (const run of runs) {
         if (run.skipped) {
             const key = `${run.watcher ?? 'some'} checks skipped|${run.skipped}`
@@ -214,6 +216,10 @@ export function couldNotRunLines(
             continue
         }
         if (run.ok) continue
+        if (run.error?.startsWith(GH_NO_ANSWER)) {
+            noAnswer.add(run.appId)
+            continue
+        }
         const reason = plainReason(run.error ?? null)
         const cause = causes.get(reason) ?? {
             checks: new Set<string>(),
@@ -223,6 +229,10 @@ export function couldNotRunLines(
         cause.apps.add(run.appId)
         causes.set(reason, cause)
     }
+    for (const app of noAnswer)
+        out.push(
+            `${app}: ${GH_NO_ANSWER}: CI and pull request checks skipped`,
+        )
     for (const [reason, cause] of causes)
         out.push(
             `${plural(cause.checks.size, 'check')} could not run on ${plural(cause.apps.size, 'app')}: ${reason}`,
