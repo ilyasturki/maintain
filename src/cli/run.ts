@@ -133,7 +133,8 @@ Commands:
   log [app] [--limit n]         the audit log, oldest first
   serve [--port n] [--host h]   web app and JSON API (default 127.0.0.1:4680);
                                 off loopback it needs MAINTAIN_TOKEN or [web] token
-  run                           one tick now: scan what is due, then notify
+  run                           one tick now: scan what is due, check production,
+                                fix what is allowed, review when due, notify
   due                           what runs when: last run, next run and why
   daemon [--interval s]         run a tick every minute until stopped
   install --systemd [--dir d]   write a user service unit (enables nothing)

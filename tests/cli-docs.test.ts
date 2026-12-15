@@ -1,0 +1,50 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterAll, expect, test } from 'bun:test'
+import { COMMAND_HELP } from '../src/cli/help.ts'
+import { cli, makeHome } from './kit.ts'
+
+const home = makeHome()
+afterAll(() => home.cleanup())
+
+const listed = (): string[] => {
+    const text = cli(home, ['--help']).stdout
+    const block = text.split('Commands:\n')[1]?.split('\nOptions:')[0] ?? ''
+    return block
+        .split('\n')
+        .flatMap((line) => /^ {2}([a-z]+)\b/.exec(line)?.[1] ?? [])
+}
+
+test('every command in the top-level help has its own help, and the other way round', () => {
+    const top = new Set(listed())
+    const own = new Set(Object.keys(COMMAND_HELP))
+    own.delete('version')
+    expect([...top].toSorted()).toEqual([...own].toSorted())
+    for (const command of top) {
+        const out = cli(home, [command, '--help'])
+        expect(out.code).toBe(0)
+        expect(out.stdout).toContain(`maintain ${command}`)
+    }
+})
+
+test('the README command table lists every command', () => {
+    const readme = readFileSync(
+        join(import.meta.dirname, '../README.md'),
+        'utf8',
+    )
+    const table = readme.slice(readme.indexOf('## Commands'))
+    for (const command of Object.keys(COMMAND_HELP))
+        expect(table).toMatch(
+            new RegExp(`^\\| \`maintain .*\\b${command}\\b`, 'm'),
+        )
+})
+
+test('the tick is described with every phase it runs', () => {
+    for (const text of [
+        COMMAND_HELP.run as string,
+        cli(home, ['--help']).stdout,
+        readFileSync(join(import.meta.dirname, '../README.md'), 'utf8'),
+    ])
+        for (const word of ['scan', 'production', 'fix', 'review', 'notify'])
+            expect(text.toLowerCase()).toContain(word)
+})

@@ -31,12 +31,13 @@ List findings. Without --state, every state that is still open.
 
 One finding with its events and attempts. A finding id can be shortened to
 its first characters.`,
-    dismiss: `maintain dismiss <finding> [--reason text]
+    dismiss: `maintain dismiss <finding> [--reason text] [--for 90d]
 
-Ignore a finding, even while the detectors keep reporting it.`,
+Ignore a finding, even while the detectors keep reporting it. With --for the
+dismissal ends after that long (for example 90d) and the finding comes back.`,
     reopen: `maintain reopen <finding>
 
-Reopen a dismissed finding.`,
+Bring back a dismissed finding, or one that was waiting on you.`,
     approve: `maintain approve <finding>
 
 Approve a proposed fix and merge it.`,
@@ -69,7 +70,8 @@ The web app and JSON API. Default 127.0.0.1:4680. Off loopback it needs
 MAINTAIN_TOKEN or a [web] token in config.toml.`,
     run: `maintain run
 
-One tick now: scan what is due, fix what is allowed, notify.`,
+One tick now: scan what is due, check production, fix what is allowed, run a
+review when one is due, then notify.`,
     due: `maintain due
 
 What runs when: last run, next run and why.`,
@@ -97,7 +99,23 @@ Stop and remove the service unit. With --data, also delete the tool's own
 state (database and cache). Your repositories are never touched.`,
     discover: `maintain discover <dir>... [--depth n] [--yes]
 
-Find git repositories under these folders and add them, with no mode chosen.`,
+Find git repositories under these folders, list them with a guessed tier and
+ask before adding them, with no mode chosen. --yes adds them without asking;
+without a terminal and without --yes nothing is added.`,
+    prod: `maintain prod add <app> [url] [--path /p]... [--expect text] [--yes]
+             [--version-path p --version-key k [--compare package|sha]]
+       maintain prod list | remove <app> | check <app>
+
+Watch an app in production through its public urls only. add stores the urls,
+paths and checks in config.toml; check runs the probes now.`,
+    review: `maintain review <app> [--kind k] [--dry-run]
+
+Run the monthly agent review of an app now. Kinds: security, health, ideas
+(default all three). --dry-run prints what the agent would be given and runs
+nothing.`,
+    reviews: `maintain reviews [app] [--json]
+
+Past reviews with their cost, time, and how many items were kept and dropped.`,
     tier: `maintain tier <app> <tier>
 
 Set an app's tier. Tiers: ${list(TIERS)}.`,
