@@ -1,5 +1,6 @@
 <script lang="ts">
     import type { Snippet } from 'svelte'
+    import { store } from '../store.svelte.ts'
 
     let {
         variant = 'sub',
@@ -23,8 +24,10 @@
 <button
     class="btn {variant}"
     class:small
-    {disabled}
-    title={disabled ? why : undefined}
+    disabled={disabled || store.offline}
+    title={store.offline ? 'The tool is not answering'
+    : disabled ? why
+    : undefined}
     {onclick}
     type="button"
     {...rest}

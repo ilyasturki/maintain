@@ -4,6 +4,7 @@
         loadAppFindings,
         setAppMode,
         setAppPause,
+        setAppTier,
     } from '../lib/api.ts'
     import Button from '../lib/components/Button.svelte'
     import Footer from '../lib/components/Footer.svelte'
@@ -15,8 +16,9 @@
         STATE_NAMES,
         WATCHER_NAMES,
         ago,
+        inMinutes,
+        plural,
         policyLines,
-        whenOf,
     } from '../lib/words.ts'
 
     let { id }: { id: string } = $props()
@@ -58,6 +60,35 @@
         ['auto', 'Auto', 'Merges alone what the list below allows.'],
     ] as const
 
+    const TIERS = [
+        ['prod', 'Production', 'Used by real people. Watched most closely.'],
+        ['side', 'Side project', 'Not in production.'],
+        ['archived', 'Archived', 'Left alone.'],
+    ] as const
+
+    const fixes = (n: number) => plural(n, 'fix', 'fixes')
+
+    const forecast = $derived.by(() => {
+        const f = detail?.forecast
+        if (!f) return ''
+        if (f.mode === 'auto')
+            return `${fixes(f.mergeAlone)} would merge alone, ${f.waitForYou} would wait for you.`
+        if (f.mode === 'propose')
+            return `${fixes(f.waitForYou)} would wait for your approval, none would merge alone.`
+        return f.onlyReported === 0 ?
+                'The tool only reports here, and no fix is ready today.'
+            :   `The tool only reports here. ${fixes(f.onlyReported)} could be made with another mode.`
+    })
+
+    async function chooseTier(tier: string) {
+        try {
+            await setAppTier(id, tier)
+        } catch (error) {
+            showToast(error instanceof Error ? error.message : String(error))
+        }
+        await Promise.all([app.reload(), refreshShared()])
+    }
+
     async function chooseMode(mode: string) {
         try {
             await setAppMode(id, mode)
@@ -83,9 +114,7 @@
     <div class="head">
         <h1 class="mono">{detail.name}</h1>
         <p class="faint">
-            {detail.tier}{detail.stacks.length ?
-                `, ${detail.stacks.join(' ')}`
-            :   ''}
+            {detail.stacks.join(' ')}
             {#if detail.paused}<Tag>Paused</Tag>{/if}
         </p>
         <p class="faint mono path">{detail.path}</p>
@@ -130,9 +159,7 @@
                         :   'never'}
                     </span>
                     <span class="faint num">
-                        next {watcher.nextRun ?
-                            whenOf(watcher.nextRun)
-                        :   'after its first run'}
+                        next run {inMinutes(watcher.nextRun)}
                     </span>
                     {#if watcher.lastError}<span class="err e mono">
                             {watcher.lastError}
@@ -143,11 +170,11 @@
     </section>
 
     <section>
-        <h2>Mode</h2>
+        <h2>What the tool may do</h2>
         <p class="faint">
             {detail.mode ?
-                'What the tool may do on this app.'
-            :   'Not chosen yet: the tool only scans and reports here.'}
+                'The mode of this app.'
+            :   'No mode chosen yet: the tool only scans and reports here.'}
         </p>
         <div class="modes" role="group" aria-label="Mode">
             {#each MODES as [value, label, hint] (value)}
@@ -161,12 +188,26 @@
                 </Button>
             {/each}
         </div>
+        <p class="forecast" data-forecast>{forecast}</p>
+        <h3 class="sub">Tier</h3>
+        <div class="modes" role="group" aria-label="Tier">
+            {#each TIERS as [value, label, hint] (value)}
+                <Button
+                    variant={detail.tier === value ? 'main' : 'sub'}
+                    aria-pressed={detail.tier === value}
+                    title={hint}
+                    onclick={() => chooseTier(value)}
+                >
+                    {label}
+                </Button>
+            {/each}
+        </div>
     </section>
 
     <section>
         <h2>Policy</h2>
         <p class="faint">
-            Read only, except the mode above. To change a line, edit <span
+            Read only, except the mode and tier above. To change a line, edit <span
                 class="mono"
             >
                 {detail.path}/.maintain.toml
@@ -288,6 +329,12 @@
     }
     .none {
         padding: 8px 0;
+    }
+    .forecast {
+        margin: 12px 0 4px;
+    }
+    .sub {
+        padding-top: 20px;
     }
     code {
         overflow-wrap: anywhere;

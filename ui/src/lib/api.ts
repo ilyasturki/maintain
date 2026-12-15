@@ -1,7 +1,9 @@
 import type {
     ActionBody,
+    ActionResponse,
     AppResponse,
     AppsResponse,
+    DiffResponse,
     ErrorResponse,
     EventsResponse,
     FindingResponse,
@@ -62,8 +64,11 @@ export type FindingAction =
     | 'reopen'
     | 'cancel-intent'
 
+export const loadDiff = (id: string) =>
+    send<DiffResponse>(`/api/findings/${encodeURIComponent(id)}/diff`)
+
 export const act = (id: string, action: FindingAction, reason?: string) =>
-    post<FindingResponse>(
+    post<ActionResponse>(
         `/api/findings/${id}/${action}`,
         reason ? { reason } : undefined,
     )
@@ -76,6 +81,9 @@ export const setAppPause = (id: string, paused: boolean) =>
 
 export const setAppMode = (id: string, mode: string) =>
     post<AppResponse>(`/api/apps/${encodeURIComponent(id)}/mode`, { mode })
+
+export const setAppTier = (id: string, tier: string) =>
+    post<AppResponse>(`/api/apps/${encodeURIComponent(id)}/tier`, { tier })
 
 export type HealthCheck = {
     id: string

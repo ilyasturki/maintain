@@ -1,22 +1,25 @@
 <script lang="ts">
+    import { confirmation } from '../lib/confirm.svelte.ts'
     import type { FindingDetail } from '../../../src/api/types.ts'
-    import { perform } from '../lib/actions.ts'
+    import { approve, perform } from '../lib/actions.ts'
     import { loadFinding } from '../lib/api.ts'
     import Button from '../lib/components/Button.svelte'
+    import Checks from '../lib/components/Checks.svelte'
+    import DiffView from '../lib/components/DiffView.svelte'
     import Evidence from '../lib/components/Evidence.svelte'
     import Footer from '../lib/components/Footer.svelte'
-    import Receipt from '../lib/components/Receipt.svelte'
     import ReasonField from '../lib/components/ReasonField.svelte'
     import Tag from '../lib/components/Tag.svelte'
     import { live } from '../lib/live.svelte.ts'
     import { go } from '../lib/router.svelte.ts'
+    import { store } from '../lib/store.svelte.ts'
     import {
-        IDEA_PENDING,
-        INTENT_PENDING,
         STATE_NAMES,
         WATCHER_NAMES,
         ago,
-        describeEvent,
+        checksLine,
+        groupEvents,
+        pendingLine,
         usd,
         whenOf,
     } from '../lib/words.ts'
@@ -35,6 +38,10 @@
     const latestDiff = $derived(
         attempts.toReversed().find((a) => a.diff)?.diff ?? null,
     )
+    const latestProofs = $derived(
+        attempts.toReversed().find((a) => a.proofs.length > 0)?.proofs ?? [],
+    )
+    const calm = $derived(finding?.state === 'merged')
     const cost = $derived(
         attempts.some((a) => a.costUsd !== null) ?
             attempts.reduce((sum, a) => sum + (a.costUsd ?? 0), 0)
@@ -83,7 +90,22 @@
         busy = false
     }
 
+    async function merge() {
+        if (!finding) return
+        busy = true
+        await approve(
+            {
+                ...finding,
+                files: latestDiff?.files.length ?? 0,
+                checks: checksLine(latestProofs),
+            },
+            { after: () => found.reload() },
+        )
+        busy = false
+    }
+
     function onkeydown(event: KeyboardEvent) {
+        if (confirmation.open) return
         if ((event.target as HTMLElement).closest('input, textarea, select'))
             return
         if (event.metaKey || event.ctrlKey || event.altKey) return
@@ -92,11 +114,14 @@
             event.key === 'a'
             && (finding?.state === 'proposed' || building)
             && !finding?.intent
+            && !busy
         )
-            void run('approve')
+            void (building ? run('approve') : merge())
     }
 
-    const history = $derived((finding?.events ?? []).toReversed())
+    const history = $derived(
+        groupEvents((finding?.events ?? []).toReversed(), false),
+    )
 </script>
 
 <svelte:window {onkeydown} />
@@ -157,17 +182,6 @@
                         No fix to propose: only you can settle this.
                     </p>
                 {/if}
-                {#if latestDiff}
-                    <ul class="diff mono">
-                        {#each latestDiff.files as file (file.path)}
-                            <li>
-                                <span class="p">{file.path}</span>
-                                <span class="add">+{file.added}</span>
-                                <span class="rem">-{file.removed}</span>
-                            </li>
-                        {/each}
-                    </ul>
-                {/if}
                 {#if finding.branch || finding.prUrl}
                     <p class="links">
                         {#if finding.branch}<span class="mono">
@@ -191,6 +205,13 @@
                 {/if}
             </section>
 
+            {#if latestDiff}
+                <section class="blk" id="change">
+                    <h3>The change</h3>
+                    <DiffView id={finding.id} />
+                </section>
+            {/if}
+
             {#each attempts as attempt (attempt.id)}
                 <section class="blk">
                     <h3>
@@ -201,11 +222,11 @@
                         :   ', running'}
                     </h3>
                     {#if attempt.proofs.length}
-                        <Receipt proofs={attempt.proofs} />
+                        <Checks proofs={attempt.proofs} {calm} />
                     {:else}
-                        <p class="muted">No proofs recorded.</p>
+                        <p class="muted">No checks were recorded.</p>
                     {/if}
-                    {#if attempt.error}<p class="err mono">
+                    {#if attempt.error}<p class="mono" class:err={!calm}>
                             {attempt.error}
                         </p>{/if}
                 </section>
@@ -214,12 +235,12 @@
             <section class="blk">
                 <h3>History</h3>
                 <ul class="hist">
-                    {#each history as event (event.id)}
+                    {#each history as event (event.key)}
                         <li>
                             <span class="when num faint">
                                 {whenOf(event.ts)}
                             </span>
-                            <span>{describeEvent(event, false)}</span>
+                            <span>{event.text}</span>
                         </li>
                     {/each}
                 </ul>
@@ -231,8 +252,11 @@
                 <div class="actions">
                     {#if finding.intent}
                         <p class="pending">
-                            {(idea ? IDEA_PENDING[finding.intent] : null)
-                                ?? INTENT_PENDING[finding.intent]}
+                            {pendingLine(
+                                finding.intent,
+                                idea,
+                                store.inbox?.daemon,
+                            )}
                         </p>
                         <Button onclick={() => run('cancel-intent')}>
                             Cancel
@@ -255,38 +279,40 @@
                             oncancel={() => (asking = null)}
                         />
                     {:else if building}
-                        <Button variant="main" onclick={() => run('approve')}>
-                            Approve and build <kbd>A</kbd>
-                        </Button>
                         <Button onclick={() => (asking = 'reject')}>
                             Reject
                         </Button>
                         <Button onclick={() => (asking = 'dismiss')}>
                             Dismiss
                         </Button>
-                    {:else if finding.state === 'proposed'}
                         <Button variant="main" onclick={() => run('approve')}>
-                            Approve and merge <kbd>A</kbd>
+                            Approve and build <kbd>A</kbd>
                         </Button>
+                    {:else if finding.state === 'proposed'}
                         <Button onclick={() => (asking = 'reject')}>
                             Reject
+                        </Button>
+                        <Button variant="main" onclick={merge}>
+                            Approve and merge <kbd>A</kbd>
                         </Button>
                     {:else if finding.state === 'merged'}
                         <Button onclick={() => (asking = 'undo')}>
                             Undo merge
                         </Button>
                     {:else if finding.state === 'open' || finding.state === 'needs_you'}
-                        <Button variant="main" onclick={() => run('fix')}>
-                            Fix now
+                        <Button onclick={() => (asking = 'dismiss')}>
+                            Dismiss
                         </Button>
                         {#if finding.state === 'needs_you'}
                             <Button onclick={() => run('reopen')}>
                                 Reopen
                             </Button>
                         {/if}
-                        <Button onclick={() => (asking = 'dismiss')}>
-                            Dismiss
-                        </Button>
+                        {#if finding.fix === 'deterministic' || finding.fix === 'agent'}
+                            <Button variant="main" onclick={() => run('fix')}>
+                                Fix now
+                            </Button>
+                        {/if}
                     {:else if finding.state === 'dismissed'}
                         <Button variant="main" onclick={() => run('reopen')}>
                             Reopen
@@ -349,7 +375,6 @@
         margin-top: 8px;
     }
     .cmds,
-    .diff,
     .hist {
         list-style: none;
         padding: 0;
@@ -357,25 +382,6 @@
     .cmds li {
         padding: 2px 0;
         overflow-wrap: anywhere;
-    }
-    .diff {
-        margin-top: 10px;
-    }
-    .diff li {
-        display: flex;
-        gap: 12px;
-        padding: 3px 0;
-    }
-    .diff .p {
-        flex: 1;
-        min-width: 0;
-        overflow-wrap: anywhere;
-    }
-    .add {
-        color: var(--pass);
-    }
-    .rem {
-        color: var(--bad);
     }
     .links {
         display: flex;
@@ -444,8 +450,7 @@
     .sticky .actions :global(button) {
         flex: 1;
     }
-    .sticky .actions :global(button:first-child:not(:only-child)) {
-        order: 2;
+    .sticky .actions :global(.main) {
         flex: 2;
     }
     .cols {
@@ -473,6 +478,9 @@
         .sticky .actions {
             padding: 16px 0 0;
             display: grid;
+        }
+        .sticky .actions :global(.main) {
+            order: -1;
         }
         .cols {
             padding-bottom: 0;

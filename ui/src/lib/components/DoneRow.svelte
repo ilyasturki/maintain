@@ -1,7 +1,9 @@
 <script lang="ts">
     import type { InboxItem } from '../../../../src/api/types.ts'
     import { perform } from '../actions.ts'
-    import { INTENT_PENDING } from '../words.ts'
+    import { store } from '../store.svelte.ts'
+    import { pendingLine } from '../words.ts'
+    import Checks from './Checks.svelte'
 
     let { item }: { item: InboxItem } = $props()
 </script>
@@ -11,8 +13,11 @@
     <span class="what">
         <a href="#/f/{item.id}" data-row data-id={item.id}>{item.title}</a>
         {#if item.intent}
-            <span class="pending">{INTENT_PENDING[item.intent]}</span>
+            <span class="pending">
+                {pendingLine(item.intent, false, store.inbox?.daemon)}
+            </span>
         {/if}
+        {#if item.proofs.length > 0}<Checks proofs={item.proofs} />{/if}
     </span>
     {#if item.intent}
         <button

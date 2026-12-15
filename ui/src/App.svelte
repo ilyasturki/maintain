@@ -1,6 +1,9 @@
 <script lang="ts">
+    import { confirmation } from './lib/confirm.svelte.ts'
     import './tokens.css'
+    import Confirm from './lib/components/Confirm.svelte'
     import Header from './lib/components/Header.svelte'
+    import Offline from './lib/components/Offline.svelte'
     import Toast from './lib/components/Toast.svelte'
     import { router } from './lib/router.svelte.ts'
     import { startRefreshing, store } from './lib/store.svelte.ts'
@@ -25,6 +28,7 @@
     })
 
     function onkeydown(event: KeyboardEvent) {
+        if (confirmation.open) return
         if (
             event.key !== 'Escape'
             || route.name === 'inbox'
@@ -39,6 +43,7 @@
 
 <svelte:window {onkeydown} />
 
+<Offline />
 <div class="wrap">
     <Header />
     <main>
@@ -56,3 +61,4 @@
     </main>
 </div>
 <Toast />
+<Confirm />

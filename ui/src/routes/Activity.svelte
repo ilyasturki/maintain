@@ -4,12 +4,12 @@
     import Footer from '../lib/components/Footer.svelte'
     import { live } from '../lib/live.svelte.ts'
     import { router, setQuery } from '../lib/router.svelte.ts'
-    import { dayOf, describeEvent, timeOf } from '../lib/words.ts'
+    import { dayOf, groupEvents, timeOf } from '../lib/words.ts'
 
     const PAGE = 30
     const ACTORS = [
         ['watcher', 'Watchers'],
-        ['runner', 'Runner'],
+        ['runner', 'Tool'],
         ['agent', 'Agents'],
         ['user', 'You'],
     ] as const
@@ -104,18 +104,16 @@
 </div>
 
 {#if first.data}
-    {#each days as group (group.day)}
+    {#each days as group, index (`${index}|${group.day}`)}
         <h2>{group.day}</h2>
         <ul class="list">
-            {#each group.events as event (event.id)}
+            {#each groupEvents(group.events) as event (event.key)}
                 <li>
                     <span class="time faint num">{timeOf(event.ts)}</span>
                     {#if event.findingId}
-                        <a href="#/f/{event.findingId}">
-                            {describeEvent(event)}
-                        </a>
+                        <a href="#/f/{event.findingId}">{event.text}</a>
                     {:else}
-                        <span>{describeEvent(event)}</span>
+                        <span>{event.text}</span>
                     {/if}
                 </li>
             {/each}

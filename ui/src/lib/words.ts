@@ -1,5 +1,12 @@
 import { evidenceRows } from '../../../src/core/evidence.ts'
+import {
+    ACTOR_WORDS,
+    STATE_WORDS,
+    checksLine,
+    proofWords,
+} from '../../../src/api/labels.ts'
 import type {
+    DaemonState,
     EventRecord,
     FindingSummary,
     Json,
@@ -69,35 +76,6 @@ export function duration(ms: number): string {
     return `${Math.floor(seconds / 60)} min ${Math.round(seconds % 60)} s`
 }
 
-export function proofText(proof: Proof): string {
-    return `${proof.name} ${proof.detail}`.trim()
-}
-
-export function proofChips(proofs: Proof[]): { text: string; ok: boolean }[] {
-    const merged = new Map<
-        string,
-        { text: string; ok: boolean; details: string[] }
-    >()
-    for (const proof of proofs) {
-        const base = proof.name.replace(/\s+(before|after)$/i, '').trim()
-        const detail = proof.detail
-            .replace(/^(pass|green|clean|ok)$/i, '')
-            .trim()
-        const entry = merged.get(base) ?? { text: base, ok: true, details: [] }
-        entry.ok &&= proof.ok && proof.level !== 'amber'
-        const shown =
-            proof.level === 'not-run' ? 'not run'
-            : proof.level === 'amber' ? 'flagged'
-            : detail
-        if (shown && !entry.details.includes(shown)) entry.details.push(shown)
-        merged.set(base, entry)
-    }
-    return [...merged.values()].map((entry) => ({
-        text: [entry.text, ...entry.details].join(' '),
-        ok: entry.ok,
-    }))
-}
-
 export const WATCHER_NAMES: Record<string, string> = {
     security: 'Security watcher',
     deps: 'Dependency watcher',
@@ -108,29 +86,51 @@ export const WATCHER_NAMES: Record<string, string> = {
     review: 'Monthly review',
 }
 
-export const STATE_NAMES: Record<string, string> = {
-    open: 'Open',
-    queued: 'Queued for a fix',
-    fixing: 'Being fixed',
-    proposed: 'Waiting for approval',
-    merged: 'Merged',
-    needs_you: 'Needs you',
-    gave_up: 'The tool gave up',
-    reverted: 'Reverted',
-    dismissed: 'Dismissed',
-    resolved: 'Resolved',
+export const STATE_NAMES = STATE_WORDS
+
+export { checksLine, proofWords }
+
+export function inAbout(seconds: number | null | undefined): string {
+    if (seconds === null || seconds === undefined || seconds < 8)
+        return 'any moment now'
+    if (seconds < 90) return `in about ${Math.round(seconds / 5) * 5} s`
+    return `in about ${Math.round(seconds / 60)} min`
 }
 
-export const IDEA_PENDING: Record<string, string> = {
-    approve: 'Approved, building on the next pass',
-    reject: 'Rejected, settling on the next pass',
+export function inMinutes(iso: string | null, now = Date.now()): string {
+    if (!iso) return 'after its first run'
+    const minutes = Math.round((Date.parse(iso) - now) / 60_000)
+    if (minutes <= 0) return 'any moment now'
+    if (minutes < 60) return `in ${minutes} min`
+    const hours = Math.round(minutes / 60)
+    if (hours < 36) return `in ${hours} h`
+    const days = Math.round(hours / 24)
+    return `in ${days} ${days === 1 ? 'day' : 'days'}`
 }
 
-export const INTENT_PENDING: Record<string, string> = {
-    approve: 'Approved, merging on the next pass',
-    reject: 'Rejected, closing on the next pass',
-    undo: 'Undo requested, reverting on the next pass',
-    fix: 'Fix requested, starting on the next pass',
+const LEAD = {
+    approve: 'Approved',
+    reject: 'Rejected',
+    undo: 'Undo requested',
+    fix: 'Fix requested',
+} as const
+const DOING = {
+    approve: 'merging',
+    reject: 'settling',
+    undo: 'reverting',
+    fix: 'starting the fix',
+} as const
+
+export function pendingLine(
+    intent: string,
+    idea: boolean,
+    daemon: DaemonState | undefined,
+): string {
+    const key = intent as keyof typeof LEAD
+    if (!(key in LEAD)) return ''
+    const doing = key === 'approve' && idea ? 'building' : DOING[key]
+    if (!daemon?.running) return `${doing[0]?.toUpperCase()}${doing.slice(1)}…`
+    return `${LEAD[key]}, ${doing} on the next pass, ${inAbout(daemon.nextPassSeconds)}`
 }
 
 export const SEVERITY_RANK: Record<Severity, number> = {
@@ -149,6 +149,9 @@ function asDetail(value: Json): Detail {
         :   null
 }
 
+const word = (value: string | null) =>
+    value === null ? 'not chosen' : value.replaceAll('_', ' ')
+
 export function describeEvent(event: EventRecord, withTarget = true): string {
     const detail = asDetail(event.detail)
     const what =
@@ -161,7 +164,7 @@ export function describeEvent(event: EventRecord, withTarget = true): string {
     const from = typeof detail?.from === 'string' ? detail.from : null
     const cleared =
         typeof detail?.clearedIntent === 'string' ? detail.clearedIntent : null
-    const by = event.actor === 'user' ? 'you' : event.actor
+    const by = ACTOR_WORDS[event.actor] ?? event.actor
     const line = (text: string) =>
         withTarget && what ? `${text}: ${what}` : text
 
@@ -186,6 +189,14 @@ export function describeEvent(event: EventRecord, withTarget = true): string {
             return line('you asked for a fix')
         case 'intent_cleared':
             return line('you cancelled a pending request')
+        case 'intent_failed':
+            return line(
+                `could not do what you asked${
+                    typeof detail?.reason === 'string' ?
+                        ` (${detail.reason})`
+                    :   ''
+                }`,
+            )
         case 'paused':
             return 'you paused everything'
         case 'resumed':
@@ -198,6 +209,38 @@ export function describeEvent(event: EventRecord, withTarget = true): string {
             return `added ${event.appId}`
         case 'app_removed':
             return `removed ${event.appId}`
+        case 'mode_changed':
+            return `${event.appId}: mode changed from ${word(from)} to ${word(to)}`
+        case 'tier_changed':
+            return `${event.appId}: tier changed from ${word(from)} to ${word(to)}`
+        case 'proof_passed':
+            return line('a check passed')
+        case 'proof_failed':
+            return line('a check failed')
+        case 'rejected':
+            return line('rejected')
+        case 'merged_alone':
+            return line('merged alone')
+        case 'branch_pushed':
+            return line('the change was pushed to a branch')
+        case 'pr_opened':
+            return line('a pull request was opened')
+        case 'fix_started':
+            return line('fix started')
+        case 'committed':
+            return line('the change was committed')
+        case 'clone_ready':
+            return line('a working copy was prepared')
+        case 'approve_blocked':
+            return line('approval blocked')
+        case 'undo_failed':
+            return line('the undo did not work')
+        case 'watch_green':
+            return line('still healthy after the merge')
+        case 'watch_expired':
+            return line('the watch after the merge ended quietly')
+        case 'reverted_by_watch':
+            return line('reverted because production turned red')
     }
     switch (to) {
         case 'queued':
@@ -230,14 +273,63 @@ export function describeEvent(event: EventRecord, withTarget = true): string {
     return line(`${by}: ${event.action.replaceAll('_', ' ')}`)
 }
 
+export type EventLine = {
+    key: number
+    ts: string
+    findingId: string | null
+    text: string
+}
+
+export function groupEvents(
+    events: EventRecord[],
+    withTarget = true,
+): EventLine[] {
+    const lines: (EventLine & { count: number; kind: string })[] = []
+    for (const event of events) {
+        const proof =
+            event.action === 'proof_passed' || event.action === 'proof_failed'
+        const kind = proof ? event.action : describeEvent(event, withTarget)
+        const last = lines.at(-1)
+        if (last && last.kind === kind && last.findingId === event.findingId) {
+            last.count++
+            continue
+        }
+        lines.push({
+            key: event.id,
+            ts: event.ts,
+            findingId: event.findingId,
+            text: proof ? '' : kind,
+            count: 1,
+            kind,
+        })
+    }
+    return lines.map((line) => {
+        if (line.kind === 'proof_passed' || line.kind === 'proof_failed')
+            return {
+                ...line,
+                text: checksLine(
+                    Array.from({ length: line.count }, () => ({
+                        name: '',
+                        ok: line.kind === 'proof_passed',
+                    })),
+                ),
+            }
+        return line.count > 1 ?
+                { ...line, text: `${line.text} (${line.count} times)` }
+            :   line
+    })
+}
+
 export type PackageView = {
     name: string
     installed: string
     severity: string
     rule: string
     scope: string
-    how: string
-    fix: string
+    production: boolean
+    notice: boolean
+    broughtBy: string
+    fixedIn: string | null
     advisories: {
         id: string
         summary: string
@@ -300,20 +392,21 @@ function packageView(raw: Json): PackageView {
     const row = asDetail(raw) as Record<string, Json>
     const path = Array.isArray(row.path) ? row.path.map(String) : []
     const advisories = Array.isArray(row.advisories) ? row.advisories : []
+    const scope = text(row.scope) ?? 'unknown'
     return {
         name: text(row.name) ?? '',
         installed: text(row.installed) ?? '',
         severity: text(row.severity) ?? '',
         rule: text(row.rule) ?? '',
-        scope: text(row.scope) ?? '',
-        how:
-            row.direct === true ? 'direct dependency'
-            : path.length > 0 ? `brought in by ${path.join(' > ')}`
-            : 'transitive dependency',
-        fix:
-            typeof row.fixedIn === 'string' ?
-                `update to ${row.fixedIn}`
-            :   'not fixable by an update',
+        scope,
+        production: scope !== 'development',
+        notice: row.notice === true,
+        broughtBy:
+            row.direct === true ? 'your own dependency'
+            : typeof row.via === 'string' ? row.via
+            : path.length > 1 ? path.slice(0, -1).join(' > ')
+            : 'not known',
+        fixedIn: typeof row.fixedIn === 'string' ? row.fixedIn : null,
         advisories: advisories.map((item) => {
             const a = asDetail(item) as Record<string, Json>
             return {
@@ -324,6 +417,23 @@ function packageView(raw: Json): PackageView {
             }
         }),
     }
+}
+
+export function checkItems(proofs: Proof[]): { text: string; ok: boolean }[] {
+    return proofs.map((proof) => {
+        const words = proofWords(proof.name)
+        const name = `${words.charAt(0).toUpperCase()}${words.slice(1)}`
+        const detail = proof.detail
+            .replace(/^(pass|green|clean|ok)$/i, '')
+            .trim()
+        if (proof.level === 'not-run')
+            return { text: `${name}: not run`, ok: false }
+        if (proof.level === 'amber')
+            return { text: `${name}: flagged ${detail}`.trim(), ok: false }
+        if (!proof.ok)
+            return { text: `${name}: failed ${detail}`.trim(), ok: false }
+        return { text: detail ? `${name} (${detail})` : name, ok: true }
+    })
 }
 
 export function evidenceView(finding: FindingSummary): EvidenceView {
@@ -429,23 +539,12 @@ export function evidenceView(finding: FindingSummary): EvidenceView {
 }
 
 export function policyLines(policy: {
-    mode: string
     autoMerge: string[]
     maxFixesPerDay: number
     maxAttempts: number
     budgetUsdPerFix: number
 }): { label: string; value: string; toml: string }[] {
-    const modeText: Record<string, string> = {
-        report: 'only reports, never touches the repo',
-        propose: 'opens a branch and waits for your approval',
-        auto: 'merges alone what the list below allows, the rest waits for you',
-    }
     return [
-        {
-            label: 'Mode',
-            value: `${policy.mode}: ${modeText[policy.mode] ?? ''}`,
-            toml: `mode = "${policy.mode}"`,
-        },
         {
             label: 'Merges alone',
             value:

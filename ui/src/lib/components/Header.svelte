@@ -45,9 +45,10 @@
 
 <style>
     .top {
+        position: relative;
         display: flex;
-        align-items: center;
         flex-wrap: wrap;
+        align-items: center;
         gap: 0 16px;
         min-height: 56px;
         border-bottom: 1px solid var(--rule);

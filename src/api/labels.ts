@@ -15,14 +15,6 @@ const PROOF_WORDS: Record<string, string> = {
     'pr-checks': 'the pull request checks',
 }
 
-export function sentence(text: string): string {
-    const spaced = text
-        .replaceAll(/([a-z])([A-Z])/g, '$1 $2')
-        .replaceAll(/[_:-]+/g, ' ')
-        .trim()
-    return spaced.charAt(0).toUpperCase() + spaced.slice(1)
-}
-
 export function proofWords(name: string): string {
     const known = PROOF_WORDS[name]
     if (known) return known
@@ -41,22 +33,6 @@ export function checksLine(proofs: ProofLike[]): string {
     if (failed === 0) return `${word(proofs.length)} passed`
     if (failed === proofs.length) return `${word(failed)} failed`
     return `${proofs.length - failed} of ${word(proofs.length)} passed`
-}
-
-const EVIDENCE_LABELS: Record<string, string> = {
-    testCount: 'Test files',
-    testFiles: 'Test files',
-    leftOut: 'Left out',
-    ageDays: 'Age in days',
-    failedStep: 'Failed step',
-    packageManager: 'Package manager',
-    severityRule: 'Why this severity',
-    severityRules: 'Why this severity',
-    lockfile: 'Lockfile',
-}
-
-export function evidenceLabel(key: string): string {
-    return EVIDENCE_LABELS[key] ?? sentence(key)
 }
 
 export const STATE_WORDS: Record<string, string> = {
