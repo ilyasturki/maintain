@@ -1,0 +1,292 @@
+import {
+    type Assessment,
+    allowedBy,
+    assessAll,
+    botSettings,
+    summaryOf,
+} from '../detectors/ci/bot-pr-gates.ts'
+import { insertAttempt, listAttempts, updateAttempt } from '../core/attempts.ts'
+import { type Finding, transition } from '../core/finding.ts'
+import type { App } from '../core/registry.ts'
+import type { FindingState, Outcome, Policy } from '../core/types.ts'
+import type { Proof } from '../core/attempts.ts'
+import { type AttemptResult, note } from './attempt.ts'
+import { matchesAutoMerge } from './eligibility.ts'
+import type { FixEnv } from './env.ts'
+import { gh, mergePullRequest } from './publish.ts'
+
+type Evidence = { number?: number; sha?: string; action?: string }
+
+export function evidenceOf(finding: Finding): Evidence {
+    const e = finding.evidence
+    return e && typeof e === 'object' && !Array.isArray(e) ?
+            (e as Evidence)
+        :   {}
+}
+
+export function commentFor(a: Assessment, app: App): string {
+    if (a.replacedBy)
+        return `Closed by maintain: #${a.replacedBy} replaces this pull request, it updates the same packages.`
+    return `Closed by maintain: ${a.missingFile} no longer exists on ${app.defaultBranch}, so there is nothing left to update.`
+}
+
+export function auditLine(a: Assessment, verb: 'merged' | 'closed'): string {
+    const who = a.pull.author.replace(/\[bot\]$/, '')
+    const why =
+        verb === 'closed' ?
+            a.replacedBy ?
+                `replaced by #${a.replacedBy}`
+            :   `${a.missingFile} is gone`
+        :   summaryOf(a)
+    return `${verb} pull request #${a.pull.number} by ${who} (${why})`
+}
+
+async function assess(
+    env: FixEnv,
+    app: App,
+    number: number,
+): Promise<Assessment | null> {
+    const settings = await botSettings(env.ctx, app, env.configDir)
+    const all = await assessAll(env.ctx, app, settings)
+    return all.find((a) => a.pull.number === number) ?? null
+}
+
+function gateProofs(a: Assessment): Proof[] {
+    if (a.action === 'close')
+        return [
+            {
+                name: 'dead pull request',
+                ok: true,
+                detail: a.reason,
+                durationMs: 0,
+            },
+        ]
+    return a.gates.map((g) => ({
+        name: g.name,
+        ok: g.ok,
+        detail: g.detail,
+        durationMs: 0,
+    }))
+}
+
+function failedWords(a: Assessment | null): string {
+    if (!a) return 'the pull request is no longer open'
+    return a.gates
+        .filter((g) => !g.ok)
+        .map((g) => `${g.name}: ${g.detail}`)
+        .join('; ')
+}
+
+export async function runMergePr(
+    env: FixEnv,
+    initial: Finding,
+    app: App,
+    policy: Policy,
+    start: (finding: Finding) => Finding,
+): Promise<AttemptResult> {
+    const { db, ctx } = env
+    const wanted = evidenceOf(initial)
+    const finding = start(initial)
+    const n = insertAttempt(db, {
+        findingId: finding.id,
+        how: 'recipe',
+        startedAt: ctx.now().toISOString(),
+    })
+    note(env, finding, 'fix_started', {
+        attempt: n,
+        how: 'recipe',
+        mode: policy.mode,
+        intent: initial.intent,
+    })
+    let proofs: Proof[] = []
+    const conclude = (
+        outcome: Outcome,
+        to: FindingState,
+        detail: {
+            reason?: string
+            sha?: string | null
+            patch?: Parameters<typeof transition>[3]['patch']
+            action?: string
+            extra?: Record<string, unknown>
+        } = {},
+    ): AttemptResult => {
+        const counted = outcome !== 'parked'
+        const attempts = finding.attempts + (counted ? 1 : 0)
+        let state = to
+        if (state === 'open' && counted && attempts >= policy.maxAttempts)
+            state = 'gave_up'
+        updateAttempt(db, finding.id, n, {
+            finishedAt: ctx.now().toISOString(),
+            outcome,
+            error: detail.reason ?? null,
+            proofs,
+            headSha: detail.sha ?? null,
+            prUrl: detail.patch?.prUrl ?? null,
+            branch: detail.patch?.branch ?? null,
+        })
+        transition(db, finding.id, state, {
+            actor: 'runner',
+            now: ctx.now(),
+            action:
+                detail.action
+                ?? (outcome === 'merged' || outcome === 'proposed' ?
+                    outcome
+                :   `fix_${outcome}`),
+            detail: {
+                attempt: n,
+                ...(detail.reason ? { reason: detail.reason } : {}),
+                ...detail.extra,
+            },
+            patch: { attempts, ...detail.patch },
+        })
+        return {
+            findingId: finding.id,
+            status:
+                state === 'needs_you' && outcome !== 'merged' ? 'needs_you'
+                : outcome === 'error' ? 'error'
+                : outcome === 'failed_gate' ? 'failed_gate'
+                : outcome === 'proposed' ? 'proposed'
+                : 'merged',
+            reason: detail.reason ?? null,
+            attempt: n,
+        }
+    }
+    try {
+        const a = await assess(env, app, Number(wanted.number))
+        if (a) proofs = gateProofs(a)
+        updateAttempt(db, finding.id, n, { proofs })
+        if (!a || a.action === 'none' || a.action !== wanted.action)
+            return conclude('failed_gate', 'open', {
+                reason: failedWords(a) || a?.reason || 'it is no longer safe',
+            })
+        if (!app.remote) throw new Error('the app has no GitHub remote')
+        const reasons: string[] = []
+        if (policy.mode !== 'auto')
+            reasons.push(`the policy mode is ${policy.mode}`)
+        if (allowedBy(policy) !== 'merge')
+            reasons.push('bot pull requests are not set to merge')
+        if (!matchesAutoMerge(policy.autoMerge, finding))
+            reasons.push('this kind is not in autoMerge')
+        const sha = a.pull.sha
+        const link = { branch: a.headRef, prUrl: a.pull.url }
+        if (reasons.length > 0)
+            return conclude('proposed', 'proposed', {
+                reason: reasons.join('; '),
+                sha,
+                patch: link,
+            })
+        if (a.action === 'close') {
+            const closed = await gh(env, env.home, [
+                'pr',
+                'close',
+                a.pull.url,
+                '--comment',
+                commentFor(a, app),
+                '--delete-branch',
+            ])
+            if (closed.code !== 0)
+                return conclude('proposed', 'proposed', {
+                    reason: `the pull request could not be closed: ${(closed.stderr || closed.stdout).trim().slice(0, 200)}`,
+                    sha,
+                    patch: link,
+                })
+            const line = auditLine(a, 'closed')
+            note(env, finding, 'closed_alone', { attempt: n, reason: line })
+            return conclude('merged', 'resolved', {
+                sha,
+                action: 'closed',
+                reason: line,
+                patch: { ...link, mergedAlone: true, watch: 'none' },
+            })
+        }
+        const merged = await mergePullRequest(env, env.home, a.pull.url, sha)
+        if ('error' in merged)
+            return conclude('proposed', 'proposed', {
+                reason: `the merge failed: ${merged.error}`,
+                sha,
+                patch: link,
+            })
+        const line = auditLine(a, 'merged')
+        note(env, finding, 'merged_alone', {
+            attempt: n,
+            sha: merged.sha,
+            reason: line,
+        })
+        return conclude('merged', 'merged', {
+            sha,
+            action: 'merged',
+            reason: line,
+            patch: {
+                ...link,
+                mergedSha: merged.sha,
+                mergedAt: ctx.now().toISOString(),
+                mergedAlone: true,
+                watch: 'open',
+            },
+        })
+    } catch (error) {
+        return conclude('error', 'open', {
+            reason: error instanceof Error ? error.message : String(error),
+        })
+    }
+}
+
+export async function approveBotPr(
+    env: FixEnv,
+    finding: Finding,
+    app: App,
+): Promise<{ ok: true; sha: string | null } | { ok: false; reason: string }> {
+    const wanted = evidenceOf(finding)
+    const proven = listAttempts(env.db, finding.id).findLast(
+        (a) => a.outcome === 'proposed',
+    )
+    const a = await assess(env, app, Number(wanted.number))
+    if (!a || a.action !== wanted.action)
+        return {
+            ok: false,
+            reason:
+                a ?
+                    `it is not safe any more: ${failedWords(a) || a.reason}`
+                :   'the pull request is no longer open',
+        }
+    if (proven?.headSha && proven.headSha !== a.pull.sha) {
+        transition(env.db, finding.id, 'open', {
+            actor: 'runner',
+            now: env.ctx.now(),
+            action: 'approve_blocked',
+            detail: {
+                reason: `the pull request changed after it was judged (${proven.headSha.slice(0, 8)} to ${a.pull.sha.slice(0, 8)}); it will be judged again`,
+            },
+            patch: { branch: null, prUrl: null },
+        })
+        return {
+            ok: false,
+            reason: 'the pull request changed after it was judged, so it will be judged again',
+        }
+    }
+    if (a.action === 'close') {
+        const closed = await gh(env, env.home, [
+            'pr',
+            'close',
+            a.pull.url,
+            '--comment',
+            commentFor(a, app),
+            '--delete-branch',
+        ])
+        if (closed.code !== 0)
+            return {
+                ok: false,
+                reason: `the pull request could not be closed: ${(closed.stderr || closed.stdout).trim().slice(0, 200)}`,
+            }
+        note(env, finding, 'closed', { reason: auditLine(a, 'closed') })
+        return { ok: true, sha: null }
+    }
+    const merged = await mergePullRequest(env, env.home, a.pull.url, a.pull.sha)
+    if ('error' in merged) return { ok: false, reason: merged.error }
+    note(env, finding, 'merged', {
+        approved: true,
+        sha: merged.sha,
+        reason: auditLine(a, 'merged'),
+    })
+    return { ok: true, sha: merged.sha }
+}

@@ -75,7 +75,7 @@ export async function summarise(
     for (const app of apps)
         for (const finding of listFindings(env.db, { app: app.id })) {
             if (finding.state !== 'open') continue
-            if (finding.fix !== 'deterministic' && finding.fix !== 'agent') {
+            if (!['deterministic', 'agent', 'merge-pr'].includes(finding.fix)) {
                 out.reportedOnly++
                 continue
             }

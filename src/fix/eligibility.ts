@@ -6,6 +6,7 @@ import type { App } from '../core/registry.ts'
 import type { ReviewSettings } from '../core/settings.ts'
 import type { Policy } from '../core/types.ts'
 import { tierDefaults } from '../core/policy-defaults.ts'
+import { allowedBy } from '../detectors/ci/bot-pr-gates.ts'
 
 export { tierDefaults }
 
@@ -75,10 +76,14 @@ export function checkEligibility(
     const paused = isPaused(db, app.id)
     if (paused) return no(paused)
     if (policy.mode === 'report') return no('the policy mode is report')
-    if (!['deterministic', 'agent', 'feature'].includes(finding.fix))
+    if (
+        !['deterministic', 'agent', 'feature', 'merge-pr'].includes(finding.fix)
+    )
         return no(`the finding's fix is ${finding.fix}`)
     if (finding.fix === 'deterministic' && !finding.recipe)
         return no('a deterministic finding without a recipe')
+    if (finding.fix === 'merge-pr' && allowedBy(policy) === 'report')
+        return no('bot pull requests are set to report only')
     const startable = ['open', 'queued', 'needs_you', 'gave_up']
     if (!startable.includes(finding.state))
         return no(`a ${finding.state} finding cannot be fixed now`)
@@ -131,7 +136,7 @@ export function checkEligibility(
     }
     const spent = spentToday(db, now)
     const left = limits.dailyBudgetUsd - spent
-    if (finding.fix !== 'deterministic' && left <= 0)
+    if ((finding.fix === 'agent' || finding.fix === 'feature') && left <= 0)
         return no(
             `the daily agent budget of ${limits.dailyBudgetUsd} $ is spent`,
         )

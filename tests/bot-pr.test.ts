@@ -115,6 +115,9 @@ async function run(world: GhWorld, files: Record<string, string> = {}) {
     return ciBotPr.run(appOf(r), ghCtx(NOW, world))
 }
 
+const evidenceOf = (
+    f: { evidence: unknown } | undefined,
+): Record<string, unknown> => (f?.evidence ?? {}) as Record<string, unknown>
 const reasonOf = (f: { evidence: unknown }): string =>
     (f.evidence as { reason: string }).reason
 
@@ -131,8 +134,7 @@ test('a green robot lockfile bump of two packages is safe to merge alone, with e
         sha: 'h1',
         headRef: 'bot/bump-1',
     })
-    const gates = (f?.evidence as { gates: { name: string; ok: boolean }[] })
-        .gates
+    const gates = evidenceOf(f).gates as { name: string; ok: boolean }[]
     expect(gates.map((g) => g.name)).toEqual([
         'from a trusted robot',
         'only the robot pushed',
@@ -154,7 +156,7 @@ test('a minor bump is merged alone as a minor update', async () => {
 
 test('the class comes from the versions, never from the title', async () => {
     const world = scenario({ after: { shop: '2.0.0', cart: '2.3.4' } })
-    ;(world.pulls?.[0] as { title: string }).title = 'chore: bump shop patch'
+    ;(world.pulls as { title: string }[])[0]!.title = 'chore: bump shop patch'
     const [f] = await run(world)
     expect(f).toMatchObject({ fix: 'none' })
     expect(reasonOf(f as never)).toBe('major update of shop (1.0.0 to 2.0.0)')
@@ -164,7 +166,7 @@ test('a major update is reported with its reason and never merged alone', async 
     const [f] = await run(scenario({ after: { shop: '2.0.0', cart: '2.3.4' } }))
     expect(f).toMatchObject({ fix: 'none' })
     expect(f?.title).toContain('waits for you')
-    expect((f?.evidence as { action: string }).action).toBe('none')
+    expect(evidenceOf(f).action).toBe('none')
 })
 
 test('a zero-major minor bump counts as breaking', async () => {
@@ -391,6 +393,14 @@ test('the switch can only lower what the mode allows', () => {
     expect(allowedBy({ ...DEFAULT_POLICY, botPrs: 'merge' })).toBe('report')
 })
 
+const flake = (rev: string) =>
+    JSON.stringify({
+        nodes: {
+            root: {},
+            nixpkgs: { locked: { rev, type: 'github' } },
+        },
+    })
+
 test('versions are read from manifests and lockfiles, and flake inputs count as patches', () => {
     const before = readVersions(
         'package.json',
@@ -403,13 +413,6 @@ test('versions are read from manifests and lockfiles, and flake inputs count as 
     const changes = diffVersions(before as never, after as never, true)
     expect(changes.find((c) => c.name === 'shop')?.class).toBe('minor')
     expect(changes.find((c) => c.name === 'cart')?.class).toBe('major')
-    const flake = (rev: string) =>
-        JSON.stringify({
-            nodes: {
-                root: {},
-                nixpkgs: { locked: { rev, type: 'github' } },
-            },
-        })
     const moved = diffVersions(
         readVersions('flake.lock', flake('aaa1111')) as never,
         readVersions('flake.lock', flake('bbb2222')) as never,

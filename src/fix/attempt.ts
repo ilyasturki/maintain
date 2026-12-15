@@ -65,6 +65,7 @@ import {
     pullRequestChecks,
     pushBranch,
 } from './publish.ts'
+import { runMergePr } from './merge-pr.ts'
 import { tryRepairs } from './repairs.ts'
 import { loadGlobalSettings } from '../daemon/global.ts'
 import { buildLimits, buildPrompt } from '../review/build.ts'
@@ -182,11 +183,18 @@ export async function attemptFix(
         review,
     )
     if (!eligible.ok) return skipped(eligible.reason)
-    if (finding.fix !== 'deterministic' && parkedUntil(env))
+    if (
+        (finding.fix === 'agent' || finding.fix === 'feature')
+        && parkedUntil(env)
+    )
         return skipped(`the agent queue is parked until ${parkedUntil(env)}`)
     const lock = acquireLock(`${env.home}/work/${app.id}.lock`, ctx.now())
     if (!lock) return skipped('another attempt is running on this app')
     try {
+        if (finding.fix === 'merge-pr')
+            return await runMergePr(env, finding, app, policy, (f) =>
+                moveToFixing(env, f),
+            )
         return await runLocked(
             env,
             finding,

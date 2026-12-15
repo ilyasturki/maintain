@@ -7,6 +7,9 @@ export const DEFAULT_AUTO_MERGE = [
     'deps/lockfile-drift',
     'security/vuln',
     'hygiene/no-gitignore',
+    'ci/bot-pr:patch',
+    'ci/bot-pr:minor',
+    'ci/bot-pr:close',
 ]
 
 export function tierDefaults(tier: Tier): Partial<Policy> {

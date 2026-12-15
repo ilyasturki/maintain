@@ -7,6 +7,7 @@ import type { FixEnv } from './env.ts'
 import { git, gitOut } from './git.ts'
 import { acquireLock } from './lock.ts'
 import { prepareClone, syncClone } from './clone.ts'
+import { approveBotPr } from './merge-pr.ts'
 import { reprove } from './reprove.ts'
 import {
     deleteRemoteBranch,
@@ -88,6 +89,25 @@ export async function approve(
         env,
         app,
         async (): Promise<IntentResult> => {
+            if (finding.fix === 'merge-pr') {
+                const result = await approveBotPr(env, finding, app)
+                if (!result.ok)
+                    return skipped(finding, 'approve', result.reason)
+                const closed = result.sha === null
+                transition(env.db, finding.id, closed ? 'resolved' : 'merged', {
+                    actor: 'user',
+                    now: env.ctx.now(),
+                    action: closed ? 'closed' : 'merged',
+                    detail: { approved: true, sha: result.sha },
+                    patch: {
+                        mergedSha: result.sha,
+                        mergedAt: env.ctx.now().toISOString(),
+                        mergedAlone: false,
+                        watch: 'none',
+                    },
+                })
+                return done(finding, 'approve')
+            }
             const { dir } = await syncClone(env, app)
             await git(env, dir, ['reset', '--hard', '-q'])
             await git(env, dir, ['clean', '-fdxq'])
@@ -213,22 +233,24 @@ export async function reject(
     app: App,
 ): Promise<IntentResult> {
     const outcome = await withLock(env, app, async () => {
-        const { dir } = await syncClone(env, app)
-        if (app.remote && finding.prUrl) {
-            const closed = await gh(env, dir, [
-                'pr',
-                'close',
-                finding.prUrl,
-                '--delete-branch',
-            ])
-            if (closed.code !== 0)
-                return skipped(
-                    finding,
-                    'reject',
-                    `the pull request could not be closed: ${(closed.stderr || closed.stdout).trim().slice(0, 200)}`,
-                )
-        } else if (finding.branch)
-            await deleteRemoteBranch(env, app, dir, finding.branch)
+        if (finding.fix !== 'merge-pr') {
+            const { dir } = await syncClone(env, app)
+            if (app.remote && finding.prUrl) {
+                const closed = await gh(env, dir, [
+                    'pr',
+                    'close',
+                    finding.prUrl,
+                    '--delete-branch',
+                ])
+                if (closed.code !== 0)
+                    return skipped(
+                        finding,
+                        'reject',
+                        `the pull request could not be closed: ${(closed.stderr || closed.stdout).trim().slice(0, 200)}`,
+                    )
+            } else if (finding.branch)
+                await deleteRemoteBranch(env, app, dir, finding.branch)
+        }
         transition(env.db, finding.id, 'open', {
             actor: 'user',
             now: env.ctx.now(),

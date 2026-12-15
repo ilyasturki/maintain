@@ -93,10 +93,14 @@ export function allowedBy(policy: Policy): BotPrs {
     return RANK[set] < RANK[byMode] ? set : byMode
 }
 
-export async function botSettings(ctx: Ctx, app: App): Promise<BotSettings> {
+export async function botSettings(
+    ctx: Ctx,
+    app: App,
+    configDir: string | undefined = ctx.configDir,
+): Promise<BotSettings> {
     const policy =
-        ctx.configDir ?
-            (await resolvePolicy(ctx, app, ctx.configDir, tierDefaults)).policy
+        configDir ?
+            (await resolvePolicy(ctx, app, configDir, tierDefaults)).policy
         :   await withoutGlobal(ctx, app)
     return {
         authors: [...TRUSTED_BOTS, ...policy.botAuthors],
