@@ -68,7 +68,7 @@ import { listReviews, spentThisMonth } from '../review/store.ts'
 import { REVIEW_KINDS, type ReviewKind } from '../review/types.ts'
 import { runInit } from './init.ts'
 import { removeUnit, writeUnit } from './unit.ts'
-import { eventLabel, intentExit, intentText } from './words.ts'
+import { actorLabel, eventLabel, intentExit, intentText } from './words.ts'
 import { describeTick, runTick } from '../daemon/tick.ts'
 import type { TickEnv } from '../daemon/types.ts'
 import { listWatchers } from '../daemon/watchers.ts'
@@ -194,7 +194,8 @@ const VALUE_FLAGS = new Set([
     'tier',
     'select',
     'mode',
-    'tier-mode',
+    'mode-prod',
+    'mode-side',
     'ntfy',
     'webhook',
     'web-url',
@@ -793,7 +794,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                                 events.map((e) => [
                                     e.ts,
                                     e.appId ?? '-',
-                                    e.actor,
+                                    actorLabel(e),
                                     eventLabel(e),
                                     e.findingId?.slice(0, 8)
                                         ?? ((
@@ -1164,8 +1165,9 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                             depth,
                             yes: parsed.flags.has('yes'),
                             select: flag(parsed, 'select'),
-                            mode: flag(parsed, 'mode'),
-                            tierModes: flag(parsed, 'tier-mode'),
+                            modeProd: flag(parsed, 'mode-prod'),
+                            modeSide: flag(parsed, 'mode-side'),
+                            appModes: flag(parsed, 'mode'),
                             ntfy: flag(parsed, 'ntfy'),
                             webhook: flag(parsed, 'webhook'),
                             webUrl: flag(parsed, 'web-url'),

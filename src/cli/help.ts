@@ -84,15 +84,18 @@ daemon runs at a time: a second one exits and names the process holding the lock
 Write a user service unit that runs \`maintain daemon\`. It enables nothing:
 the command to enable it is printed.`,
     init: `maintain init [<dir>...] [--depth n] [--yes]
-              [--select all|active|tier|name,name] [--mode m] [--tier-mode tier=mode,...]
+              [--select all|active|tier|name,name]
+              [--mode-prod m] [--mode-side m] [--mode app=m,app=m]
               [--ntfy url] [--webhook url] [--web-url url] [--systemd] [--dir d]
 
 Guided first run: check the tools, find repositories, look at them (nothing
 is changed), choose a mode, set up notifications and keep it running. Safe to
-run twice. Every prompt has a default; --yes takes them all.
+run twice. Nothing is chosen for you: without a terminal, or with --yes, no
+mode is set unless a flag sets it, and Enter at a mode prompt leaves it unset.
   --select      all, active (default: everything not archived), a tier, or app names
-  --mode        one of: ${list(MODES)}, for every selected app
-  --tier-mode   for example side=auto,prod=propose (tiers: ${list(TIERS)})`,
+  --mode-prod   one of: ${list(MODES)}, for the prod apps
+  --mode-side   one of: ${list(MODES)}, for the side apps
+  --mode        app=mode pairs, for example shop=propose,blog=report`,
     uninstall: `maintain uninstall [--data] [--yes] [--dir d]
 
 Stop and remove the service unit. With --data, also delete the tool's own

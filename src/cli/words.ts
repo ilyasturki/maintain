@@ -10,6 +10,17 @@ export function eventLabel(e: EventRecord): string {
     return typeof name === 'string' ? `${e.action} ${name}` : e.action
 }
 
+export function actorLabel(e: EventRecord): string {
+    const detail = e.detail
+    const via =
+        detail && typeof detail === 'object' && !Array.isArray(detail) ?
+            detail.via
+        :   undefined
+    return e.actor === 'user' && e.action === 'mode_changed' ?
+            `you${typeof via === 'string' ? ` (${via})` : ''}`
+        :   e.actor
+}
+
 const FIX_WORDS: Record<string, string> = {
     merged: 'fixed and merged',
     proposed: 'fix proposed',

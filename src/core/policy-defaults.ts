@@ -1,10 +1,4 @@
-import type { Mode, Policy, Tier } from './types.ts'
-
-export const RECOMMENDED_MODE: Record<Tier, Mode> = {
-    prod: 'propose',
-    side: 'auto',
-    archived: 'report',
-}
+import type { Policy, Tier } from './types.ts'
 
 export const DEFAULT_AUTO_MERGE = [
     'deps/outdated:patch',

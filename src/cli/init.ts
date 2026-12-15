@@ -4,7 +4,6 @@ import type { QueryEnv } from '../api/queries.ts'
 import { UsageError } from '../core/errors.ts'
 import { listFindings } from '../api/queries.ts'
 import { resolvePolicy } from '../core/policy.ts'
-import { RECOMMENDED_MODE } from '../core/policy-defaults.ts'
 import {
     type App,
     addApp,
@@ -33,8 +32,9 @@ export type InitOptions = {
     depth: number
     yes: boolean
     select: string | undefined
-    mode: string | undefined
-    tierModes: string | undefined
+    modeProd: string | undefined
+    modeSide: string | undefined
+    appModes: string | undefined
     ntfy: string | undefined
     webhook: string | undefined
     webUrl: string | undefined
@@ -108,15 +108,21 @@ export function summaryLine(summary: ModeSummary): string {
     return `in ${summary.mode}, ${aloneCount} fix${aloneCount === 1 ? '' : 'es'} would merge alone today${detail}, ${summary.wait} would wait for you, ${summary.reportedOnly} finding${summary.reportedOnly === 1 ? ' is' : 's are'} only reported`
 }
 
-function parseTierModes(text: string | undefined): Map<Tier, Mode> {
-    const out = new Map<Tier, Mode>()
+function checkMode(flagName: string, value: string): Mode {
+    if (!MODES.includes(value as Mode))
+        throw new UsageError(`${flagName} must be one of ${MODES.join(', ')}`)
+    return value as Mode
+}
+
+function parseAppModes(text: string | undefined): Map<string, Mode> {
+    const out = new Map<string, Mode>()
     for (const part of (text ?? '').split(',').filter(Boolean)) {
-        const [tier, mode] = part.split('=')
-        if (!TIERS.includes(tier as Tier) || !MODES.includes(mode as Mode))
+        const [name, mode] = part.split('=')
+        if (!name || !mode)
             throw new UsageError(
-                `--tier-mode wants tier=mode pairs, like prod=propose,side=auto`,
+                '--mode wants app=mode pairs, like shop=propose,blog=report',
             )
-        out.set(tier as Tier, mode as Mode)
+        out.set(name.trim(), checkMode('--mode', mode.trim()))
     }
     return out
 }
@@ -149,9 +155,12 @@ export async function runInit(
         if (options.yes || !io.ask) return fallback
         return (await io.ask(question, fallback)).trim() || fallback
     }
-    const tierModes = parseTierModes(options.tierModes)
-    if (options.mode && !MODES.includes(options.mode as Mode))
-        throw new UsageError(`--mode must be one of ${MODES.join(', ')}`)
+    const tierFlags = new Map<Tier, Mode>()
+    if (options.modeProd)
+        tierFlags.set('prod', checkMode('--mode-prod', options.modeProd))
+    if (options.modeSide)
+        tierFlags.set('side', checkMode('--mode-side', options.modeSide))
+    const appFlags = parseAppModes(options.appModes)
 
     say('1. What the tool needs')
     const health = await runDoctor({
@@ -260,23 +269,27 @@ export async function runInit(
             if ((await resolvePolicy(ctx, app, env.configDir)).tier === tier)
                 inTier.push(app)
         if (inTier.length === 0) continue
-        const fixed = tierModes.get(tier) ?? (options.mode as Mode | undefined)
-        const current =
-            inTier.every((a) => a.policy.mode === inTier[0]?.policy.mode) ?
-                inTier[0]?.policy.mode
-            :   undefined
+        const flagged = tierFlags.get(tier)
         const answer =
-            fixed
+            flagged
             ?? (await ask(
-                `Mode for the ${inTier.length} ${tier} app${inTier.length === 1 ? '' : 's'}: report, propose, auto, or skip to choose later`,
-                current ?? (options.yes ? 'skip' : RECOMMENDED_MODE[tier]),
+                `Mode for the ${inTier.length} ${tier} app${inTier.length === 1 ? '' : 's'}: report, propose, auto, or Enter to leave it unset`,
+                '',
             ))
         if (!MODES.includes(answer as Mode)) {
-            say(`  ${tier}: left for later (nothing acts there until chosen)`)
+            say(`  ${tier}: left unset (nothing acts there until you choose)`)
             continue
         }
-        for (const app of inTier) setMode(db, ctx, app, answer as Mode)
+        const via = flagged ? 'flag' : 'init prompt'
+        for (const app of inTier) setMode(db, ctx, app, answer as Mode, via)
         say(`  ${tier}: ${answer}`)
+    }
+    for (const [name, mode] of appFlags) {
+        const app = findApp(db, name)
+        if (!app)
+            throw new UsageError(`--mode: no registered app called "${name}"`)
+        setMode(db, ctx, app, mode, 'flag')
+        say(`  ${app.id}: ${mode}`)
     }
     for (;;) {
         const extra = await ask(
@@ -290,9 +303,16 @@ export async function runInit(
             say('  not understood: use name=report|propose|auto')
             continue
         }
-        setMode(db, ctx, app, mode as Mode)
+        setMode(db, ctx, app, mode as Mode, 'init prompt')
         say(`  ${app.id}: ${mode}`)
     }
+    const unset = listApps(db).filter(
+        (a) => apps.some((x) => x.id === a.id) && !a.policy.mode,
+    )
+    if (unset.length > 0)
+        say(
+            `  no mode chosen for ${unset.length} app${unset.length === 1 ? '' : 's'}: run \`maintain mode <app>... <report|propose|auto>\` (or --tier side, --all). Until then nothing acts on them.`,
+        )
 
     say()
     say('5. Notifications and the web app')

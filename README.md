@@ -25,7 +25,7 @@ maintain init ~/Projects
 5. Sets up notifications (ntfy or a webhook, with a test push you confirm) and the web address used in links.
 6. Offers to keep it running (`maintain install --systemd`, or the home-manager module) and prints how to pause, stop and remove it.
 
-Every prompt has a default and `--yes` takes them all; flags answer the questions without a terminal: `--select`, `--mode`, `--tier-mode side=auto,prod=propose`, `--ntfy`, `--webhook`, `--web-url`, `--systemd`. `maintain init --help` lists them.
+Every prompt has a default and `--yes` takes them all; flags answer the questions without a terminal: `--select`, `--mode`, `--mode-prod`, `--mode-side`, `--mode shop=propose`, `--ntfy`, `--webhook`, `--web-url`, `--systemd`. `maintain init --help` lists them.
 
 **What it will do to your repositories.** Nothing, until you choose a mode. A fix is built in a clone under `$MAINTAIN_HOME/work/<app>` on a branch named `maintain/…`; your working tree and index are never touched. It never merges a fix that has no passing test, never merges on a red CI, never deletes or skips a test to make a fix pass, and never acts while paused.
 

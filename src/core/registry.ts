@@ -295,7 +295,13 @@ export function setTier(db: Db, ctx: Ctx, app: App, tier: Tier): App {
     return { ...app, tier }
 }
 
-export function setMode(db: Db, ctx: Ctx, app: App, mode: Mode): App {
+export function setMode(
+    db: Db,
+    ctx: Ctx,
+    app: App,
+    mode: Mode,
+    via = 'mode command',
+): App {
     const policy = { ...app.policy, mode }
     db.transaction(() => {
         db.query('UPDATE apps SET policy = ? WHERE id = ?').run(
@@ -308,7 +314,7 @@ export function setMode(db: Db, ctx: Ctx, app: App, mode: Mode): App {
             findingId: null,
             actor: 'user',
             action: 'mode_changed',
-            detail: { from: app.policy.mode ?? null, to: mode },
+            detail: { from: app.policy.mode ?? null, to: mode, via },
         })
     })()
     return { ...app, policy }

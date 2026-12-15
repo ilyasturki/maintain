@@ -72,7 +72,7 @@ test('init --yes adds the repositories, scans, chooses no mode, and is safe to r
         expect(first.code).toBe(0)
         expect(first.stdout).toContain('2 added, 0 already known')
         expect(first.stdout).toMatch(/in auto, \d+ fixes? would merge alone/)
-        expect(first.stdout).toContain('left for later')
+        expect(first.stdout).toContain('left unset')
         expect(first.stdout).toContain('maintain uninstall')
         expect(apps(world.home).map((a) => a.mode)).toEqual([null, null])
         const second = cli(world.home, ['init', world.dir, '--yes'])
@@ -83,27 +83,86 @@ test('init --yes adds the repositories, scans, chooses no mode, and is safe to r
     }
 })
 
-test('init with --tier-mode sets the mode per tier and leaves other tiers alone', () => {
+const modeLog = (home: Home): { actor: string; action: string }[] =>
+    JSON.parse(cli(home, ['log', '--json', '--limit', '500']).stdout).events
+
+test('init without a terminal sets no mode and says so, even when it is not told --yes', () => {
+    const world = fleet()
+    try {
+        for (const args of [
+            ['init', world.dir],
+            ['init', world.dir, '--yes'],
+        ]) {
+            const result = cli(world.home, args)
+            expect(result.code).toBe(0)
+            expect(result.stdout).toContain('no mode chosen for 2 apps')
+            expect(result.stdout).toContain('maintain mode')
+        }
+        expect(apps(world.home).map((a) => a.mode)).toEqual([null, null])
+        expect(
+            modeLog(world.home).filter((e) => e.action === 'mode_changed'),
+        ).toEqual([])
+    } finally {
+        world.cleanup()
+    }
+})
+
+test('init flags choose modes and the log says they came from a flag', () => {
     const world = fleet()
     try {
         const result = cli(world.home, [
             'init',
             world.dir,
             '--yes',
-            '--tier-mode',
-            'side=auto,prod=propose',
+            '--mode-side',
+            'auto',
+            '--mode-prod',
+            'propose',
+            '--mode',
+            'TEST-two=report',
         ])
         expect(result.code).toBe(0)
-        expect(apps(world.home).map((a) => a.mode)).toEqual(['auto', 'auto'])
+        expect(result.stdout).not.toContain('no mode chosen')
+        const modes = Object.fromEntries(
+            apps(world.home).map((a) => [a.id, a.mode]),
+        )
+        expect(modes['test-two']).toBe('report')
+        expect(modes['test-one']).not.toBeNull()
+        const log = cli(world.home, ['log']).stdout
+        expect(log).toContain('you (flag)')
+        expect(log).not.toContain('you (init prompt)')
         expect(
-            cli(world.home, ['init', world.dir, '--tier-mode', 'side=x']).code,
+            cli(world.home, ['init', world.dir, '--mode-side', 'x']).code,
+        ).toBe(2)
+        expect(
+            cli(world.home, ['init', world.dir, '--mode', 'nosuch=auto']).code,
         ).toBe(2)
     } finally {
         world.cleanup()
     }
 })
 
-test('init asks, with a default for each prompt, when someone is at the keyboard', async () => {
+test('Enter at every mode prompt leaves every mode unset', async () => {
+    const world = fleet()
+    try {
+        const code = await runCli(['init', world.dir], {
+            env: { ...process.env, ...world.home.env },
+            ctx: realCtx({ load: () => ({ load1: 0, cpus: 4 }) }),
+            out: () => {},
+            err: () => {},
+            color: false,
+            version: 'test',
+            sourceDir: import.meta.dir,
+            ask: async (_question, fallback) => fallback,
+        })
+        expect(code).toBe(0)
+        expect(apps(world.home).map((a) => a.mode)).toEqual([null, null])
+    } finally {
+        world.cleanup()
+    }
+})
+
+test('init asks, with no default mode, when someone is at the keyboard', async () => {
     const world = fleet()
     try {
         const questions: string[] = []
@@ -128,6 +187,7 @@ test('init asks, with a default for each prompt, when someone is at the keyboard
             'propose',
             'propose',
         ])
+        expect(cli(world.home, ['log']).stdout).toContain('you (init prompt)')
     } finally {
         world.cleanup()
     }
