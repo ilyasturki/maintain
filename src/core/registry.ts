@@ -1,5 +1,5 @@
 import { realpath } from 'node:fs/promises'
-import { basename, resolve } from 'node:path'
+import { basename, dirname, resolve, sep } from 'node:path'
 import type { Ctx } from './ctx.ts'
 import type { Db } from './db.ts'
 import { ConfigError, UserError } from './errors.ts'
@@ -56,7 +56,7 @@ export function listApps(db: Db): App[] {
 export function findApp(db: Db, idOrPath: string): App | null {
     const row = db
         .query<Row, [string, string]>(
-            `SELECT ${ROW} FROM apps WHERE id = ? OR path = ?`,
+            `SELECT ${ROW} FROM apps WHERE lower(id) = lower(?) OR path = ?`,
         )
         .get(idOrPath, resolve(idOrPath))
     return row ? toApp(row) : null
@@ -162,9 +162,23 @@ export async function addApp(
     const remoteUrl = await git(ctx, root, ['remote', 'get-url', 'origin'])
     const name = basename(root)
     const base = slugify(name)
+    const taken = (candidate: string): boolean =>
+        db.query('SELECT 1 FROM apps WHERE id = ?').get(candidate) !== null
     let id = base
-    for (let n = 2; db.query('SELECT 1 FROM apps WHERE id = ?').get(id); n++)
-        id = `${base}-${n}`
+    if (taken(id)) {
+        const parents = dirname(root)
+            .split(sep)
+            .filter(Boolean)
+            .map(slugify)
+            .toReversed()
+        let prefix = ''
+        for (const parent of parents) {
+            prefix = prefix ? `${parent}-${prefix}` : parent
+            id = `${prefix}-${base}`
+            if (!taken(id)) break
+        }
+        for (let n = 2; taken(id); n++) id = `${prefix}-${base}-${n}`
+    }
     const parsedRemote = remoteUrl ? parseRemote(remoteUrl) : null
     const guess = guessTier(
         await collectTierSignals(

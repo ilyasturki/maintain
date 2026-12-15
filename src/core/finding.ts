@@ -184,6 +184,8 @@ export function resolveFindingId(db: Db, idOrPrefix: string): Finding {
     return toFinding(rows[0] as Row)
 }
 
+const words = (state: string): string => state.replaceAll('_', ' ')
+
 export function transition(
     db: Db,
     id: string,
@@ -195,11 +197,13 @@ export function transition(
         if (!finding) throw new UserError(`no finding ${id}`)
         if (!canTransition(finding.state, to))
             throw new TransitionError(
-                `a ${finding.state} finding cannot become ${to}`,
+                finding.state === to ?
+                    `this finding is already ${words(to)}`
+                :   `this finding is ${words(finding.state)}, so it cannot become ${words(to)}`,
             )
         if (finding.state === 'gave_up' && to === 'open' && !options.viaFix)
             throw new TransitionError(
-                'a gave_up finding comes back only through the fix intent',
+                'this finding gave up: only `maintain fix <finding>` brings it back',
             )
         const ts = options.now.toISOString()
         const patch = options.patch ?? {}
@@ -292,6 +296,7 @@ export function setIntent(
         if (intent && !allowed.includes(finding.state))
             throw new TransitionError(
                 `${intent} applies to a ${allowed.join(' or ')} finding, this one is ${finding.state}`,
+                `${intent} applies to a ${INTENT_FROM[intent].map(words).join(' or ')} finding, this one is ${words(finding.state)}`,
             )
         db.query(
             'UPDATE findings SET intent = ?, intent_reason = ? WHERE id = ?',

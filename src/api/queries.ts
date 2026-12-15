@@ -200,7 +200,7 @@ export function listFindings(
     const where: string[] = []
     const params: string[] = []
     if (filters.app) {
-        where.push('app_id = ?')
+        where.push('lower(app_id) = lower(?)')
         params.push(filters.app)
     }
     const state = filters.state ?? 'active'
@@ -259,7 +259,7 @@ export function listEventsPage(
     const where: string[] = []
     const params: (string | number)[] = []
     if (filters.app) {
-        where.push('e.app_id = ?')
+        where.push('lower(e.app_id) = lower(?)')
         params.push(filters.app)
     }
     if (filters.finding) {

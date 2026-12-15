@@ -1,10 +1,13 @@
 import { expect, test } from 'bun:test'
-import { realpathSync } from 'node:fs'
+import { mkdtempSync, realpathSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { realCtx } from '../src/core/ctx.ts'
 import { openDb } from '../src/core/db.ts'
 import { UserError } from '../src/core/errors.ts'
 import {
     addApp,
+    findApp,
     listApps,
     parseRemote,
     removeApp,
@@ -63,18 +66,22 @@ test('add refuses a path that is not in a git repository and one that does not e
 })
 
 test('two repos with the same folder name get distinct ids, and remove keeps the audit log', async () => {
-    const a = makeRepo()
-    const b = makeRepo()
+    const a = makeRepo({ name: 'game' })
+    const parent = join(mkdtempSync(join(tmpdir(), 'maintain-parent-')), 'Labs')
+    const b = makeRepo({ name: 'game', parent })
     const db = openDb(':memory:')
     const ctx = realCtx()
     const first = await addApp(db, ctx, a.path)
     const second = await addApp(db, ctx, b.path)
-    expect([first.app.id, second.app.id]).toEqual(['work', 'work-2'])
+    expect([first.app.id, second.app.id]).toEqual(['game', 'labs-game'])
+    expect(findApp(db, 'LABS-Game')?.id).toBe('labs-game')
     removeApp(db, ctx, second.app)
     expect(listApps(db)).toHaveLength(1)
     expect(
         db
-            .query("SELECT COUNT(*) AS n FROM events WHERE app_id = 'work-2'")
+            .query(
+                "SELECT COUNT(*) AS n FROM events WHERE app_id = 'labs-game'",
+            )
             .get(),
     ).toEqual({ n: 2 })
     a.cleanup()

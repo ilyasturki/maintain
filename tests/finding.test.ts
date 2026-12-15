@@ -251,3 +251,19 @@ test('a finding id prefix with SQL wildcards matches nothing', () => {
     expect(() => resolveFindingId(db, '%%%%')).toThrow(/no finding matches/)
     expect(() => resolveFindingId(db, 'a_b_')).toThrow(/no finding matches/)
 })
+
+test('a refused move says it in plain words', () => {
+    const db = openDb(':memory:')
+    const [id] = seedDb(db, {
+        apps: [{ id: 'a' }],
+        findings: [{ app: 'a' }],
+    }) as [string]
+    const actor = { actor: 'user', now: NOW } as const
+    expect(() => transition(db, id, 'open', actor)).toThrow(
+        'this finding is already open',
+    )
+    transition(db, id, 'queued', actor)
+    expect(() => transition(db, id, 'merged', actor)).toThrow(
+        'this finding is queued, so it cannot become merged',
+    )
+})
