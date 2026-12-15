@@ -1,0 +1,352 @@
+import { type Finding, getFinding, transition } from '../core/finding.ts'
+import type { App } from '../core/registry.ts'
+import { appById, note } from './attempt.ts'
+import { attemptFix } from './attempt.ts'
+import { isPaused } from './eligibility.ts'
+import type { FixEnv } from './env.ts'
+import { git, gitOut } from './git.ts'
+import { acquireLock } from './lock.ts'
+import { prepareClone, syncClone } from './clone.ts'
+import {
+    deleteRemoteBranch,
+    fastForwardDefault,
+    gh,
+    hasWorkflow,
+    mergePullRequest,
+    openPullRequest,
+    pullRequestChecks,
+    pushBranch,
+} from './publish.ts'
+
+export type IntentResult = {
+    findingId: string
+    intent: string
+    status: 'done' | 'skipped' | 'needs_you'
+    reason: string | null
+}
+
+export type RevertOutcome =
+    | { ok: true; sha: string; url: string | null }
+    | { ok: false; reason: string; command?: string }
+
+const done = (f: Finding, intent: string): IntentResult => ({
+    findingId: f.id,
+    intent,
+    status: 'done',
+    reason: null,
+})
+const skipped = (f: Finding, intent: string, reason: string): IntentResult => ({
+    findingId: f.id,
+    intent,
+    status: 'skipped',
+    reason,
+})
+
+async function withLock<T>(
+    env: FixEnv,
+    app: App,
+    run: () => Promise<T>,
+): Promise<T | null> {
+    const lock = acquireLock(`${env.home}/work/${app.id}.lock`, env.ctx.now())
+    if (!lock) return null
+    try {
+        return await run()
+    } finally {
+        lock.release()
+    }
+}
+
+async function fetchBranch(
+    env: FixEnv,
+    app: App,
+    dir: string,
+    branch: string,
+): Promise<boolean> {
+    const remote = app.remote ? 'upstream' : 'origin'
+    const fetched = await git(env, dir, [
+        'fetch',
+        '-q',
+        remote,
+        `+refs/heads/${branch}:refs/heads/${branch}`,
+    ])
+    return fetched.code === 0
+}
+
+export async function approve(
+    env: FixEnv,
+    finding: Finding,
+    app: App,
+): Promise<IntentResult> {
+    const paused = isPaused(env.db, app.id)
+    if (paused) return skipped(finding, 'approve', paused)
+    const branch = finding.branch
+    if (!branch) return skipped(finding, 'approve', 'the finding has no branch')
+    const outcome = await withLock(
+        env,
+        app,
+        async (): Promise<IntentResult> => {
+            const { dir } = await syncClone(env, app)
+            await git(env, dir, ['reset', '--hard', '-q'])
+            await git(env, dir, ['clean', '-fdxq'])
+            await git(env, dir, ['checkout', '-q', '--detach'])
+            let sha: string
+            if (app.remote && finding.prUrl) {
+                const workflow = await hasWorkflow(env, dir)
+                const checks = await pullRequestChecks(
+                    env,
+                    dir,
+                    finding.prUrl,
+                    workflow,
+                )
+                if (checks === 'red' || checks === 'timeout') {
+                    note(env, finding, 'approve_blocked', { checks })
+                    return skipped(
+                        finding,
+                        'approve',
+                        `the pull request checks are ${checks}`,
+                    )
+                }
+                const merged = await mergePullRequest(env, dir, finding.prUrl)
+                if ('error' in merged)
+                    return skipped(finding, 'approve', merged.error)
+                sha = merged.sha
+            } else {
+                if (!(await fetchBranch(env, app, dir, branch)))
+                    return skipped(
+                        finding,
+                        'approve',
+                        `the branch ${branch} is gone`,
+                    )
+                const forward = await fastForwardDefault(env, app, dir, branch)
+                if (!forward.ok) {
+                    transition(env.db, finding.id, 'needs_you', {
+                        actor: 'runner',
+                        now: env.ctx.now(),
+                        action: 'approve_blocked',
+                        detail: {
+                            reason: forward.reason,
+                            command: forward.command,
+                        },
+                    })
+                    return {
+                        findingId: finding.id,
+                        intent: 'approve',
+                        status: 'needs_you',
+                        reason: `${forward.reason}. Run: ${forward.command}`,
+                    }
+                }
+                sha = forward.sha
+                await deleteRemoteBranch(env, app, dir, branch)
+            }
+            transition(env.db, finding.id, 'merged', {
+                actor: 'user',
+                now: env.ctx.now(),
+                action: 'merged',
+                detail: { approved: true, sha },
+                patch: {
+                    mergedSha: sha,
+                    mergedAt: env.ctx.now().toISOString(),
+                    mergedAlone: false,
+                    watch: 'none',
+                },
+            })
+            return done(finding, 'approve')
+        },
+    )
+    return (
+        outcome
+        ?? skipped(finding, 'approve', 'another attempt is running on this app')
+    )
+}
+
+export async function reject(
+    env: FixEnv,
+    finding: Finding,
+    app: App,
+): Promise<IntentResult> {
+    const outcome = await withLock(env, app, async () => {
+        const { dir } = await syncClone(env, app)
+        if (app.remote && finding.prUrl)
+            await gh(env, dir, [
+                'pr',
+                'close',
+                finding.prUrl,
+                '--delete-branch',
+            ])
+        else if (finding.branch)
+            await deleteRemoteBranch(env, app, dir, finding.branch)
+        transition(env.db, finding.id, 'open', {
+            actor: 'user',
+            now: env.ctx.now(),
+            action: 'rejected',
+            detail: { branch: finding.branch, reason: finding.intentReason },
+            patch: { hold: true, branch: null, prUrl: null },
+        })
+        return done(finding, 'reject')
+    })
+    return (
+        outcome
+        ?? skipped(finding, 'reject', 'another attempt is running on this app')
+    )
+}
+
+export async function revertMerged(
+    env: FixEnv,
+    finding: Finding,
+    app: App,
+    why: string,
+): Promise<RevertOutcome> {
+    const target = finding.mergedSha
+    if (!target)
+        return { ok: false, reason: 'the finding has no merged commit' }
+    const branch = `maintain/revert-${finding.id.slice(0, 8)}`
+    const { dir, base } = await prepareClone(env, app, branch)
+    const parents = (
+        await gitOut(env, dir, ['rev-list', '--parents', '-n', '1', target])
+    ).split(' ')
+    const mainline = parents.length > 2 ? ['-m', '1'] : []
+    const reverted = await git(env, dir, [
+        'revert',
+        '--no-commit',
+        ...mainline,
+        target,
+    ])
+    if (reverted.code !== 0) {
+        await git(env, dir, ['revert', '--abort'])
+        await git(env, dir, ['reset', '--hard', '-q'])
+        await git(env, dir, ['checkout', '-q', '--detach', base])
+        await git(env, dir, ['branch', '-D', branch])
+        return {
+            ok: false,
+            reason: `the revert conflicts: ${reverted.stderr.trim().slice(0, 200)}`,
+            command: `git revert ${target}`,
+        }
+    }
+    const subject = finding.title.replace(/\s+/g, ' ').trim()
+    const message =
+        `revert(${finding.watcher}): ${subject} [${finding.id.slice(0, 8)}]`.slice(
+            0,
+            72,
+        )
+    await gitOut(env, dir, ['commit', '-q', '-m', message])
+    if (app.remote) {
+        const pushed = await git(env, dir, [
+            'push',
+            '-q',
+            'upstream',
+            `${branch}:refs/heads/${branch}`,
+        ])
+        if (pushed.code !== 0)
+            return {
+                ok: false,
+                reason: `push failed: ${pushed.stderr.trim().slice(0, 200)}`,
+            }
+        const pr = await openPullRequest(
+            env,
+            app,
+            dir,
+            branch,
+            message,
+            `Reverts ${target}.\n\n${why}\n`,
+        )
+        if ('error' in pr)
+            return { ok: false, reason: `pull request failed: ${pr.error}` }
+        const merged = await mergePullRequest(env, dir, pr.url)
+        if ('error' in merged)
+            return { ok: false, reason: `merge failed: ${merged.error}` }
+        return { ok: true, sha: merged.sha, url: pr.url }
+    }
+    const pushError = await pushBranch(env, app, dir, branch)
+    if (pushError) return { ok: false, reason: `push failed: ${pushError}` }
+    const forward = await fastForwardDefault(env, app, dir, branch)
+    if (!forward.ok)
+        return { ok: false, reason: forward.reason, command: forward.command }
+    await deleteRemoteBranch(env, app, dir, branch)
+    await git(env, dir, ['checkout', '-q', '--detach', base])
+    await git(env, dir, ['branch', '-D', branch])
+    return { ok: true, sha: forward.sha, url: null }
+}
+
+export async function undo(
+    env: FixEnv,
+    finding: Finding,
+    app: App,
+): Promise<IntentResult> {
+    const paused = isPaused(env.db, app.id)
+    if (paused) return skipped(finding, 'undo', paused)
+    const reason = finding.intentReason
+    const outcome = await withLock(
+        env,
+        app,
+        async (): Promise<IntentResult> => {
+            const result = await revertMerged(
+                env,
+                finding,
+                app,
+                reason ?? 'Reverted on request.',
+            )
+            if (!result.ok) {
+                note(env, finding, 'undo_failed', { reason: result.reason })
+                return {
+                    findingId: finding.id,
+                    intent: 'undo',
+                    status: 'needs_you',
+                    reason:
+                        result.command ?
+                            `${result.reason}. Run: ${result.command}`
+                        :   result.reason,
+                }
+            }
+            const now = env.ctx.now()
+            transition(env.db, finding.id, 'reverted', {
+                actor: 'user',
+                now,
+                action: 'reverted',
+                detail: { revertSha: result.sha, url: result.url, reason },
+            })
+            transition(env.db, finding.id, 'open', {
+                actor: 'runner',
+                now,
+                detail: { reason },
+                patch: { hold: true, watch: 'none' },
+            })
+            return done(finding, 'undo')
+        },
+    )
+    return (
+        outcome
+        ?? skipped(finding, 'undo', 'another attempt is running on this app')
+    )
+}
+
+export async function processIntent(
+    env: FixEnv,
+    findingId: string,
+): Promise<IntentResult> {
+    const finding = getFinding(env.db, findingId)
+    if (!finding?.intent)
+        return {
+            findingId,
+            intent: 'none',
+            status: 'skipped',
+            reason: 'no intent',
+        }
+    const app = appById(env, finding.appId)
+    switch (finding.intent) {
+        case 'approve':
+            return approve(env, finding, app)
+        case 'reject':
+            return reject(env, finding, app)
+        case 'undo':
+            return undo(env, finding, app)
+        case 'fix': {
+            const result = await attemptFix(env, finding.id, { force: true })
+            return {
+                findingId,
+                intent: 'fix',
+                status: result.status === 'skipped' ? 'skipped' : 'done',
+                reason: result.reason,
+            }
+        }
+    }
+}

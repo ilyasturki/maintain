@@ -1,0 +1,168 @@
+import { join } from 'node:path'
+import type { Ctx } from '../core/ctx.ts'
+import { CI_ENV } from './env.ts'
+
+export type Strength = 'strong' | 'weak' | 'none'
+
+export type ProofCommand = {
+    argv: string[]
+    source: 'config' | 'detected'
+    strength: Strength
+}
+
+export type ProofRun = {
+    ok: boolean
+    code: number | null
+    timedOut: boolean
+    output: string
+    passed: number | null
+    warnings: number
+    durationMs: number
+}
+
+const TEST_FILE =
+    /(^|\/)(tests?|__tests__|spec)\/|\.(test|spec)\.[cm]?[jt]sx?$|_test\.(go|py|rs)$|(^|\/)test_[^/]*\.py$/
+
+export function isTestFile(path: string): boolean {
+    return TEST_FILE.test(path)
+}
+
+type Pkg = { scripts?: Record<string, string> }
+
+async function hasTests(ctx: Ctx, root: string): Promise<boolean> {
+    const files = await ctx.glob(
+        '{**/*.test.*,**/*.spec.*,**/*_test.go,**/test_*.py,**/*_test.py,tests/**,test/**}',
+        root,
+    )
+    return files.some(
+        (file) => !file.startsWith('node_modules/') && isTestFile(file),
+    )
+}
+
+export async function detectProof(
+    ctx: Ctx,
+    root: string,
+    configured: string[] | undefined,
+): Promise<ProofCommand> {
+    if (configured)
+        return { argv: configured, source: 'config', strength: 'strong' }
+    const present = new Set(
+        await ctx.glob(
+            '{package.json,bun.lock,bun.lockb,flake.nix,go.mod,Cargo.toml,pyproject.toml,pytest.ini,setup.cfg}',
+            root,
+        ),
+    )
+    const tests = await hasTests(ctx, root)
+    const candidates: ProofCommand[] = []
+    const detected = (argv: string[], strength: Strength): void => {
+        candidates.push({ argv, source: 'detected', strength })
+    }
+    if (present.has('package.json')) {
+        const text = await ctx.readFile(join(root, 'package.json'))
+        let pkg: Pkg = {}
+        try {
+            pkg = JSON.parse(text ?? '{}') as Pkg
+        } catch {}
+        const scripts = pkg.scripts ?? {}
+        const bun = present.has('bun.lock') || present.has('bun.lockb')
+        const run = bun ? ['bun', 'run'] : ['npm', 'run']
+        if (scripts.check)
+            detected(
+                [...run, 'check'],
+                /test|vitest|jest/.test(scripts.check) || tests ?
+                    'strong'
+                :   'weak',
+            )
+        if (scripts.test) detected([...run, 'test'], 'strong')
+        else if (bun && tests) detected(['bun', 'test'], 'strong')
+        if (scripts.build) detected([...run, 'build'], 'weak')
+        else if (scripts.lint) detected([...run, 'lint'], 'weak')
+    }
+    if (present.has('flake.nix')) {
+        const text = (await ctx.readFile(join(root, 'flake.nix'))) ?? ''
+        detected(
+            ['nix', 'flake', 'check'],
+            /\bchecks\b/.test(text) ? 'strong' : 'weak',
+        )
+    }
+    if (present.has('go.mod'))
+        detected(
+            tests ? ['go', 'test', './...'] : ['go', 'build', './...'],
+            tests ? 'strong' : 'weak',
+        )
+    if (present.has('Cargo.toml'))
+        detected(['cargo', 'test'], tests ? 'strong' : 'weak')
+    if (
+        present.has('pyproject.toml')
+        || present.has('pytest.ini')
+        || present.has('setup.cfg')
+    )
+        if (tests) detected(['pytest'], 'strong')
+    return (
+        candidates.find((c) => c.strength === 'strong')
+        ?? candidates[0] ?? { argv: [], source: 'detected', strength: 'none' }
+    )
+}
+
+export function parseCounts(output: string): number | null {
+    const sum = (re: RegExp): number | null => {
+        let total = 0
+        let found = false
+        for (const match of output.matchAll(re)) {
+            total += Number(match[1])
+            found = true
+        }
+        return found ? total : null
+    }
+    return (
+        sum(/^\s*(\d+) pass\s*$/gm)
+        ?? sum(/test result: \w+\. (\d+) passed/g)
+        ?? sum(/^Tests:\s+(?:\d+ failed, )?(\d+) passed/gm)
+        ?? sum(/^\s*Tests\s+(?:\d+ failed \| )?(\d+) passed/gm)
+        ?? sum(/=+ (?:\d+ failed, )?(\d+) passed/g)
+    )
+}
+
+export function countWarnings(output: string): number {
+    return output.split('\n').filter((line) => /\bwarn(ing)?\b/i.test(line))
+        .length
+}
+
+export function tail(text: string, lines = 30): string {
+    return text.trimEnd().split('\n').slice(-lines).join('\n')
+}
+
+export async function runProof(
+    ctx: Ctx,
+    command: ProofCommand,
+    cwd: string,
+    timeoutMs: number,
+): Promise<ProofRun> {
+    const started = ctx.now().getTime()
+    const result = await ctx.exec(
+        command.argv[0] as string,
+        command.argv.slice(1),
+        {
+            cwd,
+            env: CI_ENV,
+            timeoutMs,
+            group: true,
+        },
+    )
+    const output = `${result.stdout}\n${result.stderr}`
+    return {
+        ok: result.code === 0 && !result.timedOut,
+        code: result.code,
+        timedOut: result.timedOut,
+        output,
+        passed: parseCounts(output),
+        warnings: countWarnings(output),
+        durationMs: ctx.now().getTime() - started,
+    }
+}
+
+export function displayCommand(argv: string[]): string {
+    return argv[0] === 'sh' && argv[1] === '-c' && argv.length === 3 ?
+            (argv[2] as string)
+        :   argv.join(' ')
+}

@@ -1,0 +1,25 @@
+import type { Ctx } from '../core/ctx.ts'
+import type { Db } from '../core/db.ts'
+import type { Detector } from '../core/detector.ts'
+
+export type FixEnv = {
+    db: Db
+    ctx: Ctx
+    home: string
+    configDir: string
+    detectors: Detector[]
+    claudeBin?: string
+    sleep?: (ms: number) => Promise<void>
+    checksDeadlineMs?: number
+    checksPollMs?: number
+    agentTimeoutMs?: number
+    projectRoot?: string
+}
+
+export class FixError extends Error {}
+
+export const CI_ENV = {
+    CI: '1',
+    GIT_TERMINAL_PROMPT: '0',
+    NO_COLOR: '1',
+}

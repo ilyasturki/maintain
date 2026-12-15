@@ -1,0 +1,262 @@
+import type { ExecResult } from '../core/ctx.ts'
+import type { App } from '../core/registry.ts'
+import { CI_ENV, type FixEnv } from './env.ts'
+import { git, readOwnerOut, readOwner } from './git.ts'
+
+export function gh(
+    env: FixEnv,
+    cwd: string,
+    args: string[],
+    timeoutMs = 60_000,
+): Promise<ExecResult> {
+    return env.ctx.exec('gh', args, { cwd, env: CI_ENV, timeoutMs })
+}
+
+export async function hasWorkflow(env: FixEnv, dir: string): Promise<boolean> {
+    return (
+        (await env.ctx.glob('.github/workflows/*.{yml,yaml}', dir)).length > 0
+    )
+}
+
+export async function pushBranch(
+    env: FixEnv,
+    app: App,
+    dir: string,
+    branch: string,
+): Promise<string | null> {
+    const remote = app.remote ? 'upstream' : 'origin'
+    const result = await git(env, dir, [
+        'push',
+        '-q',
+        remote,
+        `${branch}:refs/heads/${branch}`,
+    ])
+    return result.code === 0 ?
+            null
+        :   (result.stderr || result.stdout).trim().slice(0, 400)
+}
+
+export async function deleteRemoteBranch(
+    env: FixEnv,
+    app: App,
+    dir: string,
+    branch: string,
+): Promise<void> {
+    await git(env, dir, [
+        'push',
+        '-q',
+        app.remote ? 'upstream' : 'origin',
+        '--delete',
+        branch,
+    ])
+}
+
+export async function openPullRequest(
+    env: FixEnv,
+    app: App,
+    dir: string,
+    branch: string,
+    title: string,
+    body: string,
+): Promise<{ url: string } | { error: string }> {
+    const result = await gh(env, dir, [
+        'pr',
+        'create',
+        '--repo',
+        app.remote as string,
+        '--head',
+        branch,
+        '--base',
+        app.defaultBranch,
+        '--title',
+        title,
+        '--body',
+        body,
+    ])
+    const url = result.stdout.trim().split('\n').pop() ?? ''
+    if (result.code !== 0 || !/^https?:\/\//.test(url))
+        return { error: (result.stderr || result.stdout).trim().slice(0, 400) }
+    return { url }
+}
+
+export type ChecksState = 'green' | 'red' | 'timeout' | 'none'
+
+type Check = { bucket?: string; state?: string }
+
+export async function pullRequestChecks(
+    env: FixEnv,
+    dir: string,
+    url: string,
+    workflow: boolean,
+): Promise<ChecksState> {
+    if (!workflow) return 'none'
+    const sleep =
+        env.sleep
+        ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
+    const deadline =
+        env.ctx.now().getTime() + (env.checksDeadlineMs ?? 20 * 60_000)
+    for (;;) {
+        const result = await gh(env, dir, [
+            'pr',
+            'checks',
+            url,
+            '--json',
+            'bucket,state',
+        ])
+        let checks: Check[] = []
+        try {
+            checks = JSON.parse(result.stdout) as Check[]
+        } catch {}
+        if (checks.length > 0) {
+            if (
+                checks.some((c) => c.bucket === 'fail' || c.bucket === 'cancel')
+            )
+                return 'red'
+            if (
+                checks.every(
+                    (c) => c.bucket === 'pass' || c.bucket === 'skipping',
+                )
+            )
+                return 'green'
+        }
+        if (env.ctx.now().getTime() >= deadline) return 'timeout'
+        await sleep(env.checksPollMs ?? 30_000)
+    }
+}
+
+export async function mergePullRequest(
+    env: FixEnv,
+    dir: string,
+    url: string,
+): Promise<{ sha: string } | { error: string }> {
+    const merged = await gh(
+        env,
+        dir,
+        ['pr', 'merge', url, '--squash', '--delete-branch'],
+        120_000,
+    )
+    if (merged.code !== 0)
+        return { error: (merged.stderr || merged.stdout).trim().slice(0, 400) }
+    const view = await gh(env, dir, [
+        'pr',
+        'view',
+        url,
+        '--json',
+        'mergeCommit,state',
+    ])
+    try {
+        const parsed = JSON.parse(view.stdout) as {
+            mergeCommit?: { oid?: string } | null
+        }
+        const sha = parsed.mergeCommit?.oid
+        if (sha) return { sha }
+    } catch {}
+    return { error: 'merged, but the merge commit could not be read' }
+}
+
+async function checkedOutAt(
+    env: FixEnv,
+    appPath: string,
+    branch: string,
+): Promise<string | null> {
+    const listing = await readOwnerOut(env, appPath, [
+        'worktree',
+        'list',
+        '--porcelain',
+    ])
+    if (listing === null) return appPath
+    for (const block of listing.split('\n\n')) {
+        const lines = block.split('\n')
+        const path = lines.find((l) => l.startsWith('worktree '))?.slice(9)
+        if (path && lines.includes(`branch refs/heads/${branch}`)) return path
+    }
+    return null
+}
+
+export type ForwardResult =
+    { ok: true; sha: string } | { ok: false; reason: string; command: string }
+
+export async function fastForwardDefault(
+    env: FixEnv,
+    app: App,
+    dir: string,
+    branch: string,
+): Promise<ForwardResult> {
+    const sha = (await git(env, dir, ['rev-parse', branch])).stdout.trim()
+    const checkout = await checkedOutAt(env, app.path, app.defaultBranch)
+    if (checkout === null) {
+        const pushed = await git(env, dir, [
+            'push',
+            '-q',
+            'origin',
+            `${branch}:refs/heads/${app.defaultBranch}`,
+        ])
+        if (pushed.code === 0) return { ok: true, sha }
+        return {
+            ok: false,
+            reason: `${app.defaultBranch} moved or refused the push: ${pushed.stderr.trim().slice(0, 200)}`,
+            command: `git -C ${app.path} merge --ff-only ${branch}`,
+        }
+    }
+    const command = `git -C ${checkout} merge --ff-only ${branch}`
+    const status = await readOwner(env, checkout, ['status', '--porcelain'])
+    if (status.code !== 0 || status.stdout.trim() !== '')
+        return {
+            ok: false,
+            reason: `the checkout at ${checkout} has local changes`,
+            command,
+        }
+    const merged = await git(env, checkout, ['merge', '--ff-only', branch])
+    if (merged.code !== 0)
+        return {
+            ok: false,
+            reason: `not a fast-forward: ${merged.stderr.trim().slice(0, 200)}`,
+            command,
+        }
+    return { ok: true, sha }
+}
+
+export async function defaultBranchCiRed(
+    env: FixEnv,
+    app: App,
+    dir: string,
+): Promise<{ red: boolean; known: boolean; detail: string }> {
+    const result = await gh(env, dir, [
+        'run',
+        'list',
+        '--repo',
+        app.remote as string,
+        '--branch',
+        app.defaultBranch,
+        '--limit',
+        '5',
+        '--json',
+        'conclusion,status,workflowName',
+    ])
+    if (result.code !== 0)
+        return {
+            red: false,
+            known: false,
+            detail: 'gh could not read the default branch runs',
+        }
+    try {
+        const runs = (
+            JSON.parse(result.stdout) as {
+                conclusion: string
+                status: string
+                workflowName: string
+            }[]
+        ).filter((r) => r.status === 'completed')
+        const failed = runs.filter((r) => r.conclusion === 'failure')
+        return {
+            red: failed.length > 0 && runs[0]?.conclusion === 'failure',
+            known: true,
+            detail:
+                failed.length ?
+                    `${failed[0]?.workflowName} is red`
+                :   'default branch CI is green',
+        }
+    } catch {
+        return { red: false, known: false, detail: 'unreadable gh output' }
+    }
+}

@@ -8,6 +8,7 @@ import {
     listFindings,
 } from '../api/queries.ts'
 import type { Disabled, FindingFilters, FindingSummary } from '../api/types.ts'
+import { listAttempts } from '../core/attempts.ts'
 import type { Ctx } from '../core/ctx.ts'
 import { configDir as configDirOf, homeDir, openHome } from '../core/db.ts'
 import { ConfigError, UsageError, UserError } from '../core/errors.ts'
@@ -21,6 +22,13 @@ import {
     setPaused,
 } from '../core/registry.ts'
 import { scan } from '../core/scan.ts'
+import {
+    nextCandidates,
+    planFix,
+    processIntent,
+    processQueue,
+} from '../fix/index.ts'
+import type { FixEnv } from '../fix/env.ts'
 import {
     type Intent,
     type Json,
@@ -72,10 +80,13 @@ Commands:
   show <finding>                one finding with its events and attempts
   dismiss <finding>             ignore a finding, even while detectors report it
   reopen <finding>              reopen a dismissed finding
-  approve <finding>             approve a proposed fix
-  reject <finding>              reject a proposed fix
-  undo <finding>                ask to undo a merged fix
-  fix <finding>                 ask for a fix now (open or needs_you finding)
+  approve <finding>             approve a proposed fix and merge it
+  reject <finding> [--reason t] close a proposed fix and remember why
+  undo <finding> [--reason t]   revert a merged fix and remember why
+  fix [<finding> | --next | --pending] [--dry-run]
+                                fix one finding now, the next eligible one, or
+                                run the whole queue; --dry-run only prints the plan
+  attempts <finding>            every fix attempt with its proofs
   pause [app]                   stop the tool acting, on one app or on all
   resume [app]                  lift a pause
   log [app] [--limit n]         the audit log, oldest first
@@ -114,6 +125,7 @@ const VALUE_FLAGS = new Set([
     'depth',
     'dir',
     'interval',
+    'reason',
 ])
 const BOOLEAN_FLAGS = new Set([
     'json',
@@ -122,6 +134,9 @@ const BOOLEAN_FLAGS = new Set([
     'yes',
     'print',
     'systemd',
+    'dry-run',
+    'next',
+    'pending',
 ])
 
 function evidenceLines(evidence: Json): string[] {
@@ -496,25 +511,79 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                     )
                     return 0
                 }
-                case 'approve':
-                case 'reject':
-                case 'undo':
-                case 'fix': {
+                case 'attempts': {
                     const finding = resolveFindingId(
                         db,
                         need(parsed, 'a finding id')[0] as string,
                     )
-                    const updated = setIntent(
-                        db,
-                        finding.id,
-                        command as Intent,
-                        { actor: 'user', now: now() },
-                    )
-                    print(
-                        { finding: updated },
-                        () => `${updated.id.slice(0, 8)}: ${command} recorded`,
+                    const attempts = listAttempts(db, finding.id)
+                    print({ attempts }, () =>
+                        attempts.length === 0 ?
+                            'no attempts'
+                        :   attempts
+                                .map((a) =>
+                                    [
+                                        `#${a.n} ${a.how} ${a.outcome ?? 'running'}${a.costUsd ? ` ${a.costUsd.toFixed(2)} $` : ''}`,
+                                        ...a.proofs.map(
+                                            (p) =>
+                                                `  ${p.ok ? 'pass' : 'FAIL'} ${p.name}: ${p.detail.split('\n')[0]}`,
+                                        ),
+                                        ...(a.error ?
+                                            [`  error: ${a.error}`]
+                                        :   []),
+                                        ...(a.prUrl ? [`  ${a.prUrl}`] : []),
+                                    ].join('\n'),
+                                )
+                                .join('\n\n'),
                     )
                     return 0
+                }
+                case 'approve':
+                case 'reject':
+                case 'undo':
+                case 'fix': {
+                    const fixEnv: FixEnv = {
+                        db,
+                        ctx: io.ctx,
+                        home,
+                        configDir: configDirectory,
+                        detectors: DETECTORS,
+                        claudeBin: io.env.MAINTAIN_CLAUDE_BIN,
+                    }
+                    if (command === 'fix' && parsed.flags.has('pending')) {
+                        const result = await processQueue(io.ctx, fixEnv)
+                        print(result, () => queueText(result))
+                        return 0
+                    }
+                    const dry = parsed.flags.has('dry-run')
+                    let id = parsed.args[0]
+                    if (command === 'fix' && parsed.flags.has('next')) {
+                        id = nextCandidates(db)[0]
+                        if (!id) {
+                            print({ attempt: null }, () => 'nothing to fix')
+                            return 0
+                        }
+                    }
+                    if (!id) throw new UsageError('missing a finding id')
+                    const finding = resolveFindingId(db, id)
+                    if (command === 'fix' && dry) {
+                        const plan = await planFix(fixEnv, finding.id, true)
+                        print({ plan }, () => planText(plan))
+                        return 0
+                    }
+                    const reason = flag(parsed, 'reason')
+                    setIntent(db, finding.id, command as Intent, {
+                        actor: 'user',
+                        now: now(),
+                        reason,
+                    })
+                    const result = await processIntent(fixEnv, finding.id)
+                    print(
+                        { result },
+                        () =>
+                            `${finding.id.slice(0, 8)}: ${command} ${result.status}${result.reason ? `: ${result.reason}` : ''}`,
+                    )
+                    return result.status === 'done' ? 0 : 1
                 }
                 case 'pause':
                 case 'resume': {
@@ -914,6 +983,7 @@ const COMMANDS = new Set([
     'reject',
     'undo',
     'fix',
+    'attempts',
     'pause',
     'resume',
     'log',
@@ -928,3 +998,32 @@ const COMMANDS = new Set([
     'digest',
     'doctor',
 ])
+
+function planText(plan: Awaited<ReturnType<typeof planFix>>): string {
+    return [
+        `${plan.findingId.slice(0, 8)}: ${plan.eligible ? 'would run' : `would not run (${plan.reason})`}`,
+        `how: ${plan.how}, branch ${plan.branch}`,
+        `proof: ${plan.proof.command} (${plan.proof.strength}, ${plan.proof.source})`,
+        `result: ${plan.outcome}`,
+        ...plan.steps.map((step, i) => `  ${i + 1}. ${step}`),
+    ].join('\n')
+}
+
+function queueText(result: Awaited<ReturnType<typeof processQueue>>): string {
+    const lines = [
+        ...result.watched.map(
+            (w) => `watch ${w.findingId.slice(0, 8)}: ${w.outcome}`,
+        ),
+        ...result.intents.map(
+            (i) =>
+                `${i.intent} ${i.findingId.slice(0, 8)}: ${i.status}${i.reason ? `: ${i.reason}` : ''}`,
+        ),
+        ...result.attempts.map(
+            (a) =>
+                `fix ${a.findingId.slice(0, 8)}: ${a.status}${a.reason ? `: ${a.reason}` : ''}`,
+        ),
+    ]
+    if (result.parkedUntil)
+        lines.push(`agent queue parked until ${result.parkedUntil}`)
+    return lines.length === 0 ? 'nothing to do' : lines.join('\n')
+}
