@@ -153,16 +153,29 @@ test('vuln: two scans give identical findings and no new events', async () => {
     cleanup()
 })
 
-test('vuln: a missing binary, a crash or a bad output is a failed run that resolves nothing', async () => {
+test('vuln: a crash or a bad output is a failed run, a missing binary a skipped one, and none resolves anything', async () => {
     const good = await vulnCtx()
     const { db, run, cleanup } = await scanned(vuln, good)
     await run()
     const before = snapshot(db)
 
+    const missing = await vulnCtx()
+    const absent: FakeCtx = {
+        ...missing,
+        exec: (cmd, args, opts) =>
+            cmd === 'osv-scanner' ?
+                Promise.reject(
+                    new Error('Executable not found in $PATH: "osv-scanner"'),
+                )
+            :   missing.exec(cmd, args, opts),
+    }
+    const skipped = await scanned(vuln, absent)
+    const skippedRuns = await skipped.run()
+    expect(skippedRuns[0]?.ok).toBe(true)
+    expect(skippedRuns[0]?.skipped).toBe('osv-scanner is not installed')
+    skipped.cleanup()
+
     const broken = [
-        async () => {
-            throw new Error('Executable not found in $PATH: "osv-scanner"')
-        },
         async () => ({
             code: 127,
             stdout: '',
