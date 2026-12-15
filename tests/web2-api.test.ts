@@ -135,7 +135,7 @@ test('serious findings group per app and cause, production first, and automatic 
             fixable: true,
         })
         expect(inbox.attention[0]?.findingIds.toSorted()).toEqual(
-            [ids[1], ids[0]].toSorted(),
+            [ids[1] as string, ids[0] as string].toSorted(),
         )
         expect(inbox.attention[1]?.fixable).toBe(false)
         expect(inbox.needsYou).toEqual([])

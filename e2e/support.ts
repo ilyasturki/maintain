@@ -1,6 +1,13 @@
 import { type ChildProcess, spawn } from 'node:child_process'
 import { resolve } from 'node:path'
-import { type Home, makeHome, seed } from '../tests/kit.ts'
+import {
+    type Home,
+    type Repo,
+    holdDaemon,
+    makeHome,
+    makeRepo,
+    seed,
+} from '../tests/kit.ts'
 import type { SeedFinding, SeedSpec } from '../tests/seed.ts'
 
 const root = resolve(import.meta.dirname, '..')
@@ -8,6 +15,7 @@ const root = resolve(import.meta.dirname, '..')
 export type Served = {
     url: string
     home: Home
+    repo: Repo | null
     ids: Record<string, string>
     child: ChildProcess
     stop(): void
@@ -70,6 +78,9 @@ export type Key =
     | 'shop'
     | 'prayer'
     | 'dismissed'
+    | 'store'
+    | 'vuln'
+    | 'secret'
 
 export const FIXTURE_KEYS: Record<Key, { app: string; subject: string }> = {
     astro: { app: 'site', subject: 'astro' },
@@ -83,6 +94,72 @@ export const FIXTURE_KEYS: Record<Key, { app: string; subject: string }> = {
     shop: { app: 'shop', subject: 'flake-lock' },
     prayer: { app: 'clock', subject: 'cargo-lock' },
     dismissed: { app: 'tasks', subject: 'old-note' },
+    store: { app: 'store', subject: 'package-lock' },
+    vuln: { app: 'shop', subject: 'bun.lock' },
+    secret: { app: 'gateway', subject: 'prod-key' },
+}
+
+export type ShopRepo = { path: string; base: string; head: string }
+
+const LOCK_BEFORE = Array.from({ length: 260 }, (_, i) => `entry ${i}: 1.0.0`)
+const LOCK_AFTER = Array.from({ length: 260 }, (_, i) => `entry ${i}: 1.0.1`)
+
+export function makeShopRepo(): { repo: Repo; store: ShopRepo } {
+    const repo = makeRepo({
+        files: {
+            'package.json':
+                '{\n  "name": "store",\n  "dependencies": {\n    "left-pad": "1.0.0"\n  }\n}\n',
+            'bun.lock': `${LOCK_BEFORE.join('\n')}\n`,
+        },
+    })
+    const base = repo.git('rev-parse', 'HEAD')
+    repo.git('checkout', '-q', '-b', 'maintain/left-pad-1-0-1')
+    const head = repo.commit('fix(deps): update left-pad to 1.0.1', {
+        'package.json':
+            '{\n  "name": "store",\n  "dependencies": {\n    "left-pad": "1.0.1"\n  }\n}\n',
+        'bun.lock': `${LOCK_AFTER.join('\n')}\n`,
+    })
+    repo.git('checkout', '-q', 'main')
+    return { repo, store: { path: repo.path, base, head } }
+}
+
+const PACKAGE = (name: string, scope: string, severity: string) => ({
+    name,
+    installed: '2.1.0',
+    severity,
+    rule: 'cvss',
+    scope,
+    direct: scope === 'production',
+    via: scope === 'production' ? null : 'webpack',
+    path: scope === 'production' ? [name] : ['webpack', name],
+    fixedIn: severity === 'low' ? null : '2.1.4',
+    advisories: [
+        {
+            id: `GHSA-${name}-0001`,
+            aliases: [],
+            summary: 'Prototype pollution',
+            severity,
+            rule: 'cvss',
+            fixed: '2.1.4',
+        },
+    ],
+})
+
+export const VULN_EVIDENCE = {
+    packages: [
+        ...['express', 'jose', 'sharp'].map((name, i) =>
+            PACKAGE(name, 'production', i === 0 ? 'critical' : 'high'),
+        ),
+        ...Array.from({ length: 11 }, (_, i) =>
+            PACKAGE(
+                `tool-${String(i + 1).padStart(2, '0')}`,
+                'development',
+                i < 4 ? 'high'
+                : i < 8 ? 'medium'
+                : 'low',
+            ),
+        ),
+    ],
 }
 
 function finding(
@@ -93,7 +170,32 @@ function finding(
     return { app, subject, ...rest }
 }
 
-export function fixtureSpec(): SeedSpec {
+type SeedEvent = NonNullable<SeedFinding['events']>[number]
+
+function journal(): SeedEvent[] {
+    const detected: SeedEvent[] = Array.from({ length: 64 }, (_, i) => ({
+        ts: agoIso(60 * 5 + i * 17),
+        actor: i % 4 === 0 ? 'user' : 'watcher',
+        action: 'detected',
+    }))
+    const proofs: SeedEvent[] = ['gate:paths', 'gate:proof', 'install'].map(
+        (name, i) => ({
+            ts: agoIso(25 - i),
+            actor: 'runner',
+            action: 'proof_passed',
+            detail: { attempt: 1, name, detail: 'ok' },
+        }),
+    )
+    const mode: SeedEvent = {
+        ts: agoIso(20),
+        actor: 'user',
+        action: 'mode_changed',
+        detail: { from: null, to: 'propose' },
+    }
+    return [...detected, mode, ...proofs]
+}
+
+export function fixtureSpec(store?: ShopRepo): SeedSpec {
     const merged = (minutes: number) => [
         {
             ts: agoIso(minutes),
@@ -112,6 +214,13 @@ export function fixtureSpec(): SeedSpec {
             { id: 'todo', stacks: ['bun'] },
             { id: 'tasks', stacks: ['go'] },
             { id: 'shop', stacks: ['bun', 'nix'], tier: 'prod' },
+            {
+                id: 'store',
+                stacks: ['bun'],
+                tier: 'prod',
+                mode: 'propose',
+                path: store?.path,
+            },
             { id: 'clock', stacks: ['rust'] },
             ...quiet,
         ],
@@ -364,6 +473,74 @@ export function fixtureSpec(): SeedSpec {
                 mergedAt: agoIso(60 * 50),
                 events: merged(60 * 50),
             }),
+            finding('store', {
+                watcher: 'security',
+                detector: 'security/vuln',
+                kind: 'vuln',
+                severity: 'high',
+                state: 'proposed',
+                fix: 'deterministic',
+                title: '1 vulnerable package: left-pad',
+                detail: 'bun.lock locks 1 package with known security problems, 1 of them reachable in production.',
+                evidence: {
+                    packages: [PACKAGE('left-pad', 'production', 'high')],
+                },
+                recipe: {
+                    commands: [['bun', 'update', 'left-pad']],
+                    allowedPaths: ['package.json', 'bun.lock'],
+                },
+                branch: 'maintain/left-pad-1-0-1',
+                attempts: [
+                    {
+                        how: 'recipe',
+                        outcome: 'proposed',
+                        baseSha: store?.base,
+                        headSha: store?.head,
+                        branch: 'maintain/left-pad-1-0-1',
+                        proofs: [
+                            'gate:paths',
+                            'gate:tests-kept',
+                            'gate:no-secret',
+                            'gate:proof',
+                            'gate:detector-clean',
+                            'gate:no-new-findings',
+                            'gate:test-integrity',
+                            'install',
+                            'baseline',
+                        ].map((name) => proof(name, 'ok')),
+                        diff: {
+                            files: [
+                                { path: 'bun.lock', added: 260, removed: 260 },
+                                { path: 'package.json', added: 1, removed: 1 },
+                            ],
+                            total: { added: 261, removed: 261 },
+                        },
+                    },
+                ],
+            }),
+            finding('vuln', {
+                watcher: 'security',
+                detector: 'security/vuln',
+                kind: 'vuln',
+                severity: 'critical',
+                fix: 'deterministic',
+                title: '14 vulnerable packages, 3 of them used in production',
+                detail: 'bun.lock locks 14 packages with known security problems, 3 of them reachable in production.',
+                evidence: VULN_EVIDENCE,
+                recipe: {
+                    commands: [['bun', 'update']],
+                    allowedPaths: ['package.json', 'bun.lock'],
+                },
+            }),
+            finding('secret', {
+                watcher: 'security',
+                kind: 'secret',
+                severity: 'critical',
+                fix: 'manual',
+                title: 'A production key is tracked (config/prod.key)',
+                detail: 'config/prod.key is tracked in git.',
+                evidence: { path: 'config/prod.key' },
+            }),
             finding('dismissed', {
                 watcher: 'hygiene',
                 kind: 'dirty',
@@ -372,23 +549,20 @@ export function fixtureSpec(): SeedSpec {
                 fix: 'none',
                 title: 'Uncommitted notes older than 7 days',
                 dismissReason: 'scratch notes, on purpose',
-                events: Array.from({ length: 64 }, (_, i) => ({
-                    ts: agoIso(60 * 5 + i * 17),
-                    actor:
-                        i % 4 === 0 ? ('user' as const) : ('watcher' as const),
-                    action: 'detected',
-                })),
+                events: journal(),
             }),
         ],
     }
 }
 
 export async function serveFixture(
-    spec: SeedSpec = fixtureSpec(),
-    options: { host?: string; token?: string } = {},
+    spec?: SeedSpec,
+    options: { host?: string; token?: string; daemon?: boolean } = {},
 ): Promise<Served> {
     const home = makeHome()
-    seed(home, spec)
+    const store = spec === undefined ? makeShopRepo() : null
+    seed(home, spec ?? fixtureSpec(store?.store))
+    if (options.daemon) holdDaemon(home.env.MAINTAIN_HOME as string)
     const { url, child } = await startServe(home, options)
     const ids: Record<string, string> = {}
     const response = await fetch(`${url}/api/findings?state=all`, {
@@ -408,10 +582,12 @@ export async function serveFixture(
     return {
         url,
         home,
+        repo: store?.repo ?? null,
         ids,
         child,
         stop: () => {
             child.kill()
+            store?.repo.cleanup()
             home.cleanup()
         },
     }

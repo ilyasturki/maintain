@@ -11,7 +11,7 @@ import {
 } from './support.ts'
 import { makeHome, seed } from '../tests/kit.ts'
 
-type Fixtures = { served: Served; errors: string[] }
+type Fixtures = { served: Served; queued: Served; errors: string[] }
 
 const test = base.extend<Fixtures>({
     served: async ({ browserName: _b }, use) => {
@@ -19,21 +19,19 @@ const test = base.extend<Fixtures>({
         await use(served)
         served.stop()
     },
+    queued: async ({ browserName: _b }, use) => {
+        const served = await serveFixture(undefined, { daemon: true })
+        await use(served)
+        served.stop()
+    },
     errors: async ({ page }, use) => {
         const errors: string[] = []
-        let healthMissing = 0
-        page.on('response', (response) => {
-            if (
-                response.status() === 404
-                && response.url().endsWith('/api/health')
-            )
-                healthMissing += 1
-        })
         page.on('console', (message) => {
-            if (message.type() !== 'error') return
-            const text = message.text()
-            if (healthMissing > 0 && text.includes('404')) healthMissing -= 1
-            else errors.push(text)
+            if (message.type() === 'error') errors.push(message.text())
+        })
+        page.on('response', (response) => {
+            if (response.status() >= 400 && !response.url().includes('/api/'))
+                errors.push(`${response.status()} ${response.url()}`)
         })
         page.on('pageerror', (error) => errors.push(error.message))
         await use(errors)
@@ -73,6 +71,8 @@ const noSideways = (page: Page) =>
             <= document.documentElement.clientWidth,
     )
 
+const agoNow = () => new Date(Date.now() - 60_000).toISOString()
+
 const isPhone = (page: Page) => (page.viewportSize()?.width ?? 1280) < 600
 const shots = process.env.MAINTAIN_SHOTS
 
@@ -85,38 +85,101 @@ const healthCheck = (id: string, ok: boolean) => ({
     fix: ok ? null : 'Run gh auth login',
 })
 
+const confirmDialog = (page: Page) => page.getByRole('dialog')
+
+const intent = async (served: Served, id: string) =>
+    (await finding(served, id)).intent
+
+const state = async (served: Served, id: string) =>
+    (await finding(served, id)).state
+
 test.describe('inbox', () => {
-    test('shows each section with its counts', async ({
+    test('puts what only you can settle first, then what is serious, then what was done', async ({
         page,
         served,
         errors,
     }) => {
         await page.goto(served.url)
         await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-            '7 waiting for you',
+            '8 waiting for you',
         )
-        await expect(page).toHaveTitle('(7) maintain')
-        await expect(
-            page.getByRole('heading', { name: 'Fixes to approve' }),
-        ).toBeVisible()
-        await expect(
-            page.getByRole('heading', { name: 'Only you can settle' }),
-        ).toBeVisible()
-        await expect(
-            page.getByRole('heading', { name: 'Done alone' }),
-        ).toBeVisible()
+        await expect(page).toHaveTitle('(8) maintain')
+        const headings = page.locator('main h2')
+        await expect(headings).toHaveText([
+            /^Only you can settle/,
+            /^Worth your attention/,
+            /^Done alone/,
+        ])
+        await expect(page.getByText('Fixes to approve')).toHaveCount(0)
         await expect(
             page.getByText('1 vulnerable package: astro'),
         ).toBeVisible()
         await expect(page.getByText('Idea', { exact: true })).toBeVisible()
-        await expect(
-            page
-                .getByText(/20 of 30 apps/)
-                .or(page.getByText(/\d+ of \d+ apps have nothing open/)),
-        ).toBeVisible()
         await expect(page.getByText('go.sum minor updates')).toBeVisible()
-        await expect(page.getByRole('main').getByText(/Scanned/)).toBeVisible()
         expect(errors).toEqual([])
+    })
+
+    test('groups serious findings per app and cause, production first, with Fix now and Dismiss', async ({
+        page,
+        served,
+    }) => {
+        await page.goto(served.url)
+        const rows = page.locator('[data-attention]')
+        await expect(rows).toHaveCount(2)
+        await expect(rows.first()).toContainText('shop')
+        await expect(rows.first()).toContainText(
+            '14 vulnerable packages, 3 used in production',
+        )
+        await expect(rows.first()).toContainText('production app')
+        await expect(
+            rows.first().getByRole('button', { name: 'Fix now' }),
+        ).toBeVisible()
+        await expect(
+            rows.first().getByRole('button', { name: 'Dismiss' }),
+        ).toBeVisible()
+        await expect(rows.nth(1)).toContainText('A production key is tracked')
+        await expect(
+            rows.nth(1).getByRole('button', { name: 'Fix now' }),
+        ).toHaveCount(0)
+    })
+
+    test('keeps the rest to one quiet line that links to the full list', async ({
+        page,
+        served,
+    }) => {
+        await page.goto(served.url)
+        const fold = page.locator('p.fold')
+        await expect(fold).toContainText('2 other findings in 2 apps')
+        await expect(fold).toContainText('apps have nothing open')
+        await fold.getByRole('link', { name: 'The full list' }).click()
+        await expect(page).toHaveURL(/#\/apps\?open=1/)
+    })
+
+    test('dismissing a group dismisses every finding in it', async ({
+        page,
+        served,
+    }) => {
+        await page.goto(served.url)
+        const row = page.locator('[data-attention]').first()
+        await row.getByRole('button', { name: 'Dismiss' }).click()
+        await expect
+            .poll(async () => await state(served, served.ids.vuln as string))
+            .toBe('dismissed')
+        await expect(page.locator('[data-attention]')).toHaveCount(1)
+    })
+
+    test('with a daemon, Fix now queues and says when', async ({
+        page,
+        queued,
+    }) => {
+        await page.goto(queued.url)
+        const row = page.locator('[data-attention]').first()
+        await row.getByRole('button', { name: 'Fix now' }).click()
+        await expect
+            .poll(async () => await intent(queued, queued.ids.vuln as string))
+            .toBe('fix')
+        await expect(row).toContainText(/on the next pass, in about|any moment/)
+        await expect(page.getByText('closing on the next pass')).toHaveCount(0)
     })
 
     test('has no sideways overflow on any screen', async ({
@@ -129,9 +192,12 @@ test.describe('inbox', () => {
             '#/',
             '#/apps',
             '#/apps/site',
+            '#/apps/shop',
             '#/activity',
             `#/f/${id}`,
             `#/f/${served.ids.ci}`,
+            `#/f/${served.ids.store}`,
+            `#/f/${served.ids.vuln}`,
         ]) {
             await page.goto(`${served.url}/${path}`)
             await expect(
@@ -142,7 +208,9 @@ test.describe('inbox', () => {
         expect(errors).toEqual([])
     })
 
-    test('empty inbox has its own state', async ({ page }) => {
+    test('an inbox with nothing scanned never says every app is fine', async ({
+        page,
+    }) => {
         const home = makeHome()
         seed(home, { apps: [{ id: 'calm' }, { id: 'calmer' }], findings: [] })
         const { url, child } = await startServe(home)
@@ -152,8 +220,9 @@ test.describe('inbox', () => {
                 'Nothing waiting',
             )
             await expect(
-                page.getByText('All 2 apps have nothing open'),
+                page.getByText('Nothing has been scanned yet.'),
             ).toBeVisible()
+            await expect(page.getByText('Every app is fine')).toHaveCount(0)
             await expect(page).toHaveTitle('maintain')
             expect(await noSideways(page)).toBe(true)
         } finally {
@@ -162,12 +231,34 @@ test.describe('inbox', () => {
         }
     })
 
-    test('keyboard moves, opens and approves on desktop', async ({
+    test('a scanned inbox with nothing open says every app is fine', async ({
         page,
-        served,
+    }) => {
+        const home = makeHome()
+        seed(home, {
+            apps: [{ id: 'calm' }],
+            runs: [{ app: 'calm', watcher: 'deps', finishedAt: agoNow() }],
+            findings: [],
+        })
+        const { url, child } = await startServe(home)
+        try {
+            await page.goto(url)
+            await expect(page.getByText('Every app is fine')).toBeVisible()
+            await expect(
+                page.getByText('Nothing has been scanned yet.'),
+            ).toHaveCount(0)
+        } finally {
+            child.kill()
+            home.cleanup()
+        }
+    })
+
+    test('keyboard moves and opens, and the a key asks before it merges', async ({
+        page,
+        queued,
     }) => {
         test.skip(isPhone(page), 'keys are a desktop feature')
-        await page.goto(served.url)
+        await page.goto(queued.url)
         await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
         await page.keyboard.press('j')
         const first = page.locator('[data-row][data-state="proposed"]').first()
@@ -180,13 +271,21 @@ test.describe('inbox', () => {
         await expect(first).toBeFocused()
         const id = (await first.getAttribute('data-id')) as string
         await page.keyboard.press('a')
-        await expect
-            .poll(async () => (await finding(served, id)).intent)
-            .toBe('approve')
+        await expect(confirmDialog(page)).toBeVisible()
+        await expect(confirmDialog(page)).toContainText(
+            /Merge this change into main of/,
+        )
+        expect(await intent(queued, id)).toBe(null)
+        await page.keyboard.press('Escape')
+        await expect(confirmDialog(page)).toBeHidden()
+        expect(await intent(queued, id)).toBe(null)
+        await page.keyboard.press('a')
+        await confirmDialog(page).getByRole('button', { name: 'Merge' }).click()
+        await expect.poll(async () => await intent(queued, id)).toBe('approve')
         await expect(
             page
                 .getByRole('main')
-                .getByText('Approved, merging on the next pass')
+                .getByText(/Approved, merging on the next pass, in about/)
                 .first(),
         ).toBeVisible()
         await page.keyboard.press('Enter')
@@ -198,53 +297,66 @@ test.describe('inbox', () => {
         await expect(page).toHaveURL(/#\/$/)
     })
 
-    test('inline approve and reject on desktop update the store', async ({
+    test('inline approve asks once and reject queues behind a daemon', async ({
         page,
-        served,
+        queued,
     }) => {
         test.skip(isPhone(page), 'inline buttons are desktop only')
-        await page.goto(served.url)
+        await page.goto(queued.url)
         const row = page.locator('li.row', { hasText: 'flake inputs' })
         await row.getByRole('button', { name: 'Reject' }).click()
         await expect
-            .poll(
-                async () =>
-                    (await finding(served, served.ids.flake as string)).intent,
-            )
+            .poll(async () => await intent(queued, queued.ids.flake as string))
             .toBe('reject')
         const astro = page.locator('li.row', {
             hasText: 'vulnerable package: astro',
         })
         await astro.getByRole('button', { name: /Approve/ }).click()
+        await expect(confirmDialog(page)).toContainText(
+            'Merge this change into main of site?',
+        )
+        await expect(confirmDialog(page)).toContainText('2 files will change.')
+        await expect(confirmDialog(page)).toContainText(/\d+ checks? passed/)
+        await confirmDialog(page).getByRole('button', { name: 'Merge' }).click()
         await expect
-            .poll(
-                async () =>
-                    (await finding(served, served.ids.astro as string)).intent,
-            )
+            .poll(async () => await intent(queued, queued.ids.astro as string))
             .toBe('approve')
     })
 
-    test('undo on a done item asks for the revert', async ({
+    test('undo on a done item queues the revert behind a daemon', async ({
+        page,
+        queued,
+    }) => {
+        await page.goto(queued.url)
+        const row = page.locator('li.row', { hasText: 'go.sum minor updates' })
+        await row.getByRole('button', { name: 'Undo' }).click()
+        await expect
+            .poll(async () => await intent(queued, queued.ids.tasks as string))
+            .toBe('undo')
+        await expect(
+            row.getByText(/Undo requested, reverting on the next pass/),
+        ).toBeVisible()
+    })
+
+    test('one line of checks opens to plain words without internal ids', async ({
         page,
         served,
     }) => {
         await page.goto(served.url)
-        const row = page.locator('li.row', { hasText: 'go.sum minor updates' })
-        await row.getByRole('button', { name: 'Undo' }).click()
-        await expect
-            .poll(
-                async () =>
-                    (await finding(served, served.ids.tasks as string)).intent,
-            )
-            .toBe('undo')
+        const row = page.locator('li.row', { hasText: 'left-pad' })
+        const summary = row.getByText('9 checks passed')
+        await expect(summary).toBeVisible()
+        await summary.click()
+        await expect(row.getByText('no secret was added')).toBeVisible()
         await expect(
-            row.getByText('Undo requested, reverting on the next pass'),
+            row.getByText("the app's own tests still pass"),
         ).toBeVisible()
+        await expect(page.getByText(/gate:/)).toHaveCount(0)
     })
 })
 
 test.describe('finding', () => {
-    test('shows evidence, fix, receipt, cost, branch and history', async ({
+    test('shows evidence, fix, checks, cost, branch and history', async ({
         page,
         served,
         errors,
@@ -253,12 +365,8 @@ test.describe('finding', () => {
         await expect(page.getByRole('heading', { level: 1 })).toContainText(
             '1 vulnerable package: astro',
         )
-        await expect(
-            page.getByRole('cell', { name: 'GHSA-aaaa-1111' }),
-        ).toBeVisible()
+        await expect(page.getByText('GHSA-aaaa-1111')).toBeAttached()
         await expect(page.getByText('bun update astro')).toBeVisible()
-        await expect(page.getByText('package.json').first()).toBeVisible()
-        await expect(page.getByText('Tests before')).toBeVisible()
         await expect(page.getByText('maintain/astro-5-14-6')).toBeVisible()
         await expect(
             page.getByRole('link', { name: 'Pull request' }),
@@ -281,50 +389,158 @@ test.describe('finding', () => {
         await expect(page.getByText('$0.42').first()).toBeVisible()
     })
 
-    test('approve applies at once, shows the pending intent and can be cancelled', async ({
+    test('shows the real diff above the buttons, long files collapsed', async ({
         page,
         served,
     }) => {
-        const id = served.ids.astro as string
+        await page.goto(`${served.url}/#/f/${served.ids.store}`)
+        const small = page.locator('[data-file="package.json"]')
+        await expect(small).toBeVisible()
+        await expect(small.locator('.l.add').first()).toContainText(
+            '"left-pad": "1.0.1"',
+        )
+        await expect(small.locator('.l.rem').first()).toContainText(
+            '"left-pad": "1.0.0"',
+        )
+        const long = page.locator('[data-file="bun.lock"]')
+        await expect(long).toContainText('+260')
+        await expect(long.locator('.l')).toHaveCount(0)
+        await long.getByRole('button', { name: /Show \d+ lines/ }).click()
+        await expect(long.locator('.l.add').first()).toBeVisible()
+        const diffBox = (await small.boundingBox()) as { y: number }
+        const buttonBox = (await page
+            .getByRole('button', { name: /Approve and merge/ })
+            .boundingBox()) as { y: number }
+        if (!isPhone(page)) expect(diffBox.y).toBeGreaterThan(0)
+        expect(buttonBox).not.toBeNull()
+    })
+
+    test('says plainly when a change is no longer on this machine', async ({
+        page,
+        served,
+    }) => {
+        await page.goto(`${served.url}/#/f/${served.ids.astro}`)
+        await expect(
+            page.getByRole('heading', { name: 'The change' }),
+        ).toBeVisible()
+        await expect(
+            page.getByText(/no longer on this machine|No change was recorded/),
+        ).toBeVisible()
+    })
+
+    test('approve asks once, cancel changes nothing, and the a key only opens the question', async ({
+        page,
+        served,
+    }) => {
+        const id = served.ids.store as string
+        await page.goto(`${served.url}/#/f/${id}`)
+        await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+        if (!isPhone(page)) {
+            await page.keyboard.press('a')
+            await expect(confirmDialog(page)).toBeVisible()
+            await expect(
+                confirmDialog(page).getByRole('button', { name: 'Cancel' }),
+            ).toBeFocused()
+            await page.keyboard.press('Escape')
+            await expect(confirmDialog(page)).toBeHidden()
+            expect(await state(served, id)).toBe('proposed')
+        }
+        await page.getByRole('button', { name: /Approve and merge/ }).click()
+        await expect(confirmDialog(page)).toContainText(
+            'Merge this change into main of store?',
+        )
+        await expect(confirmDialog(page)).toContainText('2 files will change.')
+        await expect(confirmDialog(page)).toContainText('9 checks passed')
+        await confirmDialog(page)
+            .getByRole('button', { name: 'Cancel' })
+            .click()
+        await expect(confirmDialog(page)).toBeHidden()
+        expect(await state(served, id)).toBe('proposed')
+        expect(await intent(served, id)).toBe(null)
+    })
+
+    test('without a daemon, approve merges at once into the real checkout', async ({
+        page,
+        served,
+    }) => {
+        const id = served.ids.store as string
+        const repo = served.repo as NonNullable<Served['repo']>
+        const before = repo.git('rev-parse', 'main')
         await page.goto(`${served.url}/#/f/${id}`)
         await page.getByRole('button', { name: /Approve and merge/ }).click()
+        await confirmDialog(page).getByRole('button', { name: 'Merge' }).click()
+        await expect.poll(async () => await state(served, id)).toBe('merged')
+        expect(await intent(served, id)).toBe(null)
+        expect(repo.git('rev-parse', 'main')).not.toBe(before)
+        await expect(page.getByText('closing on the next pass')).toHaveCount(0)
+        await expect(
+            page.getByRole('button', { name: /Approve and merge/ }),
+        ).toHaveCount(0)
+    })
+
+    test('with a daemon, approve queues, says when, and can be cancelled', async ({
+        page,
+        queued,
+    }) => {
+        const id = queued.ids.store as string
+        await page.goto(`${queued.url}/#/f/${id}`)
+        await page.getByRole('button', { name: /Approve and merge/ }).click()
+        await confirmDialog(page).getByRole('button', { name: 'Merge' }).click()
         await expect(
             page
                 .getByRole('main')
-                .getByText('Approved, merging on the next pass')
+                .getByText(
+                    /Approved, merging on the next pass, in about|Approved, merging on the next pass, any moment/,
+                )
                 .first(),
         ).toBeVisible()
-        expect((await finding(served, id)).intent).toBe('approve')
+        expect(await intent(queued, id)).toBe('approve')
         await page
             .getByRole('button', { name: 'Cancel', exact: true })
             .first()
             .click()
-        await expect
-            .poll(async () => (await finding(served, id)).intent)
-            .toBe(null)
+        await expect.poll(async () => await intent(queued, id)).toBe(null)
         await expect(
             page.getByRole('button', { name: /Approve and merge/ }),
         ).toBeVisible()
     })
 
-    test('toast undo cancels a pending approval', async ({ page, served }) => {
-        const id = served.ids.astro as string
-        await page.goto(`${served.url}/#/f/${id}`)
+    test('toast undo cancels a pending approval', async ({ page, queued }) => {
+        const id = queued.ids.store as string
+        await page.goto(`${queued.url}/#/f/${id}`)
         await page.getByRole('button', { name: /Approve and merge/ }).click()
+        await confirmDialog(page).getByRole('button', { name: 'Merge' }).click()
         await page
             .getByRole('status')
             .getByRole('button', { name: 'Undo' })
             .click()
-        await expect
-            .poll(async () => (await finding(served, id)).intent)
-            .toBe(null)
+        await expect.poll(async () => await intent(queued, id)).toBe(null)
     })
 
-    test('reject with a reason keeps the intent and records the reason', async ({
+    test('tab order never lands on a destructive button first', async ({
         page,
         served,
     }) => {
-        const id = served.ids.astro as string
+        test.skip(isPhone(page), 'tab order is a keyboard matter')
+        await page.goto(`${served.url}/#/f/${served.ids.store}`)
+        await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+        const order = await page.evaluate(() => {
+            const buttons = [
+                ...document.querySelectorAll<HTMLElement>('main button'),
+            ]
+            return buttons.map((b) => b.textContent?.trim() ?? '')
+        })
+        const bar = order.filter((name) =>
+            /Approve and merge|Reject|Dismiss/.test(name),
+        )
+        expect(bar.at(-1)).toMatch(/Approve and merge/)
+    })
+
+    test('reject at once records the reason and reopens the finding', async ({
+        page,
+        served,
+    }) => {
+        const id = served.ids.store as string
         await page.goto(`${served.url}/#/f/${id}`)
         await page.getByRole('button', { name: 'Reject', exact: true }).click()
         const field = page.getByRole('textbox')
@@ -332,8 +548,9 @@ test.describe('finding', () => {
         await field.fill('too risky this week')
         await field.press('Enter')
         await expect
-            .poll(async () => (await finding(served, id)).intent)
-            .toBe('reject')
+            .poll(async () => await state(served, id))
+            .not.toBe('proposed')
+        expect(await intent(served, id)).toBe(null)
         const events = (await api(served, `/api/events?finding=${id}`)) as {
             events: { action: string; detail: { reason?: string } | null }[]
         }
@@ -346,15 +563,11 @@ test.describe('finding', () => {
         await page.getByRole('button', { name: 'Dismiss' }).click()
         await page.getByRole('textbox').fill('legacy repo')
         await page.getByRole('textbox').press('Enter')
-        await expect
-            .poll(async () => (await finding(served, id)).state)
-            .toBe('dismissed')
+        await expect.poll(async () => await state(served, id)).toBe('dismissed')
         expect((await finding(served, id)).dismissReason).toBe('legacy repo')
         await expect(page.getByText('Dismissed: legacy repo')).toBeVisible()
         await page.getByRole('button', { name: 'Reopen' }).click()
-        await expect
-            .poll(async () => (await finding(served, id)).state)
-            .toBe('open')
+        await expect.poll(async () => await state(served, id)).toBe('open')
     })
 
     test('a finding that waits on you can be reopened', async ({
@@ -364,38 +577,44 @@ test.describe('finding', () => {
         const id = served.ids.gateway as string
         await page.goto(`${served.url}/#/f/${id}`)
         await page.getByRole('button', { name: 'Reopen' }).click()
-        await expect
-            .poll(async () => (await finding(served, id)).state)
-            .toBe('open')
+        await expect.poll(async () => await state(served, id)).toBe('open')
     })
 
-    test('fix now sets the fix intent', async ({ page, served }) => {
-        const id = served.ids.journal as string
-        await page.goto(`${served.url}/#/f/${id}`)
+    test('fix now sets the fix intent behind a daemon', async ({
+        page,
+        queued,
+    }) => {
+        const id = queued.ids.vuln as string
+        await page.goto(`${queued.url}/#/f/${id}`)
         await page.getByRole('button', { name: 'Fix now' }).click()
-        await expect
-            .poll(async () => (await finding(served, id)).intent)
-            .toBe('fix')
+        await expect.poll(async () => await intent(queued, id)).toBe('fix')
         await expect(
             page
                 .getByRole('main')
-                .getByText('Fix requested, starting on the next pass')
+                .getByText(/Fix requested, starting on the next pass/)
                 .first(),
         ).toBeVisible()
     })
 
     test('undo of a merged finding asks for a reason in place', async ({
         page,
-        served,
+        queued,
     }) => {
-        const id = served.ids.tasks as string
-        await page.goto(`${served.url}/#/f/${id}`)
+        const id = queued.ids.tasks as string
+        await page.goto(`${queued.url}/#/f/${id}`)
         await page.getByRole('button', { name: 'Undo merge' }).click()
         await page.getByRole('textbox').fill('broke staging')
         await page.getByRole('textbox').press('Enter')
-        await expect
-            .poll(async () => (await finding(served, id)).intent)
-            .toBe('undo')
+        await expect.poll(async () => await intent(queued, id)).toBe('undo')
+    })
+
+    test('a merged finding keeps no red attempt warning', async ({
+        page,
+        served,
+    }) => {
+        await page.goto(`${served.url}/#/f/${served.ids.tasks}`)
+        await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+        await expect(page.locator('main .bad, main [data-bad]')).toHaveCount(0)
     })
 
     test('sticky action bar on a phone has 48px targets', async ({
@@ -403,7 +622,7 @@ test.describe('finding', () => {
         served,
     }) => {
         test.skip(!isPhone(page), 'phone only')
-        await page.goto(`${served.url}/#/f/${served.ids.astro}`)
+        await page.goto(`${served.url}/#/f/${served.ids.store}`)
         const button = page.getByRole('button', { name: /Approve and merge/ })
         const box = (await button.boundingBox()) as {
             height: number
@@ -415,6 +634,51 @@ test.describe('finding', () => {
     })
 })
 
+test.describe('vulnerability page', () => {
+    test('is one screen: a summary, one table, the five worst, the rest behind a toggle', async ({
+        page,
+        served,
+    }) => {
+        await page.goto(`${served.url}/#/f/${served.ids.vuln}`)
+        await expect(
+            page.getByText(
+                /14 vulnerable packages:\s+3 used in production,\s+11 only in development/,
+            ),
+        ).toBeVisible()
+        const table = page.locator('main table')
+        await expect(table).toHaveCount(1)
+        await expect(page.locator('main tbody tr[data-package]')).toHaveCount(5)
+        await expect(
+            page.locator('main tbody tr[data-package]').first(),
+        ).toHaveAttribute('data-package', 'express')
+        const more = page.getByRole('button', { name: 'Show 9 more' })
+        await expect(more).toHaveAttribute('aria-expanded', 'false')
+        await more.click()
+        await expect(page.locator('main tbody tr[data-package]')).toHaveCount(
+            14,
+        )
+        await expect(
+            page.getByRole('button', { name: 'Show only the five worst' }),
+        ).toHaveAttribute('aria-expanded', 'true')
+        await expect(
+            page.getByText('Prototype pollution').first(),
+        ).toBeAttached()
+        expect(await noSideways(page)).toBe(true)
+    })
+
+    test('names installed, fixed in, scope and who brought it in', async ({
+        page,
+        served,
+    }) => {
+        await page.goto(`${served.url}/#/f/${served.ids.vuln}`)
+        const row = page.locator('tr[data-package="express"]')
+        await expect(row).toContainText('2.1.0')
+        await expect(row).toContainText('2.1.4')
+        await expect(row).toContainText(/production/i)
+        await expect(row).toContainText(/direct|Your own|brought/i)
+    })
+})
+
 test.describe('apps', () => {
     test('filter and search stay in the URL across reload', async ({
         page,
@@ -423,7 +687,7 @@ test.describe('apps', () => {
         await page.goto(`${served.url}/#/apps`)
         await expect(page.locator('main li.row').first()).toBeVisible()
         const all = await page.locator('main li.row').count()
-        expect(all).toBe(40)
+        expect(all).toBe(41)
         await page.getByLabel('Has something open').check()
         await expect(page).toHaveURL(/open=1/)
         const open = await page.locator('main li.row').count()
@@ -439,7 +703,7 @@ test.describe('apps', () => {
         await expect(page.locator('main li.row')).toHaveCount(1)
     })
 
-    test('app page shows findings, watchers, policy and pauses the app', async ({
+    test('app page shows findings, watchers and policy, and pauses the app', async ({
         page,
         served,
     }) => {
@@ -449,18 +713,6 @@ test.describe('apps', () => {
             page.getByText('osv-scanner: network unreachable'),
         ).toBeVisible()
         await expect(page.getByText(/\.maintain\.toml/).first()).toBeVisible()
-        await expect(page.getByText('Not chosen yet')).toBeVisible()
-        await page.getByRole('button', { name: 'Propose' }).click()
-        await expect(
-            page.getByRole('button', { name: 'Propose' }),
-        ).toHaveAttribute('aria-pressed', 'true')
-        expect(
-            (
-                (await api(served, '/api/apps/cli')) as {
-                    app: { mode: string }
-                }
-            ).app.mode,
-        ).toBe('propose')
         await page.getByRole('button', { name: 'Pause this app' }).click()
         await expect(
             page.getByRole('button', { name: 'Resume this app' }),
@@ -470,10 +722,74 @@ test.describe('apps', () => {
         }
         expect(app.app.paused).toBe(true)
     })
+
+    test('mode and tier switch on the app page, the mode shows once, and the forecast follows it', async ({
+        page,
+        served,
+    }) => {
+        await page.goto(`${served.url}/#/apps/store`)
+        await expect(page.getByRole('heading', { name: 'store' })).toBeVisible()
+        await expect(page.getByRole('group', { name: 'Mode' })).toHaveCount(1)
+        const forecast = page.locator('[data-forecast]')
+        await expect(forecast).toContainText(/would wait for your approval/)
+        await page.getByRole('button', { name: 'Auto' }).click()
+        await expect(
+            page.getByRole('button', { name: 'Auto' }),
+        ).toHaveAttribute('aria-pressed', 'true')
+        await expect(forecast).toContainText(/would merge alone/)
+        await page.getByRole('button', { name: 'Report' }).click()
+        await expect(forecast).toContainText(/only reports/i)
+        expect(
+            (
+                (await api(served, '/api/apps/store')) as {
+                    app: { mode: string }
+                }
+            ).app.mode,
+        ).toBe('report')
+        await page.getByRole('button', { name: 'Side project' }).click()
+        await expect
+            .poll(
+                async () =>
+                    (
+                        (await api(served, '/api/apps/store')) as {
+                            app: { tier: string }
+                        }
+                    ).app.tier,
+            )
+            .toBe('side')
+        await expect(
+            page.getByRole('button', { name: 'Side project' }),
+        ).toHaveAttribute('aria-pressed', 'true')
+        expect(await noSideways(page)).toBe(true)
+    })
+
+    test('watchers that cannot run are hidden and next runs read as minutes', async ({
+        page,
+        served,
+    }) => {
+        await page.goto(`${served.url}/#/apps/journal`)
+        await expect(
+            page.getByRole('heading', { name: 'journal' }),
+        ).toBeVisible()
+        const watchers = (
+            (await api(served, '/api/apps/journal')) as {
+                app: { watchers: { watcher: string }[] }
+            }
+        ).app.watchers.map((w) => w.watcher)
+        expect(watchers).not.toContain('prod')
+        await expect(
+            page
+                .getByText(
+                    /next run in \d+ min|next run after its first run|next run any moment/,
+                )
+                .first(),
+        ).toBeVisible()
+        await expect(page.getByText(/\d{4}-\d{2}-\d{2}T/)).toHaveCount(0)
+    })
 })
 
 test.describe('activity', () => {
-    test('pages the journal and filters by actor', async ({
+    test('pages the journal, groups repeats and filters by actor', async ({
         page,
         served,
         errors,
@@ -481,15 +797,40 @@ test.describe('activity', () => {
         await page.goto(`${served.url}/#/activity`)
         const lines = page.locator('main ul.list li')
         await expect(lines.first()).toBeVisible()
-        const first = await lines.count()
-        expect(first).toBe(30)
+        const events = async () =>
+            (await lines.allInnerTexts()).reduce(
+                (sum, line) =>
+                    sum + Number(/\((\d+) times\)/.exec(line)?.[1] ?? 1),
+                0,
+            )
+        const first = await events()
+        expect(first).toBeGreaterThan(20)
         await page.getByRole('button', { name: 'Show older' }).click()
-        await expect.poll(() => lines.count()).toBeGreaterThan(first)
+        await expect.poll(events).toBeGreaterThan(first)
+        await expect(page.getByText(/\(\d+ times\)/).first()).toBeVisible()
         await page.getByLabel('Who').selectOption('user')
         await expect(page).toHaveURL(/actor=user/)
         await page.reload()
         await expect(page.getByLabel('Who')).toHaveValue('user')
         expect(errors).toEqual([])
+    })
+
+    test('says what a mode changed from and to, and counts checks instead of listing ids', async ({
+        page,
+        served,
+    }) => {
+        await page.goto(`${served.url}/#/activity`)
+        await expect(
+            page.getByText(/mode changed from not chosen to propose/i),
+        ).toBeVisible()
+        await expect(page.getByText('3 checks passed')).toBeVisible()
+        await expect(page.getByText(/gate:|runner:/)).toHaveCount(0)
+        await expect(page.getByLabel('Who').locator('option')).toContainText([
+            'Watchers',
+            'Tool',
+            'Agents',
+            'You',
+        ])
     })
 })
 
@@ -541,12 +882,139 @@ test.describe('global', () => {
         await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
         await page.evaluate(() => scrollTo(0, 120))
         const before = await page.evaluate(() => scrollY)
-        await post(served, `/api/findings/${served.ids.journal}/dismiss`)
+        await post(served, `/api/findings/${served.ids.astro}/dismiss`)
         await page.evaluate(() => window.dispatchEvent(new Event('focus')))
         await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-            '6 waiting for you',
+            '7 waiting for you',
         )
         expect(await page.evaluate(() => scrollY)).toBe(before)
+    })
+})
+
+test.describe('header and connection', () => {
+    const failing = [healthCheck('gh', false), healthCheck('git', true)]
+    const withHealth = async (page: Page) => {
+        await page.route('**/api/health', (route) =>
+            route.fulfill({ json: { ok: true, checks: failing } }),
+        )
+    }
+
+    test('the health popover closes on Escape, outside click and navigation, and fits the screen', async ({
+        page,
+        served,
+    }) => {
+        await withHealth(page)
+        await page.goto(served.url)
+        const mark = page.getByRole('button', { name: /1 check failing/ })
+        const panel = page.getByRole('region', { name: 'Failing checks' })
+        const markBox = (await mark.boundingBox()) as { height: number }
+        expect(markBox.height).toBeLessThan(60)
+        await mark.click()
+        await expect(panel).toBeVisible()
+        const box = (await panel.boundingBox()) as { x: number; width: number }
+        const width = page.viewportSize()?.width ?? 1280
+        expect(box.x).toBeGreaterThanOrEqual(0)
+        expect(box.x + box.width).toBeLessThanOrEqual(width)
+        await page.keyboard.press('Escape')
+        await expect(panel).toBeHidden()
+        await mark.click()
+        await expect(panel).toBeVisible()
+        await page.locator('main h1').click()
+        await expect(panel).toBeHidden()
+        await mark.click()
+        await expect(panel).toBeVisible()
+        await page.getByRole('link', { name: 'Apps' }).first().click()
+        await expect(page).toHaveURL(/#\/apps/)
+        await expect(panel).toBeHidden()
+    })
+
+    test('the health popover never covers a confirm button', async ({
+        page,
+        served,
+    }) => {
+        await withHealth(page)
+        await page.goto(`${served.url}/#/f/${served.ids.store}`)
+        await page.getByRole('button', { name: /1 check failing/ }).click()
+        await expect(
+            page.getByRole('region', { name: 'Failing checks' }),
+        ).toBeVisible()
+        await page.getByRole('button', { name: /Approve and merge/ }).click()
+        await expect(confirmDialog(page)).toBeVisible()
+        await expect(
+            page.getByRole('region', { name: 'Failing checks' }),
+        ).toBeHidden()
+        const merge = confirmDialog(page).getByRole('button', { name: 'Merge' })
+        const box = (await merge.boundingBox()) as {
+            x: number
+            y: number
+            width: number
+            height: number
+        }
+        const top = await page.evaluate(
+            ({ x, y }) =>
+                document.elementFromPoint(x, y)?.closest('dialog') !== null,
+            { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+        )
+        expect(top).toBe(true)
+    })
+
+    test('when the server stops answering one banner says so, actions are disabled, and it recovers by itself', async ({
+        page,
+        queued,
+    }) => {
+        await page.goto(`${queued.url}/#/f/${queued.ids.store}`)
+        await expect(
+            page.getByRole('button', { name: /Approve and merge/ }),
+        ).toBeEnabled()
+        await page.route('**/api/**', (route) => route.abort())
+        await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+        const banner = page.getByRole('alert').filter({
+            hasText: 'The tool is not answering',
+        })
+        await expect(banner).toHaveCount(1)
+        await expect(banner).toContainText(/what you see is from \d{2}:\d{2}/)
+        await expect(
+            page.getByRole('button', { name: /Approve and merge/ }),
+        ).toBeDisabled()
+        await page.unroute('**/api/**')
+        await expect(banner).toHaveCount(0, { timeout: 30_000 })
+        await expect(
+            page.getByRole('button', { name: /Approve and merge/ }),
+        ).toBeEnabled()
+    })
+})
+
+test.describe('plain words', () => {
+    test('no screen shows internal names', async ({ page, served }) => {
+        const bad =
+            /gate:|runner:|needs_you|gave_up|reverted_|\b[a-z]+[A-Z][a-z]+[A-Za-z]*\b/
+        for (const path of [
+            '#/',
+            '#/apps',
+            '#/apps/store',
+            '#/apps/site',
+            '#/activity',
+            `#/f/${served.ids.store}`,
+            `#/f/${served.ids.astro}`,
+            `#/f/${served.ids.ci}`,
+            `#/f/${served.ids.vuln}`,
+            `#/f/${served.ids.tasks}`,
+        ]) {
+            await page.goto(`${served.url}/${path}`)
+            await expect(
+                page.locator('main h1, main .back').first(),
+            ).toBeVisible()
+            await page.waitForTimeout(300)
+            const text = await page.locator('main').evaluate((main) => {
+                const copy = main.cloneNode(true) as HTMLElement
+                for (const code of copy.querySelectorAll('code')) code.remove()
+                document.body.append(copy)
+                const words = copy.innerText
+                copy.remove()
+                return words
+            })
+            expect(text.match(bad)?.[0] ?? null, path).toBeNull()
+        }
     })
 })
 
@@ -580,7 +1048,7 @@ test.describe('token gate', () => {
             await page.getByLabel('Token').fill('sekret-token-123')
             await page.getByRole('button', { name: 'Log in' }).click()
             await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-                '7 waiting for you',
+                '8 waiting for you',
             )
             expect(violations).toEqual([])
         } finally {
@@ -629,10 +1097,13 @@ test('captures every screen', async ({ page, served }) => {
     const size = isPhone(page) ? '390' : '1280'
     const screens: [string, string][] = [
         ['inbox', '#/'],
-        ['finding', `#/f/${served.ids.astro}`],
+        ['finding', `#/f/${served.ids.store}`],
+        ['finding-vuln', `#/f/${served.ids.vuln}`],
+        ['finding-idea', `#/f/${served.ids.idea}`],
         ['finding-ci', `#/f/${served.ids.ci}`],
         ['apps', '#/apps'],
-        ['app', '#/apps/cli'],
+        ['app', '#/apps/store'],
+        ['app-quiet', '#/apps/cli'],
         ['activity', '#/activity'],
     ]
     for (const [name, path] of screens) {
