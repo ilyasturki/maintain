@@ -4,7 +4,12 @@ import { getFinding, setIntent } from '../src/core/finding.ts'
 import type { Detector } from '../src/core/detector.ts'
 import { ciBotPr } from '../src/detectors/ci/pulls.ts'
 import { evidenceLines } from '../src/cli/run.ts'
-import { attemptFix, processIntent, processQueue } from '../src/fix/index.ts'
+import {
+    attemptFix,
+    planFix,
+    processIntent,
+    processQueue,
+} from '../src/fix/index.ts'
 import { type GhWorld, ghCtx } from './gh-kit.ts'
 import {
     type GhCall,
@@ -366,4 +371,20 @@ test('show lists every gate in plain words and the packages stay readable', asyn
         'passed: every check is green, every check on the head commit passed',
     )
     expect(lines).toContain('updates: [{"name":"shop"')
+})
+
+test('the plan for a robot pull request says merge or close, with no agent step', async () => {
+    const { w, ids } = await setup([PATCH])
+    const auto = await planFix(w.env, ids[1] as string, true)
+    expect(auto.outcome).toBe('squash-merged alone once every gate still holds')
+    expect(auto.steps.join(' ')).not.toContain('agent')
+    expect(auto.steps.join(' ')).not.toContain('clone')
+    w.cleanup()
+
+    const proposed = await setup(
+        [PATCH],
+        `${VERIFY}[policy]\nmode = "propose"\n`,
+    )
+    const plan = await planFix(proposed.w.env, proposed.ids[1] as string, true)
+    expect(plan.outcome).toBe('proposed only: the policy mode is propose')
 })

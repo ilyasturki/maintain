@@ -1,6 +1,6 @@
 import { getFinding } from '../core/finding.ts'
 import { loadConfigs, resolveFixLimits, resolvePolicy } from '../core/policy.ts'
-import type { Mode } from '../core/types.ts'
+import type { Mode, Policy } from '../core/types.ts'
 import { tierDefaults } from '../core/policy-defaults.ts'
 import { loadGlobalSettings } from '../daemon/global.ts'
 import { buildLimits } from '../review/build.ts'
@@ -8,6 +8,8 @@ import { appById, parkedUntil } from './attempt.ts'
 import { branchFor } from './clone.ts'
 import { checkEligibility } from './eligibility.ts'
 import { FixError, type FixEnv } from './env.ts'
+import { evidenceOf } from './merge-pr.ts'
+import { allowedBy } from '../detectors/ci/bot-pr-gates.ts'
 import { detectProof, displayCommand } from './proof.ts'
 import { decide } from './verdict.ts'
 
@@ -63,6 +65,8 @@ export async function planFix(
         unchosen && !force ?
             { ok: false as const, reason: 'no mode chosen yet' }
         :   base
+    if (finding.fix === 'merge-pr')
+        return botPrPlan(finding, policy, eligibility, limits)
     const proof = await detectProof(env.ctx, app.path, repo.verify, app.stacks)
     const how = finding.fix === 'agent' || !finding.recipe ? 'agent' : 'recipe'
     const parked = how === 'agent' ? parkedUntil(env) : null
@@ -109,6 +113,50 @@ export async function planFix(
             app.remote ?
                 'push, open a pull request'
             :   'push the branch to the app path',
+            outcome,
+        ],
+    }
+}
+
+function botPrPlan(
+    finding: NonNullable<ReturnType<typeof getFinding>>,
+    policy: Policy,
+    eligibility: { ok: boolean; reason?: string | null },
+    limits: Record<string, number>,
+): Plan {
+    const evidence = evidenceOf(finding)
+    const closing = evidence.action === 'close'
+    const reasons: string[] = []
+    if (policy.mode !== 'auto')
+        reasons.push(`the policy mode is ${policy.mode}`)
+    else if (allowedBy(policy) !== 'merge')
+        reasons.push('bot pull requests are not set to merge')
+    else if (!matchesAutoMerge(policy.autoMerge, finding))
+        reasons.push('the kind is not in autoMerge')
+    const verb = closing ? 'closed with a comment saying why' : 'squash-merged'
+    const outcome =
+        reasons.length === 0 ?
+            `${verb} alone once every gate still holds`
+        :   `proposed only: ${reasons.join('; ')}`
+    return {
+        findingId: finding.id,
+        eligible: eligibility.ok,
+        reason: eligibility.ok ? null : (eligibility.reason ?? null),
+        how: 'recipe',
+        branch: String((evidence as { headRef?: string }).headRef ?? ''),
+        proof: {
+            command: 'the gates of the robot pull request',
+            strength: 'strong',
+            source: 'GitHub',
+        },
+        outcome,
+        limits: { ...limits },
+        steps: [
+            'read the pull request, its files, commits and checks again from GitHub',
+            'check every gate in plain words',
+            closing ?
+                'close the pull request with a one-line comment'
+            :   'merge the judged commit only (a push after the judgement stops the merge)',
             outcome,
         ],
     }
