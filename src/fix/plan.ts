@@ -1,6 +1,7 @@
 import { getFinding } from '../core/finding.ts'
 import { loadConfigs, resolveFixLimits, resolvePolicy } from '../core/policy.ts'
 import type { Mode, Policy } from '../core/types.ts'
+import type { Finding } from '../core/finding.ts'
 import { tierDefaults } from '../core/policy-defaults.ts'
 import { loadGlobalSettings } from '../daemon/global.ts'
 import { buildLimits } from '../review/build.ts'
@@ -8,8 +9,7 @@ import { appById, parkedUntil } from './attempt.ts'
 import { branchFor } from './clone.ts'
 import { checkEligibility } from './eligibility.ts'
 import { FixError, type FixEnv } from './env.ts'
-import { evidenceOf } from './merge-pr.ts'
-import { allowedBy } from '../detectors/ci/bot-pr-gates.ts'
+import { evidenceOf, holdReasons } from './merge-pr.ts'
 import { detectProof, displayCommand } from './proof.ts'
 import { decide } from './verdict.ts'
 
@@ -66,7 +66,7 @@ export async function planFix(
             { ok: false as const, reason: 'no mode chosen yet' }
         :   base
     if (finding.fix === 'merge-pr')
-        return botPrPlan(finding, policy, eligibility, limits)
+        return botPrPlan(finding, policy, !unchosen, eligibility, limits)
     const proof = await detectProof(env.ctx, app.path, repo.verify, app.stacks)
     const how = finding.fix === 'agent' || !finding.recipe ? 'agent' : 'recipe'
     const parked = how === 'agent' ? parkedUntil(env) : null
@@ -119,20 +119,15 @@ export async function planFix(
 }
 
 function botPrPlan(
-    finding: NonNullable<ReturnType<typeof getFinding>>,
+    finding: Finding,
     policy: Policy,
+    modeChosen: boolean,
     eligibility: { ok: boolean; reason?: string | null },
     limits: Record<string, number>,
 ): Plan {
     const evidence = evidenceOf(finding)
     const closing = evidence.action === 'close'
-    const reasons: string[] = []
-    if (policy.mode !== 'auto')
-        reasons.push(`the policy mode is ${policy.mode}`)
-    else if (allowedBy(policy) !== 'merge')
-        reasons.push('bot pull requests are not set to merge')
-    else if (!matchesAutoMerge(policy.autoMerge, finding))
-        reasons.push('the kind is not in autoMerge')
+    const reasons = holdReasons(finding, policy, modeChosen)
     const verb = closing ? 'closed with a comment saying why' : 'squash-merged'
     const outcome =
         reasons.length === 0 ?
@@ -141,6 +136,7 @@ function botPrPlan(
     return {
         findingId: finding.id,
         eligible: eligibility.ok,
+        alone: eligibility.ok && reasons.length === 0,
         reason: eligibility.ok ? null : (eligibility.reason ?? null),
         how: 'recipe',
         branch: String((evidence as { headRef?: string }).headRef ?? ''),

@@ -11,9 +11,9 @@ import type { App } from '../core/registry.ts'
 import type { FindingState, Outcome, Policy } from '../core/types.ts'
 import type { Proof } from '../core/attempts.ts'
 import { type AttemptResult, note } from './attempt.ts'
-import { matchesAutoMerge } from './eligibility.ts'
 import type { FixEnv } from './env.ts'
 import { gh, mergePullRequest } from './publish.ts'
+import { decide } from './verdict.ts'
 
 type Evidence = { number?: number; sha?: string; action?: string }
 
@@ -67,6 +67,24 @@ function gateProofs(a: Assessment): Proof[] {
         detail: g.detail,
         durationMs: 0,
     }))
+}
+
+export function holdReasons(
+    finding: Finding,
+    policy: Policy,
+    modeChosen: boolean,
+): string[] {
+    return decide({
+        finding,
+        policy,
+        modeChosen,
+        proofStrength: 'strong',
+        agentTouched: false,
+        extraBlockers:
+            policy.mode === 'auto' && allowedBy(policy) !== 'merge' ?
+                ['bot pull requests are not set to merge']
+            :   [],
+    }).reasons
 }
 
 function stillSettling(a: Assessment | null): boolean {
@@ -180,13 +198,7 @@ export async function runMergePr(
                 reason: failedWords(a) || a?.reason || 'it is no longer safe',
             })
         if (!app.remote) throw new Error('the app has no GitHub remote')
-        const reasons: string[] = []
-        if (policy.mode !== 'auto')
-            reasons.push(`the policy mode is ${policy.mode}`)
-        else if (allowedBy(policy) !== 'merge')
-            reasons.push('bot pull requests are not set to merge')
-        else if (!matchesAutoMerge(policy.autoMerge, finding))
-            reasons.push('this kind is not in autoMerge')
+        const reasons = holdReasons(finding, policy, true)
         const sha = a.pull.sha
         const link = { branch: a.headRef, prUrl: a.pull.url }
         if (reasons.length > 0)

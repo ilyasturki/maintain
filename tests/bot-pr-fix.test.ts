@@ -370,7 +370,9 @@ test('show lists every gate in plain words and the packages stay readable', asyn
     expect(lines).toContain(
         'passed: every check is green, every check on the head commit passed',
     )
-    expect(lines).toContain('updates: [{"name":"shop"')
+    expect(lines).toContain(
+        'Updates: name shop, from 1.0.0, to 1.0.1, class patch',
+    )
 })
 
 test('the plan for a robot pull request says merge or close, with no agent step', async () => {
