@@ -589,18 +589,11 @@ test('ci/missing picks go, rust, python and nix templates and ignores the npm de
     ).toEqual([])
 })
 
-test('ci/not-running covers workflows with no remote and a remote with no run in 60 days', async () => {
+test('ci/not-running leaves a missing remote to hygiene/no-remote and covers a remote with no run in 60 days', async () => {
     const local = repo({ files: { '.github/workflows/ci.yml': 'on: push\n' } })
-    const [a] = await ciNotRunning.run(
-        appOf(local, { remote: null }),
-        ghCtx(NOW),
-    )
-    expect(a).toMatchObject({
-        kind: 'not-running',
-        subject: 'no-remote',
-        fix: 'manual',
-        severity: 'medium',
-    })
+    expect(
+        await ciNotRunning.run(appOf(local, { remote: null }), ghCtx(NOW)),
+    ).toEqual([])
 
     const hosted = repo({ files: { '.github/workflows/ci.yml': 'on: push\n' } })
     githubRepoFixture(hosted)

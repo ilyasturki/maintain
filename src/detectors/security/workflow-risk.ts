@@ -1,5 +1,8 @@
 import type { Detector } from '../../core/detector.ts'
+import type { Ctx } from '../../core/ctx.ts'
+import type { RawFinding } from '../../core/finding.ts'
 import type { Severity } from '../../core/types.ts'
+import { gh } from '../ci/gh.ts'
 import { securityConfig, isAllowed, trackedFiles } from './common.ts'
 import { worst } from './ranking.ts'
 
@@ -69,23 +72,6 @@ export function workflowRisks(
             })
     }
 
-    const mutable = all
-        .map(({ step }) => step.uses)
-        .filter((uses): uses is string => typeof uses === 'string')
-        .filter((uses) => {
-            if (uses.startsWith('./') || uses.startsWith('docker://'))
-                return false
-            const [name = '', ref = ''] = uses.split('@')
-            return !/^(actions|github)\//.test(name) && !SHA.test(ref)
-        })
-    if (mutable.length > 0)
-        risks.push({
-            rule: 'mutable-action-tag',
-            severity: 'low' as const,
-            message: `${path} references third-party actions by a tag or branch, which their owner can move.`,
-            items: [...new Set(mutable)].toSorted(),
-        })
-
     const wide = writeAll(doc)
     if (wide.length > 0)
         risks.push({
@@ -113,6 +99,65 @@ export function workflowRisks(
     return risks
 }
 
+export function mutableActions(text: string): string[] {
+    const parsed: unknown = Bun.YAML.parse(text)
+    if (!isObj(parsed)) return []
+    return [
+        ...new Set(
+            steps(parsed)
+                .map(({ step }) => step.uses)
+                .filter((uses): uses is string => typeof uses === 'string')
+                .filter((uses) => {
+                    if (uses.startsWith('./') || uses.startsWith('docker://'))
+                        return false
+                    const [name = '', ref = ''] = uses.split('@')
+                    return (
+                        ref !== ''
+                        && !/^(actions|github)\//.test(name)
+                        && !SHA.test(ref)
+                    )
+                }),
+        ),
+    ].toSorted()
+}
+
+export function pinned(
+    text: string,
+    shas: ReadonlyMap<string, string>,
+): string {
+    return text
+        .split('\n')
+        .map((line) => {
+            const match = line.match(
+                /^(\s*(?:-\s+)?uses:\s*)(['"]?)([^'"\s#]+)\2(\s*#.*)?\s*$/,
+            )
+            const uses = match?.[3]
+            const sha = uses ? shas.get(uses) : undefined
+            if (!match || !uses || !sha) return line
+            const [name = '', ref = ''] = uses.split('@')
+            return `${match[1]}${name}@${sha}${match[4] ?? ` # ${ref}`}`
+        })
+        .join('\n')
+}
+
+async function resolveSha(ctx: Ctx, uses: string): Promise<string | null> {
+    const [name = '', ref = ''] = uses.split('@')
+    const [owner, repo] = name.split('/')
+    if (!owner || !repo) return null
+    try {
+        const out = await gh(ctx, [
+            'api',
+            `repos/${owner}/${repo}/commits/${encodeURIComponent(ref)}`,
+            '--jq',
+            '.sha',
+        ])
+        const sha = out.trim()
+        return SHA.test(sha) ? sha : null
+    } catch {
+        return null
+    }
+}
+
 const plural = (n: number, one: string, many: string) =>
     `${n} ${n === 1 ? one : many}`
 
@@ -124,6 +169,53 @@ type Listed = {
     items: string[]
 }
 
+async function unpinned(
+    ctx: Ctx,
+    mutable: Map<string, { text: string; uses: string[] }>,
+): Promise<RawFinding[]> {
+    if (mutable.size === 0) return []
+    const all = [...new Set([...mutable.values()].flatMap((m) => m.uses))]
+    const shas = new Map<string, string>()
+    for (const uses of all) {
+        const sha = await resolveSha(ctx, uses)
+        if (sha) shas.set(uses, sha)
+    }
+    const writes = [...mutable]
+        .map(([path, { text }]) => ({ path, content: pinned(text, shas) }))
+        .filter((write) => write.content !== mutable.get(write.path)?.text)
+    const files = [...mutable.keys()]
+    const count = all.length
+    return [
+        {
+            kind: 'unpinned-actions',
+            subject: 'actions',
+            severity: 'info',
+            title: `${plural(count, 'third-party action', 'third-party actions')} used by a tag or branch, not a commit`,
+            detail: `${files.join(', ')} reference ${plural(count, 'action', 'actions')} by a tag or branch that its owner can move. Pinning each to the commit it points to makes the workflow run what you reviewed.`,
+            evidence: {
+                actions: all,
+                files: files.map((path) => ({
+                    path,
+                    actions: mutable.get(path)?.uses ?? [],
+                })),
+            },
+            fix: writes.length > 0 ? 'deterministic' : 'manual',
+            ...(writes.length > 0 ?
+                {
+                    recipe: {
+                        writes,
+                        commands: [],
+                        allowedPaths: [
+                            '.github/workflows/*.yml',
+                            '.github/workflows/*.yaml',
+                        ],
+                    },
+                }
+            :   {}),
+        },
+    ]
+}
+
 export const workflowRisk: Detector = {
     id: 'security/workflow-risk',
     watcher: 'security',
@@ -132,6 +224,7 @@ export const workflowRisk: Detector = {
     async run(app, ctx) {
         const { allow } = await securityConfig(ctx, app)
         const listed: Listed[] = []
+        const mutable = new Map<string, { text: string; uses: string[] }>()
         for (const path of (await trackedFiles(ctx, app)).filter((p) =>
             WORKFLOW.test(p),
         )) {
@@ -148,8 +241,11 @@ export const workflowRisk: Detector = {
                 )
             }
             for (const risk of risks) listed.push({ path, ...risk })
+            const uses = mutableActions(text)
+            if (uses.length > 0) mutable.set(path, { text, uses })
         }
-        if (listed.length === 0) return []
+        const found = await unpinned(ctx, mutable)
+        if (listed.length === 0) return found
         const files = [...new Set(listed.map((r) => r.path))]
         const worstSeverity = worst(listed.map((r) => r.severity))
         const title =
@@ -180,6 +276,7 @@ export const workflowRisk: Detector = {
                 fix: 'manual',
                 replaces: { kind: 'workflow-risk', subjectSuffix: '' },
             },
+            ...found,
         ]
     },
 }

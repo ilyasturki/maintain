@@ -39,6 +39,18 @@ test('no-remote fires only without an origin', async () => {
     expect(await noRemote.run(appOf(pushed), ghCtx(inDays(0)))).toEqual([])
 })
 
+test('no-remote also says the workflows can never run, so ci/not-running stays quiet', async () => {
+    const lone = repo({ files: { '.github/workflows/ci.yml': 'on: push\n' } })
+    const [f] = await noRemote.run(
+        appOf(lone, { remote: null }),
+        ghCtx(inDays(0)),
+    )
+    expect(f?.detail).toContain('1 workflow can never run')
+    expect(f?.evidence).toMatchObject({
+        workflows: ['.github/workflows/ci.yml'],
+    })
+})
+
 test('unpushed waits more than 3 days before reporting commits missing from origin', async () => {
     const r = repo({ remote: true })
     r.commit('feat: local one')

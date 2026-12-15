@@ -37,6 +37,24 @@ export function missingTool(error: string): string | null {
 }
 
 const DEFAULT_TIMEOUT_MS = 120_000
+const QUIET_DAYS = 30
+
+async function quietSideRepo(ctx: Ctx, app: App): Promise<boolean> {
+    if (app.remote !== null || app.tier !== 'side') return false
+    try {
+        const result = await ctx.exec(
+            'git',
+            ['log', '-1', '--format=%ct', app.defaultBranch],
+            { cwd: app.path, timeoutMs: 15_000 },
+        )
+        const seconds = Number(result.stdout.trim())
+        if (result.code !== 0 || !Number.isFinite(seconds) || seconds <= 0)
+            return false
+        return ctx.now().getTime() - seconds * 1000 >= QUIET_DAYS * 86_400_000
+    } catch {
+        return false
+    }
+}
 
 function validate(detector: Detector, raw: RawFinding): void {
     const where = `${detector.id} reported`
@@ -71,6 +89,7 @@ export async function scan(
 ): Promise<RunSummary[]> {
     const summaries: RunSummary[] = []
     for (const app of apps) {
+        let quiet: boolean | undefined
         for (const detector of options.detectors) {
             if (
                 options.watchers
@@ -82,6 +101,7 @@ export async function scan(
                 resolveMissing(db, app.id, detector.id, new Set(), ctx.now())
                 continue
             }
+            if (quiet === undefined) quiet = await quietSideRepo(ctx, app)
             summaries.push(
                 await runDetector(
                     db,
@@ -89,6 +109,7 @@ export async function scan(
                     app,
                     detector,
                     options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+                    quiet,
                 ),
             )
         }
@@ -102,6 +123,7 @@ async function runDetector(
     app: App,
     detector: Detector,
     timeoutMs: number,
+    quiet: boolean,
 ): Promise<RunSummary> {
     const startedAt = ctx.now()
     const runId = Number(
@@ -128,6 +150,14 @@ async function runDetector(
             detector.id,
         )
         for (const raw of reported) validate(detector, raw)
+        if (quiet && detector.watcher !== 'security')
+            for (const raw of reported) {
+                if (raw.severity === 'info') continue
+                const was = raw.severity
+                raw.severity = 'info'
+                if (typeof raw.evidence === 'object' && raw.evidence)
+                    Object.assign(raw.evidence, { cappedFrom: was })
+            }
         const now = ctx.now()
         db.transaction(() => {
             const seen = new Set<string>()

@@ -272,18 +272,7 @@ export const ciNotRunning: Detector = {
     async run(app, ctx) {
         const workflows = await workflowFiles(app, ctx)
         if (workflows.length === 0) return []
-        if (!app.remote)
-            return [
-                {
-                    kind: 'not-running',
-                    subject: 'no-remote',
-                    severity: 'medium',
-                    title: 'Workflows exist but the repo has no remote',
-                    detail: `${app.name} has ${workflows.length} workflow${workflows.length === 1 ? '' : 's'} that can never run: there is no origin to push to.`,
-                    evidence: { workflows, reason: 'no-remote' },
-                    fix: 'manual',
-                },
-            ]
+        if (!app.remote) return []
         const repo = await githubRepo(app, ctx)
         if (!repo) return []
         if ((await commitsSince(app, ctx, NOT_RUNNING_DAYS)) === 0) return []

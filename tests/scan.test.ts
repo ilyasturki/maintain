@@ -128,3 +128,43 @@ test('the watcher filter limits which detectors run', async () => {
     expect(runs).toEqual([])
     repo.cleanup()
 })
+
+test('findings on a local-only side repo with no commit for 30 days are capped at info, other repos keep their severity', async () => {
+    const real = realCtx()
+    const later = { ...real, now: () => new Date(Date.now() + 40 * 86_400_000) }
+    const quiet = makeRepo({ name: 'quiet' })
+    const fresh = makeRepo({ name: 'fresh' })
+    const db = openDb(':memory:')
+    const a = (await addApp(db, real, quiet.path)).app
+    const b = (await addApp(db, real, fresh.path)).app
+    const loud: Detector = {
+        id: 'hygiene/loud',
+        watcher: 'hygiene',
+        title: 'loud',
+        applies: () => true,
+        run: async () => [
+            {
+                kind: 'loud',
+                subject: 'x',
+                severity: 'medium',
+                title: 't',
+                detail: 'd',
+                evidence: {},
+                fix: 'none',
+            },
+        ],
+    }
+    await scan(db, later, [a], { detectors: [loud] })
+    await scan(db, real, [b], { detectors: [loud] })
+    const rows = db
+        .query<{ app_id: string; severity: string; evidence: string }, []>(
+            'SELECT app_id, severity, evidence FROM findings ORDER BY id',
+        )
+        .all()
+    expect(rows.map((r) => r.severity)).toEqual(['info', 'medium'])
+    expect(JSON.parse(rows[0]?.evidence ?? '{}')).toEqual({
+        cappedFrom: 'medium',
+    })
+    quiet.cleanup()
+    fresh.cleanup()
+})

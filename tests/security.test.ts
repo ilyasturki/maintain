@@ -444,10 +444,9 @@ jobs:
     ).toEqual([])
 })
 
-test('workflow-risk: mutable tags outside actions and github are low, shas and local actions are fine', async () => {
-    const found = await workflowRisk.run(
-        app,
-        workflow(`on: push
+const SHA_BUN = '0123456789abcdef0123456789abcdef01234567'
+const SHA_NIX = 'fedcba9876543210fedcba9876543210fedcba98'
+const MUTABLE = `on: push
 jobs:
   build:
     steps:
@@ -456,27 +455,70 @@ jobs:
       - uses: ./local
       - uses: docker://alpine:3
       - uses: oven-sh/setup-bun@v2
+      - uses: acme/tool@main # keep this note
       - uses: cachix/install-nix-action@8887e596b4ee1134dae06b98d573bd674693f47c
-`),
-    )
+`
+
+test('workflow-risk: mutable tags are one info line with a recipe that pins them, shas and local actions are fine', async () => {
+    const ctx = fakeCtx({
+        files: { '/repo/.github/workflows/ci.yml': MUTABLE },
+        exec: {
+            [LS]: names('.github/workflows/ci.yml'),
+            'gh api repos/oven-sh/setup-bun/commits/v2 --jq .sha': {
+                stdout: `${SHA_BUN}\n`,
+            },
+            'gh api repos/acme/tool/commits/main --jq .sha': {
+                stdout: `${SHA_NIX}\n`,
+            },
+        },
+    })
+    const found = await workflowRisk.run(app, ctx)
     expect(found).toHaveLength(1)
     expect(found[0]).toMatchObject({
-        subject: 'workflows',
-        severity: 'low',
+        kind: 'unpinned-actions',
+        subject: 'actions',
+        severity: 'info',
+        fix: 'deterministic',
         evidence: {
-            workflows: [
+            actions: ['acme/tool@main', 'oven-sh/setup-bun@v2'],
+            files: [
                 {
                     path: '.github/workflows/ci.yml',
-                    rules: [
-                        {
-                            rule: 'mutable-action-tag',
-                            items: ['oven-sh/setup-bun@v2'],
-                        },
-                    ],
+                    actions: ['acme/tool@main', 'oven-sh/setup-bun@v2'],
                 },
             ],
         },
     })
+    const write = found[0]?.recipe?.writes?.[0]
+    expect(write?.path).toBe('.github/workflows/ci.yml')
+    expect(write?.content).toContain(
+        `- uses: oven-sh/setup-bun@${SHA_BUN} # v2`,
+    )
+    expect(write?.content).toContain(
+        `- uses: acme/tool@${SHA_NIX} # keep this note`,
+    )
+    expect(write?.content).toContain('uses: actions/checkout@v4')
+    expect(JSON.stringify(found[0]?.evidence)).not.toContain(SHA_BUN)
+})
+
+test('workflow-risk: many mutable tags in many workflows are still one finding, and no recipe when gh cannot resolve them', async () => {
+    const files: Record<string, string> = {}
+    for (const name of ['a', 'b', 'c'])
+        files[`/repo/.github/workflows/${name}.yml`] = MUTABLE
+    const ctx = fakeCtx({
+        files,
+        exec: {
+            [LS]: names(
+                '.github/workflows/a.yml',
+                '.github/workflows/b.yml',
+                '.github/workflows/c.yml',
+            ),
+        },
+    })
+    const found = await workflowRisk.run(app, ctx)
+    expect(found).toHaveLength(1)
+    expect(found[0]).toMatchObject({ severity: 'info', fix: 'manual' })
+    expect(found[0]?.recipe).toBeUndefined()
 })
 
 test('workflow-risk: write-all and an echoed secret', async () => {
