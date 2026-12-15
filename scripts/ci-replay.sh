@@ -11,7 +11,7 @@ git -C "$root" archive HEAD | tar -x -C "$work/src"
 
 tools="bun bunx node git bash sh env taskset tar gzip cat ls cp mv rm ln mkdir rmdir chmod chown stat touch sed grep head tail sort uniq tr wc sleep true false printf echo date dirname basename mktemp uname id cut find xargs diff tee seq readlink realpath nice ionice which test expr"
 for tool in $tools; do
-    found=$(command -v "$tool") && ln -s "$found" "$work/bin/$tool"
+    found=$(type -P "$tool") && ln -s "$found" "$work/bin/$tool"
 done
 
 e2e=$(awk '/name: E2E/ { found = 1; next } found && /run:/ { sub(/^ *run: /, ""); print; exit }' "$work/src/.github/workflows/ci.yml")
