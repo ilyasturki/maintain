@@ -16,34 +16,34 @@ nix build .#default                  # ./result/bin/maintain, one executable wit
 maintain init ~/Projects
 ```
 
-| Command                                             | What it does                                                           |
-| --------------------------------------------------- | ---------------------------------------------------------------------- |
-| `maintain add <path>...`                            | register git repositories (twice is a no-op)                           |
-| `maintain apps` / `remove <app>`                    | list or unregister apps                                                |
-| `maintain scan [app...] [--watcher w]`              | run the detectors now                                                  |
-| `maintain status`                                   | open findings per severity, last scan, paused                          |
-| `maintain findings [app] [--state s] [--watcher w]` | list findings; `--state` is a state, `active` (default) or `all`       |
-| `maintain show <finding>`                           | one finding with events and attempts; an id prefix works               |
-| `maintain dismiss` / `reopen <finding>`             | ignore a finding (`--for 90d` lets it lapse) / bring it back           |
-| `maintain approve` / `reject` / `undo <finding>`    | merge a proposed fix, close it, or revert a merged one                 |
-| `maintain fix [<finding> \| --next \| --pending]`   | prove and propose a fix now; `--dry-run` prints the plan only          |
-| `maintain attempts <finding>`                       | every attempt with its proofs                                          |
-| `maintain review <app> [--kind k] [--dry-run]`      | run the monthly agent review now; `--dry-run` prints what it would get |
-| `maintain reviews [app]`                            | past reviews with cost, time, kept and dropped items                   |
-| `maintain pause` / `resume [app]`                   | no app means everything                                                |
-| `maintain log [app] [--limit n]`                    | the audit log, oldest first                                            |
-| `maintain serve [--port n] [--host h]`              | web app and JSON API, `127.0.0.1:4680` by default                      |
-| `maintain run`                                      | one tick: scan what is due, then notify                                |
-| `maintain due`                                      | per app and watcher: last run, next run, why                           |
-| `maintain daemon [--interval s]`                    | tick every minute until SIGTERM or SIGINT                              |
-| `maintain install --systemd [--dir d]`              | write the user unit and print the commands to enable it                |
-| `maintain discover <dir>... [--depth 2] [--yes]`    | find git repos and add them after confirmation                         |
-| `maintain tier <app> <tier>`                        | `prod`, `side` or `archived`                                           |
-| `maintain prod add\|list\|remove\|check`            | watch an app in production, public urls only, see Production           |
-| `maintain watchers [app]`                           | every watcher and detector with its state and last run                 |
-| `maintain digest [--print]`                         | build the digest now; `--print` shows it without sending               |
-| `maintain doctor`                                   | health checks with a fix per failure, exit 1 if a required one fails   |
-`maintain init` walks you through six steps and is safe to run twice:
+| Command                                                               | What it does                                                           |
+| --------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `maintain add <path>...`                                              | register git repositories (twice is a no-op)                           |
+| `maintain apps` / `remove <app>`                                      | list or unregister apps                                                |
+| `maintain scan [app...] [--watcher w]`                                | run the detectors now                                                  |
+| `maintain status`                                                     | open findings per severity, last scan, paused                          |
+| `maintain findings [app] [--state s] [--watcher w]`                   | list findings; `--state` is a state, `active` (default) or `all`       |
+| `maintain show <finding>`                                             | one finding with events and attempts; an id prefix works               |
+| `maintain dismiss` / `reopen <finding>`                               | ignore a finding (`--for 90d` lets it lapse) / bring it back           |
+| `maintain approve` / `reject` / `undo <finding>`                      | merge a proposed fix, close it, or revert a merged one                 |
+| `maintain fix [<finding> \| --next \| --pending]`                     | prove and propose a fix now; `--dry-run` prints the plan only          |
+| `maintain attempts <finding>`                                         | every attempt with its proofs                                          |
+| `maintain review <app> [--kind k] [--dry-run]`                        | run the monthly agent review now; `--dry-run` prints what it would get |
+| `maintain reviews [app]`                                              | past reviews with cost, time, kept and dropped items                   |
+| `maintain pause` / `resume [app]`                                     | no app means everything                                                |
+| `maintain log [app] [--limit n]`                                      | the audit log, oldest first                                            |
+| `maintain serve [--port n] [--host h]`                                | web app and JSON API, `127.0.0.1:4680` by default                      |
+| `maintain run`                                                        | one tick: scan what is due, then notify                                |
+| `maintain due`                                                        | per app and watcher: last run, next run, why                           |
+| `maintain daemon [--interval s]`                                      | tick every minute until SIGTERM or SIGINT                              |
+| `maintain install --systemd [--dir d]`                                | write the user unit and print the commands to enable it                |
+| `maintain discover <dir>... [--depth 2] [--yes]`                      | find git repos and add them after confirmation                         |
+| `maintain tier <app> <tier>`                                          | `prod`, `side` or `archived`                                           |
+| `maintain prod add\|list\|remove\|check`                              | watch an app in production, public urls only, see Production           |
+| `maintain watchers [app]`                                             | every watcher and detector with its state and last run                 |
+| `maintain digest [--print]`                                           | build the digest now; `--print` shows it without sending               |
+| `maintain doctor`                                                     | health checks with a fix per failure, exit 1 if a required one fails   |
+| `maintain init` walks you through six steps and is safe to run twice: |
 
 1. Checks the tools it needs (`git`, and optionally `gh`, `nix`, `osv-scanner`, `gitleaks`, `claude`) and says how to get each missing one.
 2. Finds git repositories under the folders you give (the current folder by default), guesses each one's tier and says why, and asks which to watch.

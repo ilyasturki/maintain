@@ -1,5 +1,4 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
 import { dirname, join } from 'node:path'
 import { expect, test } from 'bun:test'
 import { acquireLock, daemonLockPath } from '../src/daemon/lock.ts'

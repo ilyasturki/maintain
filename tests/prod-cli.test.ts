@@ -3,7 +3,6 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Database } from 'bun:sqlite'
 import { SCHEMA_VERSION, migrate, openDb } from '../src/core/db.ts'
-import { SCHEMA_VERSION, openDb } from '../src/core/db.ts'
 import {
     parseProdApp,
     withProdBlock,

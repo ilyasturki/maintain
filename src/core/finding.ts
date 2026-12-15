@@ -295,8 +295,7 @@ export function setIntent(
         const allowed = intent ? intentStates(intent, finding.fix) : []
         if (intent && !allowed.includes(finding.state))
             throw new TransitionError(
-                `${intent} applies to a ${allowed.join(' or ')} finding, this one is ${finding.state}`,
-                `${intent} applies to a ${INTENT_FROM[intent].map(words).join(' or ')} finding, this one is ${words(finding.state)}`,
+                `${intent} applies to a ${allowed.map(words).join(' or ')} finding, this one is ${words(finding.state)}`,
             )
         db.query(
             'UPDATE findings SET intent = ?, intent_reason = ? WHERE id = ?',

@@ -182,15 +182,6 @@ const MIGRATIONS: Migration[] = [
     CREATE INDEX findings_app_state ON findings (app_id, state);
     CREATE INDEX findings_detector ON findings (app_id, detector);
     `,
-    `
-    CREATE TABLE IF NOT EXISTS pushed (
-        finding_id TEXT NOT NULL,
-        reason TEXT NOT NULL,
-        PRIMARY KEY (finding_id, reason)
-    );
-    INSERT OR IGNORE INTO pushed (finding_id, reason)
-        SELECT finding_id, reason FROM notifications WHERE finding_id IS NOT NULL AND reason IS NOT NULL;
-    `,
     },
     {
         foreignKeysOff: true,
@@ -257,6 +248,15 @@ const MIGRATIONS: Migration[] = [
     CREATE INDEX reviews_app ON reviews (app_id, kind, id);
     `,
     },
+    `
+    CREATE TABLE IF NOT EXISTS pushed (
+        finding_id TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        PRIMARY KEY (finding_id, reason)
+    );
+    INSERT OR IGNORE INTO pushed (finding_id, reason)
+        SELECT finding_id, reason FROM notifications WHERE finding_id IS NOT NULL AND reason IS NOT NULL;
+    `,
 ]
 
 export const SCHEMA_VERSION = MIGRATIONS.length

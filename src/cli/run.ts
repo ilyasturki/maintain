@@ -66,7 +66,6 @@ import { expiryFrom } from '../core/expiry.ts'
 import { runReview } from '../review/run.ts'
 import { listReviews, spentThisMonth } from '../review/store.ts'
 import { REVIEW_KINDS, type ReviewKind } from '../review/types.ts'
-import { installUnit } from '../daemon/systemd.ts'
 import { runInit } from './init.ts'
 import { removeUnit, writeUnit } from './unit.ts'
 import { describeTick, runTick } from '../daemon/tick.ts'
@@ -621,7 +620,6 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                         {
                             actor: 'user',
                             now: now(),
-                            reason: reason(parsed),
                             ...(lapse ? { until: lapse } : {}),
                             reason: reasonFlag(parsed),
                         },
