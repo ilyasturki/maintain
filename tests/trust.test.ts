@@ -13,7 +13,7 @@ import { realCtx } from '../src/core/ctx.ts'
 import { attemptFix, processIntent, processQueue } from '../src/fix/index.ts'
 import { skippedOncePerReason } from '../src/fix/phase.ts'
 import { detectProof } from '../src/fix/proof.ts'
-import { bwrapArgv, commandEnv } from '../src/fix/sandbox.ts'
+import { bwrapArgv, commandEnv, sandboxPath } from '../src/fix/sandbox.ts'
 import { prBody } from '../src/fix/body.ts'
 import {
     type World,
@@ -523,4 +523,18 @@ test('a skip reason is reported once, however many apps it hit', () => {
 
 test('no-gitignore is merged alone by default', () => {
     expect(DEFAULT_AUTO_MERGE).toContain('hygiene/no-gitignore')
+})
+
+test('a PATH entry under the home that is only a link into the store is swapped for its real path, so no home folder is bound', () => {
+    const resolve = (path: string): string =>
+        path === '/home/me/.profile/bin' ? '/nix/store/abc-env/bin'
+        : path === '/home/me/.bun/bin' ? '/home/me/.bun/bin'
+        : path
+    expect(
+        sandboxPath(
+            '/home/me',
+            '/usr/bin:/home/me/.profile/bin:/home/me/.bun/bin',
+            resolve,
+        ),
+    ).toBe('/usr/bin:/nix/store/abc-env/bin:/home/me/.bun/bin')
 })

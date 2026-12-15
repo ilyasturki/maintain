@@ -102,6 +102,28 @@ export async function sandboxRefusal(env: FixEnv): Promise<string | null> {
     return allowed ? null : NEEDS_SANDBOX
 }
 
+export function sandboxPath(
+    realHome: string,
+    path: string | undefined,
+    resolve: (path: string) => string = realpathSync,
+): string | undefined {
+    if (path === undefined) return undefined
+    const under = (dir: string): boolean =>
+        dir === realHome || dir.startsWith(`${realHome}/`)
+    return path
+        .split(':')
+        .map((dir) => {
+            if (!dir || !under(dir)) return dir
+            try {
+                const real = resolve(dir)
+                return under(real) ? dir : real
+            } catch {
+                return dir
+            }
+        })
+        .join(':')
+}
+
 export function toolchainDirs(
     realHome: string,
     path: string | undefined,
@@ -191,6 +213,9 @@ export function cloneCtx(
                     cleanEnv: true,
                 })
             clean.TMPDIR = '/tmp'
+            const home = process.env.HOME
+            if (home && clean.PATH !== undefined)
+                clean.PATH = sandboxPath(home, clean.PATH) ?? clean.PATH
             const scratch = scratchDir(opts.cwd)
             mkdirSync(scratch, { recursive: true })
             return ctx.exec(
