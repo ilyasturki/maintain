@@ -63,7 +63,7 @@ An invalid file is an error that names the key.
 
 ```
 src/core/       the shared contract: db, finding state machine, detector type, scan, registry, policy, ctx, events, attempts, meta, recipe
-src/detectors/  one folder per watcher; index.ts lists every detector, one line each
+src/detectors/  one folder per watcher (hygiene, security); index.ts lists every detector, one line each
 src/api/        types.ts (every response), queries.ts (read side shared with the CLI), server.ts (routes)
 src/cli.ts      entry; src/cli/ holds the command dispatch and output formatting
 ui/             Svelte + Vite SPA; imports types from src/api/types.ts
@@ -124,7 +124,7 @@ Two scans of an unchanged repo give the same findings table and no new events.
 
 ### The ctx rule
 
-Every side effect goes through the injected `Ctx` (`src/core/ctx.ts`): `exec(cmd, args, opts)` (no shell string, a timeout, captured output), `fetch`, `now()`, `readFile`, `glob`, `log`. `realCtx()` is the real one; `fakeCtx()` records calls and replays fixtures (exec keyed by the command line, fetch keyed by URL, files in memory).
+Every side effect goes through the injected `Ctx` (`src/core/ctx.ts`): `exec(cmd, args, opts)` (no shell string, a timeout, captured output), `fetch`, `now()`, `readFile`, `glob`, `cache` (24 h feed cache under `$MAINTAIN_HOME/cache`), `log`. `realCtx()` is the real one; `fakeCtx()` records calls and replays fixtures (exec keyed by the command line, fetch keyed by URL, files in memory).
 No global clock, no `process.env` reads in detectors, no network or real `gh`, `claude` or `nix` in tests.
 
 ### The API
@@ -142,6 +142,28 @@ Errors are `{ "error": "..." }` with 400, 403, 404 or 409.
 - `makeHome()` gives a temp `MAINTAIN_HOME` (and config and state dirs); `cli(home, args)` runs the CLI against it.
 - `fakeCtx({ files, exec, fetch, now })` is the recording fake.
 - `seed(home, { apps, findings })` writes findings in any state, with attempts and proofs, straight into the database (`tests/seed.ts` does it in-process with `seedDb(db, spec)`).
+
+### The security watcher
+
+`maintain scan --watcher security` runs five detectors, all plain code: the same repo gives the same findings, with no model call. It needs `osv-scanner` and `gitleaks` on `PATH` (the nix package and dev shell provide both); a missing binary or an unreachable API is a failed run with its error, never an empty result, and it resolves nothing.
+
+| Detector                  | Finds                                                                                                                                                                                                        | Severity                        | Fix                                                                                                                       |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `security/vuln`           | known vulnerabilities in tracked lockfiles (`bun.lock`, `package-lock.json`, `pnpm-lock.yaml`, `go.mod`, `Cargo.lock`, `uv.lock`, `requirements.txt`), one finding per package and lockfile                  | ranked, see below               | `deterministic` if a fixed version exists in the same major, `agent` if only a major bump fixes it, `manual` if none does |
+| `security/secret`         | secrets in tracked files (gitleaks), one finding per file and rule                                                                                                                                           | `high`                          | `manual`                                                                                                                  |
+| `security/secret-file`    | tracked files that should not be: `.env` and `.env.*` (not `.example`, `.sample`, `.template`), `*.pem`, `*.key`, `id_rsa`, `id_ed25519`, `*.p12`, `*.keystore`, `credentials.json`, `service-account*.json` | `high`                          | `manual`                                                                                                                  |
+| `security/history-secret` | the gitleaks scan over git history, only with `[security] history = true`; the finding says the secret needs rotating                                                                                        | `high`                          | `manual`                                                                                                                  |
+| `security/workflow-risk`  | `pull_request_target` with a checkout of the pull request head, third-party actions pinned to a tag, `permissions: write-all`, a secret echoed in a `run` step                                               | `high`, `low`, `medium`, `high` | `manual`                                                                                                                  |
+
+Severity of a vulnerable package comes from code: the highest CVSS score of its advisories, raised to `critical` when a CVE is in CISA's Known Exploited Vulnerabilities list, raised one step when its EPSS probability is 0.1 or more, lowered one step for a dev-only dependency. The two feeds are cached for 24 hours under `$MAINTAIN_HOME/cache`; a feed that fails leaves the CVSS severity and says so. `maintain show <finding>` prints each advisory and the rule that set the severity.
+
+```toml
+[security]
+allow = ["tests/fixtures/**"]   # paths no security detector reports
+history = false                 # true turns on security/history-secret
+```
+
+What it never does: it never reads the content of `.env` files (`secret-file` looks at names from `git ls-files`, and gitleaks is told to skip them), never scans untracked or ignored paths, and never stores or prints a secret: a secret finding holds the rule, the file, the lines and `[redacted]`.
 
 ### Checks
 

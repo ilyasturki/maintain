@@ -1,0 +1,53 @@
+import { join } from 'node:path'
+import type { Ctx } from '../../core/ctx.ts'
+import { parseRepoConfig, type SecurityConfig } from '../../core/policy.ts'
+import type { App } from '../../core/registry.ts'
+
+export async function securityConfig(
+    ctx: Ctx,
+    app: App,
+): Promise<SecurityConfig> {
+    const file = join(app.path, '.maintain.toml')
+    const text = await ctx.readFile(file)
+    return text === null ?
+            { allow: [], history: false }
+        :   parseRepoConfig(file, text).security
+}
+
+export function isAllowed(path: string, allow: readonly string[]): boolean {
+    return allow.some((pattern) => new Bun.Glob(pattern).match(path))
+}
+
+export async function trackedFiles(ctx: Ctx, app: App): Promise<string[]> {
+    const result = await ctx.exec('git', ['ls-files', '-z'], {
+        cwd: app.path,
+        timeoutMs: 15_000,
+    })
+    if (result.code !== 0)
+        throw new Error(`git ls-files failed: ${result.stderr.trim()}`)
+    return result.stdout.split('\0').filter(Boolean).toSorted()
+}
+
+export function basename(path: string): string {
+    return path.slice(path.lastIndexOf('/') + 1)
+}
+
+export async function run(
+    ctx: Ctx,
+    tool: string,
+    args: string[],
+    cwd: string,
+    timeoutMs = 300_000,
+) {
+    let result
+    try {
+        result = await ctx.exec(tool, args, { cwd, timeoutMs })
+    } catch (error) {
+        throw new Error(
+            `${tool} could not run (${(error as Error).message}): install it or enter the nix dev shell`,
+            { cause: error },
+        )
+    }
+    if (result.timedOut) throw new Error(`${tool} timed out`)
+    return result
+}

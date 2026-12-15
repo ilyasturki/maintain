@@ -1,0 +1,25 @@
+{
+    "title": "CISA Catalog of Known Exploited Vulnerabilities",
+    "catalogVersion": "2026.12.11",
+    "count": 3,
+    "vulnerabilities": [
+        {
+            "cveID": "CVE-2026-140097",
+            "vendorProject": "Vite",
+            "product": "Vite",
+            "dateAdded": "2026-12-11"
+        },
+        {
+            "cveID": "CVE-2026-136858",
+            "vendorProject": "JetBrains",
+            "product": "TeamCity",
+            "dateAdded": "2026-12-10"
+        },
+        {
+            "cveID": "CVE-2026-147577",
+            "vendorProject": "Fortinet",
+            "product": "FortiAnalyzer and FortiManager",
+            "dateAdded": "2026-12-10"
+        }
+    ]
+}

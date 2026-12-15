@@ -1,0 +1,36 @@
+[
+    {
+        "RuleID": "github-pat",
+        "Description": "Uncovered a GitHub Personal Access Token, potentially leading to unauthorized repository access and sensitive content exposure.",
+        "StartLine": 1,
+        "EndLine": 1,
+        "StartColumn": 16,
+        "EndColumn": 55,
+        "Match": "REDACTED",
+        "Secret": "REDACTED",
+        "File": "tests/fixtures/k.ts",
+        "SymlinkFile": "",
+        "Commit": "",
+        "Entropy": 5.2719283,
+        "Date": "",
+        "Tags": [],
+        "Fingerprint": "tests/fixtures/k.ts:github-pat:1"
+    },
+    {
+        "RuleID": "github-pat",
+        "Description": "Uncovered a GitHub Personal Access Token, potentially leading to unauthorized repository access and sensitive content exposure.",
+        "StartLine": 1,
+        "EndLine": 1,
+        "StartColumn": 16,
+        "EndColumn": 55,
+        "Match": "REDACTED",
+        "Secret": "REDACTED",
+        "File": "src/a.ts",
+        "SymlinkFile": "",
+        "Commit": "",
+        "Entropy": 5.2719283,
+        "Date": "",
+        "Tags": [],
+        "Fingerprint": "src/a.ts:github-pat:1"
+    }
+]
