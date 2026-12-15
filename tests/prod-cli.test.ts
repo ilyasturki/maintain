@@ -250,7 +250,7 @@ test('addresses typed without a scheme become https, and a path or http is refus
     )
     expect(normaliseOrigin('https://example.com/en', true)).toBeNull()
     expect(normaliseOrigin('http://example.com')).toBeNull()
-    expect(normaliseOrigin('localhost')).toBe('https://localhost')
+    expect(normaliseOrigin('localhost:3000')).toBe('http://localhost:3000')
     expect(normaliseOrigin('nodots')).toBeNull()
 })
 

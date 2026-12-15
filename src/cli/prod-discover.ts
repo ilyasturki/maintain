@@ -29,9 +29,10 @@ export function normaliseOrigin(input: string, strict = false): string | null {
     const trimmed = input.trim()
     if (!trimmed || /\s/.test(trimmed)) return null
     const withScheme =
-        /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : (
-            `https://${trimmed}`
-        )
+        /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed
+        : /^(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(trimmed) ?
+            `http://${trimmed}`
+        :   `https://${trimmed}`
     try {
         const url = new URL(withScheme)
         const local = url.protocol === 'http:' && isLocalHost(url.hostname)
