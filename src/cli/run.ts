@@ -21,7 +21,12 @@ import {
     setPaused,
 } from '../core/registry.ts'
 import { scan } from '../core/scan.ts'
-import { type Intent, WATCHERS, type Watcher } from '../core/types.ts'
+import {
+    type Intent,
+    type Json,
+    WATCHERS,
+    type Watcher,
+} from '../core/types.ts'
 import { DETECTORS } from '../detectors/index.ts'
 import { type Style, ago, paint, stripAnsi, table } from './format.ts'
 
@@ -75,6 +80,33 @@ type Parsed = {
 
 const VALUE_FLAGS = new Set(['state', 'watcher', 'port', 'host', 'limit'])
 const BOOLEAN_FLAGS = new Set(['json', 'help', 'version'])
+
+function evidenceLines(evidence: Json): string[] {
+    if (typeof evidence !== 'object' || evidence === null) return []
+    if (Array.isArray(evidence)) return []
+    const { severityRules, advisories, ...rest } = evidence
+    const lines = ['', 'evidence:']
+    for (const [key, value] of Object.entries(rest))
+        lines.push(`  ${key}: ${JSON.stringify(value)}`)
+    if (Array.isArray(severityRules)) {
+        lines.push('', 'severity rules:')
+        for (const rule of severityRules) lines.push(`  ${String(rule)}`)
+    }
+    if (Array.isArray(advisories)) {
+        lines.push('', 'advisories:')
+        for (const item of advisories) {
+            const a = item as Record<string, Json>
+            const aliases = (a.aliases as string[]).join(', ')
+            lines.push(
+                `  ${String(a.id)}${aliases ? ` (${aliases})` : ''}`,
+                `    ${String(a.summary)}`,
+                `    CVSS ${a.cvss ?? 'unknown'} ${a.vector ?? ''}`.trimEnd(),
+                `    installed ${String(a.installed)}, fixed in ${a.fixed ?? 'no release'}`,
+            )
+        }
+    }
+    return lines
+}
 
 function parse(argv: string[]): Parsed {
     const args: string[] = []
@@ -340,6 +372,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                             ]),
                             '',
                             detail.detail,
+                            ...evidenceLines(detail.evidence),
                         ]
                         if (detail.attemptLog.length > 0)
                             lines.push(

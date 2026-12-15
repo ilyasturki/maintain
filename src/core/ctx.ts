@@ -1,4 +1,5 @@
-import { readFile } from 'node:fs/promises'
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 
 export type ExecOptions = {
     cwd?: string
@@ -16,7 +17,13 @@ export type ExecResult = {
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error'
 
+export type CacheEntry = { text: string; at: Date }
+
 export type Ctx = {
+    cache: {
+        read(key: string): Promise<CacheEntry | null>
+        write(key: string, text: string): Promise<void>
+    }
     exec(
         cmd: string,
         args: readonly string[],
@@ -31,8 +38,31 @@ export type Ctx = {
 
 const DEFAULT_TIMEOUT_MS = 60_000
 
-export function realCtx(options: { quiet?: boolean } = {}): Ctx {
+export function realCtx(
+    options: { quiet?: boolean; cacheDir?: string } = {},
+): Ctx {
+    const cacheFile = (key: string): string =>
+        join(options.cacheDir ?? '', key.replace(/[^\w.-]/g, '_'))
     return {
+        cache: {
+            async read(key) {
+                if (!options.cacheDir) return null
+                try {
+                    const file = cacheFile(key)
+                    return {
+                        text: await readFile(file, 'utf8'),
+                        at: (await stat(file)).mtime,
+                    }
+                } catch {
+                    return null
+                }
+            },
+            async write(key, text) {
+                if (!options.cacheDir) return
+                await mkdir(options.cacheDir, { recursive: true })
+                await writeFile(cacheFile(key), text)
+            },
+        },
         async exec(cmd, args, opts = {}) {
             const proc = Bun.spawn([cmd, ...args], {
                 cwd: opts.cwd,
@@ -131,7 +161,16 @@ export function fakeCtx(options: FakeCtxOptions = {}): FakeCtx {
     let current = new Date(options.now ?? '2026-01-01T00:00:00.000Z')
     const files = { ...options.files }
     const calls: FakeCall[] = []
+    const cached = new Map<string, CacheEntry>()
     return {
+        cache: {
+            async read(key) {
+                return cached.get(key) ?? null
+            },
+            async write(key, text) {
+                cached.set(key, { text, at: new Date(current) })
+            },
+        },
         calls,
         files,
         setNow(now) {

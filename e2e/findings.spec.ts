@@ -35,7 +35,7 @@ test('a finding shows up in the page and disappears once dismissed through the A
     const home = makeHome()
     const repo = makeRepo({ files: { 'package.json': '{}' } })
     expect(cli(home, ['add', repo.path]).code).toBe(0)
-    expect(cli(home, ['scan']).code).toBe(0)
+    expect(cli(home, ['scan', '--watcher', 'hygiene']).code).toBe(0)
     const { url, child } = await startServe(home.env)
     try {
         await page.goto(url)

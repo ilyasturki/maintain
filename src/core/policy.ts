@@ -12,7 +12,13 @@ export const DEFAULT_POLICY: Policy = {
     budgetUsdPerFix: 2,
 }
 
-export type RepoConfig = { tier?: Tier; policy: Partial<Policy> }
+export type SecurityConfig = { allow: string[]; history: boolean }
+
+export type RepoConfig = {
+    tier?: Tier
+    policy: Partial<Policy>
+    security: SecurityConfig
+}
 
 type Table = Record<string, unknown>
 
@@ -90,10 +96,26 @@ export function parsePolicyTable(
     return out
 }
 
+function parseSecurityTable(file: string, value: unknown): SecurityConfig {
+    if (!isTable(value)) return fail(file, 'security', 'a table')
+    rejectUnknown(file, value, 'security.', ['allow', 'history'])
+    const { allow = [], history = false } = value
+    if (!Array.isArray(allow) || !allow.every((g) => typeof g === 'string'))
+        fail(file, 'security.allow', 'a list of path globs')
+    if (typeof history !== 'boolean')
+        fail(file, 'security.history', 'true or false')
+    return { allow: allow as string[], history }
+}
+
 export function parseRepoConfig(file: string, text: string): RepoConfig {
     const table = parseToml(file, text)
-    rejectUnknown(file, table, '', ['tier', 'policy'])
-    const config: RepoConfig = { policy: {} }
+    rejectUnknown(file, table, '', ['tier', 'policy', 'security'])
+    const config: RepoConfig = {
+        policy: {},
+        security: { allow: [], history: false },
+    }
+    if (table.security !== undefined)
+        config.security = parseSecurityTable(file, table.security)
     if (table.tier !== undefined) {
         if (!TIERS.includes(table.tier as Tier))
             fail(file, 'tier', `one of ${TIERS.join(', ')}`)
@@ -123,8 +145,10 @@ export async function resolvePolicy(
     const repoText = await ctx.readFile(repoFile)
     const global =
         globalText === null ? {} : parseGlobalConfig(globalFile, globalText)
-    const repo =
-        repoText === null ? { policy: {} } : parseRepoConfig(repoFile, repoText)
+    const repo: RepoConfig =
+        repoText === null ?
+            { policy: {}, security: { allow: [], history: false } }
+        :   parseRepoConfig(repoFile, repoText)
     return {
         policy: { ...DEFAULT_POLICY, ...global, ...app.policy, ...repo.policy },
         tier: repo.tier ?? app.tier,

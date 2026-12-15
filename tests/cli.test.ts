@@ -18,7 +18,7 @@ test('add, scan, status, findings, show and log work end to end on a temp repo',
             'already added work',
         )
 
-        const scan = cli(home, ['scan', '--json'])
+        const scan = cli(home, ['scan', '--watcher', 'hygiene', '--json'])
         expect(scan.code).toBe(0)
         expect(JSON.parse(scan.stdout).runs).toEqual([
             {
