@@ -19,14 +19,23 @@ Unregister an app and drop its findings. The repository is never touched.`,
 
 Run the detectors now. One summary line per app; --verbose lists every check.
   --watcher   one of: ${list(WATCHERS)}`,
-    status: `maintain status [--json]
+    status: `maintain status [<app>] [--json]
 
 One line per app: mode, tier, open findings by severity, last scan.`,
-    findings: `maintain findings [<app>] [--state s] [--watcher w] [--json]
+    today: `maintain today [--json]
 
-List findings. Without --state, every state that is still open.
+What to do today: at most five lines across every app, production before side
+projects, real risks before development-only ones, fixes that are ready before
+what needs you, one line per root cause. \`maintain\` alone does the same.`,
+    findings: `maintain findings [<app>] [--app a] [--state s] [--watcher w]
+                  [--severity s] [--top n] [--json]
+
+List findings, most important first (same order as \`maintain today\`). Without
+--state, every state that is still open.
   --state     one of: ${list(STATES)}
-  --watcher   one of: ${list(WATCHERS)}`,
+  --watcher   one of: ${list(WATCHERS)}
+  --severity  one of: ${list(SEVERITIES)}
+  --top       only the first n`,
     show: `maintain show <finding> [--json]
 
 One finding with its events and attempts. A finding id can be shortened to

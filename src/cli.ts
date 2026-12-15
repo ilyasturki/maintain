@@ -21,6 +21,7 @@ const code = await runCli(process.argv.slice(2), {
     color: Boolean(process.stdout.isTTY) && !process.env.NO_COLOR,
     version: pkg.version,
     sourceDir: import.meta.dir,
+    columns: process.stdout.isTTY ? process.stdout.columns : undefined,
     ask:
         process.stdin.isTTY ?
             async (question, fallback) => {

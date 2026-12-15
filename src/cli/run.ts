@@ -7,7 +7,6 @@ import {
     getStatus,
     listAppSummaries,
     listEvents,
-    listFindings,
 } from '../api/queries.ts'
 import type { Disabled, FindingFilters, FindingSummary } from '../api/types.ts'
 import { listAttempts } from '../core/attempts.ts'
@@ -40,6 +39,8 @@ import {
     type Intent,
     type Json,
     MODES,
+    SEVERITIES,
+    type Severity,
     type Mode,
     WATCHERS,
     type Watcher,
@@ -67,6 +68,8 @@ import { runReview } from '../review/run.ts'
 import { listReviews, spentThisMonth } from '../review/store.ts'
 import { REVIEW_KINDS, type ReviewKind } from '../review/types.ts'
 import { evidenceRows } from '../core/evidence.ts'
+import { causesOf } from '../core/rank.ts'
+import { countsLine, rankedFindings, todayLines, todayText } from './today.ts'
 import { runInit } from './init.ts'
 import { removeUnit, writeUnit } from './unit.ts'
 import { actorLabel, eventLabel, intentExit, intentText } from './words.ts'
@@ -76,7 +79,7 @@ import { listWatchers } from '../daemon/watchers.ts'
 import { channelNames } from '../notify/channels.ts'
 import { flushOutbox, digestFromState, queueDigest } from '../notify/phase.ts'
 import { TIERS, type Tier } from '../core/types.ts'
-import { rmSync as trashDir } from 'node:fs'
+import { existsSync, rmSync as trashDir } from 'node:fs'
 import {
     type Style,
     ago,
@@ -103,6 +106,7 @@ export type CliIo = {
     which?: (tool: string) => string | null
     confirm?: (question: string) => Promise<boolean>
     ask?: (question: string, fallback: string) => Promise<string>
+    columns?: number
 }
 
 const HELP = `maintain: keeps your apps maintained, with a deterministic findings engine
@@ -114,9 +118,11 @@ Commands:
   apps                          list registered apps
   remove <app>                  unregister an app and drop its findings
   scan [app...] [--watcher w]   run the detectors now
-  status                        one line per app: open findings, last scan
-  findings [app] [--state s] [--watcher w]
-                                list findings (default: every state still open)
+  status [app]                  one line per app: open findings, last scan
+  today                         what to do today: five lines at most (also: maintain)
+  findings [app] [--state s] [--watcher w] [--severity s] [--top n]
+                                list findings, most important first (default:
+                                every state still open)
   show <finding>                one finding with its events and attempts
   dismiss <finding> [--reason r] [--for 90d]
                                 ignore a finding, even while detectors report it;
@@ -194,6 +200,9 @@ const VALUE_FLAGS = new Set([
     'kind',
     'tier',
     'select',
+    'severity',
+    'top',
+    'app',
     'mode',
     'mode-prod',
     'mode-side',
@@ -367,6 +376,17 @@ function findingRows(style: Style, findings: FindingSummary[]): string {
     )
 }
 
+function initialised(env: Record<string, string | undefined>): boolean {
+    const file = join(homeDir(env), 'maintain.db')
+    if (!existsSync(file)) return false
+    const db = openHome(homeDir(env))
+    try {
+        return listApps(db).length > 0
+    } finally {
+        db.close()
+    }
+}
+
 export async function runCli(argv: string[], io: CliIo): Promise<number> {
     const style: Style = { color: io.color }
     try {
@@ -375,12 +395,13 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
             io.out(`${io.version}\n`)
             return 0
         }
-        const [command, ...rest] = parsed.args
+        const [first, ...rest] = parsed.args
+        const command = first ?? (initialised(io.env) ? 'today' : undefined)
         if (command === 'version') {
             io.out(`${io.version}\n`)
             return 0
         }
-        const helpFor = command === 'help' ? rest[0] : command
+        const helpFor = command === 'help' ? rest[0] : first
         if (
             parsed.flags.has('help')
             || command === undefined
@@ -416,6 +437,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
             home,
         }
         const now = (): Date => io.ctx.now()
+        const tableWidth = io.columns ?? (Number(io.env.COLUMNS) || 80)
         try {
             switch (command) {
                 case 'add': {
@@ -508,6 +530,10 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                 }
                 case 'status': {
                     const status = await getStatus(env)
+                    if (parsed.args[0]) {
+                        const only = requireApp(db, parsed.args[0]).id
+                        status.apps = status.apps.filter((a) => a.id === only)
+                    }
                     print(status, () => {
                         const lines: string[] = []
                         if (status.paused)
@@ -580,14 +606,44 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                 }
                 case 'findings': {
                     const filters: FindingFilters = {}
-                    if (parsed.args[0])
-                        filters.app = requireApp(db, parsed.args[0]).id
+                    const appName = parsed.args[0] ?? flag(parsed, 'app')
+                    if (appName) filters.app = requireApp(db, appName).id
                     const state = flag(parsed, 'state')
                     if (state) filters.state = state as FindingFilters['state']
                     const watcher = flag(parsed, 'watcher')
                     if (watcher) filters.watcher = watcher as Watcher
-                    const findings = listFindings(db, filters)
+                    const severity = flag(parsed, 'severity')
+                    if (severity) {
+                        if (!SEVERITIES.includes(severity as Severity))
+                            throw new UsageError(
+                                `unknown severity "${severity}" (${SEVERITIES.join(', ')})`,
+                            )
+                        filters.severity = severity as Severity
+                    }
+                    const top = flag(parsed, 'top')
+                    if (
+                        top
+                        && !(Number.isInteger(Number(top)) && Number(top) > 0)
+                    )
+                        throw new UsageError(
+                            '--top must be a whole number above 0',
+                        )
+                    const findings = rankedFindings(db, filters)
+                        .map((r) => r.finding)
+                        .slice(0, top ? Number(top) : undefined)
                     print({ findings }, () => findingRows(style, findings))
+                    return 0
+                }
+                case 'today': {
+                    const items = rankedFindings(db, {})
+                    const causes = todayLines(causesOf(items))
+                    print(
+                        {
+                            today: causes,
+                            counts: countsLine(items.map((i) => i.finding)),
+                        },
+                        () => todayText(style, items, 5, tableWidth),
+                    )
                     return 0
                 }
                 case 'show': {
@@ -1521,6 +1577,7 @@ const COMMANDS = new Set([
     'remove',
     'scan',
     'status',
+    'today',
     'findings',
     'show',
     'dismiss',
