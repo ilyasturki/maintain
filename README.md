@@ -111,9 +111,6 @@ botAuthors = []                   # accounts judged like robots, besides dependa
 botPrMinAgeHours = 24             # how old a robot pull request must be before it merges alone
 botPrs = "merge"                  # merge | propose | report: only lowers what the mode allows
 
-[release]
-paths = ["."]                     # where the release watcher reads version files (a monorepo lists its packages)
-
 [verify]
 command = "bun run check"   # the proof command; detected by stack when absent
 
@@ -371,6 +368,42 @@ Then it proposes or merges, failing closed:
 
 The tool never: modifies your checkout on its own (only an explicit `approve` fast-forwards it, and only when it is clean), merges a weak or unproven fix alone, merges an agent-written fix alone unless `agentAutoMerge` is on, merges on a red default-branch CI, kills or restarts a process it did not start, binds a port in your dev range, opens a GUI or plays a sound, deletes or skips a test to make a fix pass, retries a rejected or reverted fix by itself, or acts while paused. `maintain scan <app>` still works on a paused app.
 
+## Robot pull requests
+
+A pull request from `dependabot[bot]`, `renovate[bot]`, `github-actions[bot]` or an account in `[policy] botAuthors` is judged by plain code, never by a model. It is safe to merge only when every gate holds, and each gate is shown on the finding in plain words:
+
+1. the author is on the list of robots;
+2. every commit on the branch is by that author;
+3. only dependency files change: manifests, lockfiles, `flake.lock`, and `.nix` files where every changed line is a pinned hash (no workflow file ever passes);
+4. every package moves by a patch or a minor version, read from the manifest and lockfile before and after, never from the title (a `0.x` minor counts as breaking, and a lockfile the tool cannot read is not safe);
+5. every check on the head commit is green, and the default branch CI is green;
+6. it is not a draft and GitHub says it can merge;
+7. it is older than `[policy] botPrMinAgeHours` (24 by default).
+
+In `auto` mode with `ci/bot-pr:patch` or `ci/bot-pr:minor` in `autoMerge` (both are in the default list) it is squash-merged with `--match-head-commit`, so a push after the judgement stops the merge, then watched for 24 hours like any merge done alone, and reverted if the default branch turns red. Otherwise it is proposed and `approve` does the same merge on the judged commit. `reject` leaves the pull request open and holds the finding. A major update, a red or conflicting pull request, or one that touches a source file is reported with its reason and never merged alone.
+
+A robot pull request replaced by a newer one from the same author for the same packages, or one whose target file no longer exists on the default branch, is closed with a one-line comment saying why and which pull request replaces it (`ci/bot-pr:close` in `autoMerge`, proposed otherwise). A person's pull request is never closed. The audit log reads, for example, `merged pull request #12 by dependabot (patch update of 3 packages)`.
+
+`[policy] botPrs = "merge" | "propose" | "report"` sets this per app and only lowers what the mode allows: `propose` never merges alone, `report` shows findings and does nothing. Both keys are in the `[policy]` sample under [Commands](#commands). An app with no GitHub remote, or a machine without `gh`, shows nothing.
+
+The `ci/bot-pr` detector is listed with the other [CI detectors](#the-ci-watcher).
+
+## The release watcher
+
+Report and propose only: it never cuts a release, tags or publishes. It reads local `git`, and `gh` for GitHub releases; a repo that never tagged gets nothing. For a monorepo, list the folders holding version files in `.maintain.toml` (default `["."]`):
+
+```toml
+[release]
+paths = ["packages/api", "packages/web"]
+```
+
+| Detector                   | Reports                                                                                                                                                                                                                                                                                                              | Fix                                      |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| `release/version-mismatch` | `package.json`, `VERSION`, a flake `version`, `Cargo.toml`, `pyproject.toml` or an Android `versionName` that disagree                                                                                                                                                                                               | deterministic: aligns on the highest one |
+| `release/tag-behind`       | user-visible commits since the latest tag, with their count, age and the sum of Conventional Commit types; `info` under 30 days, `low` above. Build-only scopes (`ci`, `deps`, `lint`, `nix`, `release`, `test`…) do not count unless breaking, and a `release` branch holding the latest tag is the shipping branch | none                                     |
+| `release/unpublished`      | a tag with no GitHub release, a release workflow red on the tag, or fewer assets than the previous release (compared by name, version numbers ignored); `medium`                                                                                                                                                     | none                                     |
+| `release/branch-drift`     | the `release` branch is behind the latest tag                                                                                                                                                                                                                                                                        | none                                     |
+
 ## The monthly review
 
 About once a month, an agent reads each production and side app and proposes things a scanner cannot see. It never edits anything. The model reads and proposes; code decides what is kept, what you are shown and what happens next.
@@ -553,34 +586,9 @@ Reads GitHub only through `gh` (`gh api` read calls) and skips an app whose `ori
 | `ci/not-running`        | a remote with workflows and commits but no run in 60 days (a missing remote is `hygiene/no-remote`'s)                                                                                                                                                                                                                                                                                     | manual                                                                            |
 | `ci/silent`             | workflows, commits in the last 7 days, no run created in 7 days (billing, disabled Actions); `high`                                                                                                                                                                                                                                                                                       | manual                                                                            |
 | `ci/stale-pr`           | open pull request untouched for 14 days; a bot pull request with green checks is named mergeable                                                                                                                                                                                                                                                                                          | none                                                                              |
-| `ci/bot-pr`             | one finding per open robot pull request, judged by the gates below: safe (merged alone or proposed), dead (closed or proposed), or waiting for you with the first failing gate as the reason; red for more than 3 days names the failing check (`medium` after 7 days)                                                                                                                    | `merge-pr` for a safe or dead one, else none                                      |
+| `ci/bot-pr`             | one finding per open robot pull request, judged by the [gates](#robot-pull-requests): safe (merged alone or proposed), dead (closed or proposed), or waiting for you with the first failing gate as the reason; red for more than 3 days names the failing check (`medium` after 7 days)                                                                                                  | `merge-pr` for a safe or dead one, else none                                      |
 | `ci/update-branch-red`  | a workflow failed its last 3 runs in a row on a non-default update branch (`update/…`, `bump/…`, `bot/…`); reported once per branch; `medium` on a `prod` app, else `low`. When the log shows a stale nix hash or a frozen lockfile that is out of date, the fix refreshes it on that branch (proposed, merged into the branch); otherwise `evidence.failingSteps` names the failing step | deterministic for those two causes, else none                                     |
 | `ci/deprecated-runtime` | a Node or action deprecation annotation on the latest run, even when green; `low`                                                                                                                                                                                                                                                                                                         | agent                                                                             |
-
-#### Robot pull requests
-
-A pull request from `dependabot[bot]`, `renovate[bot]`, `github-actions[bot]` or an account in `[policy] botAuthors` is judged by plain code, never by a model. It is safe to merge only when every gate holds, and each gate is shown on the finding in plain words:
-
-1. the author is on the list of robots;
-2. every commit on the branch is by that author;
-3. only dependency files change: manifests, lockfiles, `flake.lock`, and `.nix` files where every changed line is a pinned hash (no workflow file ever passes);
-4. every package moves by a patch or a minor version, read from the manifest and lockfile before and after, never from the title (a `0.x` minor counts as breaking, and a lockfile the tool cannot read is not safe);
-5. every check on the head commit is green, and the default branch CI is green;
-6. it is not a draft and GitHub says it can merge;
-7. it is older than `[policy] botPrMinAgeHours` (24 by default).
-
-In `auto` mode with `ci/bot-pr:patch` or `ci/bot-pr:minor` in `autoMerge` (both are in the default list) it is squash-merged with `--match-head-commit`, so a push after the judgement stops the merge, then watched for 24 hours like any merge done alone, and reverted if the default branch turns red. Otherwise it is proposed and `approve` does the same merge on the judged commit. `reject` leaves the pull request open and holds the finding. A major update, a red or conflicting pull request, or one that touches a source file is reported with its reason and never merged alone.
-
-A robot pull request replaced by a newer one from the same author for the same packages, or one whose target file no longer exists on the default branch, is closed with a one-line comment saying why and which pull request replaces it (`ci/bot-pr:close` in `autoMerge`, proposed otherwise). A person's pull request is never closed. The audit log reads, for example, `merged pull request #12 by dependabot (patch update of 3 packages)`.
-
-`[policy] botPrs = "merge" | "propose" | "report"` sets this per app and only lowers what the mode allows: `propose` never merges alone, `report` shows findings and does nothing. In a repo's `.maintain.toml`:
-
-```toml
-[policy]
-botPrs = "propose"
-```
-
-An app with no GitHub remote, or a machine without `gh`, shows nothing.
 
 `ci/red` classifies the failed log with the table in `src/detectors/ci/classes.ts`; the class is in the finding's title and `evidence.class`. The log tail in the evidence is the last 60 lines of `gh run view --log-failed`, with secrets redacted (`redact.ts`).
 
@@ -592,22 +600,6 @@ An app with no GitHub remote, or a machine without `gh`, shows nothing.
 | `e2e-timeout`       | Playwright timeouts                                          | none (`flaky`) when a rerun of the same commit passed, else agent                              |
 | `permissions`       | `Resource not accessible by integration`                     | manual, with the `gh api` call in `evidence.ghCall`                                            |
 | `unknown`           | anything else                                                | agent                                                                                          |
-
-### The release watcher
-
-Report and propose only: it never cuts a release, tags or publishes. It reads local `git`, and `gh` for GitHub releases; a repo that never tagged gets nothing. For a monorepo, list the folders holding version files in `.maintain.toml` (default `["."]`):
-
-```toml
-[release]
-paths = ["packages/api", "packages/web"]
-```
-
-| Detector                   | Reports                                                                                                                                                                                                                                                                                                              | Fix                                      |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
-| `release/version-mismatch` | `package.json`, `VERSION`, a flake `version`, `Cargo.toml`, `pyproject.toml` or an Android `versionName` that disagree                                                                                                                                                                                               | deterministic: aligns on the highest one |
-| `release/tag-behind`       | user-visible commits since the latest tag, with their count, age and the sum of Conventional Commit types; `info` under 30 days, `low` above. Build-only scopes (`ci`, `deps`, `lint`, `nix`, `release`, `test`…) do not count unless breaking, and a `release` branch holding the latest tag is the shipping branch | none                                     |
-| `release/unpublished`      | a tag with no GitHub release, a release workflow red on the tag, or fewer assets than the previous release (compared by name, version numbers ignored); `medium`                                                                                                                                                     | none                                     |
-| `release/branch-drift`     | the `release` branch is behind the latest tag                                                                                                                                                                                                                                                                        | none                                     |
 
 ### The hygiene watcher
 
