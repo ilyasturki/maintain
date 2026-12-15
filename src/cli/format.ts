@@ -230,9 +230,7 @@ export function couldNotRunLines(
         causes.set(reason, cause)
     }
     for (const app of noAnswer)
-        out.push(
-            `${app}: ${GH_NO_ANSWER}: CI and pull request checks skipped`,
-        )
+        out.push(`${app}: ${GH_NO_ANSWER}: CI and pull request checks skipped`)
     for (const [reason, cause] of causes)
         out.push(
             `${plural(cause.checks.size, 'check')} could not run on ${plural(cause.apps.size, 'app')}: ${reason}`,

@@ -1,5 +1,9 @@
 import { expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { fakeCtx } from '../src/core/ctx.ts'
+import { SECRET_SHAPES } from '../src/core/secrets.ts'
+import { git } from './kit.ts'
 import type { App } from '../src/core/registry.ts'
 import { secret } from '../src/detectors/security/gitleaks.ts'
 import { isFixture } from '../src/detectors/security/common.ts'
@@ -258,8 +262,8 @@ test('secret: a real-looking generic key stays high, shows the redacted match an
 })
 
 test('secret: a provider pattern stays high in a test folder unless it is a documented dummy', async () => {
-    const real = 'AKIAQYLPMN5HHHFPZAM2'
-    const dummy = 'AKIAIOSFODNN7EXAMPLE'
+    const real = `${'AKIA'}${'QYLPMN5HHHFPZAM2'}`
+    const dummy = `${'AKIA'}${'IOSFODNN7EXAMPLE'}`
     const file = 'tests/aws.test.ts'
     const lines = [`const a = '${real}'`, `const b = '${dummy}'`]
     const ctx = gitleaks(
@@ -305,4 +309,20 @@ test('secret-file: an .env.test whose header says test fixtures is info', async 
         ['.env.local', 'high'],
         ['.env.test', 'info'],
     ])
+})
+
+test('the tool scanning its own tree with its secret rules finds nothing', () => {
+    const files = git(resolve(import.meta.dirname, '..'), 'ls-files')
+        .split('\n')
+        .filter((file) => /\.(ts|svelte|md|json|toml|nix|sh|yml)$/.test(file))
+    const hits = files.flatMap((file) =>
+        readFileSync(resolve(import.meta.dirname, '..', file), 'utf8')
+            .split('\n')
+            .flatMap((line, i) =>
+                SECRET_SHAPES.some(({ pattern }) => pattern.test(line)) ?
+                    [`${file}:${i + 1}`]
+                :   [],
+            ),
+    )
+    expect(hits).toEqual([])
 })

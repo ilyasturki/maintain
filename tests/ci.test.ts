@@ -95,7 +95,7 @@ test('ci/red is high on a prod app and trims the log to 60 lines with secrets re
     const r = repo()
     const lines = Array.from({ length: 100 }, (_, i) => `line ${i}`)
     lines.push(
-        'using token ghp_abcdefghijklmnopqrstuvwxyz0123456789 now',
+        `using token ${'ghp_'}abcdefghijklmnopqrstuvwxyz0123456789 now`,
         'API_KEY=hunter2hunter2',
     )
     const [f] = await runRed(r, redWorld(lines), 'prod')
@@ -357,7 +357,9 @@ test('a permissions failure is manual and carries the exact gh call', async () =
 test('redact masks tokens, keys, bearer values and private keys', () => {
     const out = redact(
         'AKIA'
-            + 'ABCDEFGHIJKLMNOP\npassword: "s3cr3t"\nAuthorization: Bearer abcdefghijklmnop12345\n-----BEGIN RSA PRIVATE KEY-----\nMIIB\n-----END RSA PRIVATE KEY-----\nplain text stays',
+            + 'ABCDEFGHIJKLMNOP\npassword: "s3cr3t"\nAuthorization: Bearer abcdefghijklmnop12345\n-----BEGIN RSA '
+            + 'PRIVATE KEY-----\nMIIB\n-----END RSA '
+            + 'PRIVATE KEY-----\nplain text stays',
     )
     expect(out).not.toMatch(/AKIA|s3cr3t|abcdefghijklmnop|MIIB/)
     expect(out).toContain('plain text stays')
