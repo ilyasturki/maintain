@@ -141,7 +141,7 @@ export function setConfigKeys(
             if (canon(parseToml(file, next)) === canon(expected))
                 return next.endsWith('\n') ? next : `${next}\n`
         } catch {
-            // the next way of writing it
+            continue
         }
     }
     throw new ConfigError(`${file}: cannot add ${headerName(path)} safely`)

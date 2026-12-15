@@ -6,9 +6,18 @@ function loose(text: string): Loose | null {
     const match = /(\d+(?:\.\d+)*)(.*)$/.exec(text.trim().split('+')[0] ?? '')
     if (!match) return null
     const rest = (match[2] as string).replace(/^[-._]+/, '')
+    const nums = (match[1] as string).split('.').map(Number)
+    const post = /^post\.?(\d*)$/i.exec(rest)
+    if (post) {
+        nums.push(Number(post[1] || 0) + 1)
+        return { nums, pre: null }
+    }
     return {
-        nums: (match[1] as string).split('.').map(Number),
-        pre: rest === '' || RELEASED.test(rest) ? null : rest,
+        nums,
+        pre:
+            rest === '' || RELEASED.test(rest) ?
+                null
+            :   rest.replace(/([a-z])(\d)/gi, '$1.$2'),
     }
 }
 

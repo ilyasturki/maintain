@@ -55,3 +55,10 @@ test('every copy of the comparison agrees that 1.2.3-rc.1 is below 1.2.3', () =>
         releaseCompare(parseVersion('1.2.3-rc.1')!, parseVersion('1.2.3')!),
     ).toBe(-1)
 })
+
+test('a post release is above its release and rc10 is above rc2', () => {
+    expect(compareVersions('1.0.0.post1', '1.0.0')).toBe(1)
+    expect(compareVersions('1.0.0.post2', '1.0.0.post1')).toBe(1)
+    expect(compareVersions('1.0.0-rc10', '1.0.0-rc2')).toBe(1)
+    expect(compareVersions('1.0.0rc2', '1.0.0')).toBe(-1)
+})
