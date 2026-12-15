@@ -166,14 +166,20 @@ export async function reject(
 ): Promise<IntentResult> {
     const outcome = await withLock(env, app, async () => {
         const { dir } = await syncClone(env, app)
-        if (app.remote && finding.prUrl)
-            await gh(env, dir, [
+        if (app.remote && finding.prUrl) {
+            const closed = await gh(env, dir, [
                 'pr',
                 'close',
                 finding.prUrl,
                 '--delete-branch',
             ])
-        else if (finding.branch)
+            if (closed.code !== 0)
+                return skipped(
+                    finding,
+                    'reject',
+                    `the pull request could not be closed: ${(closed.stderr || closed.stdout).trim().slice(0, 200)}`,
+                )
+        } else if (finding.branch)
             await deleteRemoteBranch(env, app, dir, finding.branch)
         transition(env.db, finding.id, 'open', {
             actor: 'user',
@@ -233,6 +239,7 @@ export async function revertMerged(
         const pushed = await git(env, dir, [
             'push',
             '-q',
+            '--force',
             'upstream',
             `${branch}:refs/heads/${branch}`,
         ])

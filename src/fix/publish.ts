@@ -28,6 +28,7 @@ export async function pushBranch(
     const result = await git(env, dir, [
         'push',
         '-q',
+        '--force',
         remote,
         `${branch}:refs/heads/${branch}`,
     ])

@@ -49,13 +49,33 @@ export async function processQueue(
             'SELECT id FROM findings WHERE intent IS NOT NULL ORDER BY first_seen, id',
         )
         .all()
-    for (const row of pending)
-        result.intents.push(await processIntent(env, row.id))
+    for (const row of pending) {
+        try {
+            result.intents.push(await processIntent(env, row.id))
+        } catch (error) {
+            result.intents.push({
+                findingId: row.id,
+                intent: 'unknown',
+                status: 'skipped',
+                reason: error instanceof Error ? error.message : String(error),
+            })
+        }
+    }
     let started = 0
     for (const id of nextCandidates(env.db)) {
         if (opts.max !== undefined && started >= opts.max) break
         if (isGloballyPaused(env.db)) break
-        const attempt = await attemptFix(env, id)
+        let attempt: AttemptResult
+        try {
+            attempt = await attemptFix(env, id)
+        } catch (error) {
+            attempt = {
+                findingId: id,
+                status: 'error',
+                reason: error instanceof Error ? error.message : String(error),
+                attempt: null,
+            }
+        }
         result.attempts.push(attempt)
         if (attempt.status !== 'skipped') started++
         if (attempt.status === 'parked') break

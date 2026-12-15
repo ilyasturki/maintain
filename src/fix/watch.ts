@@ -235,6 +235,12 @@ export async function watchMerged(env: FixEnv): Promise<WatchResult[]> {
         try {
             const result = await watchOne(env, current, app)
             if (result) results.push(result)
+        } catch (error) {
+            results.push({
+                findingId: current.id,
+                outcome: 'blocked',
+                detail: error instanceof Error ? error.message : String(error),
+            })
         } finally {
             lock.release()
         }

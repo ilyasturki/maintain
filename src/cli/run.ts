@@ -560,6 +560,10 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                         claudeBin: io.env.MAINTAIN_CLAUDE_BIN,
                     }
                     if (command === 'fix' && parsed.flags.has('pending')) {
+                        if (parsed.flags.has('dry-run'))
+                            throw new UsageError(
+                                '--dry-run applies to one finding, not to --pending',
+                            )
                         const result = await processQueue(io.ctx, fixEnv)
                         print(result, () => queueText(result))
                         return 0
