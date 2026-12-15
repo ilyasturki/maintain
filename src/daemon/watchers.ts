@@ -4,6 +4,7 @@ import type { Detector } from '../core/detector.ts'
 import { type App, listApps } from '../core/registry.ts'
 import { detectorEnabled, effective } from '../core/settings.ts'
 import { ACTIVE_STATES, WATCHERS, type Watcher } from '../core/types.ts'
+import { REVIEW_KINDS } from '../review/types.ts'
 import { loadGlobalSettings } from './global.ts'
 import { planApp } from './scan-phase.ts'
 
@@ -75,7 +76,28 @@ export async function listWatchers(
         plans.push(await planApp(ctx, app, configDir, global, detectors))
     const settings = plans.flatMap((p) => (p.settings ? [p.settings] : []))
     const appId = only?.id
-    return {
+    const reviewRun = (kind?: string): string | null =>
+        db
+            .query<
+                { at: string | null },
+                [string | null, string | null, string | null, string | null]
+            >(
+                `SELECT MAX(started_at) AS at FROM reviews
+                 WHERE status IN ('ok', 'failed') AND (? IS NULL OR app_id = ?) AND (? IS NULL OR kind = ?)`,
+            )
+            .get(appId ?? null, appId ?? null, kind ?? null, kind ?? null)?.at
+        ?? null
+    const reviewState = (): string => {
+        const off = settings.filter((s) => !s.watcherOn.review).length
+        return (
+            settings.length === 0 ?
+                base.watcherOn.review ?
+                    'on'
+                :   'off'
+            :   stateOf(off, settings.length)
+        )
+    }
+    const rows = {
         watchers: WATCHERS.map((watcher) => {
             const off = settings.filter((s) => !s.watcherOn[watcher]).length
             return {
@@ -89,7 +111,10 @@ export async function listWatchers(
                 everyMinutes: Math.round(
                     (settings[0] ?? base).intervalMs[watcher] / 60_000,
                 ),
-                lastRun: lastRun(db, 'watcher', watcher, appId),
+                lastRun:
+                    watcher === 'review' ? reviewRun() : (
+                        lastRun(db, 'watcher', watcher, appId)
+                    ),
                 open: openCount(db, 'watcher', watcher, appId),
             }
         }),
@@ -110,4 +135,13 @@ export async function listWatchers(
             }
         }),
     }
+    for (const kind of REVIEW_KINDS)
+        rows.detectors.push({
+            id: `review/${kind}`,
+            watcher: 'review',
+            state: reviewState(),
+            lastRun: reviewRun(kind),
+            open: openCount(db, 'detector', `review/${kind}`, appId),
+        })
+    return rows
 }

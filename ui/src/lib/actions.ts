@@ -23,7 +23,7 @@ const REVERSE: Partial<Record<FindingAction, FindingAction>> = {
 }
 
 export async function perform(
-    finding: Pick<FindingSummary, 'id' | 'appId'>,
+    finding: Pick<FindingSummary, 'id' | 'appId'> & { fix?: string },
     action: FindingAction,
     options: { reason?: string; after?: () => Promise<void> | void } = {},
 ): Promise<boolean> {
@@ -40,8 +40,12 @@ export async function perform(
         await refreshShared()
         await options.after?.()
     }
+    const done =
+        finding.fix === 'feature' && action === 'approve' ?
+            'Approved, building on the next pass'
+        :   DONE[action]
     showToast(
-        `${finding.appId}: ${DONE[action].toLowerCase()}`,
+        `${finding.appId}: ${done.toLowerCase()}`,
         reverse ?
             async () => {
                 try {

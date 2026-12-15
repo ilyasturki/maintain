@@ -1,6 +1,8 @@
 import { getFinding } from '../core/finding.ts'
 import { loadConfigs, resolveFixLimits, resolvePolicy } from '../core/policy.ts'
 import { tierDefaults } from '../core/policy-defaults.ts'
+import { loadGlobalSettings } from '../daemon/global.ts'
+import { buildLimits } from '../review/build.ts'
 import { appById, parkedUntil } from './attempt.ts'
 import { branchFor } from './clone.ts'
 import { checkEligibility, matchesAutoMerge } from './eligibility.ts'
@@ -33,7 +35,10 @@ export async function planFix(
         env.configDir,
         tierDefaults,
     )
-    const limits = await resolveFixLimits(env.ctx, app, env.configDir)
+    const review = (await loadGlobalSettings(env.ctx, env.configDir)).review
+    const resolved = await resolveFixLimits(env.ctx, app, env.configDir)
+    const limits =
+        finding.fix === 'feature' ? buildLimits(resolved, review) : resolved
     const { repo } = await loadConfigs(env.ctx, app, env.configDir)
     const eligibility = checkEligibility(
         env.db,
@@ -43,11 +48,16 @@ export async function planFix(
         policy,
         limits,
         force,
+        review,
     )
     const proof = await detectProof(env.ctx, app.path, repo.verify)
     const how = finding.fix === 'agent' || !finding.recipe ? 'agent' : 'recipe'
     const parked = how === 'agent' ? parkedUntil(env) : null
     const reasons: string[] = []
+    if (finding.watcher === 'review')
+        reasons.push(
+            'a finding from the review is never merged without the owner',
+        )
     if (policy.mode !== 'auto')
         reasons.push(`the policy mode is ${policy.mode}`)
     if (!matchesAutoMerge(policy.autoMerge, finding))

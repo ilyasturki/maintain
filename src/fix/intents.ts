@@ -196,6 +196,48 @@ export async function reject(
     )
 }
 
+export async function rejectIdea(
+    env: FixEnv,
+    finding: Finding,
+    app: App,
+): Promise<IntentResult> {
+    const settle = (): IntentResult => {
+        transition(env.db, finding.id, 'dismissed', {
+            actor: 'user',
+            now: env.ctx.now(),
+            action: 'rejected',
+            detail: { branch: finding.branch },
+            reason: finding.intentReason ?? 'rejected',
+            patch: { branch: null, prUrl: null },
+        })
+        return done(finding, 'reject')
+    }
+    if (!finding.branch && !finding.prUrl) return settle()
+    const outcome = await withLock(env, app, async () => {
+        const { dir } = await syncClone(env, app)
+        if (app.remote && finding.prUrl) {
+            const closed = await gh(env, dir, [
+                'pr',
+                'close',
+                finding.prUrl,
+                '--delete-branch',
+            ])
+            if (closed.code !== 0)
+                return skipped(
+                    finding,
+                    'reject',
+                    `the pull request could not be closed: ${(closed.stderr || closed.stdout).trim().slice(0, 200)}`,
+                )
+        } else if (finding.branch)
+            await deleteRemoteBranch(env, app, dir, finding.branch)
+        return settle()
+    })
+    return (
+        outcome
+        ?? skipped(finding, 'reject', 'another attempt is running on this app')
+    )
+}
+
 export async function revertMerged(
     env: FixEnv,
     finding: Finding,
@@ -326,6 +368,19 @@ export async function undo(
     )
 }
 
+async function buildIdea(env: FixEnv, finding: Finding): Promise<IntentResult> {
+    const result = await attemptFix(env, finding.id, { force: true })
+    return {
+        findingId: finding.id,
+        intent: 'approve',
+        status:
+            result.status === 'needs_you' ? 'needs_you'
+            : ['proposed', 'merged', 'parked'].includes(result.status) ? 'done'
+            : 'skipped',
+        reason: result.reason,
+    }
+}
+
 export async function processIntent(
     env: FixEnv,
     findingId: string,
@@ -341,9 +396,13 @@ export async function processIntent(
     const app = appById(env, finding.appId)
     switch (finding.intent) {
         case 'approve':
+            if (finding.fix === 'feature' && finding.state !== 'proposed')
+                return buildIdea(env, finding)
             return approve(env, finding, app)
         case 'reject':
-            return reject(env, finding, app)
+            return finding.fix === 'feature' ?
+                    rejectIdea(env, finding, app)
+                :   reject(env, finding, app)
         case 'undo':
             return undo(env, finding, app)
         case 'fix': {

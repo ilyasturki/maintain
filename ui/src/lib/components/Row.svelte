@@ -1,7 +1,7 @@
 <script lang="ts">
     import type { InboxItem } from '../../../../src/api/types.ts'
     import { perform } from '../actions.ts'
-    import { INTENT_PENDING, proofChips } from '../words.ts'
+    import { IDEA_PENDING, INTENT_PENDING, proofChips } from '../words.ts'
     import Button from './Button.svelte'
 
     let {
@@ -9,7 +9,17 @@
         onsettled,
     }: { item: InboxItem; onsettled?: (id: string) => void } = $props()
 
-    const decide = $derived(item.state === 'proposed' && !item.intent)
+    const decide = $derived(
+        (item.state === 'proposed' || (item.idea && item.state === 'open'))
+            && !item.intent,
+    )
+    const build = $derived(item.idea && item.state === 'open')
+    const pending = $derived(
+        item.intent ?
+            ((item.idea ? IDEA_PENDING[item.intent] : null)
+                ?? INTENT_PENDING[item.intent])
+        :   '',
+    )
 
     async function run(action: 'approve' | 'reject' | 'cancel-intent') {
         await perform(item, action, { after: () => onsettled?.(item.id) })
@@ -32,7 +42,7 @@
                 {item.title}
             </span>
             {#if item.intent}
-                <span class="pending">{INTENT_PENDING[item.intent]}</span>
+                <span class="pending">{pending}</span>
             {:else if item.proofs.length > 0}
                 <span class="proofs mono">
                     {#each proofChips(item.proofs) as chip (chip.text)}
@@ -42,7 +52,7 @@
             {/if}
         </span>
     </a>
-    {#if item.state === 'proposed'}
+    {#if item.state === 'proposed' || build}
         <div class="btns">
             {#if item.intent}
                 <Button small onclick={() => run('cancel-intent')}>
@@ -51,7 +61,7 @@
             {:else if decide}
                 <Button small onclick={() => run('reject')}>Reject</Button>
                 <Button small variant="main" onclick={() => run('approve')}>
-                    Approve and merge
+                    {build ? 'Approve and build' : 'Approve and merge'}
                 </Button>
             {/if}
         </div>

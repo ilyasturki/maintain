@@ -1,3 +1,4 @@
+import { expiryFrom } from '../core/expiry.ts'
 import { timingSafeEqual } from 'node:crypto'
 import { existsSync, statSync } from 'node:fs'
 import { extname, join, normalize, sep } from 'node:path'
@@ -74,7 +75,9 @@ function login(request: Request, url: URL, token: string): Response {
     })
 }
 
-async function readBody(request: Request): Promise<{ reason?: string }> {
+async function readBody(
+    request: Request,
+): Promise<{ reason?: string; for?: string }> {
     const text = await request.text()
     if (!text) return {}
     let parsed: unknown
@@ -83,13 +86,20 @@ async function readBody(request: Request): Promise<{ reason?: string }> {
     } catch {
         throw new UsageError('the body must be JSON')
     }
-    const reason = (parsed as { reason?: unknown } | null)?.reason
-    if (reason === undefined || reason === null) return {}
-    if (typeof reason !== 'string') throw new UsageError('reason must be text')
-    const trimmed = reason.trim()
+    const body = parsed as { reason?: unknown; for?: unknown } | null
+    const lapse = body?.for
+    if (lapse !== undefined && lapse !== null && typeof lapse !== 'string')
+        throw new UsageError('for must be text such as 90d')
+    const reason = body?.reason
+    if (reason !== undefined && reason !== null && typeof reason !== 'string')
+        throw new UsageError('reason must be text')
+    const trimmed = (reason ?? '').trim()
     if (trimmed.length > 500)
         throw new UsageError('reason is 500 characters at most')
-    return trimmed ? { reason: trimmed } : {}
+    return {
+        ...(trimmed ? { reason: trimmed } : {}),
+        ...(lapse ? { for: lapse } : {}),
+    }
 }
 
 function json(body: unknown, status = 200): Response {
@@ -205,14 +215,16 @@ async function api(
         if (parts[0] === 'findings' && parts.length === 3) {
             const finding = resolveFindingId(db, parts[1] as string)
             const action = parts[2] as string
-            const { reason } = await readBody(request)
-            if (action === 'dismiss')
+            const { reason, for: lapse } = await readBody(request)
+            if (action === 'dismiss') {
+                const until = expiryFrom(lapse, now)
                 transition(db, finding.id, 'dismissed', {
                     actor: 'user',
                     now,
                     reason,
+                    ...(until ? { until } : {}),
                 })
-            else if (action === 'reopen')
+            } else if (action === 'reopen')
                 transition(db, finding.id, 'open', { actor: 'user', now })
             else if (action === 'cancel-intent') {
                 if (!finding.intent)

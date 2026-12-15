@@ -11,6 +11,7 @@ export type BodyInput = {
     hasWatch: boolean
     mergeNote: string
     summary: string | null
+    verify?: string
 }
 
 const cell = (text: string): string =>
@@ -25,14 +26,30 @@ export function prBody(input: BodyInput): string {
     const files = diff.files.map(
         (f) => `- \`${f.path}\` +${f.added} -${f.removed}`,
     )
+    const idea = finding.fix === 'feature'
+    const tryIt =
+        idea ?
+            [
+                `## How to try it`,
+                '',
+                'Check the branch out and run the checks:',
+                '',
+                '```',
+                `git fetch origin ${input.branch}`,
+                `git checkout ${input.branch}`,
+                ...(input.verify ? [input.verify] : []),
+                '```',
+                '',
+            ]
+        :   []
     return [
-        `## What was found`,
+        idea ? `## What was proposed` : `## What was found`,
         '',
         `${finding.title} (${finding.severity}, detector \`${finding.detector}\`, finding \`${finding.id.slice(0, 8)}\`).`,
         '',
         finding.detail,
         '',
-        `## The fix`,
+        idea ? `## The feature` : `## The fix`,
         '',
         input.how === 'recipe' ?
             "Applied by the detector's deterministic recipe."
@@ -49,6 +66,7 @@ export function prBody(input: BodyInput): string {
         `${diff.files.length} files, +${diff.total.added} -${diff.total.removed}`,
         ...files,
         '',
+        ...tryIt,
         `## Merge`,
         '',
         input.mergeNote,
@@ -66,8 +84,17 @@ export function prBody(input: BodyInput): string {
 }
 
 export function commitMessage(finding: Finding): string {
-    const title = finding.title.replace(/\s+/g, ' ').trim()
-    const line = `fix(${finding.watcher}): ${title.charAt(0).toLowerCase()}${title.slice(1)}`
+    const title = finding.title
+        .replace(/\s+/g, ' ')
+        .trim()
+        .replace(/[.,;:]+$/, '')
+    const type = finding.fix === 'feature' ? 'feat' : 'fix'
+    const scope = finding.watcher === 'review' ? finding.kind : finding.watcher
+    const line = `${type}(${scope}): ${title.charAt(0).toLowerCase()}${title.slice(1)}`
     const tag = ` [${finding.id.slice(0, 8)}]`
-    return line.slice(0, 72 - tag.length).trimEnd() + tag
+    const room = 72 - tag.length
+    if (line.length <= room) return line + tag
+    const cut = line.slice(0, room)
+    const wordEnd = line.charAt(room) === ' ' ? cut : cut.replace(/ \S*$/, '')
+    return (wordEnd.length > 30 ? wordEnd : cut).trimEnd() + tag
 }

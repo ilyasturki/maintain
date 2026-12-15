@@ -55,6 +55,10 @@ import { discover } from '../daemon/discover.ts'
 import { loadGlobalSettings } from '../daemon/global.ts'
 import { lowerPriority } from '../daemon/priority.ts'
 import { dueRows } from '../daemon/scan-phase.ts'
+import { expiryFrom } from '../core/expiry.ts'
+import { runReview } from '../review/run.ts'
+import { listReviews, spentThisMonth } from '../review/store.ts'
+import { REVIEW_KINDS, type ReviewKind } from '../review/types.ts'
 import { installUnit } from '../daemon/systemd.ts'
 import { describeTick, runTick } from '../daemon/tick.ts'
 import type { TickEnv } from '../daemon/types.ts'
@@ -90,8 +94,9 @@ Commands:
   findings [app] [--state s] [--watcher w]
                                 list findings (default: every state still open)
   show <finding>                one finding with its events and attempts
-  dismiss <finding> [--reason r]
-                                ignore a finding, even while detectors report it
+  dismiss <finding> [--reason r] [--for 90d]
+                                ignore a finding, even while detectors report it;
+                                --for ends the dismissal after that long
   reopen <finding>              reopen a dismissed finding
   approve <finding>             approve a proposed fix and merge it
   reject <finding> [--reason t] close a proposed fix and remember why
@@ -117,6 +122,11 @@ Commands:
                                 watch an app in production (public urls only)
   prod list | remove <app> | check <app>
                                 list, stop or run the production probes now
+  review <app> [--kind k] [--dry-run]
+                                run the monthly agent review now (kinds: security,
+                                health, ideas; default all three); --dry-run prints
+                                what the agent would be given and runs nothing
+  reviews [app]                 past reviews with cost, time, kept and dropped items
   watchers [app]                every watcher and detector: state, interval, last run
   digest [--print]              send the digest now, or only print it
   doctor                        check the tools and the state the tool needs
@@ -151,6 +161,8 @@ const VALUE_FLAGS = new Set([
     'version-path',
     'version-key',
     'compare',
+    'for',
+    'kind',
 ])
 const BOOLEAN_FLAGS = new Set([
     'json',
@@ -545,6 +557,10 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                         db,
                         need(parsed, 'a finding id')[0] as string,
                     )
+                    const lapse =
+                        command === 'dismiss' ?
+                            expiryFrom(flag(parsed, 'for'), now())
+                        :   null
                     const updated = transition(
                         db,
                         finding.id,
@@ -553,6 +569,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                             actor: 'user',
                             now: now(),
                             reason: reason(parsed),
+                            ...(lapse ? { until: lapse } : {}),
                         },
                     )
                     print(
@@ -789,6 +806,121 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                                     `${r.reason}: ${r.detail}`,
                                 ]),
                             ]),
+                    )
+                    return 0
+                }
+                case 'review': {
+                    const app = requireApp(
+                        db,
+                        need(parsed, 'an app', 1)[0] as string,
+                    )
+                    const wanted = flag(parsed, 'kind')
+                    if (wanted && !REVIEW_KINDS.includes(wanted as ReviewKind))
+                        throw new UsageError(
+                            `--kind is one of ${REVIEW_KINDS.join(', ')}`,
+                        )
+                    const kinds =
+                        wanted ? [wanted as ReviewKind] : [...REVIEW_KINDS]
+                    const reviewEnv: FixEnv = {
+                        db,
+                        ctx: io.ctx,
+                        home,
+                        configDir: configDirectory,
+                        detectors: DETECTORS,
+                        claudeBin: io.env.MAINTAIN_CLAUDE_BIN,
+                    }
+                    const dry = parsed.flags.has('dry-run')
+                    const outcomes: (Awaited<ReturnType<typeof runReview>> & {
+                        kind: ReviewKind
+                    })[] = []
+                    for (const kind of kinds) {
+                        const outcome = await runReview(reviewEnv, app, kind, {
+                            dryRun: dry,
+                            manual: true,
+                        })
+                        outcomes.push({ kind, ...outcome })
+                        if (
+                            outcome.status === 'limited'
+                            || (outcome.status === 'refused' && !dry)
+                        )
+                            break
+                    }
+                    print({ app: app.id, reviews: outcomes }, () =>
+                        outcomes
+                            .map((o, i) =>
+                                o.status === 'dry' ?
+                                    `${i === 0 ? `# Dossier (${o.dossier?.length} characters)\n\n${o.dossier}\n\n` : ''}# Prompt: ${o.kind}\n\n${o.prompt}`
+                                :   `${o.kind}: ${o.status}${o.reason ? ` (${o.reason})` : ''}, ${o.kept} kept, ${o.dropped} dropped${
+                                        Object.keys(o.drops).length ?
+                                            ` [${Object.entries(o.drops)
+                                                .map(([k, v]) => `${k} ${v}`)
+                                                .join(', ')}]`
+                                        :   ''
+                                    }, ${o.costUsd.toFixed(2)} $`,
+                            )
+                            .join('\n\n'),
+                    )
+                    return (
+                            outcomes.some(
+                                (o) =>
+                                    o.status === 'failed'
+                                    || o.status === 'refused',
+                            )
+                        ) ?
+                            1
+                        :   0
+                }
+                case 'reviews': {
+                    const app =
+                        parsed.args[0] ? requireApp(db, parsed.args[0]) : null
+                    const rows = listReviews(db, app?.id, 100)
+                    const global = await loadGlobalSettings(
+                        io.ctx,
+                        configDirectory,
+                    )
+                    const spent = spentThisMonth(db, now())
+                    print(
+                        {
+                            reviews: rows,
+                            spentThisMonth: spent,
+                            monthlyBudget: global.review.budgetUsdPerMonth,
+                        },
+                        () =>
+                            [
+                                rows.length === 0 ?
+                                    'no reviews yet'
+                                :   table([
+                                        [
+                                            'ID',
+                                            'APP',
+                                            'KIND',
+                                            'WHEN',
+                                            'STATUS',
+                                            'KEPT',
+                                            'DROPPED',
+                                            'COST',
+                                            'TIME',
+                                            'MODEL',
+                                            'PROMPT',
+                                        ],
+                                        ...rows.map((r) => [
+                                            String(r.id),
+                                            r.appId,
+                                            r.kind,
+                                            ago(r.startedAt, now()),
+                                            r.status,
+                                            String(r.kept),
+                                            String(r.dropped),
+                                            `${r.costUsd.toFixed(2)} $`,
+                                            r.durationMs === null ?
+                                                ''
+                                            :   `${Math.round(r.durationMs / 1000)} s`,
+                                            r.model ?? '',
+                                            `v${r.promptVersion} ${(r.promptHash ?? '').slice(0, 8)}`,
+                                        ]),
+                                    ]),
+                                `spent this month: ${spent.toFixed(2)} $ of ${global.review.budgetUsdPerMonth} $`,
+                            ].join('\n'),
                     )
                     return 0
                 }
@@ -1186,6 +1318,8 @@ const COMMANDS = new Set([
     'watchers',
     'digest',
     'doctor',
+    'review',
+    'reviews',
 ])
 
 function planText(plan: Awaited<ReturnType<typeof planFix>>): string {

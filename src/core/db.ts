@@ -232,6 +232,7 @@ const MIGRATIONS: Migration[] = [
         status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'ok', 'failed', 'limited', 'skipped')),
         head_sha TEXT,
         dossier_hash TEXT,
+        dossier TEXT,
         prompt_version INTEGER,
         prompt_hash TEXT,
         model TEXT,

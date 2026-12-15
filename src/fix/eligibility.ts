@@ -3,6 +3,7 @@ import type { Finding } from '../core/finding.ts'
 import { isGloballyPaused } from '../core/meta.ts'
 import type { FixLimits } from '../core/policy.ts'
 import type { App } from '../core/registry.ts'
+import type { ReviewSettings } from '../core/settings.ts'
 import type { Policy } from '../core/types.ts'
 import { tierDefaults } from '../core/policy-defaults.ts'
 
@@ -69,11 +70,12 @@ export function checkEligibility(
     policy: Policy,
     limits: FixLimits,
     force: boolean,
+    review?: ReviewSettings,
 ): Eligibility {
     const paused = isPaused(db, app.id)
     if (paused) return no(paused)
     if (policy.mode === 'report') return no('the policy mode is report')
-    if (finding.fix !== 'deterministic' && finding.fix !== 'agent')
+    if (!['deterministic', 'agent', 'feature'].includes(finding.fix))
         return no(`the finding's fix is ${finding.fix}`)
     if (finding.fix === 'deterministic' && !finding.recipe)
         return no('a deterministic finding without a recipe')
@@ -81,6 +83,8 @@ export function checkEligibility(
     if (!startable.includes(finding.state))
         return no(`a ${finding.state} finding cannot be fixed now`)
     if (!force) {
+        if (finding.watcher === 'review')
+            return no('a finding from the review waits for the owner to ask')
         if (finding.state !== 'open' && finding.state !== 'queued')
             return no(`a ${finding.state} finding waits for the fix intent`)
         if (finding.hold)
@@ -127,12 +131,20 @@ export function checkEligibility(
     }
     const spent = spentToday(db, now)
     const left = limits.dailyBudgetUsd - spent
-    if (finding.fix === 'agent' && left <= 0)
+    if (finding.fix !== 'deterministic' && left <= 0)
         return no(
             `the daily agent budget of ${limits.dailyBudgetUsd} $ is spent`,
         )
     return {
         ok: true,
-        budgetUsd: Math.max(0, Math.min(policy.budgetUsdPerFix, left)),
+        budgetUsd: Math.max(
+            0,
+            Math.min(
+                finding.fix === 'feature' && review ?
+                    review.budgetUsdPerBuild
+                :   policy.budgetUsdPerFix,
+                left,
+            ),
+        ),
     }
 }

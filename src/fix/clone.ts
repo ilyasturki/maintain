@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { App } from '../core/registry.ts'
 import { FixError, type FixEnv } from './env.ts'
 import { git, gitOut, readOwnerOut } from './git.ts'
@@ -21,17 +21,11 @@ export function branchFor(kind: string, findingId: string): string {
 export async function syncClone(
     env: FixEnv,
     app: App,
+    dir = workDir(env, app),
 ): Promise<{ dir: string; baseRef: string }> {
-    const dir = workDir(env, app)
     if (!existsSync(join(dir, '.git'))) {
-        mkdirSync(join(env.home, 'work'), { recursive: true })
-        await gitOut(env, join(env.home, 'work'), [
-            'clone',
-            '-q',
-            '--',
-            app.path,
-            dir,
-        ])
+        mkdirSync(dirname(dir), { recursive: true })
+        await gitOut(env, dirname(dir), ['clone', '-q', '--', app.path, dir])
     } else {
         await gitOut(env, dir, ['fetch', '-q', '--prune', 'origin'])
     }

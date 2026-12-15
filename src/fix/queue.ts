@@ -23,7 +23,7 @@ export function nextCandidates(db: Db): string[] {
     return db
         .query<{ id: string; severity: string }, []>(
             `SELECT id, severity FROM findings
-             WHERE state = 'open' AND hold = 0 AND intent IS NULL AND fix IN ('deterministic', 'agent')
+             WHERE state = 'open' AND hold = 0 AND intent IS NULL AND watcher != 'review' AND fix IN ('deterministic', 'agent')
              ORDER BY first_seen, id`,
         )
         .all()

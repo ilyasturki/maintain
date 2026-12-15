@@ -173,6 +173,10 @@ export function gatePaths(
                 globMatch(LOCKFILES, path)
                 && finding.watcher !== 'deps'
                 && finding.watcher !== 'security'
+                && !(
+                    finding.fix === 'feature'
+                    && /dependenc/i.test(finding.detail)
+                )
             )
                 reasons.push('a lockfile')
         }
@@ -287,6 +291,12 @@ export function gateDetector(
     after: ScanResult,
     fixedKey: Key,
 ): Proof {
+    if (finding.watcher === 'review')
+        return proof(
+            'gate:detector-clean',
+            true,
+            'a review finding has no detector to rerun: the proof command and the other gates decide',
+        )
     if (finding.detector.startsWith('ci/'))
         return proof(
             'gate:detector-clean',

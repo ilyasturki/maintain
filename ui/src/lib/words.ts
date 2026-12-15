@@ -116,6 +116,11 @@ export const STATE_NAMES: Record<string, string> = {
     resolved: 'Resolved',
 }
 
+export const IDEA_PENDING: Record<string, string> = {
+    approve: 'Approved, building on the next pass',
+    reject: 'Rejected, settling on the next pass',
+}
+
 export const INTENT_PENDING: Record<string, string> = {
     approve: 'Approved, merging on the next pass',
     reject: 'Rejected, closing on the next pass',

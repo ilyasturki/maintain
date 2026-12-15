@@ -12,6 +12,7 @@ import {
     loadAppSettings,
 } from '../core/settings.ts'
 import { WATCHERS, type Watcher } from '../core/types.ts'
+import { reviewRows } from '../review/due.ts'
 import { recordConfigState } from './config-check.ts'
 import { loadGlobalSettings } from './global.ts'
 import { type DueApp, type DueRow, type RunRow, computeDue } from './due.ts'
@@ -153,6 +154,7 @@ export async function dueRows(
             }),
         )
     }
+    rows.push(...reviewRows(db, plans, ctx.now()))
     return { plans, rows }
 }
 

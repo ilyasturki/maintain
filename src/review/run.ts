@@ -1,0 +1,386 @@
+import { join } from 'node:path'
+import { runAgent } from '../agent/run.ts'
+import { recordEvent } from '../core/events.ts'
+import { getFinding, transition, upsertDetected } from '../core/finding.ts'
+import { getMeta, setMeta } from '../core/meta.ts'
+import type { App } from '../core/registry.ts'
+import type { ReviewSettings } from '../core/settings.ts'
+import type { Severity } from '../core/types.ts'
+import { loadGlobalSettings } from '../daemon/global.ts'
+import { syncClone } from '../fix/clone.ts'
+import { isPaused } from '../fix/eligibility.ts'
+import type { FixEnv } from '../fix/env.ts'
+import { git, gitOut } from '../fix/git.ts'
+import { acquireLock } from '../fix/lock.ts'
+import { type Candidate, dedupe, detectorOf } from './dedupe.ts'
+import { buildDossier } from './dossier.ts'
+import { capItems, ground, totalDropped } from './grounding.ts'
+import { subjectOf } from './identity.ts'
+import { PROMPTS, REVIEW_SCHEMA, reviewPrompt } from './prompts.ts'
+import { finishReview, spentThisMonth, startReview } from './store.ts'
+import {
+    FINDING_KIND,
+    type Drops,
+    type ReviewItem,
+    type ReviewKind,
+} from './types.ts'
+
+export const PARKED_KEY = 'fix_parked_until'
+
+export type ReviewOutcome = {
+    status: 'ok' | 'failed' | 'limited' | 'refused' | 'dry'
+    reason: string | null
+    reviewId: number | null
+    kept: number
+    dropped: number
+    drops: Drops
+    costUsd: number
+    dossier?: string
+    prompt?: string
+}
+
+const refused = (reason: string): ReviewOutcome => ({
+    status: 'refused',
+    reason,
+    reviewId: null,
+    kept: 0,
+    dropped: 0,
+    drops: {},
+    costUsd: 0,
+})
+
+export function parkedUntil(env: FixEnv): string | null {
+    const until = getMeta(env.db, PARKED_KEY)
+    return until && Date.parse(until) > env.ctx.now().getTime() ? until : null
+}
+
+export function reviewDir(env: FixEnv, app: App): string {
+    return join(env.home, 'review', app.id)
+}
+
+export function budgetLeft(
+    env: FixEnv,
+    settings: ReviewSettings,
+): { left: number; spent: number } {
+    const spent = spentThisMonth(env.db, env.ctx.now())
+    return { spent, left: settings.budgetUsdPerMonth - spent }
+}
+
+function severityOf(
+    env: FixEnv,
+    appId: string,
+    kind: ReviewKind,
+    item: ReviewItem,
+): Severity {
+    if (kind === 'ideas') return 'info'
+    if (item.severity === 'low' || item.severity === 'info') return 'low'
+    if (item.severity === 'medium') return 'medium'
+    const corroborated = env.db
+        .query<{ n: number }, [string, string, string]>(
+            `SELECT COUNT(*) AS n FROM findings
+             WHERE app_id = ? AND watcher != 'review'
+               AND state IN ('open', 'queued', 'fixing', 'proposed', 'needs_you', 'gave_up')
+               AND (instr(subject, ?) > 0 OR instr(evidence, ?) > 0)`,
+        )
+        .get(appId, item.file, item.file)
+    return (corroborated?.n ?? 0) > 0 ? 'high' : 'medium'
+}
+
+function store(
+    env: FixEnv,
+    app: App,
+    kind: ReviewKind,
+    candidates: Candidate[],
+    reviewId: number,
+    model: string,
+): number {
+    const now = env.ctx.now()
+    return env.db.transaction(() => {
+        let count = 0
+        for (const { item, id, reopen } of candidates) {
+            const evidence = {
+                file: item.file,
+                lineStart: item.lineStart,
+                lineEnd: item.lineEnd,
+                quote: item.quote,
+                size: item.size,
+                why: item.why,
+                reviewId,
+                model,
+                promptVersion: PROMPTS[kind].version,
+            }
+            const detail = `${item.why}\n\n${item.file}:${item.lineStart}-${item.lineEnd}, rough size: ${item.size}`
+            const fixKind = kind === 'ideas' ? 'feature' : 'agent'
+            if (reopen) {
+                env.db
+                    .query(
+                        `UPDATE findings SET title = ?, detail = ?, evidence = ?, severity = ?, fix = ?, last_seen = ? WHERE id = ?`,
+                    )
+                    .run(
+                        item.title,
+                        detail,
+                        JSON.stringify(evidence),
+                        severityOf(env, app.id, kind, item),
+                        fixKind,
+                        now.toISOString(),
+                        id,
+                    )
+                transition(env.db, id, 'open', {
+                    actor: 'watcher',
+                    now,
+                    action: 'reappeared',
+                    detail: { review: reviewId },
+                })
+            } else {
+                const created = upsertDetected(
+                    env.db,
+                    app.id,
+                    'review',
+                    detectorOf(kind),
+                    {
+                        kind: FINDING_KIND[kind],
+                        subject: subjectOf(item.file, item.quote),
+                        severity: severityOf(env, app.id, kind, item),
+                        title: item.title
+                            .replace(/\s+/g, ' ')
+                            .trim()
+                            .slice(0, 200),
+                        detail,
+                        evidence,
+                        fix: fixKind,
+                    },
+                    now,
+                )
+                if (created.id !== id)
+                    throw new Error('a review finding got an unexpected id')
+            }
+            if (!getFinding(env.db, id)) throw new Error('finding not stored')
+            count++
+        }
+        return count
+    })()
+}
+
+export async function runReview(
+    env: FixEnv,
+    app: App,
+    kind: ReviewKind,
+    options: { dryRun?: boolean; manual?: boolean } = {},
+): Promise<ReviewOutcome> {
+    const { db, ctx } = env
+    const settings = (await loadGlobalSettings(ctx, env.configDir)).review
+    const dry = options.dryRun ?? false
+    if (!dry) {
+        const paused = isPaused(db, app.id)
+        if (paused) return refused(paused)
+        const parked = parkedUntil(env)
+        if (parked) return refused(`reviews are parked until ${parked}`)
+        const { left, spent } = budgetLeft(env, settings)
+        if (left <= 0)
+            return refused(
+                `the monthly review budget of ${settings.budgetUsdPerMonth} $ is spent (${spent.toFixed(2)} $ this month)`,
+            )
+    }
+    const lock = acquireLock(`${reviewDir(env, app)}.lock`, ctx.now())
+    if (!lock) return refused('another review is running on this app')
+    try {
+        const dir = reviewDir(env, app)
+        const { baseRef } = await syncClone(env, app, dir)
+        const head = await gitOut(env, dir, [
+            'rev-parse',
+            '--verify',
+            `${baseRef}^{commit}`,
+        ])
+        await git(env, dir, ['reset', '--hard', '-q'])
+        await git(env, dir, ['clean', '-fdxq'])
+        await gitOut(env, dir, ['checkout', '-q', '--detach', head])
+        const dossier = await buildDossier(ctx, db, {
+            appId: app.id,
+            dir,
+            ref: head,
+            now: ctx.now(),
+        })
+        const prompt = reviewPrompt(kind, dossier.text)
+        if (dry)
+            return {
+                status: 'dry',
+                reason: null,
+                reviewId: null,
+                kept: 0,
+                dropped: 0,
+                drops: {},
+                costUsd: 0,
+                dossier: dossier.text,
+                prompt,
+            }
+        const file = PROMPTS[kind]
+        const started = ctx.now()
+        const reviewId = startReview(db, {
+            appId: app.id,
+            kind,
+            now: started,
+            headSha: head,
+            dossierHash: dossier.hash,
+            dossier: dossier.text,
+            promptVersion: file.version,
+            promptHash: file.hash,
+            model: settings.model,
+            manual: options.manual ?? false,
+        })
+        recordEvent(db, {
+            ts: started.toISOString(),
+            appId: app.id,
+            findingId: null,
+            actor: 'runner',
+            action: 'review_started',
+            detail: {
+                review: reviewId,
+                kind,
+                head,
+                dossier: dossier.hash,
+                prompt: file.hash,
+                model: settings.model,
+            },
+        })
+        try {
+            return await finishRun()
+        } catch (error) {
+            const message =
+                error instanceof Error ? error.message : String(error)
+            finishReview(db, reviewId, {
+                now: ctx.now(),
+                status: 'failed',
+                costUsd: 0,
+                durationMs: ctx.now().getTime() - started.getTime(),
+                kept: 0,
+                dropped: 0,
+                drops: {},
+                answer: null,
+                error: message,
+            })
+            recordEvent(db, {
+                ts: ctx.now().toISOString(),
+                appId: app.id,
+                findingId: null,
+                actor: 'runner',
+                action: 'review_finished',
+                detail: {
+                    review: reviewId,
+                    kind,
+                    status: 'failed',
+                    error: message,
+                },
+            })
+            return {
+                status: 'failed',
+                reason: message,
+                reviewId,
+                kept: 0,
+                dropped: 0,
+                drops: {},
+                costUsd: 0,
+            }
+        }
+
+        async function finishRun(): Promise<ReviewOutcome> {
+            const { left } = budgetLeft(env, settings)
+            const result = await runAgent<{ items: unknown[] }>(ctx, {
+                cwd: dir,
+                prompt,
+                schema: REVIEW_SCHEMA,
+                budgetUsd: Math.max(
+                    0.01,
+                    Math.min(settings.budgetUsdPerRun, left),
+                ),
+                timeoutMs:
+                    env.agentTimeoutMs ?? settings.timeoutMinutes * 60_000,
+                allowedTools: ['Read', 'Glob', 'Grep'],
+                model: settings.model,
+                bin: env.claudeBin,
+            })
+            const finished = ctx.now()
+            const durationMs = finished.getTime() - started.getTime()
+            const close = (
+                status: 'ok' | 'failed' | 'limited',
+                extra: {
+                    kept?: number
+                    drops?: Drops
+                    error?: string | null
+                } = {},
+            ): ReviewOutcome => {
+                const drops = extra.drops ?? {}
+                const kept = extra.kept ?? 0
+                finishReview(db, reviewId, {
+                    now: finished,
+                    status,
+                    costUsd: result.costUsd,
+                    durationMs,
+                    kept,
+                    dropped: totalDropped(drops),
+                    drops,
+                    answer: result.raw,
+                    error: extra.error ?? null,
+                })
+                recordEvent(db, {
+                    ts: finished.toISOString(),
+                    appId: app.id,
+                    findingId: null,
+                    actor: 'runner',
+                    action: 'review_finished',
+                    detail: {
+                        review: reviewId,
+                        kind,
+                        status,
+                        kept,
+                        dropped: totalDropped(drops),
+                        costUsd: result.costUsd,
+                    },
+                })
+                return {
+                    status,
+                    reason: extra.error ?? null,
+                    reviewId,
+                    kept,
+                    dropped: totalDropped(drops),
+                    drops,
+                    costUsd: result.costUsd,
+                }
+            }
+            if (result.limited) {
+                const until =
+                    result.limitResetAt
+                    ?? new Date(finished.getTime() + 30 * 60_000).toISOString()
+                setMeta(db, PARKED_KEY, until)
+                return close('limited', {
+                    error: `the agent hit its usage limit until ${until}`,
+                })
+            }
+            if (!result.ok || !result.structured)
+                return close('failed', {
+                    error: result.error ?? 'the agent failed',
+                })
+            const drops: Drops = {}
+            const grounded = await ground(
+                ctx,
+                dir,
+                head,
+                kind,
+                result.structured.items,
+                drops,
+            )
+            const fresh = dedupe(db, app.id, kind, grounded, finished, drops)
+            const candidates = capItems(fresh, kind, drops)
+            const kept = store(
+                env,
+                app,
+                kind,
+                candidates,
+                reviewId,
+                settings.model,
+            )
+            return close('ok', { kept, drops })
+        }
+    } finally {
+        lock.release()
+    }
+}

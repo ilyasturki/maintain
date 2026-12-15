@@ -61,6 +61,9 @@ import {
     pushBranch,
 } from './publish.ts'
 import { tryRepairs } from './repairs.ts'
+import { loadGlobalSettings } from '../daemon/global.ts'
+import { buildLimits, buildPrompt } from '../review/build.ts'
+import { buildDossier } from '../review/dossier.ts'
 
 export type AttemptResult = {
     findingId: string
@@ -157,7 +160,10 @@ export async function attemptFix(
         env.configDir,
         tierDefaults,
     )
-    const limits = await resolveFixLimits(ctx, app, env.configDir)
+    const review = (await loadGlobalSettings(ctx, env.configDir)).review
+    const resolved = await resolveFixLimits(ctx, app, env.configDir)
+    const limits =
+        finding.fix === 'feature' ? buildLimits(resolved, review) : resolved
     const eligible = checkEligibility(
         db,
         ctx.now(),
@@ -166,9 +172,10 @@ export async function attemptFix(
         policy,
         limits,
         options.force ?? false,
+        review,
     )
     if (!eligible.ok) return skipped(eligible.reason)
-    if (finding.fix === 'agent' && parkedUntil(env))
+    if (finding.fix !== 'deterministic' && parkedUntil(env))
         return skipped(`the agent queue is parked until ${parkedUntil(env)}`)
     const lock = acquireLock(`${env.home}/work/${app.id}.lock`, ctx.now())
     if (!lock) return skipped('another attempt is running on this app')
@@ -381,6 +388,17 @@ async function runLocked(
 
         const extraPaths: string[] = []
         let summary: string | null = null
+        const dossierText =
+            finding.fix === 'feature' ?
+                (
+                    await buildDossier(ctx, db, {
+                        appId: app.id,
+                        dir,
+                        ref: base,
+                        now: ctx.now(),
+                    })
+                ).text
+            :   ''
         const runAgentStep = async (
             failure?: string,
         ): Promise<'ok' | AttemptResult> => {
@@ -389,15 +407,25 @@ async function runLocked(
             const bashRule = verifyText ? [`Bash(${verifyText}:*)`] : []
             const result = await runAgent<FixVerdict>(ctx, {
                 cwd: dir,
-                prompt: fixPrompt({
-                    finding,
-                    verify:
-                        verifyText
-                        || 'none: there is no check command, do not run anything',
-                    paths: pathPolicy.allowed,
-                    failure,
-                    previous: prior ?? undefined,
-                }),
+                prompt:
+                    finding.fix === 'feature' ?
+                        buildPrompt({
+                            finding,
+                            dossier: dossierText,
+                            paths: pathPolicy.allowed,
+                            verify:
+                                verifyText
+                                || 'none: there is no check command, do not run anything',
+                        })
+                    :   fixPrompt({
+                            finding,
+                            verify:
+                                verifyText
+                                || 'none: there is no check command, do not run anything',
+                            paths: pathPolicy.allowed,
+                            failure,
+                            previous: prior ?? undefined,
+                        }),
                 schema: FIX_SCHEMA,
                 budgetUsd: Math.max(0.01, budgetUsd - cost),
                 timeoutMs: env.agentTimeoutMs ?? 15 * 60_000,
@@ -653,11 +681,46 @@ async function runLocked(
         }
         checkPause()
 
-        await gitOut(env, dir, ['commit', '-q', '-m', commitMessage(finding)])
+        const workflow = await hasWorkflow(env, dir)
+        const watch = Boolean(app.remote) && workflow
+        const reasons: string[] = []
+        if (finding.watcher === 'review')
+            reasons.push(
+                'a finding from the review is never merged without the owner',
+            )
+        if (policy.mode !== 'auto')
+            reasons.push(`the policy mode is ${policy.mode}`)
+        if (!matchesAutoMerge(policy.autoMerge, finding))
+            reasons.push('this kind is not in autoMerge')
+        if (command.strength !== 'strong')
+            reasons.push(`the proof is ${command.strength}`)
+        if (mergeBlocked) reasons.push(mergeBlocked)
+        const mergeNote =
+            reasons.length === 0 ?
+                'Eligible to merge alone when the checks of this pull request are green.'
+            :   `Waits for the owner: ${reasons.join('; ')}.`
+        const body = prBody({
+            finding,
+            how: proofs.some((p) => p.name === 'agent') ? 'agent' : 'recipe',
+            proofs,
+            diff: diff.summary,
+            branch,
+            base,
+            hasWatch: watch,
+            mergeNote,
+            summary,
+            verify: verifyText,
+        })
+        await gitOut(env, dir, [
+            'commit',
+            '-q',
+            '-m',
+            commitMessage(finding),
+            ...(finding.watcher === 'review' ? ['-m', body] : []),
+        ])
         headSha = await gitOut(env, dir, ['rev-parse', 'HEAD'])
         note(env, finding, 'committed', { attempt: n, sha: headSha })
 
-        const workflow = await hasWorkflow(env, dir)
         const pushError = await pushBranch(env, app, dir, branch)
         if (pushError) {
             add({
@@ -672,19 +735,8 @@ async function runLocked(
         }
         note(env, finding, 'branch_pushed', { attempt: n, branch })
 
-        const reasons: string[] = []
-        if (policy.mode !== 'auto')
-            reasons.push(`the policy mode is ${policy.mode}`)
-        if (!matchesAutoMerge(policy.autoMerge, finding))
-            reasons.push('this kind is not in autoMerge')
-        if (command.strength !== 'strong')
-            reasons.push(`the proof is ${command.strength}`)
-        if (mergeBlocked) reasons.push(mergeBlocked)
-        const mergeNote =
-            reasons.length === 0 ?
-                'Eligible to merge alone when the checks of this pull request are green.'
-            :   `Waits for the owner: ${reasons.join('; ')}.`
-        const watch = Boolean(app.remote) && workflow
+        if (finding.watcher === 'review')
+            note(env, finding, 'proposal_body', { attempt: n, body })
         let prUrl: string | null = null
         if (app.remote) {
             const pr = await openPullRequest(
@@ -693,20 +745,7 @@ async function runLocked(
                 dir,
                 branch,
                 commitMessage(finding),
-                prBody({
-                    finding,
-                    how:
-                        proofs.some((p) => p.name === 'agent') ? 'agent' : (
-                            'recipe'
-                        ),
-                    proofs,
-                    diff: diff.summary,
-                    branch,
-                    base,
-                    hasWatch: watch,
-                    mergeNote,
-                    summary,
-                }),
+                body,
             )
             if ('error' in pr) {
                 add({

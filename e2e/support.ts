@@ -294,9 +294,9 @@ export function fixtureSpec(): SeedSpec {
             }),
             finding('idea', {
                 watcher: 'review',
-                kind: 'feature',
+                kind: 'idea',
                 severity: 'info',
-                fix: 'none',
+                fix: 'feature',
                 title: 'Add an undo after deleting a task (3 near-identical confirmations found in the code)',
                 detail: '3 near-identical delete confirmations were found in the code.',
             }),

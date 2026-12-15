@@ -345,8 +345,7 @@ function inboxItem(db: Db, id: string, doneAt: string | null): InboxItem {
         :   null
     return {
         ...finding,
-        idea:
-            finding.watcher === 'review' && finding.kind.startsWith('feature'),
+        idea: finding.fix === 'feature',
         proofs,
         costUsd,
         doneAt,
@@ -365,7 +364,7 @@ export async function getInbox(env: QueryEnv): Promise<InboxResponse> {
         `SELECT id FROM findings
          WHERE state = 'needs_you'
             OR (state = 'open' AND fix IN ('manual', 'none') AND severity IN ('critical', 'high', 'medium'))
-            OR (state = 'open' AND watcher = 'review' AND kind LIKE 'feature%')
+            OR (state = 'open' AND watcher = 'review')
          ORDER BY ${SEVERITY_ORDER}, first_seen, id`,
     ).map((id) => inboxItem(db, id, null))
     const since = new Date(now.getTime() - 7 * 24 * 3600_000).toISOString()

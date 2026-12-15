@@ -11,6 +11,7 @@
     import { live } from '../lib/live.svelte.ts'
     import { go } from '../lib/router.svelte.ts'
     import {
+        IDEA_PENDING,
         INTENT_PENDING,
         STATE_NAMES,
         WATCHER_NAMES,
@@ -42,6 +43,8 @@
     const agent = $derived(
         finding?.fix === 'agent' || attempts.some((a) => a.how === 'agent'),
     )
+    const idea = $derived(finding?.fix === 'feature')
+    const building = $derived(idea && finding?.state === 'open')
     const closeDismiss = $derived(
         finding
             && ['queued', 'fixing', 'gave_up', 'reverted'].includes(
@@ -87,8 +90,8 @@
         if (event.key === 'Escape') go('#/')
         else if (
             event.key === 'a'
-            && finding?.state === 'proposed'
-            && !finding.intent
+            && (finding?.state === 'proposed' || building)
+            && !finding?.intent
         )
             void run('approve')
     }
@@ -126,6 +129,11 @@
                         Dismissed: {finding.dismissReason}
                     </p>
                 {/if}
+                {#if finding.dismissUntil}
+                    <p class="reason muted">
+                        Comes back {whenOf(finding.dismissUntil)}
+                    </p>
+                {/if}
             </section>
 
             <section class="blk">
@@ -136,6 +144,12 @@
                             <li>{command.join(' ')}</li>
                         {/each}
                     </ul>
+                {:else if idea}
+                    <p>
+                        {finding.state === 'open' ?
+                            'An agent builds this on a branch once you approve it. You review the branch before anything merges.'
+                        :   'Built by an agent on a branch, never merged without you.'}
+                    </p>
                 {:else if agent}
                     <p>Fixed by an agent on a branch.</p>
                 {:else}
@@ -214,7 +228,10 @@
             <div class="sticky">
                 <div class="actions">
                     {#if finding.intent}
-                        <p class="pending">{INTENT_PENDING[finding.intent]}</p>
+                        <p class="pending">
+                            {(idea ? IDEA_PENDING[finding.intent] : null)
+                                ?? INTENT_PENDING[finding.intent]}
+                        </p>
                         <Button onclick={() => run('cancel-intent')}>
                             Cancel
                         </Button>
@@ -235,6 +252,16 @@
                                 )}
                             oncancel={() => (asking = null)}
                         />
+                    {:else if building}
+                        <Button variant="main" onclick={() => run('approve')}>
+                            Approve and build <kbd>A</kbd>
+                        </Button>
+                        <Button onclick={() => (asking = 'reject')}>
+                            Reject
+                        </Button>
+                        <Button onclick={() => (asking = 'dismiss')}>
+                            Dismiss
+                        </Button>
                     {:else if finding.state === 'proposed'}
                         <Button variant="main" onclick={() => run('approve')}>
                             Approve and merge <kbd>A</kbd>
