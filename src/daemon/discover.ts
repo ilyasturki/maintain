@@ -18,6 +18,7 @@ export type Candidate = {
     remote: string | null
     lastCommit: string | null
     tier: Tier
+    tierReasons: string[]
 }
 
 export type Discovery = {
@@ -122,16 +123,24 @@ export async function discover(
         const remoteUrl = await git(ctx, path, ['remote', 'get-url', 'origin'])
         const last =
             (await git(ctx, path, ['log', '-1', '--format=%cI'])) || null
+        const signals = await collectTierSignals(ctx, path)
         out.candidates.push({
             name: path.split('/').at(-1) as string,
             path,
             stacks: await detectStacks(ctx, path),
             remote: remoteUrl ? parseRemote(remoteUrl) : null,
             lastCommit: last,
-            tier:
-                guessTier(last, ctx.now()) === 'archived' ? 'archived' : (
-                    guessFromSignals(await collectTierSignals(ctx, path)).tier
-                ),
+            ...(guessTier(last, ctx.now()) === 'archived' ?
+                {
+                    tier: 'archived' as const,
+                    tierReasons: [
+                        last ? 'no commit in 90 days' : 'no commit yet',
+                    ],
+                }
+            :   (() => {
+                    const guess = guessFromSignals(signals)
+                    return { tier: guess.tier, tierReasons: guess.reasons }
+                })()),
         })
     }
     return out

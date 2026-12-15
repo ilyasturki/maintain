@@ -1,0 +1,213 @@
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, test } from 'bun:test'
+import { realCtx } from '../src/core/ctx.ts'
+import { runCli } from '../src/cli/run.ts'
+import { summaryLine } from '../src/cli/init.ts'
+import { type Home, cli, makeHome, makeRepo } from './kit.ts'
+
+async function cliAsync(home: Home, args: string[]): Promise<string> {
+    const proc = Bun.spawn(
+        ['bun', join(import.meta.dir, '../src/cli.ts'), ...args],
+        {
+            env: { ...process.env, ...home.env },
+            stdout: 'pipe',
+            stderr: 'pipe',
+        },
+    )
+    const out = await new Response(proc.stdout).text()
+    await proc.exited
+    return out
+}
+
+function fleet(): { dir: string; home: Home; cleanup(): void } {
+    const dir = mkdtempSync(join(tmpdir(), 'maintain-fleet-'))
+    const repos = ['TEST-one', 'TEST-two'].map((name) =>
+        makeRepo({
+            name,
+            parent: dir,
+            files: { 'package.json': '{}' },
+        }),
+    )
+    const home = makeHome()
+    return {
+        dir,
+        home,
+        cleanup: () => {
+            home.cleanup()
+            for (const repo of repos) repo.cleanup()
+        },
+    }
+}
+
+type Apps = { id: string; mode: string | null; tier: string }[]
+const apps = (home: Home): Apps =>
+    JSON.parse(cli(home, ['apps', '--json']).stdout).apps
+
+test('the summary line says what each mode would do in plain words', () => {
+    expect(
+        summaryLine({
+            mode: 'auto',
+            alone: { 'deps/lockfile-drift': 4, 'deps/flake-input-stale': 2 },
+            wait: 9,
+            reportedOnly: 41,
+        }),
+    ).toBe(
+        'in auto, 6 fixes would merge alone today (4 lockfile updates, 2 flake updates), 9 would wait for you, 41 findings are only reported',
+    )
+})
+
+test('init --yes adds the repositories, scans, chooses no mode, and is safe to run twice', () => {
+    const world = fleet()
+    try {
+        const first = cli(world.home, ['init', world.dir, '--yes'])
+        expect(first.code).toBe(0)
+        expect(first.stdout).toContain('2 added, 0 already known')
+        expect(first.stdout).toMatch(/in auto, \d+ fixes? would merge alone/)
+        expect(first.stdout).toContain('left for later')
+        expect(first.stdout).toContain('maintain uninstall')
+        expect(apps(world.home).map((a) => a.mode)).toEqual([null, null])
+        const second = cli(world.home, ['init', world.dir, '--yes'])
+        expect(second.stdout).toContain('0 added')
+        expect(apps(world.home)).toHaveLength(2)
+    } finally {
+        world.cleanup()
+    }
+})
+
+test('init with --tier-mode sets the mode per tier and leaves other tiers alone', () => {
+    const world = fleet()
+    try {
+        const result = cli(world.home, [
+            'init',
+            world.dir,
+            '--yes',
+            '--tier-mode',
+            'side=auto,prod=propose',
+        ])
+        expect(result.code).toBe(0)
+        expect(apps(world.home).map((a) => a.mode)).toEqual(['auto', 'auto'])
+        expect(
+            cli(world.home, ['init', world.dir, '--tier-mode', 'side=x']).code,
+        ).toBe(2)
+    } finally {
+        world.cleanup()
+    }
+})
+
+test('init asks, with a default for each prompt, when someone is at the keyboard', async () => {
+    const world = fleet()
+    try {
+        const questions: string[] = []
+        const out: string[] = []
+        const code = await runCli(['init', world.dir], {
+            env: { ...process.env, ...world.home.env },
+            ctx: realCtx({ load: () => ({ load1: 0, cpus: 4 }) }),
+            out: (t) => out.push(t),
+            err: () => {},
+            color: false,
+            version: 'test',
+            sourceDir: import.meta.dir,
+            ask: async (question, fallback) => {
+                questions.push(question)
+                if (question.startsWith('Mode for')) return 'propose'
+                return fallback
+            },
+        })
+        expect(code).toBe(0)
+        expect(questions.some((q) => q.startsWith('Add which?'))).toBe(true)
+        expect(apps(world.home).map((a) => a.mode)).toEqual([
+            'propose',
+            'propose',
+        ])
+    } finally {
+        world.cleanup()
+    }
+})
+
+test('init saves a notification channel only after the test push went through', async () => {
+    const world = fleet()
+    const received: unknown[] = []
+    const server = Bun.serve({
+        port: 0,
+        async fetch(request) {
+            received.push(await request.json())
+            return new Response('ok')
+        },
+    })
+    try {
+        const result = await cliAsync(world.home, [
+            'init',
+            world.dir,
+            '--yes',
+            '--ntfy',
+            `http://127.0.0.1:${server.port}/my-topic`,
+        ])
+        expect(result).toContain('saved to config.toml')
+        expect(received).toHaveLength(1)
+        expect(received[0]).toMatchObject({ topic: 'my-topic' })
+        const config = readFileSync(
+            join(
+                world.home.env.XDG_CONFIG_HOME as string,
+                'maintain/config.toml',
+            ),
+            'utf8',
+        )
+        expect(config).toContain('topic = "my-topic"')
+        const again = cli(world.home, ['init', world.dir, '--yes'])
+        expect(again.stdout).toContain('already set')
+    } finally {
+        await server.stop(true)
+        world.cleanup()
+    }
+})
+
+test('a failing test push saves nothing', () => {
+    const world = fleet()
+    try {
+        const result = cli(world.home, [
+            'init',
+            world.dir,
+            '--yes',
+            '--webhook',
+            'http://127.0.0.1:9/hook',
+        ])
+        expect(result.stdout).toContain('the test push failed')
+        expect(
+            existsSync(
+                join(
+                    world.home.env.XDG_CONFIG_HOME as string,
+                    'maintain/config.toml',
+                ),
+            ),
+        ).toBe(false)
+    } finally {
+        world.cleanup()
+    }
+})
+
+test('init --dir writes the unit and uninstall removes it, keeps the state, and --data --yes deletes it', () => {
+    const world = fleet()
+    try {
+        const units = join(world.home.path, 'units')
+        const result = cli(world.home, [
+            'init',
+            world.dir,
+            '--yes',
+            '--dir',
+            units,
+        ])
+        expect(result.stdout).toContain('systemctl --user enable --now')
+        expect(existsSync(join(units, 'maintain.service'))).toBe(true)
+        const removed = cli(world.home, ['uninstall', '--dir', units])
+        expect(removed.stdout).toContain('removed')
+        expect(removed.stdout).toContain('your repositories were never touched')
+        expect(existsSync(join(units, 'maintain.service'))).toBe(false)
+        expect(existsSync(world.home.env.MAINTAIN_HOME as string)).toBe(true)
+        cli(world.home, ['uninstall', '--dir', units, '--data', '--yes'])
+        expect(existsSync(world.home.env.MAINTAIN_HOME as string)).toBe(false)
+    } finally {
+        world.cleanup()
+    }
+})

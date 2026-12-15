@@ -1,0 +1,381 @@
+import { appendFileSync, mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import type { QueryEnv } from '../api/queries.ts'
+import { UsageError } from '../core/errors.ts'
+import { listFindings } from '../api/queries.ts'
+import { resolvePolicy } from '../core/policy.ts'
+import { RECOMMENDED_MODE } from '../core/policy-defaults.ts'
+import {
+    type App,
+    addApp,
+    findApp,
+    listApps,
+    setMode,
+    setTier,
+} from '../core/registry.ts'
+import { scan } from '../core/scan.ts'
+import { MODES, type Mode, TIERS, type Tier } from '../core/types.ts'
+import { discover } from '../daemon/discover.ts'
+import { runDoctor } from '../daemon/doctor.ts'
+import { loadGlobalSettings } from '../daemon/global.ts'
+import { DETECTORS } from '../detectors/index.ts'
+import { type FixEnv } from '../fix/env.ts'
+import { planFix } from '../fix/index.ts'
+import { deliver } from '../notify/channels.ts'
+import { type Message } from '../notify/types.ts'
+import { table } from './format.ts'
+import { writeUnit } from './unit.ts'
+import type { CliIo } from './run.ts'
+
+export type InitOptions = {
+    dirs: string[]
+    depth: number
+    yes: boolean
+    select: string | undefined
+    mode: string | undefined
+    tierModes: string | undefined
+    ntfy: string | undefined
+    webhook: string | undefined
+    webUrl: string | undefined
+    unitDir: string | undefined
+    systemd: boolean
+}
+
+const KIND_WORDS: Record<string, [string, string]> = {
+    'deps/lockfile-drift': ['lockfile update', 'lockfile updates'],
+    'deps/flake-input-stale': ['flake update', 'flake updates'],
+    'deps/outdated': ['dependency update', 'dependency updates'],
+    'security/vuln': ['security update', 'security updates'],
+    'hygiene/no-readme': ['missing README', 'missing READMEs'],
+    'hygiene/no-gitignore': ['missing .gitignore', 'missing .gitignores'],
+    'hygiene/no-license': ['missing license', 'missing licenses'],
+}
+
+function plural(count: number, detector: string): string {
+    const words = KIND_WORDS[detector]
+    if (words) return `${count} ${count === 1 ? words[0] : words[1]}`
+    const name = detector.split('/').at(-1)?.replaceAll('-', ' ') ?? detector
+    return `${count} ${name}`
+}
+
+export type ModeSummary = {
+    mode: Mode
+    alone: Record<string, number>
+    wait: number
+    reportedOnly: number
+}
+
+export async function summarise(
+    env: FixEnv,
+    apps: App[],
+    mode: Mode,
+): Promise<ModeSummary> {
+    const out: ModeSummary = { mode, alone: {}, wait: 0, reportedOnly: 0 }
+    for (const app of apps)
+        for (const finding of listFindings(env.db, { app: app.id })) {
+            if (finding.state !== 'open') continue
+            if (finding.fix !== 'deterministic' && finding.fix !== 'agent') {
+                out.reportedOnly++
+                continue
+            }
+            const plan = await planFix(env, finding.id, false, mode)
+            if (!plan.eligible) {
+                out.reportedOnly++
+                continue
+            }
+            if (
+                mode === 'auto'
+                && plan.how === 'recipe'
+                && plan.outcome.startsWith('merged alone')
+            )
+                out.alone[finding.detector] =
+                    (out.alone[finding.detector] ?? 0) + 1
+            else out.wait++
+        }
+    return out
+}
+
+export function summaryLine(summary: ModeSummary): string {
+    const alone = Object.entries(summary.alone)
+    const aloneCount = alone.reduce((sum, [, n]) => sum + n, 0)
+    const detail =
+        alone.length > 0 ?
+            ` (${alone.map(([detector, n]) => plural(n, detector)).join(', ')})`
+        :   ''
+    if (summary.mode === 'report')
+        return `in report, nothing would be changed: ${summary.wait + aloneCount + summary.reportedOnly} findings are only reported`
+    return `in ${summary.mode}, ${aloneCount} fix${aloneCount === 1 ? '' : 'es'} would merge alone today${detail}, ${summary.wait} would wait for you, ${summary.reportedOnly} finding${summary.reportedOnly === 1 ? ' is' : 's are'} only reported`
+}
+
+function parseTierModes(text: string | undefined): Map<Tier, Mode> {
+    const out = new Map<Tier, Mode>()
+    for (const part of (text ?? '').split(',').filter(Boolean)) {
+        const [tier, mode] = part.split('=')
+        if (!TIERS.includes(tier as Tier) || !MODES.includes(mode as Mode))
+            throw new UsageError(
+                `--tier-mode wants tier=mode pairs, like prod=propose,side=auto`,
+            )
+        out.set(tier as Tier, mode as Mode)
+    }
+    return out
+}
+
+function ntfyParts(value: string): { url: string; topic: string } | null {
+    try {
+        const parsed = new URL(value)
+        const topic = parsed.pathname.replace(/^\/+|\/+$/g, '')
+        if (!topic || topic.includes('/')) return null
+        return { url: parsed.origin, topic }
+    } catch {
+        return null
+    }
+}
+
+function appendConfig(configDir: string, text: string): void {
+    mkdirSync(configDir, { recursive: true })
+    appendFileSync(join(configDir, 'config.toml'), text)
+}
+
+export async function runInit(
+    io: CliIo,
+    env: QueryEnv,
+    options: InitOptions,
+    fixEnv: FixEnv,
+): Promise<void> {
+    const { db, ctx } = env
+    const say = (line = ''): void => io.out(`${line}\n`)
+    const ask = async (question: string, fallback: string): Promise<string> => {
+        if (options.yes || !io.ask) return fallback
+        return (await io.ask(question, fallback)).trim() || fallback
+    }
+    const tierModes = parseTierModes(options.tierModes)
+    if (options.mode && !MODES.includes(options.mode as Mode))
+        throw new UsageError(`--mode must be one of ${MODES.join(', ')}`)
+
+    say('1. What the tool needs')
+    const health = await runDoctor({ db, ctx, home: env.home, env: io.env })
+    for (const check of health.checks) {
+        if (check.ok || check.id === 'tick') continue
+        say(
+            `  ${check.required ? 'missing' : 'optional'}: ${check.label}: ${check.detail}${check.fix ? ` (${check.fix})` : ''}`,
+        )
+    }
+    if (health.checks.every((c) => c.ok || c.id === 'tick'))
+        say('  everything it needs is there')
+
+    say()
+    say('2. Your repositories')
+    const dirs = options.dirs.length > 0 ? options.dirs : [process.cwd()]
+    const found = await discover(db, ctx, dirs, options.depth)
+    let selected: typeof found.candidates = []
+    if (found.candidates.length === 0)
+        say(`  no new repositories under ${dirs.join(', ')}`)
+    else {
+        say(
+            table([
+                ['#', 'NAME', 'TIER', 'WHY', 'LAST COMMIT'],
+                ...found.candidates.map((c, i) => [
+                    String(i + 1),
+                    c.name,
+                    c.tier,
+                    c.tierReasons.join('; ').slice(0, 40),
+                    c.lastCommit?.slice(0, 10) ?? 'never',
+                ]),
+            ]),
+        )
+        const fallback = 'active'
+        const answer =
+            options.select
+            ?? (await ask(
+                'Add which? all, active (not archived), a tier, numbers like 1,3, or none',
+                fallback,
+            ))
+        const picks = answer.split(',').map((x) => x.trim())
+        selected = found.candidates.filter((c, i) =>
+            picks.some(
+                (p) =>
+                    p === 'all'
+                    || (p === 'active' && c.tier !== 'archived')
+                    || p === c.tier
+                    || p === c.name
+                    || p === String(i + 1),
+            ),
+        )
+        if (answer === 'none') selected = []
+    }
+    for (const candidate of selected) {
+        const { app } = await addApp(db, ctx, candidate.path)
+        if (candidate.tier !== app.tier) setTier(db, ctx, app, candidate.tier)
+    }
+    const apps = listApps(db).filter(
+        (a) =>
+            selected.some((c) => c.path === a.path)
+            || found.alreadyAdded.includes(a.path),
+    )
+    say(
+        `  ${selected.length} added, ${found.alreadyAdded.length} already known`,
+    )
+    if (apps.length === 0) {
+        say()
+        say('Nothing to look at yet: run `maintain init <directory>` again.')
+        return
+    }
+
+    say()
+    say('3. A first look (reads only: nothing is changed)')
+    const runs = await scan(db, ctx, apps, { detectors: DETECTORS })
+    const failed = runs.filter((r) => !r.ok).length
+    const total = runs.reduce((sum, r) => sum + r.found, 0)
+    say(
+        `  ${total} findings on ${apps.length} apps${failed > 0 ? `, ${failed} checks could not run (see \`maintain doctor\`)` : ''}`,
+    )
+    for (const mode of ['report', 'propose', 'auto'] as const)
+        say(`  ${summaryLine(await summarise(fixEnv, apps, mode))}`)
+
+    say()
+    say('4. What the tool may do on each app')
+    say(
+        '  report: only tells you. propose: prepares a branch you approve. auto: merges alone only what a safe recipe changed and your checks passed.',
+    )
+    say(
+        '  On a prod app, auto still merges only those safe updates, with a revert if CI turns red; everything else waits for you.',
+    )
+    for (const tier of TIERS) {
+        const inTier: App[] = []
+        for (const app of apps)
+            if ((await resolvePolicy(ctx, app, env.configDir)).tier === tier)
+                inTier.push(app)
+        if (inTier.length === 0) continue
+        const fixed = tierModes.get(tier) ?? (options.mode as Mode | undefined)
+        const current =
+            inTier.every((a) => a.policy.mode === inTier[0]?.policy.mode) ?
+                inTier[0]?.policy.mode
+            :   undefined
+        const answer =
+            fixed
+            ?? (await ask(
+                `Mode for the ${inTier.length} ${tier} app${inTier.length === 1 ? '' : 's'}: report, propose, auto, or skip to choose later`,
+                current ?? (options.yes ? 'skip' : RECOMMENDED_MODE[tier]),
+            ))
+        if (!MODES.includes(answer as Mode)) {
+            say(`  ${tier}: left for later (nothing acts there until chosen)`)
+            continue
+        }
+        for (const app of inTier) setMode(db, ctx, app, answer as Mode)
+        say(`  ${tier}: ${answer}`)
+    }
+    for (;;) {
+        const extra = await ask(
+            'A different mode for one app? name=mode, or Enter to go on',
+            '',
+        )
+        if (!extra) break
+        const [name, mode] = extra.split('=')
+        const app = findApp(db, name?.trim() ?? '')
+        if (!app || !MODES.includes(mode as Mode)) {
+            say('  not understood: use name=report|propose|auto')
+            continue
+        }
+        setMode(db, ctx, app, mode as Mode)
+        say(`  ${app.id}: ${mode}`)
+    }
+
+    say()
+    say('5. Notifications and the web app')
+    const settings = await loadGlobalSettings(ctx, env.configDir)
+    if (settings.notify.ntfy || settings.notify.webhook)
+        say('  a channel is already set in config.toml: left as it is')
+    else {
+        const ntfyAnswer =
+            options.ntfy
+            ?? (await ask(
+                'ntfy topic address (like https://ntfy.sh/your-topic), or Enter to skip',
+                '',
+            ))
+        const webhook =
+            options.webhook
+            ?? (ntfyAnswer ? '' : (
+                await ask('webhook address, or Enter to skip', '')
+            ))
+        const ntfy = ntfyAnswer ? ntfyParts(ntfyAnswer) : null
+        if (ntfyAnswer && !ntfy) say('  that is not a topic address: skipped')
+        else if (ntfy || webhook) {
+            const section =
+                ntfy ?
+                    `\n[notify.ntfy]\nurl = "${ntfy.url}"\ntopic = "${ntfy.topic}"\n`
+                :   `\n[notify.webhook]\nurl = "${webhook}"\n`
+            const channel = {
+                ntfy: ntfy ? { ...ntfy, tokenFile: null } : null,
+                webhook: ntfy || !webhook ? null : { url: webhook },
+                digestHour: 9,
+                heartbeat: false,
+            }
+            const message: Message = {
+                kind: 'heartbeat',
+                title: 'maintain: test notification',
+                body: 'If you read this, notifications work.',
+                link: null,
+                priority: 'default',
+                sections: {},
+            }
+            const result = await deliver(ctx, channel, message, [])
+            const errors = Object.values(result.errors)
+            if (errors.length > 0)
+                say(`  the test push failed: ${errors.join('; ')}: not saved`)
+            else {
+                const ok = (
+                    await ask('Test push sent. Did it arrive? y/n', 'y')
+                ).toLowerCase()
+                if (ok.startsWith('y')) {
+                    appendConfig(env.configDir, section)
+                    say('  saved to config.toml')
+                } else say('  not saved: check the address and run init again')
+            }
+        } else
+            say('  skipped: you will see findings only with `maintain status`')
+    }
+    if (settings.baseUrl) say(`  web app address: ${settings.baseUrl}`)
+    else if (options.yes && !options.webUrl)
+        say('  web app address: not set (maintain serve answers on port 4680)')
+    else {
+        const web = (
+            options.webUrl
+            ?? (await ask(
+                'Address of the web app, for links in notifications (Enter for http://127.0.0.1:4680)',
+                'http://127.0.0.1:4680',
+            ))
+        ).replace(/\/+$/, '')
+        appendConfig(env.configDir, `\n[web]\nbaseUrl = "${web}"\n`)
+        say(`  web app: ${web} (start it with \`maintain serve\`)`)
+    }
+
+    say()
+    say('6. Keeping it running')
+    const unitWanted =
+        options.systemd
+        || options.unitDir !== undefined
+        || (
+            await ask(
+                'Write a systemd user service so it runs in the background? y/n',
+                'n',
+            )
+        )
+            .toLowerCase()
+            .startsWith('y')
+    if (unitWanted) {
+        const { file, commands } = writeUnit(io, options.unitDir)
+        say(`  wrote ${file}`)
+        say('  to start it now and at every login, run:')
+        for (const command of commands) say(`    ${command}`)
+    } else
+        say(
+            '  not installed: run `maintain daemon` yourself, or `maintain install --systemd` later (NixOS: the home-manager module)',
+        )
+    say()
+    say('If it ever bothers you:')
+    say('  pause everything:  maintain pause   (maintain resume to lift it)')
+    say('  stop it:           systemctl --user disable --now maintain')
+    say(
+        '  remove it:         maintain uninstall   (never touches your repositories)',
+    )
+}

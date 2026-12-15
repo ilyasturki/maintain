@@ -53,6 +53,8 @@ export type RepoSpec = {
     files?: Record<string, string>
     commits?: { message: string; files: Record<string, string> }[]
     remote?: boolean
+    name?: string
+    parent?: string
 }
 
 export type Repo = {
@@ -65,9 +67,9 @@ export type Repo = {
 }
 
 export function makeRepo(spec: RepoSpec = {}): Repo {
-    const root = mkdtempSync(join(tmpdir(), 'maintain-repo-'))
-    const path = join(root, 'work')
-    mkdirSync(path)
+    const root = spec.parent ?? mkdtempSync(join(tmpdir(), 'maintain-repo-'))
+    const path = join(root, spec.name ?? 'work')
+    mkdirSync(path, { recursive: true })
     git(path, 'init', '-q', '-b', 'main')
     const write = (file: string, content: string): void => {
         const target = join(path, file)

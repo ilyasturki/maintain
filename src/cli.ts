@@ -21,6 +21,20 @@ const code = await runCli(process.argv.slice(2), {
     color: Boolean(process.stdout.isTTY) && !process.env.NO_COLOR,
     version: pkg.version,
     sourceDir: import.meta.dir,
+    ask:
+        process.stdin.isTTY ?
+            async (question, fallback) => {
+                const rl = createInterface({
+                    input: process.stdin,
+                    output: process.stdout,
+                })
+                const answer = await rl.question(
+                    `${question}${fallback ? ` [${fallback}]` : ''} `,
+                )
+                rl.close()
+                return answer
+            }
+        :   undefined,
     confirm:
         process.stdin.isTTY ?
             async (question) => {

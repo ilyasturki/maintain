@@ -66,12 +66,15 @@ import { runReview } from '../review/run.ts'
 import { listReviews, spentThisMonth } from '../review/store.ts'
 import { REVIEW_KINDS, type ReviewKind } from '../review/types.ts'
 import { installUnit } from '../daemon/systemd.ts'
+import { runInit } from './init.ts'
+import { removeUnit, writeUnit } from './unit.ts'
 import { describeTick, runTick } from '../daemon/tick.ts'
 import type { TickEnv } from '../daemon/types.ts'
 import { listWatchers } from '../daemon/watchers.ts'
 import { channelNames } from '../notify/channels.ts'
 import { flushOutbox, digestFromState, queueDigest } from '../notify/phase.ts'
 import { TIERS, type Tier } from '../core/types.ts'
+import { rmSync as trashDir } from 'node:fs'
 import { type Style, ago, paint, stripAnsi, table, until } from './format.ts'
 
 export type CliIo = {
@@ -84,6 +87,7 @@ export type CliIo = {
     sourceDir: string
     execPath?: string
     confirm?: (question: string) => Promise<boolean>
+    ask?: (question: string, fallback: string) => Promise<string>
 }
 
 const HELP = `maintain: keeps your apps maintained, with a deterministic findings engine
@@ -119,6 +123,8 @@ Commands:
   due                           what runs when: last run, next run and why
   daemon [--interval s]         run a tick every minute until stopped
   install --systemd [--dir d]   write a user service unit (enables nothing)
+  init [<dir>...] [--yes]       guided first run: look, choose, notify, keep running
+  uninstall [--data]            stop and remove the service; --data deletes the state
   discover <dir>... [--depth n] [--yes]
                                 find git repositories and add them
   tier <app> <tier>             set an app's tier: prod, side or archived
@@ -171,6 +177,12 @@ const VALUE_FLAGS = new Set([
     'for',
     'kind',
     'tier',
+    'select',
+    'mode',
+    'tier-mode',
+    'ntfy',
+    'webhook',
+    'web-url',
 ])
 const BOOLEAN_FLAGS = new Set([
     'json',
@@ -183,6 +195,7 @@ const BOOLEAN_FLAGS = new Set([
     'next',
     'pending',
     'all',
+    'data',
 ])
 
 function evidenceLines(evidence: Json): string[] {
@@ -936,20 +949,10 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                 case 'install': {
                     if (!parsed.flags.has('systemd'))
                         throw new UsageError('install needs --systemd')
-                    const dir =
-                        flag(parsed, 'dir')
-                        ?? `${io.env.XDG_CONFIG_HOME || `${io.env.HOME ?? ''}/.config`}/systemd/user`
-                    const bundled = io.sourceDir.startsWith('/$bunfs')
-                    const exec = io.execPath ?? process.execPath
-                    const execStart =
-                        bundled ?
-                            `${exec} daemon`
-                        :   `${exec} ${io.sourceDir}/cli.ts daemon`
-                    const { file, commands } = installUnit({
-                        dir,
-                        execStart,
-                        path: io.env.PATH ?? '/usr/bin:/bin',
-                    })
+                    const { file, commands } = writeUnit(
+                        io,
+                        flag(parsed, 'dir'),
+                    )
                     print({ file, commands }, () =>
                         [
                             `wrote ${file}`,
@@ -1070,6 +1073,67 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                         targets.length === 0 ?
                             'no app matches'
                         :   `${targets.length} app${targets.length === 1 ? '' : 's'} set to ${last}: ${targets.map((a) => a.id).join(', ')}`,
+                    )
+                    return 0
+                }
+                case 'init': {
+                    const depth = Number(flag(parsed, 'depth') ?? 2)
+                    if (!Number.isInteger(depth) || depth < 0)
+                        throw new UsageError('--depth must be a whole number')
+                    await runInit(
+                        io,
+                        env,
+                        {
+                            dirs: parsed.args,
+                            depth,
+                            yes: parsed.flags.has('yes'),
+                            select: flag(parsed, 'select'),
+                            mode: flag(parsed, 'mode'),
+                            tierModes: flag(parsed, 'tier-mode'),
+                            ntfy: flag(parsed, 'ntfy'),
+                            webhook: flag(parsed, 'webhook'),
+                            webUrl: flag(parsed, 'web-url'),
+                            unitDir: flag(parsed, 'dir'),
+                            systemd: parsed.flags.has('systemd'),
+                        },
+                        {
+                            db,
+                            ctx: io.ctx,
+                            home,
+                            configDir: configDirectory,
+                            detectors: DETECTORS,
+                        },
+                    )
+                    return 0
+                }
+                case 'uninstall': {
+                    const result = await removeUnit(io, flag(parsed, 'dir'))
+                    const lines = [
+                        result.removed ?
+                            `removed ${result.file}${result.stopped ? ' and stopped the service' : ''}`
+                        :   `no service unit at ${result.file}`,
+                    ]
+                    if (parsed.flags.has('data')) {
+                        const yes =
+                            parsed.flags.has('yes')
+                            || (io.confirm !== undefined
+                                && (await io.confirm(
+                                    `Delete ${home}, with the database and the log of everything the tool did?`,
+                                )))
+                        if (yes) {
+                            db.close()
+                            trashDir(home, { recursive: true, force: true })
+                            lines.push(`deleted ${home}`)
+                        } else
+                            lines.push(
+                                `kept ${home}: add --yes to delete it without asking`,
+                            )
+                    } else
+                        lines.push(
+                            `kept ${home} (add --data to delete it); your repositories were never touched`,
+                        )
+                    print({ ...result, data: parsed.flags.has('data') }, () =>
+                        lines.join('\n'),
                     )
                     return 0
                 }
@@ -1363,6 +1427,8 @@ const COMMANDS = new Set([
     'discover',
     'tier',
     'prod',
+    'init',
+    'uninstall',
     'mode',
     'watchers',
     'digest',
