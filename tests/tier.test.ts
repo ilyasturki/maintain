@@ -174,14 +174,14 @@ test('a homepage without a scheme gets one, is asked once with HEAD and the answ
             return new Response('', { status: 200 })
         },
     }
-    expect(await homepageAnswers(probe, 'kilorep.com')).toEqual({
-        url: 'https://kilorep.com',
+    expect(await homepageAnswers(probe, 'shop.example.com')).toEqual({
+        url: 'https://shop.example.com',
         status: 200,
     })
-    await homepageAnswers(probe, 'https://kilorep.com/')
-    expect(seen).toEqual([{ url: 'https://kilorep.com', method: 'HEAD' }])
+    await homepageAnswers(probe, 'https://shop.example.com/')
+    expect(seen).toEqual([{ url: 'https://shop.example.com', method: 'HEAD' }])
     ctx.advance(8 * 86_400_000)
-    await homepageAnswers(probe, 'kilorep.com')
+    await homepageAnswers(probe, 'shop.example.com')
     expect(seen).toHaveLength(2)
 })
 
