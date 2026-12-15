@@ -310,6 +310,7 @@ test('the recipe bumps direct packages to the smallest fix in their major and re
     ])
     expect(evidence(found[0]).class).toBe('minor')
     expect(found[0]?.recipe?.allowedPaths).toContain('package-lock.json')
+    expect(found[0]?.recipe?.network).toBe(true)
 })
 
 test('a transitive package its parent pins stays out of the recipe and becomes a second finding', async () => {

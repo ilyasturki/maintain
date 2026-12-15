@@ -395,7 +395,11 @@ export function recipeFor(
     )
     return {
         recipe: withNixHash(
-            { commands, allowedPaths: allowedPaths(manager, lockfile) },
+            {
+                commands,
+                network: true,
+                allowedPaths: allowedPaths(manager, lockfile),
+            },
             nixFiles,
         ),
         class: classes.includes('minor') ? 'minor' : 'patch',
