@@ -51,6 +51,8 @@ import {
     type ProofCommand,
     type ProofRun,
     detectProof,
+    failsBefore,
+    proofFocus,
     displayCommand,
     installDependencies,
     runProof,
@@ -349,7 +351,7 @@ async function runLocked(
             dir,
             repo.verify,
             app.stacks,
-            finding.kind === 'flake-input-stale' ? 'nix' : undefined,
+            proofFocus(finding.kind),
         )
         const verifyText = displayCommand(command.argv)
         const timeout = limits.proofTimeoutMinutes * 60_000
@@ -392,7 +394,7 @@ async function runLocked(
                 && command.strength === 'strong'
             )
                 command.strength = 'weak'
-            if (!baseline.ok && finding.detector !== 'ci/red')
+            if (!baseline.ok && !failsBefore(finding.detector))
                 return await conclude('failed_gate', 'needs_you', {
                     reason: 'the app is already failing its own checks',
                 })

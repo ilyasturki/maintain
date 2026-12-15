@@ -40,6 +40,18 @@ async function lastCommit(
     return out.code === 0 && sha && at ? { sha, at } : null
 }
 
+async function changedInTree(
+    ctx: Ctx,
+    app: App,
+    file: string,
+): Promise<boolean> {
+    const out = await ctx.exec('git', ['status', '--porcelain', '--', file], {
+        cwd: app.path,
+        timeoutMs: 15_000,
+    })
+    return out.code === 0 && out.stdout.trim() !== ''
+}
+
 async function isAncestor(
     ctx: Ctx,
     app: App,
@@ -78,7 +90,7 @@ export const nixHashStale: Detector = {
                 ...new Set(keys.flatMap((key) => LOCKS_OF[key] ?? [])),
             ]
             const hashed = await lastCommit(ctx, app, hashFile)
-            if (!hashed) continue
+            if (!hashed || (await changedInTree(ctx, app, hashFile))) continue
             const locks = files.filter((file) =>
                 patterns.some((pattern) => pattern.test(file)),
             )

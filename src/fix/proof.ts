@@ -2,6 +2,14 @@ import { join } from 'node:path'
 import type { Ctx } from '../core/ctx.ts'
 import { CI_ENV } from './env.ts'
 
+export const proofFocus = (kind: string): 'nix' | undefined =>
+    kind === 'flake-input-stale' || kind === 'nix-hash-stale' ?
+        'nix'
+    :   undefined
+
+export const failsBefore = (detector: string): boolean =>
+    detector === 'ci/red' || detector === 'deps/nix-hash-stale'
+
 export type Strength = 'strong' | 'weak' | 'none'
 
 export type ProofCommand = {

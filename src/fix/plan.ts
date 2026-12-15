@@ -10,7 +10,7 @@ import { branchFor } from './clone.ts'
 import { checkEligibility } from './eligibility.ts'
 import { FixError, type FixEnv } from './env.ts'
 import { evidenceOf, holdReasons } from './merge-pr.ts'
-import { detectProof, displayCommand } from './proof.ts'
+import { detectProof, displayCommand, proofFocus } from './proof.ts'
 import { decide } from './verdict.ts'
 
 export type Plan = {
@@ -77,7 +77,7 @@ export async function planFix(
         app.path,
         repo.verify,
         app.stacks,
-        finding.kind === 'flake-input-stale' ? 'nix' : undefined,
+        proofFocus(finding.kind),
     )
     const how = finding.fix === 'agent' || !finding.recipe ? 'agent' : 'recipe'
     const parked = how === 'agent' ? parkedUntil(env) : null

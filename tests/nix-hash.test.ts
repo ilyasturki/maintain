@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs'
 import { afterEach, expect, test } from 'bun:test'
 import { realCtx } from '../src/core/ctx.ts'
 import { flakeInputStale } from '../src/detectors/deps/flake-input-stale.ts'
@@ -112,4 +113,18 @@ test('flake-input update refreshes the nix hash in the same recipe', async () =>
         'flake.lock',
         'nix/package.nix',
     ])
+})
+
+test('nix-hash-stale: a hash file already being rewritten in the tree is not reported', async () => {
+    const r = repo({
+        files: { 'nix/package.nix': PACKAGE, 'bun.lock': LOCK(1) },
+    })
+    r.commit('chore: bump deps', { 'bun.lock': LOCK(2) })
+    writeFileSync(
+        `${r.path}/nix/package.nix`,
+        PACKAGE.replace(HASH, `sha256-${'B'.repeat(43)}=`),
+    )
+    expect(await nixHashStale.run(nixApp(r), realCtx({ quiet: true }))).toEqual(
+        [],
+    )
 })

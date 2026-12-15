@@ -8,6 +8,8 @@ import { git, gitOut } from './git.ts'
 import {
     type ProofRun,
     detectProof,
+    failsBefore,
+    proofFocus,
     displayCommand,
     installDependencies,
     runProof,
@@ -55,13 +57,13 @@ export async function reprove(
             dir,
             repo.verify,
             app.stacks,
-            finding.kind === 'flake-input-stale' ? 'nix' : undefined,
+            proofFocus(finding.kind),
         )
         await installDependencies(installCtx, dir, timeout)
         let baseline: ProofRun | null = null
         if (command.strength !== 'none') {
             baseline = await runProof(proofCtx, command, dir, timeout)
-            if (!baseline.ok && finding.detector !== 'ci/red')
+            if (!baseline.ok && !failsBefore(finding.detector))
                 return {
                     ok: false,
                     reason: 'the app already fails its own checks on the proven base',
