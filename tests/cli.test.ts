@@ -431,7 +431,7 @@ test('a second daemon exits at once and names the process that holds the lock', 
     }
 })
 
-test('tables fit 80 columns by cutting the longest cell at a word, and show wraps', () => {
+test('tables fit 80 columns by wrapping the title, and show wraps', () => {
     const home = makeHome()
     try {
         const long = `Update ${'very-long-package-name-'.repeat(8)}to the latest release`
@@ -444,8 +444,7 @@ test('tables fit 80 columns by cutting the longest cell at a word, and show wrap
         const listed = cli(home, ['findings']).stdout
         for (const line of listed.split('\n'))
             expect(line.length).toBeLessThanOrEqual(80)
-        expect(listed).toContain('…')
-        expect(listed).toContain('Update very')
+        expect(listed.replace(/\s+/g, '')).toContain(long.replace(/\s+/g, ''))
         const id = JSON.parse(cli(home, ['findings', '--json']).stdout)
             .findings[0].id as string
         const shown = cli(home, ['show', id.slice(0, 8)]).stdout
