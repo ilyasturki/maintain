@@ -139,7 +139,8 @@ export const ciBotPr: Detector = {
             }
             if (checks.state === 'green') {
                 if (
-                    age < BOT_GREEN_DAYS
+                    a.ageHours
+                        < Math.min(BOT_GREEN_DAYS * 24, settings.minAgeHours)
                     || ageDays(now, pull.updatedAt) >= STALE_DAYS
                 )
                     continue

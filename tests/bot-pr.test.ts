@@ -424,3 +424,14 @@ test('versions are read from manifests and lockfiles, and flake inputs count as 
         class: 'patch',
     })
 })
+
+test('a zero cooldown judges a pull request that is minutes old', async () => {
+    const young = scenario({
+        created: new Date(Date.parse(NOW) - 600_000).toISOString(),
+    })
+    expect(await run(young)).toEqual([])
+    const [f] = await run(young, {
+        '.maintain.toml': '[policy]\nbotPrMinAgeHours = 0\n',
+    })
+    expect(f).toMatchObject({ fix: 'merge-pr' })
+})
