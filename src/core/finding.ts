@@ -365,7 +365,11 @@ export function upsertDetected(
         recipe: raw.recipe ? JSON.stringify(raw.recipe) : null,
         ts,
     })
-    if (existing.state === 'resolved') {
+    const lapsed =
+        existing.state === 'dismissed'
+        && existing.dismissUntil !== null
+        && Date.parse(existing.dismissUntil) <= now.getTime()
+    if (existing.state === 'resolved' || lapsed) {
         transition(db, id, 'open', {
             actor: 'watcher',
             now,

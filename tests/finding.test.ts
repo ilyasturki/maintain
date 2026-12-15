@@ -165,6 +165,33 @@ test('a dismissed finding stays dismissed while reported and when it stops being
     expect(getFinding(db, id)?.state).toBe('dismissed')
 })
 
+test('a dismissal with an end date comes back once the date has passed and the detector still reports it', () => {
+    const db = openDb(':memory:')
+    seedDb(db, { apps: [{ id: 'a' }] })
+    const raw = {
+        kind: 'k',
+        subject: 's',
+        severity: 'low' as const,
+        title: 't',
+        detail: '',
+        evidence: null,
+        fix: 'none' as const,
+    }
+    const { id } = upsertDetected(db, 'a', 'hygiene', 'x/y', raw, NOW)
+    const until = new Date('2026-03-01T00:00:00.000Z')
+    transition(db, id, 'dismissed', {
+        actor: 'user',
+        now: NOW,
+        until: until.toISOString(),
+    })
+    upsertDetected(db, 'a', 'hygiene', 'x/y', raw, new Date('2026-02-15'))
+    expect(getFinding(db, id)?.state).toBe('dismissed')
+    const back = upsertDetected(db, 'a', 'hygiene', 'x/y', raw, until)
+    expect(back.outcome).toBe('reappeared')
+    expect(getFinding(db, id)?.state).toBe('open')
+    expect(getFinding(db, id)?.dismissUntil).toBeNull()
+})
+
 test('an intent is accepted only from the states where it makes sense, and writes an event', () => {
     const db = openDb(':memory:')
     const ids = seedDb(db, {

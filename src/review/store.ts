@@ -46,9 +46,9 @@ export function startReview(
         appId: string
         kind: ReviewKind
         now: Date
-        headSha: string
-        dossierHash: string
-        dossier: string
+        headSha: string | null
+        dossierHash: string | null
+        dossier: string | null
         promptVersion: number
         promptHash: string
         model: string

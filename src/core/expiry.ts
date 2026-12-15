@@ -14,8 +14,11 @@ export function expiryFrom(text: string | undefined, now: Date): string | null {
         throw new UsageError(
             '--for must be a duration like 12h, 90d or 4w, or "forever"',
         )
-    return new Date(
+    const until = new Date(
         now.getTime()
             + Number(match[1]) * UNIT_MS[match[2] as keyof typeof UNIT_MS],
-    ).toISOString()
+    )
+    if (Number.isNaN(until.getTime()))
+        throw new UsageError('--for is too far in the future')
+    return until.toISOString()
 }

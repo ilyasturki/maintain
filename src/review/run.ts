@@ -13,7 +13,7 @@ import type { FixEnv } from '../fix/env.ts'
 import { git, gitOut } from '../fix/git.ts'
 import { acquireLock } from '../fix/lock.ts'
 import { type Candidate, dedupe, detectorOf } from './dedupe.ts'
-import { buildDossier } from './dossier.ts'
+import { type Dossier, buildDossier } from './dossier.ts'
 import { capItems, ground, totalDropped } from './grounding.ts'
 import { subjectOf } from './identity.ts'
 import { PROMPTS, REVIEW_SCHEMA, reviewPrompt } from './prompts.ts'
@@ -185,21 +185,76 @@ export async function runReview(
     if (!lock) return refused('another review is running on this app')
     try {
         const dir = reviewDir(env, app)
-        const { baseRef } = await syncClone(env, app, dir)
-        const head = await gitOut(env, dir, [
-            'rev-parse',
-            '--verify',
-            `${baseRef}^{commit}`,
-        ])
-        await git(env, dir, ['reset', '--hard', '-q'])
-        await git(env, dir, ['clean', '-fdxq'])
-        await gitOut(env, dir, ['checkout', '-q', '--detach', head])
-        const dossier = await buildDossier(ctx, db, {
-            appId: app.id,
-            dir,
-            ref: head,
-            now: ctx.now(),
-        })
+        const file = PROMPTS[kind]
+        let head: string
+        let dossier: Dossier
+        try {
+            const { baseRef } = await syncClone(env, app, dir)
+            head = await gitOut(env, dir, [
+                'rev-parse',
+                '--verify',
+                `${baseRef}^{commit}`,
+            ])
+            await git(env, dir, ['reset', '--hard', '-q'])
+            await git(env, dir, ['clean', '-fdxq'])
+            await gitOut(env, dir, ['checkout', '-q', '--detach', head])
+            dossier = await buildDossier(ctx, db, {
+                appId: app.id,
+                dir,
+                ref: head,
+                now: ctx.now(),
+            })
+        } catch (error) {
+            if (dry) throw error
+            const message =
+                error instanceof Error ? error.message : String(error)
+            const at = ctx.now()
+            const failedId = startReview(db, {
+                appId: app.id,
+                kind,
+                now: at,
+                headSha: null,
+                dossierHash: null,
+                dossier: null,
+                promptVersion: file.version,
+                promptHash: file.hash,
+                model: settings.model,
+                manual: options.manual ?? false,
+            })
+            finishReview(db, failedId, {
+                now: at,
+                status: 'failed',
+                costUsd: 0,
+                durationMs: 0,
+                kept: 0,
+                dropped: 0,
+                drops: {},
+                answer: null,
+                error: message,
+            })
+            recordEvent(db, {
+                ts: at.toISOString(),
+                appId: app.id,
+                findingId: null,
+                actor: 'runner',
+                action: 'review_finished',
+                detail: {
+                    review: failedId,
+                    kind,
+                    status: 'failed',
+                    error: message,
+                },
+            })
+            return {
+                status: 'failed',
+                reason: message,
+                reviewId: failedId,
+                kept: 0,
+                dropped: 0,
+                drops: {},
+                costUsd: 0,
+            }
+        }
         const prompt = reviewPrompt(kind, dossier.text)
         if (dry)
             return {
@@ -213,8 +268,8 @@ export async function runReview(
                 dossier: dossier.text,
                 prompt,
             }
-        const file = PROMPTS[kind]
         const started = ctx.now()
+        let paid = 0
         const reviewId = startReview(db, {
             appId: app.id,
             kind,
@@ -250,7 +305,7 @@ export async function runReview(
             finishReview(db, reviewId, {
                 now: ctx.now(),
                 status: 'failed',
-                costUsd: 0,
+                costUsd: paid,
                 durationMs: ctx.now().getTime() - started.getTime(),
                 kept: 0,
                 dropped: 0,
@@ -278,7 +333,7 @@ export async function runReview(
                 kept: 0,
                 dropped: 0,
                 drops: {},
-                costUsd: 0,
+                costUsd: paid,
             }
         }
 
@@ -298,6 +353,7 @@ export async function runReview(
                 model: settings.model,
                 bin: env.claudeBin,
             })
+            paid = result.costUsd
             const finished = ctx.now()
             const durationMs = finished.getTime() - started.getTime()
             const close = (
