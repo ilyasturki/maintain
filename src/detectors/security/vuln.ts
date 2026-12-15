@@ -1,3 +1,4 @@
+import { isPackageName, isVersion } from '../../core/names.ts'
 import { join } from 'node:path'
 import type { Ctx } from '../../core/ctx.ts'
 import type { Detector } from '../../core/detector.ts'
@@ -246,6 +247,12 @@ type Bump = { name: string; to: string; installed: string }
 function oncePerName(list: Bump[]): Bump[] {
     const best = new Map<string, Bump>()
     for (const item of list) {
+        if (
+            !isPackageName(item.name)
+            || !isVersion(item.to)
+            || !isVersion(item.installed)
+        )
+            continue
         const seen = best.get(item.name)
         if (!seen || compareVersions(item.to, seen.to) > 0)
             best.set(item.name, item)

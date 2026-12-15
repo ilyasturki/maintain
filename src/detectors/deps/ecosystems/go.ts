@@ -1,3 +1,4 @@
+import { usable } from '../../../core/names.ts'
 import { dirOf, filesNamed, inRepo } from '../files.ts'
 import type { Collector, Entry, Pkg } from '../types.ts'
 import { parseVersion } from '../version.ts'
@@ -75,7 +76,7 @@ export const collectGo: Collector = async (app, ctx, files) => {
                     [
                         'go',
                         'get',
-                        ...entries.map(
+                        ...usable(entries).map(
                             (entry) => `${entry.name}@${entry.target}`,
                         ),
                     ],

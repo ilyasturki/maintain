@@ -1,3 +1,4 @@
+import { untrusted } from '../agent/untrusted.ts'
 import { createHash } from 'node:crypto'
 import { render } from '../agent/run.ts'
 import type { JsonSchema } from '../agent/schema.ts'
@@ -31,7 +32,7 @@ export const PROMPTS: Record<ReviewKind, PromptFile> = {
 }
 
 export function reviewPrompt(kind: ReviewKind, dossier: string): string {
-    return render(PROMPTS[kind].text, { dossier })
+    return render(PROMPTS[kind].text, { dossier: untrusted(dossier, 80_000) })
 }
 
 export const REVIEW_SCHEMA: JsonSchema = {

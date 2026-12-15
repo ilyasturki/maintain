@@ -1,4 +1,4 @@
-import { redact } from './redact.ts'
+import { redact } from '../../core/secrets.ts'
 
 const LINE_PREFIX = /^[^\t\n]*\t[^\t\n]*\t(?:\d{4}-\d\d-\d\dT[\d:.]+Z )?/
 const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*[A-Za-z]`, 'g')

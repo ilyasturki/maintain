@@ -1,3 +1,4 @@
+import { isRepoPath } from '../core/inside.ts'
 import type { Finding } from '../core/finding.ts'
 
 const LOCKFILES = [
@@ -71,13 +72,9 @@ export function kindPaths(finding: Finding): Row {
     return row
 }
 
-export function isOutsideRepo(path: string): boolean {
-    return path.startsWith('/') || path.split('/').includes('..')
-}
-
 export function repairable(path: string): boolean {
     return (
-        !isOutsideRepo(path)
+        isRepoPath(path)
         && !NEVER.some((pattern) => new Bun.Glob(pattern).match(path))
         && !new Bun.Glob('.github/**').match(path)
     )

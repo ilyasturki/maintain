@@ -1,3 +1,4 @@
+import { usable } from '../../../core/names.ts'
 import { join } from 'node:path'
 import { mapPool, type Collector, type Entry, type Pkg } from '../types.ts'
 import { filesNamed } from '../files.ts'
@@ -115,7 +116,7 @@ export const collectNpm: Collector = async (app, ctx, files) => {
             packages,
             recipe(entries: Entry[]) {
                 const groups = new Map<string, Entry[]>()
-                for (const entry of entries) {
+                for (const entry of usable(entries)) {
                     const exact = entry.range !== null && isExact(entry.range)
                     const key = `${entry.group}|${exact}`
                     groups.set(key, [...(groups.get(key) ?? []), entry])

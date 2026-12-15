@@ -1,3 +1,4 @@
+import { isBranchName } from './names.ts'
 import { realpath } from 'node:fs/promises'
 import { basename, dirname, resolve, sep } from 'node:path'
 import type { Ctx } from './ctx.ts'
@@ -106,9 +107,10 @@ async function defaultBranch(ctx: Ctx, root: string): Promise<string> {
         '--short',
         'refs/remotes/origin/HEAD',
     ])
-    if (origin) return origin.replace(/^origin\//, '')
-    const head = await git(ctx, root, ['symbolic-ref', '--short', 'HEAD'])
-    return head ?? 'main'
+    const name =
+        origin?.replace(/^origin\//, '')
+        ?? (await git(ctx, root, ['symbolic-ref', '--short', 'HEAD']))
+    return name && isBranchName(name) ? name : 'main'
 }
 
 export async function remoteHomepage(

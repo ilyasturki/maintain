@@ -1,3 +1,4 @@
+import { untrusted } from '../agent/untrusted.ts'
 import { render } from '../agent/run.ts'
 import type { Finding } from '../core/finding.ts'
 import type { FixLimits } from '../core/policy.ts'
@@ -35,15 +36,17 @@ export function buildPrompt(input: {
     const evidence = (finding.evidence ?? {}) as Evidence
     const why = finding.detail.split('\n\n')[0] ?? finding.detail
     return render(template.replace(/^<!-- version: \d+ -->\n/, ''), {
-        app: finding.appId,
-        title: finding.title,
-        why,
-        place:
+        app: untrusted(finding.appId, 200),
+        title: untrusted(finding.title, 400),
+        why: untrusted(why, 2000),
+        place: untrusted(
             evidence.file ?
                 `${evidence.file}:${evidence.lineStart}-${evidence.lineEnd}`
             :   'not given',
-        size: evidence.size ?? 'unknown',
-        dossier: input.dossier,
-        paths: input.paths.join(', '),
+            400,
+        ),
+        size: untrusted(evidence.size ?? 'unknown', 100),
+        dossier: untrusted(input.dossier, 80_000),
+        paths: untrusted(input.paths.join(', '), 2000),
     })
 }

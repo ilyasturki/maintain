@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto'
 import type { Ctx } from '../core/ctx.ts'
 import type { Db } from '../core/db.ts'
+import { escapeTags } from '../agent/untrusted.ts'
+import { isSecretFile, redact } from '../core/secrets.ts'
 import { isTestFile } from '../fix/proof.ts'
 import { gitAt } from './grounding.ts'
 
@@ -53,6 +55,7 @@ async function show(
     path: string,
     limit: number,
 ): Promise<string | null> {
+    if (isSecretFile(path)) return null
     const out = await git(['show', `${ref}:${path}`])
     if (out.code !== 0 || out.stdout.includes('\0')) return null
     return out.stdout.length > limit ?
@@ -62,7 +65,10 @@ async function show(
 
 function treeSection(entries: Entry[]): string {
     const shown = entries.slice(0, MAX_TREE)
-    const lines = shown.map((e) => `${e.path}  ${e.size}`)
+    const lines = shown.map(
+        (e) =>
+            `${e.path}  ${e.size}${isSecretFile(e.path) ? '  (secret-looking name, content never shown)' : ''}`,
+    )
     if (entries.length > shown.length)
         lines.push(`... and ${entries.length - shown.length} more files`)
     return lines.join('\n')
@@ -205,7 +211,10 @@ export async function buildDossier(
         found.settled,
     ])
     const text = sections
-        .map(([title, body]) => `## ${title}\n${body.trimEnd()}`)
+        .map(
+            ([title, body]) =>
+                `## ${title}\n${escapeTags(redact(body)).trimEnd()}`,
+        )
         .join('\n\n')
     return { text, hash: createHash('sha256').update(text).digest('hex') }
 }

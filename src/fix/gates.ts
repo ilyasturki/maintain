@@ -1,3 +1,5 @@
+import { isRepoPath } from '../core/inside.ts'
+import { findSecret, isSecretFile } from '../core/secrets.ts'
 import type { DiffSummary, Proof } from '../core/attempts.ts'
 import type { Ctx } from '../core/ctx.ts'
 import type { Detector } from '../core/detector.ts'
@@ -7,7 +9,7 @@ import type { App } from '../core/registry.ts'
 import { SEVERITIES, type Severity } from '../core/types.ts'
 import type { FixEnv } from './env.ts'
 import { gitOut } from './git.ts'
-import { NEVER, isOutsideRepo, kindPaths } from './paths.ts'
+import { NEVER, kindPaths } from './paths.ts'
 import { isTestFile } from './proof.ts'
 
 export type Change = { path: string; status: string }
@@ -81,36 +83,6 @@ function globMatch(patterns: string[], path: string): boolean {
     return patterns.some((pattern) => new Bun.Glob(pattern).match(path))
 }
 
-const SECRET_NAMES = [
-    '.env',
-    '.env.*',
-    '**/.env',
-    '**/.env.*',
-    '*.pem',
-    '**/*.pem',
-    '*.key',
-    '**/*.key',
-    '**/id_rsa*',
-    'id_rsa*',
-    '**/id_ed25519*',
-    'id_ed25519*',
-    '*.p12',
-    '**/*.p12',
-    '*.keystore',
-    '**/*.keystore',
-    '**/credentials.json',
-    'credentials.json',
-    '**/service-account*.json',
-    'service-account*.json',
-    '**/secrets/**',
-]
-
-const SECRET_OK = /\.env\.(example|sample|template)$/
-
-export function isSecretFile(path: string): boolean {
-    return !SECRET_OK.test(path) && globMatch(SECRET_NAMES, path)
-}
-
 export type PathPolicy = { allowed: string[]; deny: string[]; extra: string[] }
 
 export function pathPolicyFor(
@@ -136,7 +108,7 @@ export function gatePaths(
     const bad: string[] = []
     for (const { path } of diff.changes) {
         const reasons: string[] = []
-        if (isOutsideRepo(path)) reasons.push('outside the repository')
+        if (!isRepoPath(path)) reasons.push('outside the repository')
         if (globMatch(NEVER, path)) reasons.push('a file the tool never edits')
         if (isSecretFile(path)) reasons.push('a secret file name')
         if (globMatch(policy.deny, path))
@@ -264,30 +236,16 @@ export async function gateTestIntegrity(
     return level ? { ...result, level } : result
 }
 
-const SECRET_PATTERNS: [string, RegExp][] = [
-    ['an AWS access key', /AKIA[0-9A-Z]{16}/],
-    ['a private key block', /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/],
-    ['a GitHub token', /\bgh[pousr]_[A-Za-z0-9]{36,}\b/],
-    ['a GitHub token', /\bgithub_pat_[A-Za-z0-9_]{50,}\b/],
-    ['a Slack token', /\bxox[baprs]-[A-Za-z0-9-]{10,}/],
-    ['an Anthropic key', /\bsk-ant-[A-Za-z0-9_-]{20,}/],
-    ['an API key', /\bsk-[A-Za-z0-9]{32,}\b/],
-    ['a Google API key', /\bAIza[0-9A-Za-z_-]{35}\b/],
-    [
-        'a hard-coded credential',
-        /\b(?:api[_-]?key|secret|token|password)\b\s*[:=]\s*['"][A-Za-z0-9/+_=-]{16,}['"]/i,
-    ],
-]
-
 export function gateSecrets(diff: Diff): Proof {
-    for (const line of diff.addedLines)
-        for (const [label, pattern] of SECRET_PATTERNS)
-            if (pattern.test(line))
-                return proof(
-                    'gate:no-secret',
-                    false,
-                    `an added line looks like ${label}`,
-                )
+    for (const line of diff.addedLines) {
+        const label = findSecret(line)
+        if (label)
+            return proof(
+                'gate:no-secret',
+                false,
+                `an added line looks like ${label}`,
+            )
+    }
     return proof('gate:no-secret', true, 'no secret pattern in the added lines')
 }
 

@@ -1,5 +1,6 @@
+import { resolveInside } from '../core/inside.ts'
 import { mkdir, writeFile } from 'node:fs/promises'
-import { dirname, resolve } from 'node:path'
+import { dirname } from 'node:path'
 import { AGENT_TOOLS, runAgent } from '../agent/run.ts'
 import {
     NIX_HASH_SCRIPT_STEP,
@@ -543,8 +544,8 @@ async function runLocked(
 
         if (how === 'recipe') {
             for (const { path, content } of finding.recipe?.writes ?? []) {
-                const target = resolve(dir, path)
-                if (!target.startsWith(`${resolve(dir)}/`))
+                const target = resolveInside(dir, path)
+                if (!target)
                     throw new FixError(
                         `the recipe writes outside the repo: ${path}`,
                     )

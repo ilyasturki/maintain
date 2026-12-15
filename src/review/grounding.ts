@@ -1,3 +1,4 @@
+import { isRepoPath } from '../core/inside.ts'
 import type { Ctx } from '../core/ctx.ts'
 import { safeGit } from '../core/git.ts'
 import { normalise } from './identity.ts'
@@ -54,12 +55,6 @@ export function parseItem(value: unknown): ReviewItem | null {
     }
 }
 
-export function safePath(file: string): boolean {
-    if (file.startsWith('/') || file.startsWith('~')) return false
-    if (/[\0\\]/.test(file) || /^[a-zA-Z]:/.test(file)) return false
-    return !file.split('/').some((part) => part === '..' || part === '')
-}
-
 export type Git = (
     args: string[],
 ) => Promise<{ code: number | null; stdout: string }>
@@ -96,7 +91,7 @@ export async function spanProblem(
     files: Map<string, string[] | DropReason>,
     span: Span,
 ): Promise<DropReason | null> {
-    if (!safePath(span.file)) return 'path'
+    if (!isRepoPath(span.file)) return 'path'
     if (!files.has(span.file))
         files.set(span.file, await blobLines(git, ref, span.file))
     const lines = files.get(span.file) as string[] | DropReason

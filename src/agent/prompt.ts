@@ -1,6 +1,7 @@
 import type { Finding } from '../core/finding.ts'
 import template from './prompts/fix.md' with { type: 'text' }
 import { render } from './run.ts'
+import { untrusted } from './untrusted.ts'
 
 export type FixPrompt = {
     finding: Finding
@@ -10,19 +11,19 @@ export type FixPrompt = {
 }
 
 const block = (tag: string, text: string | undefined): string =>
-    text ? `<${tag}>\n${text}\n</${tag}>\n\n` : ''
+    text ? `<${tag}>\n${untrusted(text, 6000)}\n</${tag}>\n\n` : ''
 
 export function fixPrompt(input: FixPrompt): string {
     const { finding } = input
     return render(template, {
-        app: finding.appId,
-        detector: finding.detector,
-        kind: finding.kind,
+        app: untrusted(finding.appId, 200),
+        detector: untrusted(finding.detector, 200),
+        kind: untrusted(finding.kind, 200),
         severity: finding.severity,
-        title: finding.title,
-        detail: finding.detail,
-        evidence: JSON.stringify(finding.evidence),
-        paths: input.paths.join(', '),
+        title: untrusted(finding.title, 400),
+        detail: untrusted(finding.detail, 4000),
+        evidence: untrusted(JSON.stringify(finding.evidence), 4000),
+        paths: untrusted(input.paths.join(', '), 2000),
         failure: block('failure', input.failure),
         previous: block('previous', input.previous),
     })

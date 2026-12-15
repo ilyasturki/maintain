@@ -1,3 +1,4 @@
+import { findSecret } from '../../core/secrets.ts'
 import { type Input, finding, label, prodDetector } from './common.ts'
 import { type Reply, request, text } from './net.ts'
 import { snapshotOf } from './snapshot.ts'
@@ -5,16 +6,6 @@ import { assetsIn } from './assets.ts'
 import pkg from '../../../package.json' with { type: 'json' }
 
 const HTML = /<\s*(?:!doctype|html|head|body)\b/i
-
-const SECRETS: [string, RegExp][] = [
-    ['an AWS access key', /AKIA[0-9A-Z]{16}/],
-    ['a Stripe live key', /sk_live_[0-9a-zA-Z]{16,}/],
-    ['a private key', /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/],
-    ['a GitHub token', /gh[pousr]_[A-Za-z0-9]{30,}/],
-    ['a Slack token', /xox[baprs]-[A-Za-z0-9-]{10,}/],
-    ['an Anthropic key', /sk-ant-[A-Za-z0-9_-]{20,}/],
-    ['an OpenAI key', /sk-(?:proj-)?[A-Za-z0-9]{32,}/],
-]
 
 type Probe = {
     kind: string
@@ -104,16 +95,16 @@ export async function checkExposed(input: Input) {
         if (reply.failure || reply.status !== 200) continue
         const body = text(reply)
         if (HTML.test(body.slice(0, 2000)) || !/"mappings"/.test(body)) continue
-        const found = SECRETS.find(([, pattern]) => pattern.test(body))
+        const found = findSecret(body)
         if (!found) continue
         out.push(
             finding(
                 'source-map-secret',
                 mapUrl,
                 'high',
-                `The source map of ${label(origin)} contains ${found[0]}`,
-                `Anyone can read ${mapUrl}, which holds ${found[0]}.`,
-                { url: mapUrl, secret: found[0] },
+                `The source map of ${label(origin)} contains ${found}`,
+                `Anyone can read ${mapUrl}, which holds ${found}.`,
+                { url: mapUrl, secret: found },
             ),
         )
     }

@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { FixEnv } from './env.ts'
-import { isSecretFile } from './gates.ts'
+import { isSecretFile } from '../core/secrets.ts'
 import { git } from './git.ts'
 import { repairable } from './paths.ts'
 

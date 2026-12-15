@@ -1,3 +1,4 @@
+import { isFlakeInput } from '../../core/names.ts'
 import { join } from 'node:path'
 import type { Detector } from '../../core/detector.ts'
 import type { RawFinding } from '../../core/finding.ts'
@@ -172,6 +173,7 @@ export const flakeInputStale: Detector = {
                 ])
             }
             for (const input of Object.keys(direct).toSorted()) {
+                if (!isFlakeInput(input)) continue
                 const own = stale(targetOf(nodes, root, direct[input]))
                 const behind = (alsoOld.get(input) ?? []).toSorted((a, b) =>
                     String(a.node).localeCompare(String(b.node)),

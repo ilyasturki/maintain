@@ -1,3 +1,4 @@
+import { usable } from '../../../core/names.ts'
 import { join } from 'node:path'
 import { dirOf, filesNamed, inRepo, nearestFile } from '../files.ts'
 import { mapPool, type Collector, type Entry, type Pkg } from '../types.ts'
@@ -133,7 +134,7 @@ export const collectRust: Collector = async (app, ctx, files) => {
             ecosystem: 'rust' as const,
             packages: fetched.filter((pkg): pkg is Pkg => pkg !== null),
             recipe: (entries: Entry[]) => ({
-                commands: entries.map((entry) =>
+                commands: usable(entries).map((entry) =>
                     entry.inRange ?
                         [
                             'cargo',
