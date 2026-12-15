@@ -103,6 +103,12 @@ autoMerge = ["deps/patch"]        # the mode is stored by the tool: set it with 
 maxFixesPerDay = 5
 maxAttempts = 2
 budgetUsdPerFix = 2
+botAuthors = []                   # accounts judged like robots, besides dependabot, renovate and github-actions
+botPrMinAgeHours = 24             # how old a robot pull request must be before it merges alone
+botPrs = "merge"                  # merge | propose | report: only lowers what the mode allows
+
+[release]
+paths = ["."]                     # where the release watcher reads version files (a monorepo lists its packages)
 
 [verify]
 command = "bun run check"   # the proof command; detected by stack when absent
@@ -285,7 +291,7 @@ The steps, each one an audit event, each gate a row of the attempt's proofs:
 Then it proposes or merges, failing closed:
 
 - With a GitHub remote it pushes the branch and opens a pull request whose body lists what was found, the fix, the proofs, the diff stat and how to undo it. Without one it pushes the branch to your repo as a ref only.
-- It merges alone only when the policy mode is `auto`, the kind is in `autoMerge`, the proof is `strong`, every gate is green and none is amber, and the pull request checks are green (or the repo has no workflow). A fix an agent wrote any part of, a repair step included, is only proposed unless `[policy] agentAutoMerge = true`. An app has no mode until you choose one. Default `autoMerge`: patch and minor dependency updates, stale flake inputs, lockfile drift, vulnerabilities with a deterministic fix, a missing `.gitignore`. Your config overrides all of it.
+- It merges alone only when the policy mode is `auto`, the kind is in `autoMerge`, the proof is `strong`, every gate is green and none is amber, and the pull request checks are green (or the repo has no workflow). A fix an agent wrote any part of, a repair step included, is only proposed unless `[policy] agentAutoMerge = true`. An app has no mode until you choose one. Default `autoMerge`: patch and minor dependency updates, stale flake inputs, lockfile drift, vulnerabilities with a deterministic fix, a missing `.gitignore`, and patch or minor robot pull requests and the closing of dead ones. Your config overrides all of it.
 - Without a remote it merges alone by pushing to the default branch only when that branch is not checked out in your repo. When it is checked out, the fix stays proposed and says the exact command (`git -C <repo> merge --ff-only <branch>`); only an explicit `approve` fast-forwards it, and only when your checkout is clean.
 - `approve` merges what was proven: the branch tip must equal the attempt's `head_sha`. When it moved, every gate runs again on the new tip and the merge is refused with the reason if one is red. Through a pull request the merge is pinned to that commit. `reject [--reason]` closes it and the finding is not retried without a `fix`. `undo [--reason]` reverts the merge. The reason is stored, shown by `maintain show`, and given to the next agent attempt as data.
 - After a merge it did alone, the tool reads the default branch CI for the merged commit. A red run within 24 hours, with no human commit since, reverts it by itself, holds the finding and flags it `needs_you`. A green run closes the watch. An app with no CI has no watch, and the pull request says so. A scan that no longer reports a merged finding does not resolve it while its watch is open, nor for 7 days after a merge done alone, so `undo` and the watch keep working and the web app keeps it under "Done alone" with its Undo.
@@ -467,17 +473,35 @@ What it never does: it never reads the content of `.env` files (`secret-file` lo
 
 Reads GitHub only through `gh` (`gh api` read calls) and skips an app whose `origin` is not on github.com. A `gh` that is missing or logged out makes the run fail with `gh is not installed` or `gh is not logged in: run \`gh auth login\``.
 
-| Detector                | Reports                                                                                                                                                                   | Fix                                                                               |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `ci/red`                | the latest completed run of a workflow on the default branch failed for at least 30 minutes; `high` on a `prod` app, else `medium`                                        | by failure class, below                                                           |
-| `ci/flaky`              | red then green on the same commit at least twice in a workflow's last 20 runs; `low`                                                                                      | none                                                                              |
-| `ci/missing`            | tests or a flake with `checks` and no workflow; `medium`                                                                                                                  | deterministic: writes `.github/workflows/ci.yml` built from the repo's own checks |
-| `ci/not-running`        | workflows but no remote, or no run in 60 days while commits exist                                                                                                         | manual                                                                            |
-| `ci/silent`             | workflows, commits in the last 7 days, no run created in 7 days (billing, disabled Actions); `high`                                                                       | manual                                                                            |
-| `ci/stale-pr`           | open pull request untouched for 14 days; a bot pull request with green checks is named mergeable                                                                          | none                                                                              |
-| `ci/bot-pr`             | bot pull request, green and older than a day (mergeable), or red for more than 3 days (names the failing check; `medium` after 7 days)                                    | none                                                                              |
-| `ci/update-branch-red`  | a workflow failed its last 3 runs in a row on a non-default update branch (`update/…`, `bump/…`, `bot/…`); reported once per branch; `medium` on a `prod` app, else `low` | none                                                                              |
-| `ci/deprecated-runtime` | a Node or action deprecation annotation on the latest run, even when green; `low`                                                                                         | agent                                                                             |
+| Detector                | Reports                                                                                                                                                                                                                                                                | Fix                                                                               |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `ci/red`                | the latest completed run of a workflow on the default branch failed for at least 30 minutes; `high` on a `prod` app, else `medium`                                                                                                                                     | by failure class, below                                                           |
+| `ci/flaky`              | red then green on the same commit at least twice in a workflow's last 20 runs; `low`                                                                                                                                                                                   | none                                                                              |
+| `ci/missing`            | tests or a flake with `checks` and no workflow; `medium`                                                                                                                                                                                                               | deterministic: writes `.github/workflows/ci.yml` built from the repo's own checks |
+| `ci/not-running`        | workflows but no remote, or no run in 60 days while commits exist                                                                                                                                                                                                      | manual                                                                            |
+| `ci/silent`             | workflows, commits in the last 7 days, no run created in 7 days (billing, disabled Actions); `high`                                                                                                                                                                    | manual                                                                            |
+| `ci/stale-pr`           | open pull request untouched for 14 days; a bot pull request with green checks is named mergeable                                                                                                                                                                       | none                                                                              |
+| `ci/bot-pr`             | one finding per open robot pull request, judged by the gates below: safe (merged alone or proposed), dead (closed or proposed), or waiting for you with the first failing gate as the reason; red for more than 3 days names the failing check (`medium` after 7 days) | `merge-pr` for a safe or dead one, else none                                      |
+| `ci/update-branch-red`  | a workflow failed its last 3 runs in a row on a non-default update branch (`update/…`, `bump/…`, `bot/…`); reported once per branch; `medium` on a `prod` app, else `low`                                                                                              | none                                                                              |
+| `ci/deprecated-runtime` | a Node or action deprecation annotation on the latest run, even when green; `low`                                                                                                                                                                                      | agent                                                                             |
+
+#### Robot pull requests
+
+A pull request from `dependabot[bot]`, `renovate[bot]`, `github-actions[bot]` or an account in `[policy] botAuthors` is judged by plain code, never by a model. It is safe to merge only when every gate holds, and each gate is shown on the finding in plain words:
+
+1. the author is on the list of robots;
+2. every commit on the branch is by that author;
+3. only dependency files change: manifests, lockfiles, `flake.lock`, and `.nix` files where every changed line is a pinned hash (no workflow file ever passes);
+4. every package moves by a patch or a minor version, read from the manifest and lockfile before and after, never from the title (a `0.x` minor counts as breaking, and a lockfile the tool cannot read is not safe);
+5. every check on the head commit is green, and the default branch CI is green;
+6. it is not a draft and GitHub says it can merge;
+7. it is older than `[policy] botPrMinAgeHours` (24 by default).
+
+In `auto` mode with `ci/bot-pr:patch` or `ci/bot-pr:minor` in `autoMerge` (both are in the default list) it is squash-merged with `--match-head-commit`, so a push after the judgement stops the merge, then watched for 24 hours like any merge done alone, and reverted if the default branch turns red. Otherwise it is proposed and `approve` does the same merge on the judged commit. `reject` leaves the pull request open and holds the finding. A major update, a red or conflicting pull request, or one that touches a source file is reported with its reason and never merged alone.
+
+A robot pull request replaced by a newer one from the same author for the same packages, or one whose target file no longer exists on the default branch, is closed with a one-line comment saying why and which pull request replaces it (`ci/bot-pr:close` in `autoMerge`, proposed otherwise). A person's pull request is never closed. The audit log reads, for example, `merged pull request #12 by dependabot (patch update of 3 packages)`.
+
+`[policy] botPrs = "merge" | "propose" | "report"` sets this per app and only lowers what the mode allows: `propose` never merges alone, `report` shows findings and does nothing. An app with no GitHub remote, or a machine without `gh`, shows nothing.
 
 `ci/red` classifies the failed log with the table in `src/detectors/ci/classes.ts`; the class is in the finding's title and `evidence.class`. The log tail in the evidence is the last 60 lines of `gh run view --log-failed`, with secrets redacted (`redact.ts`).
 
@@ -489,6 +513,17 @@ Reads GitHub only through `gh` (`gh api` read calls) and skips an app whose `ori
 | `e2e-timeout`       | Playwright timeouts                                          | none (`flaky`) when a rerun of the same commit passed, else agent                              |
 | `permissions`       | `Resource not accessible by integration`                     | manual, with the `gh api` call in `evidence.ghCall`                                            |
 | `unknown`           | anything else                                                | agent                                                                                          |
+
+### The release watcher
+
+Report and propose only: it never cuts a release, tags or publishes. It reads local `git`, and `gh` for GitHub releases; a repo that never tagged gets nothing. `[release] paths = [...]` in `.maintain.toml` lists the folders holding version files (default `["."]`).
+
+| Detector                   | Reports                                                                                                                                                                                                                                                                                                              | Fix                                      |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| `release/version-mismatch` | `package.json`, `VERSION`, a flake `version`, `Cargo.toml`, `pyproject.toml` or an Android `versionName` that disagree                                                                                                                                                                                               | deterministic: aligns on the highest one |
+| `release/tag-behind`       | user-visible commits since the latest tag, with their count, age and the sum of Conventional Commit types; `info` under 30 days, `low` above. Build-only scopes (`ci`, `deps`, `lint`, `nix`, `release`, `test`…) do not count unless breaking, and a `release` branch holding the latest tag is the shipping branch | none                                     |
+| `release/unpublished`      | a tag with no GitHub release, a release workflow red on the tag, or fewer assets than the previous release (compared by name, version numbers ignored); `medium`                                                                                                                                                     | none                                     |
+| `release/branch-drift`     | the `release` branch is behind the latest tag                                                                                                                                                                                                                                                                        | none                                     |
 
 ### The hygiene watcher
 
