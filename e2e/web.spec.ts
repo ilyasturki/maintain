@@ -426,13 +426,13 @@ test.describe('apps', () => {
         await expect(page).toHaveURL(/open=1/)
         const open = await page.locator('main li.row').count()
         expect(open).toBeLessThan(all)
-        await page.getByRole('searchbox', { name: 'Search apps' }).fill('dash')
-        await expect(page).toHaveURL(/q=dash/)
+        await page.getByRole('searchbox', { name: 'Search apps' }).fill('site')
+        await expect(page).toHaveURL(/q=site/)
         await expect(page.locator('main li.row')).toHaveCount(1)
         await page.reload()
         await expect(
             page.getByRole('searchbox', { name: 'Search apps' }),
-        ).toHaveValue('dash')
+        ).toHaveValue('site')
         await expect(page.getByLabel('Has something open')).toBeChecked()
         await expect(page.locator('main li.row')).toHaveCount(1)
     })
