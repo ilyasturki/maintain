@@ -104,7 +104,7 @@ test.describe('inbox', () => {
             page.getByRole('heading', { name: 'Done alone' }),
         ).toBeVisible()
         await expect(
-            page.getByText('Update astro 5.14.1 to 5.14.6'),
+            page.getByText('1 vulnerable package: astro'),
         ).toBeVisible()
         await expect(page.getByText('Idea', { exact: true })).toBeVisible()
         await expect(
@@ -210,7 +210,9 @@ test.describe('inbox', () => {
                     (await finding(served, served.ids.flake as string)).intent,
             )
             .toBe('reject')
-        const astro = page.locator('li.row', { hasText: 'Update astro' })
+        const astro = page.locator('li.row', {
+            hasText: 'vulnerable package: astro',
+        })
         await astro.getByRole('button', { name: /Approve/ }).click()
         await expect
             .poll(
@@ -247,7 +249,7 @@ test.describe('finding', () => {
     }) => {
         await page.goto(`${served.url}/#/f/${served.ids.astro}`)
         await expect(page.getByRole('heading', { level: 1 })).toContainText(
-            'Update astro',
+            '1 vulnerable package: astro',
         )
         await expect(
             page.getByRole('cell', { name: 'GHSA-aaaa-1111' }),

@@ -165,6 +165,12 @@ export function describeEvent(event: EventRecord, withTarget = true): string {
             return line('found')
         case 'reappeared':
             return line('came back')
+        case 'members_changed':
+            return line(
+                typeof detail?.text === 'string' ? detail.text : 'list changed',
+            )
+        case 'grouped':
+            return line('now part of a group finding')
         case 'approve':
             return line('you approved')
         case 'reject':
@@ -219,7 +225,24 @@ export function describeEvent(event: EventRecord, withTarget = true): string {
     return line(`${by}: ${event.action.replaceAll('_', ' ')}`)
 }
 
+export type PackageView = {
+    name: string
+    installed: string
+    severity: string
+    rule: string
+    scope: string
+    how: string
+    fix: string
+    advisories: {
+        id: string
+        summary: string
+        severity: string
+        fixed: string
+    }[]
+}
+
 export type EvidenceView =
+    | { kind: 'packages'; rows: PackageView[] }
     | {
           kind: 'advisories'
           rows: { id: string; severity: string; fixed: string }[]
@@ -269,9 +292,46 @@ export function trimLog(log: string, lines = 40): string {
         :   `…\n${all.slice(-lines).join('\n')}`
 }
 
+function packageView(raw: Json): PackageView {
+    const row = asDetail(raw) as Record<string, Json>
+    const path = Array.isArray(row.path) ? row.path.map(String) : []
+    const advisories = Array.isArray(row.advisories) ? row.advisories : []
+    return {
+        name: text(row.name) ?? '',
+        installed: text(row.installed) ?? '',
+        severity: text(row.severity) ?? '',
+        rule: text(row.rule) ?? '',
+        scope: text(row.scope) ?? '',
+        how:
+            row.direct === true ? 'direct dependency'
+            : path.length > 0 ? `brought in by ${path.join(' > ')}`
+            : 'transitive dependency',
+        fix:
+            typeof row.fixedIn === 'string' ?
+                `update to ${row.fixedIn}`
+            :   'not fixable by an update',
+        advisories: advisories.map((item) => {
+            const a = asDetail(item) as Record<string, Json>
+            return {
+                id: text(a.id) ?? '',
+                summary: text(a.summary) ?? '',
+                severity: text(a.severity) ?? '',
+                fixed: text(a.fixed) ?? 'no fix yet',
+            }
+        }),
+    }
+}
+
 export function evidenceView(finding: FindingSummary): EvidenceView {
     const evidence = finding.evidence
     if (evidence === null || evidence === undefined) return { kind: 'none' }
+    const packages = asDetail(evidence)?.packages
+    if (
+        Array.isArray(packages)
+        && packages.length > 0
+        && packages.every((row) => asDetail(row)?.name !== undefined)
+    )
+        return { kind: 'packages', rows: packages.map(packageView) }
     const list =
         Array.isArray(evidence) ? evidence
         : asDetail(evidence) && Array.isArray(asDetail(evidence)?.advisories) ?

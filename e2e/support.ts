@@ -131,19 +131,37 @@ export function fixtureSpec(): SeedSpec {
                 severity: 'medium',
                 state: 'proposed',
                 fix: 'deterministic',
-                title: 'Update astro 5.14.1 to 5.14.6, closes 2 advisories (GHSA, medium and low)',
-                detail: 'astro 5.14.1 has 2 open advisories, one medium and one low.',
+                title: '1 vulnerable package: astro',
+                detail: 'bun.lock locks 1 package with known security problems, 1 of them reachable in production.',
                 evidence: {
-                    advisories: [
+                    packages: [
                         {
-                            id: 'GHSA-aaaa-1111',
+                            name: 'astro',
+                            installed: '5.14.1',
                             severity: 'medium',
-                            fixed: '5.14.6',
-                        },
-                        {
-                            id: 'GHSA-bbbb-2222',
-                            severity: 'low',
-                            fixed: '5.14.4',
+                            rule: 'cvss',
+                            scope: 'production',
+                            direct: true,
+                            path: ['astro'],
+                            fixedIn: '5.14.6',
+                            advisories: [
+                                {
+                                    id: 'GHSA-aaaa-1111',
+                                    aliases: [],
+                                    summary: 'Open redirect',
+                                    severity: 'medium',
+                                    rule: 'cvss',
+                                    fixed: '5.14.6',
+                                },
+                                {
+                                    id: 'GHSA-bbbb-2222',
+                                    aliases: [],
+                                    summary: 'Path traversal',
+                                    severity: 'low',
+                                    rule: 'cvss',
+                                    fixed: '5.14.4',
+                                },
+                            ],
                         },
                     ],
                 },

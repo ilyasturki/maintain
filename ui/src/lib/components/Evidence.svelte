@@ -6,7 +6,37 @@
     const view = $derived(evidenceView(finding))
 </script>
 
-{#if view.kind === 'advisories'}
+{#if view.kind === 'packages'}
+    <ul class="packages">
+        {#each view.rows as row (`${row.name}@${row.installed}`)}
+            <li>
+                <p>
+                    <b class="mono">{row.name} {row.installed}</b>
+                    <span>{row.severity} ({row.rule})</span>
+                </p>
+                <p class="note">
+                    {row.scope}, {row.how}, {row.fix}
+                </p>
+                <table class="mono">
+                    <thead>
+                        <tr>
+                            <th>Advisory</th><th>Severity</th><th>Fixed in</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {#each row.advisories as advisory (advisory.id)}
+                            <tr>
+                                <td title={advisory.summary}>{advisory.id}</td>
+                                <td>{advisory.severity}</td>
+                                <td>{advisory.fixed}</td>
+                            </tr>
+                        {/each}
+                    </tbody>
+                </table>
+            </li>
+        {/each}
+    </ul>
+{:else if view.kind === 'advisories'}
     <table class="mono">
         <thead>
             <tr><th>Advisory</th><th>Severity</th><th>Fixed in</th></tr>
@@ -50,6 +80,19 @@
 {/snippet}
 
 <style>
+    .packages {
+        list-style: none;
+        padding: 0;
+        margin-top: 8px;
+    }
+    .packages li {
+        padding: 6px 0;
+    }
+    .packages span,
+    .note {
+        color: var(--ink2);
+        font-size: 0.8125rem;
+    }
     table {
         width: 100%;
         border-collapse: collapse;
