@@ -79,7 +79,7 @@ test('ci/red reports a failed workflow with its run, failed step, commit and log
         severity: 'medium',
         fix: 'agent',
     })
-    expect(f?.title).toContain('(unknown)')
+    expect(f?.title).toContain('(cause not recognised)')
     expect(f?.evidence).toMatchObject({
         class: 'unknown',
         runId: 7,
@@ -199,7 +199,7 @@ test('ci/red classifies a nix hash mismatch, finds the file and offers a recipe 
         ]),
     )
     expect(f).toMatchObject({ fix: 'deterministic' })
-    expect(f?.title).toContain('nix-hash-mismatch')
+    expect(f?.title).toContain('a nix hash is out of date')
     expect(f?.evidence).toMatchObject({
         class: 'nix-hash-mismatch',
         specified: 'sha256-OLDOLDOLDOLDOLDOLDOLDOLDOLDOLDOLDOLDOLDOLDO=',
@@ -245,11 +245,11 @@ test('lint and format failures use the repo own fix script, else go to the agent
         fix: 'deterministic',
         recipe: { commands: [['npm', 'run', 'lint:fix']] },
     })
-    expect(a?.title).toContain('lint-format')
+    expect(a?.title).toContain('lint or formatting')
     const without = repo({ files: { 'package.json': '{}' } })
     const [b] = await runRed(without, redWorld(['oxlint found 3 errors']))
     expect(b).toMatchObject({ fix: 'agent' })
-    expect(b?.title).toContain('lint-format')
+    expect(b?.title).toContain('lint or formatting')
 })
 
 test('oom and infrastructure failures are fix none with a rerun suggestion', async () => {
@@ -259,7 +259,7 @@ test('oom and infrastructure failures are fix none with a rerun suggestion', asy
         redWorld(['Process completed with exit code 137.']),
     )
     expect(oom).toMatchObject({ fix: 'none' })
-    expect(oom?.title).toContain('oom')
+    expect(oom?.title).toContain('out of memory')
     expect(oom?.evidence).toMatchObject({ class: 'oom', infra: true })
     const [net] = await runRed(r, redWorld(['npm ERR! code ETIMEDOUT']))
     expect(net?.evidence).toMatchObject({ class: 'infra', infra: true })
@@ -277,7 +277,7 @@ test('an e2e timeout is flaky when a rerun of the same commit passed, else for t
     const log = ['Error: Test timeout of 30000ms exceeded.']
     const [hard] = await runRed(r, redWorld(log))
     expect(hard).toMatchObject({ fix: 'agent' })
-    expect(hard?.title).toContain('e2e-timeout')
+    expect(hard?.title).toContain('a browser test timed out')
     githubRepoFixture(r)
     const runs = [
         apiRun({
@@ -337,7 +337,7 @@ test('an e2e timeout is flaky when a rerun of the same commit passed, else for t
         ),
     )
     expect(flaky).toMatchObject({ fix: 'none' })
-    expect(flaky?.title).toContain('flaky')
+    expect(flaky?.title).toContain('passes on a rerun')
     expect(flaky?.evidence).toMatchObject({ class: 'flaky', rerunPassed: true })
 })
 
