@@ -5,6 +5,10 @@ import type { Db } from '../core/db.ts'
 import { UserError } from '../core/errors.ts'
 import { detectStacks, findApp, parseRemote } from '../core/registry.ts'
 import { DAY_MS } from '../core/settings.ts'
+import {
+    collectTierSignals,
+    guessTier as guessFromSignals,
+} from '../core/tier.ts'
 import type { Stack, Tier } from '../core/types.ts'
 
 export type Candidate = {
@@ -124,7 +128,10 @@ export async function discover(
             stacks: await detectStacks(ctx, path),
             remote: remoteUrl ? parseRemote(remoteUrl) : null,
             lastCommit: last,
-            tier: guessTier(last, ctx.now()),
+            tier:
+                guessTier(last, ctx.now()) === 'archived' ? 'archived' : (
+                    guessFromSignals(await collectTierSignals(ctx, path)).tier
+                ),
         })
     }
     return out

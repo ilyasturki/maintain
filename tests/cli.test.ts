@@ -187,8 +187,10 @@ test('run ticks once, scans what is due, and says nothing when there is nothing 
         expect(first.code).toBe(0)
         expect(first.stdout).toContain('scan')
         expect(cli(home, ['run']).stdout).toContain('nothing to do')
+        const findings = JSON.parse(cli(home, ['findings', '--json']).stdout)
+            .findings as { detector: string }[]
         expect(
-            JSON.parse(cli(home, ['findings', '--json']).stdout).findings,
+            findings.filter((f) => f.detector === 'hygiene/no-readme'),
         ).toHaveLength(1)
     })
     repo.cleanup()
