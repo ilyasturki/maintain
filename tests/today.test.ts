@@ -169,3 +169,39 @@ test('maintain alone prints the help on a home with no app', () => {
         home.cleanup()
     }
 })
+
+test('today and findings never cut a long title at 80 columns', () => {
+    const home = makeHome()
+    const title =
+        '26 vulnerable packages, 21 of them used in production, need an update before the next release'
+    seed(home, {
+        apps: [{ id: 'shop', tier: 'prod' }],
+        findings: [
+            {
+                app: 'shop',
+                detector: 'security/vuln',
+                kind: 'vuln',
+                subject: 'bun.lock',
+                severity: 'critical',
+                title,
+                watcher: 'security',
+                fix: 'none',
+            },
+        ],
+    })
+    home.env.COLUMNS = '80'
+    try {
+        for (const args of [['today'], ['findings']]) {
+            const out = cli(home, args)
+            expect(out.stdout).not.toContain('…')
+            expect(out.stdout.replace(/\s+/g, ' ')).toContain(title)
+            for (const line of out.stdout.split('\n'))
+                expect(line.length).toBeLessThanOrEqual(80)
+        }
+        const today = cli(home, ['today']).stdout
+        expect(today.split('\n')[0]).toMatch(/^critical\s+shop\s/)
+        expect(today.split('\n').at(-3)).toMatch(/— needs you$/)
+    } finally {
+        home.cleanup()
+    }
+})

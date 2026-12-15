@@ -69,13 +69,12 @@ export function todayText(
             paint(style, 'red', l.severity)
         :   l.severity,
         l.apps.length > 1 ? `×${l.apps.length} apps` : label(l.apps[0] ?? ''),
-        l.title,
-        l.next,
+        `${l.title} — ${l.next}`,
     ])
     const counts = countsLine(items.map((i) => i.finding))
     return [
         ...(rows.length > 0 ?
-            [table(rows, stripAnsi)]
+            [table(rows, stripAnsi, [2])]
         :   ['Nothing to do today.']),
         counts,
     ].join('\n')

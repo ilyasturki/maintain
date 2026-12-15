@@ -406,6 +406,7 @@ function findingRows(
             f.title,
         ]),
         stripAnsi,
+        [3, 4, 5],
     )
 }
 
