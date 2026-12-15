@@ -84,6 +84,8 @@ import {
     type Style,
     ago,
     paint,
+    plural,
+    setTableWidth,
     stripAnsi,
     table,
     until,
@@ -361,14 +363,18 @@ function offNotes(disabled: Disabled): string[] {
     ]
 }
 
-function findingRows(style: Style, findings: FindingSummary[]): string {
+function findingRows(
+    style: Style,
+    findings: FindingSummary[],
+    label: (id: string) => string,
+): string {
     if (findings.length === 0) return 'no findings'
     return table(
         findings.map((f) => [
             f.id.slice(0, 8),
             severityPaint(style, f.severity, f.severity),
             f.state,
-            f.appId,
+            label(f.appId),
             f.detector,
             f.title,
         ]),
@@ -389,6 +395,7 @@ function initialised(env: Record<string, string | undefined>): boolean {
 
 export async function runCli(argv: string[], io: CliIo): Promise<number> {
     const style: Style = { color: io.color }
+    setTableWidth(io.columns ?? (Number(io.env.COLUMNS) || 80))
     try {
         const parsed = parse(argv)
         if (parsed.flags.has('version')) {
@@ -437,7 +444,8 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
             home,
         }
         const now = (): Date => io.ctx.now()
-        const tableWidth = io.columns ?? (Number(io.env.COLUMNS) || 80)
+        const appNames = new Map(listApps(db).map((a) => [a.id, a.name]))
+        const label = (id: string): string => appNames.get(id) ?? id
         try {
             switch (command) {
                 case 'add': {
@@ -472,15 +480,19 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                     print({ apps }, () =>
                         apps.length === 0 ?
                             'no apps: `maintain add <path>`'
-                        :   table([
-                                ['APP', 'MODE', 'TIER', 'WHY THE TIER'],
-                                ...apps.map((a) => [
-                                    a.id,
-                                    a.mode ?? 'not chosen',
-                                    a.tier,
-                                    a.tierReasons.join('; ') || '-',
-                                ]),
-                            ]),
+                        :   table(
+                                [
+                                    ['APP', 'MODE', 'TIER', 'WHY THE TIER'],
+                                    ...apps.map((a) => [
+                                        a.name,
+                                        a.mode ?? 'not chosen',
+                                        a.tier,
+                                        a.tierReasons.join('; ') || '-',
+                                    ]),
+                                ],
+                                undefined,
+                                [3],
+                            ),
                     )
                     return 0
                 }
@@ -512,7 +524,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                         if (parsed.flags.has('verbose'))
                             return table(
                                 runs.map((r) => [
-                                    r.appId,
+                                    label(r.appId),
                                     r.detector,
                                     r.ok ?
                                         `${r.found} found`
@@ -561,7 +573,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                                         '',
                                     ],
                                     ...status.apps.map((a) => [
-                                        a.id,
+                                        a.name,
                                         a.mode ?? 'not chosen',
                                         a.tier,
                                         String(a.openFindings.critical),
@@ -631,7 +643,9 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                     const findings = rankedFindings(db, filters)
                         .map((r) => r.finding)
                         .slice(0, top ? Number(top) : undefined)
-                    print({ findings }, () => findingRows(style, findings))
+                    print({ findings }, () =>
+                        findingRows(style, findings, label),
+                    )
                     return 0
                 }
                 case 'today': {
@@ -642,7 +656,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                             today: causes,
                             counts: countsLine(items.map((i) => i.finding)),
                         },
-                        () => todayText(style, items, 5, tableWidth),
+                        () => todayText(style, items, label),
                     )
                     return 0
                 }
@@ -693,7 +707,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                                         `#${a.n}`,
                                         a.how,
                                         a.outcome ?? 'running',
-                                        `${a.proofs.filter((p) => p.ok).length}/${a.proofs.length} proofs`,
+                                        `${a.proofs.filter((p) => p.ok).length}/${plural(a.proofs.length, 'proof')}`,
                                     ]),
                                 ),
                             )
@@ -965,22 +979,26 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                     print({ due: rows }, () =>
                         rows.length === 0 ?
                             'nothing to schedule: `maintain add <path>`'
-                        :   table([
+                        :   table(
                                 [
-                                    'APP',
-                                    'WATCHER',
-                                    'LAST RUN',
-                                    'NEXT RUN',
-                                    'WHY',
+                                    [
+                                        'APP',
+                                        'WATCHER',
+                                        'LAST RUN',
+                                        'NEXT RUN',
+                                        'WHY',
+                                    ],
+                                    ...rows.map((r) => [
+                                        label(r.appId),
+                                        r.watcher,
+                                        ago(r.lastRun, now()),
+                                        r.due ? 'now' : until(r.nextRun, now()),
+                                        `${r.reason}: ${r.detail}`,
+                                    ]),
                                 ],
-                                ...rows.map((r) => [
-                                    r.appId,
-                                    r.watcher,
-                                    ago(r.lastRun, now()),
-                                    r.due ? 'now' : until(r.nextRun, now()),
-                                    `${r.reason}: ${r.detail}`,
-                                ]),
-                            ]),
+                                undefined,
+                                [4],
+                            ),
                     )
                     return 0
                 }
@@ -1080,7 +1098,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                                         ],
                                         ...rows.map((r) => [
                                             String(r.id),
-                                            r.appId,
+                                            label(r.appId),
                                             r.kind,
                                             ago(r.startedAt, now()),
                                             r.status,
@@ -1127,26 +1145,30 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                             lines.push('no new repositories found')
                         else
                             lines.push(
-                                table([
+                                table(
                                     [
-                                        'NAME',
-                                        'STACKS',
-                                        'REMOTE',
-                                        'LAST COMMIT',
-                                        'TIER',
-                                        'WHY',
+                                        [
+                                            'NAME',
+                                            'STACKS',
+                                            'REMOTE',
+                                            'LAST COMMIT',
+                                            'TIER',
+                                            'WHY',
+                                        ],
+                                        ...found.candidates.map((c) => [
+                                            c.name,
+                                            c.stacks.join(',') || '-',
+                                            c.remote ?? '-',
+                                            c.lastCommit ?
+                                                ago(c.lastCommit, now())
+                                            :   'never',
+                                            c.tier,
+                                            c.tierReasons.join('; '),
+                                        ]),
                                     ],
-                                    ...found.candidates.map((c) => [
-                                        c.name,
-                                        c.stacks.join(',') || '-',
-                                        c.remote ?? '-',
-                                        c.lastCommit ?
-                                            ago(c.lastCommit, now())
-                                        :   'never',
-                                        c.tier,
-                                        c.tierReasons.join('; '),
-                                    ]),
-                                ]),
+                                    undefined,
+                                    [5],
+                                ),
                             )
                         if (found.alreadyAdded.length > 0)
                             lines.push(
@@ -1168,7 +1190,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                             && io.confirm !== undefined
                             && (io.out(`${text()}\n`),
                             await io.confirm(
-                                `Add ${found.candidates.length} repositories?`,
+                                `Add ${plural(found.candidates.length, 'repository', 'repositories')}?`,
                             )))
                     if (!yes) {
                         if (!io.confirm || json)

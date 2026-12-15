@@ -51,6 +51,8 @@ export type SeedFinding = {
 
 export type SeedApp = {
     id: string
+    name?: string
+    tierReasons?: string[]
     path?: string
     remote?: string | null
     stacks?: Stack[]
@@ -82,9 +84,10 @@ export function seedDb(db: Db, spec: SeedSpec): string[] {
         for (const app of spec.apps ?? [])
             db.query(
                 `INSERT INTO apps (id, name, path, remote, default_branch, stacks, tier, policy, paused, added_at)
-                 VALUES ($id, $id, $path, $remote, 'main', $stacks, $tier, '{}', $paused, $at)`,
+                 VALUES ($id, $name, $path, $remote, 'main', $stacks, $tier, '{}', $paused, $at)`,
             ).run({
                 id: app.id,
+                name: app.name ?? app.id,
                 path: app.path ?? `/seed/${app.id}`,
                 remote: app.remote ?? null,
                 stacks: JSON.stringify(app.stacks ?? []),
@@ -92,6 +95,21 @@ export function seedDb(db: Db, spec: SeedSpec): string[] {
                 paused: app.paused ? 1 : 0,
                 at: AT,
             })
+        for (const app of spec.apps ?? [])
+            if (app.tierReasons)
+                recordEvent(db, {
+                    ts: AT,
+                    appId: app.id,
+                    findingId: null,
+                    actor: 'user',
+                    action: 'app_added',
+                    detail: {
+                        tierGuess: {
+                            tier: app.tier ?? 'side',
+                            reasons: app.tierReasons,
+                        },
+                    },
+                })
         for (const finding of spec.findings ?? []) {
             const detector = finding.detector ?? 'seed/finding'
             const kind = finding.kind ?? 'seed'

@@ -23,7 +23,7 @@ import { planFix } from '../fix/index.ts'
 import { deliver } from '../notify/channels.ts'
 import { type Message } from '../notify/types.ts'
 import type { Ctx } from '../core/ctx.ts'
-import { couldNotRunLines, table, wrap } from './format.ts'
+import { couldNotRunLines, plural, table, wrap } from './format.ts'
 import { writeUnit } from './unit.ts'
 import type { CliIo } from './run.ts'
 
@@ -52,7 +52,7 @@ const KIND_WORDS: Record<string, [string, string]> = {
     'hygiene/no-license': ['missing license', 'missing licenses'],
 }
 
-function plural(count: number, detector: string): string {
+function kindCount(count: number, detector: string): string {
     const words = KIND_WORDS[detector]
     if (words) return `${count} ${count === 1 ? words[0] : words[1]}`
     const name = detector.split('/').at(-1)?.replaceAll('-', ' ') ?? detector
@@ -92,16 +92,19 @@ export async function summarise(
     return out
 }
 
+const reported = (n: number): string =>
+    `${plural(n, 'finding')} ${n === 1 ? 'is' : 'are'} only reported`
+
 export function summaryLine(summary: ModeSummary): string {
     const alone = Object.entries(summary.alone)
     const aloneCount = alone.reduce((sum, [, n]) => sum + n, 0)
     const detail =
         alone.length > 0 ?
-            ` (${alone.map(([detector, n]) => plural(n, detector)).join(', ')})`
+            ` (${alone.map(([detector, n]) => kindCount(n, detector)).join(', ')})`
         :   ''
     if (summary.mode === 'report')
-        return `in report, nothing would be changed: ${summary.wait + aloneCount + summary.reportedOnly} findings are only reported`
-    return `in ${summary.mode}, ${aloneCount} fix${aloneCount === 1 ? '' : 'es'} would merge alone today${detail}, ${summary.wait} would wait for you, ${summary.reportedOnly} finding${summary.reportedOnly === 1 ? ' is' : 's are'} only reported`
+        return `in report, nothing would be changed: ${reported(summary.wait + aloneCount + summary.reportedOnly)}`
+    return `in ${summary.mode}, ${aloneCount} fix${aloneCount === 1 ? '' : 'es'} would merge alone today${detail}, ${summary.wait} would wait for you, ${reported(summary.reportedOnly)}`
 }
 
 function checkMode(flagName: string, value: string): Mode {
@@ -184,16 +187,20 @@ export async function runInit(
         say(`  no new repositories under ${dirs.join(', ')}`)
     else {
         say(
-            table([
-                ['#', 'NAME', 'TIER', 'WHY', 'LAST COMMIT'],
-                ...found.candidates.map((c, i) => [
-                    String(i + 1),
-                    c.name,
-                    c.tier,
-                    c.tierReasons.join('; ').slice(0, 40),
-                    c.lastCommit?.slice(0, 10) ?? 'never',
-                ]),
-            ]),
+            table(
+                [
+                    ['#', 'NAME', 'TIER', 'WHY', 'LAST COMMIT'],
+                    ...found.candidates.map((c, i) => [
+                        String(i + 1),
+                        c.name,
+                        c.tier,
+                        c.tierReasons.join('; '),
+                        c.lastCommit?.slice(0, 10) ?? 'never',
+                    ]),
+                ],
+                undefined,
+                [3],
+            ),
         )
         const fallback = 'active'
         const answer =
@@ -244,7 +251,7 @@ export async function runInit(
     const runs = await scan(db, quiet, apps, { detectors: DETECTORS })
     const failed = runs.filter((r) => !r.ok).length
     const total = runs.reduce((sum, r) => sum + r.found, 0)
-    say(`  ${total} findings on ${apps.length} apps`)
+    say(`  ${plural(total, 'finding')} on ${plural(apps.length, 'app')}`)
     if (failed > 0)
         for (const line of couldNotRunLines(runs))
             say(wrap(line, 76).replaceAll('\n', '\n    ').replace(/^/, '  '))

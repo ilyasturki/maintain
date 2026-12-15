@@ -36,7 +36,7 @@ export function guessTier(signals: TierSignals): TierGuess {
             reasons: [
                 signals.lastCommitDays === null ?
                     'no commit yet'
-                :   `no commit for ${signals.lastCommitDays} days`,
+                :   `no commit for ${signals.lastCommitDays} ${signals.lastCommitDays === 1 ? 'day' : 'days'}`,
             ],
         }
     if (reasons.length > 0) return { tier: 'prod', reasons }
@@ -44,8 +44,8 @@ export function guessTier(signals: TierSignals): TierGuess {
         tier: 'side',
         reasons: [
             signals.commitsLast30Days > 0 ?
-                `${signals.commitsLast30Days} commits in the last 30 days`
-            :   `last commit ${signals.lastCommitDays} days ago`,
+                `${signals.commitsLast30Days} ${signals.commitsLast30Days === 1 ? 'commit' : 'commits'} in the last 30 days`
+            :   `last commit ${signals.lastCommitDays} ${signals.lastCommitDays === 1 ? 'day' : 'days'} ago`,
             'no sign of a deployment',
         ],
     }

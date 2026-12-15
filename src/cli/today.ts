@@ -60,22 +60,22 @@ export function countsLine(findings: FindingSummary[]): string {
 export function todayText(
     style: Style,
     items: Ranked[],
+    label: (id: string) => string = (id) => id,
     top = 5,
-    width?: number,
 ): string {
     const lines = todayLines(causesOf(items), top)
     const rows = lines.map((l) => [
         l.severity === 'critical' || l.severity === 'high' ?
             paint(style, 'red', l.severity)
         :   l.severity,
-        l.apps.length > 1 ? `×${l.apps.length} apps` : (l.apps[0] ?? ''),
+        l.apps.length > 1 ? `×${l.apps.length} apps` : label(l.apps[0] ?? ''),
         l.title,
         l.next,
     ])
     const counts = countsLine(items.map((i) => i.finding))
     return [
         ...(rows.length > 0 ?
-            [table(rows, stripAnsi, width)]
+            [table(rows, stripAnsi)]
         :   ['Nothing to do today.']),
         counts,
     ].join('\n')

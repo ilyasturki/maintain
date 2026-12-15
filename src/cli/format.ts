@@ -13,20 +13,64 @@ export function paint(
 
 export const WIDTH = 80
 const MIN_COLUMN = 12
+const MIN_WRAPPED = 24
+const MIN_SQUEEZED = 6
 
-export function elide(text: string, width: number): string {
+let currentWidth = WIDTH
+
+export function setTableWidth(width: number): void {
+    currentWidth =
+        Number.isFinite(width) && width >= 40 ? Math.floor(width) : WIDTH
+}
+
+export function plural(n: number, one: string, many = `${one}s`): string {
+    return `${n} ${n === 1 ? one : many}`
+}
+
+export function cutAtWord(text: string, width: number): string {
     if (text.length <= width) return text
-    const head = Math.ceil((width - 1) / 2)
-    const tail = Math.floor((width - 1) / 2)
-    return `${text.slice(0, head)}…${tail > 0 ? text.slice(-tail) : ''}`
+    const room = Math.max(1, width - 1)
+    const head = text.slice(0, room + 1)
+    const space = head.lastIndexOf(' ')
+    const cut =
+        space >= Math.floor(room / 3) ?
+            head.slice(0, space)
+        :   text.slice(0, room)
+    return `${cut.trimEnd().replace(/[,;:-]$/, '')}…`
+}
+
+export function wrapCell(text: string, width: number): string[] {
+    const lines: string[] = []
+    let current = ''
+    for (const raw of text.split(/\s+/).filter(Boolean)) {
+        let word = raw
+        while (word.length > width) {
+            if (current) {
+                lines.push(current)
+                current = ''
+            }
+            lines.push(word.slice(0, width))
+            word = word.slice(width)
+        }
+        if (!current) current = word
+        else if (current.length + 1 + word.length <= width)
+            current += ` ${word}`
+        else {
+            lines.push(current)
+            current = word
+        }
+    }
+    if (current) lines.push(current)
+    return lines.length > 0 ? lines : ['']
 }
 
 // Pads on the plain text, so ANSI codes in a cell do not break the alignment.
-// The widest column gives up space (its middle is elided) to keep rows within `max`.
+// Over the terminal width, the widest plain columns are cut at a word; the
+// columns in `wrapCols` keep every word and continue on the next line instead.
 export function table(
     rows: string[][],
     plain: (cell: string) => string = (c) => c,
-    max = WIDTH,
+    wrapCols: number[] = [],
 ): string {
     const widths: number[] = []
     for (const row of rows)
@@ -34,38 +78,64 @@ export function table(
             widths[i] = Math.max(widths[i] ?? 0, plain(cell).length)
         })
     const gaps = Math.max(0, widths.length - 1) * 2
-    const excess = widths.reduce((n, w) => n + w, 0) + gaps - max
-    let flex = -1
-    if (excess > 0) {
-        flex = widths.indexOf(Math.max(...widths))
-        widths[flex] = Math.max(MIN_COLUMN, (widths[flex] as number) - excess)
+    let excess = widths.reduce((n, w) => n + w, 0) + gaps - currentWidth
+    const shrink = (pick: (i: number) => boolean, floor: number): boolean => {
+        let widest = -1
+        widths.forEach((w, i) => {
+            if (
+                pick(i)
+                && w > floor
+                && (widest < 0 || w > (widths[widest] as number))
+            )
+                widest = i
+        })
+        if (widest < 0) return false
+        const by = Math.min(excess, (widths[widest] as number) - floor)
+        widths[widest] = (widths[widest] as number) - by
+        excess -= by
+        return true
     }
-    const fit = (cell: string, i: number): string =>
-        i === flex && plain(cell) === cell ?
-            elide(cell, widths[i] as number)
-        :   cell
-    return rows
-        .map((row) =>
-            row
-                .map((raw, i) => {
-                    const cell = fit(raw, i)
-                    return i === row.length - 1 ?
-                            cell
-                        :   cell
-                                + ' '.repeat(
-                                    Math.max(
-                                        0,
-                                        (widths[i] ?? 0) - plain(cell).length,
-                                    ),
-                                )
-                })
-                .join('  ')
-                .trimEnd(),
-        )
-        .join('\n')
+    for (;;) {
+        if (excess <= 0) break
+        if (shrink((i) => !wrapCols.includes(i), MIN_COLUMN)) continue
+        if (shrink((i) => wrapCols.includes(i), MIN_WRAPPED)) continue
+        if (shrink(() => true, MIN_SQUEEZED)) continue
+        break
+    }
+    const out: string[] = []
+    for (const row of rows) {
+        const cells = row.map((raw, i): string[] => {
+            const width = widths[i] as number
+            if (plain(raw) !== raw || plain(raw).length <= width) return [raw]
+            return wrapCols.includes(i) ?
+                    wrapCell(raw, width)
+                :   [cutAtWord(raw, width)]
+        })
+        const height = Math.max(...cells.map((c) => c.length))
+        for (let line = 0; line < height; line++)
+            out.push(
+                cells
+                    .map((lines, i) => {
+                        const cell = lines[line] ?? ''
+                        return i === cells.length - 1 ?
+                                cell
+                            :   cell
+                                    + ' '.repeat(
+                                        Math.max(
+                                            0,
+                                            (widths[i] ?? 0)
+                                                - plain(cell).length,
+                                        ),
+                                    )
+                    })
+                    .join('  ')
+                    .trimEnd(),
+            )
+    }
+    return out.join('\n')
 }
 
-export function wrap(text: string, width = WIDTH): string {
+export function wrap(text: string, width = currentWidth): string {
     return text
         .split('\n')
         .map((line) => {
