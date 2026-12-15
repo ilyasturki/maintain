@@ -231,6 +231,7 @@ test('discover prints a table and adds nothing without --yes, then adds with --y
         ).toHaveLength(1)
     })
     repo.cleanup()
+})
 
 test('fix, attempts, approve, undo and reject run the pipeline from the command line', () => {
     const repo = makeRepo({ files: { 'package.json': '{}' } })
