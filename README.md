@@ -117,6 +117,8 @@ command = "bun run check"   # the proof command; detected by stack when absent
 maxChangedLines = 400       # also maxFiles, dailyBudgetUsd, dailyAttempts, backoffMinutes, proofTimeoutMinutes
 ```
 
+`allowUnsandboxed` (under `[fix]`, global `config.toml` only) is the owner's way to run fixes without `bubblewrap`: see [The sandbox](#the-sandbox).
+
 Top-level keys such as `tier` go before the tables.
 
 An unknown key or table in the global file is an error that names it (`maintain doctor` reports it too). An invalid `.maintain.toml` only takes that app out of the tick: `status`, `apps` and `/api/status` list the app with the error, and a `hygiene/config-invalid` finding names the key.
@@ -271,12 +273,12 @@ Before anything runs, the code checks, in this order: the policy mode (`report` 
 
 The proof command is `[verify] command` from `.maintain.toml`, else detected by stack (`bun run check`, `bun run test` or `bun test` for a Bun project with test files, `nix flake check`, `go test ./...`, `cargo test`, `pytest`). Its strength is `strong` when it ran at least one test, `weak` for build or lint only, `none` when nothing was found. Only `strong` can be merged without you. A step that could not run shows as `not run` in the attempt, the pull request and the web app, and is never counted as passed.
 
-Every command run in a clone (install, baseline, recipe, proof, repair) gets a cleaned environment: `PATH`, locale, `TZ`, `TMPDIR`, the certificate and nix variables, `CI=1` and a `HOME` that is a scratch directory inside `$MAINTAIN_HOME`. `GH_TOKEN`, `ANTHROPIC_*` and everything else in the daemon's environment are left out; the tool's own `gh` and `git push` keep what they need. When `bwrap` is on `PATH`, proofs and recipes also run in a sandbox: the whole file system read-only except the clone and the scratch home, your secret folders (`.ssh`, `.gnupg`, `.aws`, `.config/gh`, `.config/claude`) hidden, and no network unless the recipe says `network = true` (dependency recipes do; the install step always has it). `maintain doctor` says whether the sandbox is active.
+Every command run in a clone (install, baseline, recipe, proof, repair) gets a cleaned environment: `PATH`, locale, `TZ`, `TMPDIR`, the certificate and nix variables, `CI=1` and a `HOME` that is a scratch directory inside `$MAINTAIN_HOME`. `GH_TOKEN`, `ANTHROPIC_*` and everything else in the daemon's environment are left out; the tool's own `gh` and `git push` keep what they need. Proofs, recipes, repairs and the install step also run in a sandbox when `bwrap` (bubblewrap) is on `PATH`, and a fix that runs repository code does not run at all without one: see [The sandbox](#the-sandbox).
 
 The steps, each one an audit event, each gate a row of the attempt's proofs:
 
 1. Baseline: the proof command on the untouched base. A red baseline stops the fix: the finding goes to `needs_you` ("the app is already failing its own checks"), no branch is made, and `maintain fix` exits 3 (unless the finding is a CI one). With a GitHub remote, a red default-branch CI stops it too.
-2. Apply: the recipe's commands (deterministic fix) or one headless `claude -p` run (agent fix). The agent runs with `--safe-mode` (the repository's `CLAUDE.md`, hooks, settings and MCP servers are not loaded), a clean environment, and only `Read`, `Edit`, `Write`, `Glob` and `Grep`, each limited to the clone (`./**`). It has no shell, so it cannot run the repository's code: the proof runs after it answers. A read outside the clone is denied and counted in the attempt. A nix `hash mismatch` is repaired by a table rule before the agent is asked; the rule may only edit tracked files that hold the exact hash, never `.git`, `.github`, `.maintain.toml` or a secret file name. When the proof fails after a recipe, one agent repair step may follow, limited to the recipe's paths plus the files the repair rule edited.
+2. Apply: the recipe's commands (deterministic fix) or one headless `claude -p` run (agent fix). When the agent or a `security/vuln` recipe changed `package.json`, `Cargo.toml`, `go.mod`, `pyproject.toml` or a lockfile, the tool puts the lockfiles back to the base's, reruns the install in the sandbox (network on for that one command) and keeps the lockfile it writes in the diff. If that install fails, or the lockfile and the manifest still disagree, the fix is refused with "the lockfile and the manifest disagree after the change" (`gate:lockfile`). The agent runs with `--safe-mode` (the repository's `CLAUDE.md`, hooks, settings and MCP servers are not loaded), a clean environment, and only `Read`, `Edit`, `Write`, `Glob` and `Grep`, each limited to the clone (`./**`). It has no shell, so it cannot run the repository's code: the proof runs after it answers. A read outside the clone is denied and counted in the attempt. A nix `hash mismatch` is repaired by a table rule before the agent is asked; the rule may only edit tracked files that hold the exact hash, never `.git`, `.github`, `.maintain.toml` or a secret file name. When the proof fails after a recipe, one agent repair step may follow, limited to the recipe's paths plus the files the repair rule edited.
 3. Gates, all required, in this order:
     1. `gate:paths`: the diff stays under the size cap and inside the paths allowed for the finding. A recipe fix may touch what the recipe lists. An agent fix may touch the manifests, lockfiles and source files of a deps or security finding, the workflow files and source of a CI finding, `README*` and `docs/` for a missing README. Nobody may touch `.git`, `.maintain.toml`, a secret file name or a path outside the repository, and a workflow file is only allowed for a CI finding;
     2. `gate:tests-kept`: no test file deleted, no test newly skipped;
@@ -299,6 +301,23 @@ Then it proposes or merges, failing closed:
 `maintain fix` exits 0 when the fix was merged (`fixed and merged`) or proposed (`fix proposed`), 1 when a gate failed or the attempt errored, and 3 when it was skipped, parked or waits for you. `maintain log` names the proof on each proof event, and `maintain run` reports a skipped fix once per reason, not once per app.
 
 The tool never: modifies your checkout on its own (only an explicit `approve` fast-forwards it, and only when it is clean), merges a weak or unproven fix alone, merges an agent-written fix alone unless `agentAutoMerge` is on, merges on a red default-branch CI, kills or restarts a process it did not start, binds a port in your dev range, opens a GUI or plays a sound, deletes or skips a test to make a fix pass, retries a rejected or reverted fix by itself, or acts while paused. `maintain scan <app>` still works on a paused app.
+
+## The sandbox
+
+A fix runs a stranger's install scripts and tests beside your tokens, so the tool runs that code in a sandbox (`bwrap`, bubblewrap) and refuses to run it without one.
+
+What the code inside can see and do:
+
+- **Hidden:** your whole home folder (`.ssh`, `.config/gh`, `.npmrc`, `.local/state`, your other repositories), `$MAINTAIN_HOME` (the tool's database and other clones), `/run/user`, `/mnt`, `/media` and `/srv`. A scratch home next to the clone and an empty `/tmp` stand in for them.
+- **Visible, read-only:** the rest of the system, including `/nix`, and the toolchain folders found on the daemon's `PATH` or in the usual places (`~/.bun`, `~/.cargo`, `~/.rustup`, `~/.volta`, `~/.nvm`, `~/.asdf`, `~/.pyenv`).
+- **Writable:** the clone and its scratch home. `.git` inside the clone is read-only, so the code cannot plant a hook or change the clone's git settings.
+- **Network:** off, unless the recipe says `network = true` (dependency recipes do) or it is the install step.
+
+Every `git` command the tool runs in a clone goes through one wrapper: no hooks (`core.hooksPath=/dev/null`), no fsmonitor, no pager, no system or global git config, no credential helper from the repository. The wrapper also refuses to run when the clone's `.git/config` gained a key since the clone was made.
+
+Without a working `bwrap` the tool does not run the repository's code: a fix is skipped with "needs the sandbox: install bubblewrap (bwrap)" once per finding, `maintain doctor` marks the sandbox as failed for fixing, and scanning is unaffected. The nix package and the NixOS module put `bubblewrap` on the daemon's `PATH`. To run the code anyway, set `allowUnsandboxed = true` under `[fix]` in your own `config.toml`; a repository's `.maintain.toml` cannot set it, and `doctor` keeps warning while it is on.
+
+What the sandbox does not cover: the agent. It runs on your machine, not inside the sandbox, with `Read`, `Edit`, `Write`, `Glob` and `Grep` limited to the clone (`.git` denied) and no shell. Hostile text from a repository, advisory, pull request or log reaches it only escaped (tags turned into plain text), capped in length and with secret-looking values redacted.
 
 ## The monthly review
 
