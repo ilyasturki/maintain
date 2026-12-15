@@ -43,6 +43,7 @@ export function makeHome(): Home {
             MAINTAIN_HOME: join(path, 'state'),
             XDG_CONFIG_HOME: join(path, 'config'),
             XDG_STATE_HOME: join(path, 'xdg-state'),
+            MAINTAIN_FAKE_MACHINE: '1',
         },
         cleanup: () => rmSync(path, { recursive: true, force: true }),
     }

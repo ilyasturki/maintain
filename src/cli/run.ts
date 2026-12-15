@@ -38,7 +38,6 @@ import {
     type Watcher,
 } from '../core/types.ts'
 import { DETECTORS } from '../detectors/index.ts'
-import { availableParallelism, loadavg } from 'node:os'
 import {
     type ProdFlags,
     checkProd,
@@ -730,10 +729,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                         configDir: configDirectory,
                         detectors: DETECTORS,
                         stop: () => controller.signal.aborted,
-                        load: () => ({
-                            load1: loadavg()[0] ?? 0,
-                            cpus: availableParallelism(),
-                        }),
+                        load: () => io.ctx.load(),
                     }
                     await lowerPriority(io.ctx)
                     if (command === 'run') {

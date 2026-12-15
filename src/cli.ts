@@ -11,6 +11,10 @@ const code = await runCli(process.argv.slice(2), {
     ctx: realCtx({
         cacheDir: join(homeDir(process.env), 'cache'),
         configDir: configDir(process.env),
+        load:
+            process.env.MAINTAIN_FAKE_MACHINE ?
+                () => ({ load1: 0, cpus: 4 })
+            :   undefined,
     }),
     out: (text) => process.stdout.write(text),
     err: (text) => process.stderr.write(text),

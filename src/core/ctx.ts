@@ -1,5 +1,7 @@
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { connect, checkServerIdentity } from 'node:tls'
+import { availableParallelism, loadavg } from 'node:os'
+import { availableParallelism, loadavg } from 'node:os'
 import { join } from 'node:path'
 
 export type ExecOptions = {
@@ -44,6 +46,7 @@ export type Ctx = {
     ): Promise<ExecResult>
     fetch(input: string | URL, init?: RequestInit): Promise<Response>
     now(): Date
+    load(): { load1: number; cpus: number }
     readFile(path: string): Promise<string | null>
     glob(pattern: string, cwd: string): Promise<string[]>
     log(level: LogLevel, message: string): void
@@ -52,7 +55,12 @@ export type Ctx = {
 const DEFAULT_TIMEOUT_MS = 60_000
 
 export function realCtx(
-    options: { quiet?: boolean; cacheDir?: string; configDir?: string } = {},
+    options: {
+        quiet?: boolean
+        cacheDir?: string
+        configDir?: string
+        load?: () => { load1: number; cpus: number }
+    } = {},
 ): Ctx {
     const cacheFile = (key: string): string =>
         join(options.cacheDir ?? '', key.replace(/[^\w.-]/g, '_'))
@@ -168,6 +176,12 @@ export function realCtx(
         },
         fetch: (input, init) => fetch(input, init),
         now: () => new Date(),
+        load:
+            options.load
+            ?? (() => ({
+                load1: loadavg()[0] ?? 0,
+                cpus: availableParallelism(),
+            })),
         async readFile(path) {
             try {
                 return await readFile(path, 'utf8')
@@ -219,6 +233,7 @@ export type FakeCtxOptions = {
     fetch?: Record<string, FakeFetchFixture>
     configDir?: string
     tls?: Record<string, TlsPeer | Error>
+    load?: { load1: number; cpus: number }
 }
 
 export type FakeCtx = Ctx & {
@@ -296,6 +311,7 @@ export function fakeCtx(options: FakeCtxOptions = {}): FakeCtx {
             )
         },
         now: () => new Date(current),
+        load: () => options.load ?? { load1: 0, cpus: 4 },
         async readFile(path) {
             calls.push({ kind: 'readFile', path })
             return files[path] ?? null
