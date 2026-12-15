@@ -50,7 +50,7 @@ test('every command prints its own help, with the valid values of its options', 
             expect(out.code).toBe(0)
             expect(out.stdout).toContain(`maintain ${command}`)
         }
-        expect(cli(home, ['prod', '--help']).stdout).toContain('package, sha')
+        expect(cli(home, ['prod', '--help']).stdout).toContain('package|sha')
         expect(cli(home, ['review', '--help']).stdout).toContain(
             'security, health, ideas',
         )

@@ -282,7 +282,7 @@ test('secret: gitleaks never reads env files or untracked paths, and the allow l
     expect(toml).toContain("'''^node_modules/'''")
 })
 
-test('secret: a gitleaks crash or missing binary fails the run and keeps the findings', async () => {
+test('secret: a gitleaks crash fails the run and a missing binary skips it, both keep the findings', async () => {
     const ctx = await gitleaksCtx()
     const { db, run, cleanup } = await scanned(secret, ctx)
     await run()
@@ -314,7 +314,9 @@ test('secret: a gitleaks crash or missing binary fails the run and keeps the fin
         },
     }
     const gone = await scan(db, missing, apps(db), { detectors: [secret] })
-    expect(gone[0]?.error).toContain('install it or enter the nix dev shell')
+    expect(gone[0]?.ok).toBe(true)
+    expect(gone[0]?.skipped).toBe('gitleaks is not installed')
+    expect(snapshot(db)).toEqual(before)
     cleanup()
 })
 
