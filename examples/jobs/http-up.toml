@@ -1,0 +1,7 @@
+kind = "check"
+apps = ["shop"]
+every = "15m"
+run = ["sh", "{dir}/http-up.sh"]
+cwd = "none"
+timeout = "2m"
+network = true

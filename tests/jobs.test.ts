@@ -1,6 +1,9 @@
 import { afterEach, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { startServer } from '../src/api/server.ts'
+import type { InboxResponse } from '../src/api/types.ts'
 import { getFinding, setIntent, transition } from '../src/core/finding.ts'
 import { fakeCtx, realCtx } from '../src/core/ctx.ts'
 import { getMeta } from '../src/core/meta.ts'
@@ -556,3 +559,316 @@ void checkEligibility
 void DEFAULT_POLICY
 void PARKED_KEY
 void spentThisMonth
+
+const REVIEW_DIR = join(import.meta.dirname, 'fixtures/review')
+const reviewFile = (path: string): string =>
+    readFileSync(join(REVIEW_DIR, path), 'utf8')
+const SERVER = reviewFile('repo/src/server.ts')
+const AGENT_FILES = Object.fromEntries(
+    [
+        'README.md',
+        'package.json',
+        'src/store.ts',
+        'src/format.ts',
+        'src/server.ts',
+    ].map((path) => [path, reviewFile(`repo/${path}`)]),
+)
+const QUESTION = 'Every route that changes data checks who is asking.'
+
+async function agentWorld(config = ''): Promise<World> {
+    const w = await setup({ files: AGENT_FILES, config: VERIFY })
+    if (config) {
+        mkdirSync(join(w.home.path, 'config'), { recursive: true })
+        writeFileSync(join(w.home.path, 'config', 'config.toml'), config)
+    }
+    writeJob(
+        w,
+        'auth',
+        `kind = "agent"\napps = ["${w.app.id}"]\nevery = "1d"\nprompt = "auth.md"\npaths = ["src/**"]\nbudgetUsdPerRun = 0.5\n`,
+        { 'auth.md': QUESTION },
+    )
+    return w
+}
+
+function lineOf(text: string): number {
+    return SERVER.split('\n').findIndex((l) => l.includes(text)) + 1
+}
+
+function agentItem(
+    over: Record<string, unknown> = {},
+): Record<string, unknown> {
+    const n = lineOf("url.pathname === '/admin/notes'")
+    return {
+        title: 'Anyone can clear every note',
+        why: 'The route deletes data and never checks the caller.',
+        file: 'src/server.ts',
+        lineStart: n,
+        lineEnd: n,
+        quote: SERVER.split('\n')[n - 1],
+        severity: 'high',
+        ...over,
+    }
+}
+
+function agentAnswer(
+    w: World,
+    items: Record<string, unknown>[],
+    cost = 0.2,
+): void {
+    const body = {
+        ...JSON.parse(reviewFile('security.json')),
+        total_cost_usd: cost,
+        structured_output: { items },
+    }
+    writeFileSync(join(w.stub.dir, 'jobs.json'), JSON.stringify(body))
+    w.stub.mode('jobs')
+}
+
+test('an agent job keeps the remarks that are in the code and counts the ones it drops', async () => {
+    const w = await agentWorld()
+    agentAnswer(w, [
+        agentItem(),
+        agentItem({ title: 'Same again' }),
+        agentItem({ quote: 'this line does not exist anywhere' }),
+        agentItem({
+            file: 'README.md',
+            lineStart: 3,
+            lineEnd: 3,
+            quote: 'A tiny notes service over HTTP, built on Bun.',
+        }),
+        agentItem({ file: 'src/ghost.ts' }),
+        agentItem({
+            severity: 'low',
+            title: 'Other',
+            lineStart: 1,
+            lineEnd: 1,
+            quote: 'x',
+        }),
+    ])
+    const outcome = await run(w, 'auth')
+    expect(outcome.reason).toBeNull()
+    expect(outcome.status).toBe('findings')
+    expect(outcome.found).toBe(1)
+    expect(outcome.drops).toMatchObject({
+        repeat: 1,
+        scope: 1,
+        quote: 2,
+        file: 1,
+    })
+    expect(outcome.dropped).toBe(5)
+    expect(outcome.costUsd).toBeCloseTo(0.2)
+    const [row] = jobFindings(w, 'auth')
+    expect(row).toMatchObject({ state: 'open', fix: 'agent', severity: 'high' })
+    const stored = getFinding(w.db, row?.id as string)
+    expect(stored?.kind).toBe('agent')
+    expect(stored?.detail).toContain('From your job auth.')
+    expect(stored?.evidence).toMatchObject({
+        job: 'auth',
+        promptHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+    })
+    const [stored1] = listRuns(w.db, 'auth')
+    expect(stored1).toMatchObject({ status: 'findings', found: 1, dropped: 5 })
+    expect(stored1?.promptHash).toHaveLength(64)
+    expect(stored1?.costUsd).toBeCloseTo(0.2)
+    expect(readFileSync(join(w.stub.dir, 'last-args'), 'utf8')).toContain(
+        '--model sonnet',
+    )
+})
+
+test('a finding of an agent job waits for the owner and is never fixed alone', async () => {
+    const w = await agentWorld()
+    agentAnswer(w, [agentItem()])
+    await run(w, 'auth')
+    const finding = getFinding(w.db, jobFindings(w, 'auth')[0]?.id as string)
+    if (!finding) throw new Error('no finding')
+    const eligible = (force: boolean) =>
+        checkEligibility(
+            w.db,
+            w.ctx.now(),
+            w.app,
+            finding,
+            { ...DEFAULT_POLICY, mode: 'auto', autoMerge: ['job/auth'] },
+            { perDay: 5, perApp: 5 } as never,
+            force,
+        )
+    expect(eligible(false)).toMatchObject({ ok: false })
+    expect(eligible(true)).toMatchObject({ ok: true })
+    const queued = await import('../src/fix/queue.ts')
+    const result = await queued.processQueue(w.env.ctx, w.env)
+    expect(result.attempts).toEqual([])
+})
+
+test('a dismissed remark stays dismissed when the agent says it again', async () => {
+    const w = await agentWorld()
+    agentAnswer(w, [agentItem()])
+    await run(w, 'auth')
+    const id = jobFindings(w, 'auth')[0]?.id as string
+    transition(w.db, id, 'dismissed', { actor: 'user', now: w.ctx.now() })
+    const again = await run(w, 'auth')
+    expect(again.found).toBe(0)
+    expect(again.drops).toMatchObject({ dismissed: 1 })
+    expect(jobFindings(w, 'auth')).toHaveLength(1)
+    expect(jobFindings(w, 'auth')[0]?.state).toBe('dismissed')
+})
+
+test('a usage limit parks agents until the reset, and the month budget is shared with reviews', async () => {
+    const w = await agentWorld('[review]\nbudgetUsdPerMonth = 0.25\n')
+    w.stub.mode('limit')
+    const limited = await run(w, 'auth')
+    expect(limited.status).toBe('limited')
+    expect(getMeta(w.db, PARKED_KEY)).toBeTruthy()
+    expect((await run(w, 'auth')).reason).toContain('parked')
+    w.db.query('DELETE FROM meta WHERE key = ?').run(PARKED_KEY)
+    agentAnswer(w, [agentItem()], 0.3)
+    expect((await run(w, 'auth')).status).toBe('findings')
+    expect(spentThisMonth(w.db, w.ctx.now())).toBeCloseTo(0.3)
+    const spent = await run(w, 'auth')
+    expect(spent.status).toBe('refused')
+    expect(spent.reason).toContain('monthly budget')
+})
+
+test('--dry-run shows the prompt and what the agent would be given, and starts no agent', async () => {
+    const w = await agentWorld()
+    const outcome = await run(w, 'auth', true)
+    expect(outcome.dry?.prompt).toContain(QUESTION)
+    expect(outcome.dry?.prompt).toContain('data')
+    expect(outcome.dry?.dossier).toContain('src/server.ts')
+    expect(existsSync(join(w.stub.dir, 'last-args'))).toBe(false)
+    expect(listRuns(w.db, 'auth')).toEqual([])
+})
+
+test('the prompt file is part of what identifies an agent job', async () => {
+    const w = await agentWorld()
+    const before = (await loaded(w, 'auth')).job.hash
+    writeFileSync(join(jobsDir(w), 'auth.md'), `${QUESTION} Also admin.`)
+    writeFileSync(
+        join(w.home.path, 'config/maintain/jobs', 'auth.md'),
+        `${QUESTION} Also admin.`,
+    )
+    expect((await loaded(w, 'auth')).job.hash).not.toBe(before)
+})
+
+test('the jobs command lists, writes templates, lints, trusts and shows jobs in due and watchers', async () => {
+    const w = await setup({
+        files: {
+            '.maintain/jobs/proposed.toml':
+                'kind = "check"\nevery = "1h"\nrun = ["true"]\n',
+        },
+    })
+    writeJob(
+        w,
+        'quick',
+        `kind = "check"\napps = ["${w.app.id}"]\nevery = "1h"\nrun = ["true"]\n`,
+    )
+    const empty = cli(w.home, ['jobs', '--json'])
+    const listed = JSON.parse(empty.stdout) as {
+        jobs: { name: string; kind: string; trust: string; result: string }[]
+    }
+    expect(listed.jobs.map((j) => [j.name, j.kind, j.trust])).toEqual([
+        ['proposed', 'check', 'untrusted'],
+        ['quick', 'check', 'owner'],
+    ])
+    expect(cli(w.home, ['jobs']).stdout).toContain(
+        `maintain jobs trust ${w.app.id} proposed`,
+    )
+    const dry = cli(w.home, ['jobs', 'run', 'quick', '--dry-run'])
+    expect(dry.code).toBe(0)
+    expect(dry.stdout).toContain('true')
+    expect(listRuns(w.db, 'quick')).toEqual([])
+    const trusted = cli(w.home, ['jobs', 'trust', w.app.id, 'proposed'])
+    expect(trusted.code).toBe(0)
+    expect(
+        (
+            JSON.parse(cli(w.home, ['jobs', '--json']).stdout) as {
+                jobs: { name: string; trust: string }[]
+            }
+        ).jobs.find((j) => j.name === 'proposed')?.trust,
+    ).toBe('trusted')
+    const made = cli(w.home, ['jobs', 'new', 'check', 'fresh'])
+    expect(made.code).toBe(0)
+    const text = readFileSync(
+        join(w.home.path, 'config/maintain/jobs/fresh.toml'),
+        'utf8',
+    )
+    for (const key of [
+        'kind',
+        'apps',
+        'every',
+        'run',
+        'cwd',
+        'timeout',
+        'network',
+        'fix',
+        'fixPaths',
+    ])
+        expect(text).toContain(`${key} =`)
+    expect(text).not.toContain('#')
+    expect(cli(w.home, ['jobs', 'lint', 'fresh']).code).toBe(0)
+    expect(cli(w.home, ['jobs', 'new', 'check', 'fresh']).code).toBe(1)
+    const agent = cli(w.home, ['jobs', 'new', 'agent', 'looker'])
+    expect(agent.code).toBe(0)
+    expect(
+        existsSync(join(w.home.path, 'config/maintain/jobs/looker.md')),
+    ).toBe(true)
+    expect(cli(w.home, ['jobs', 'lint', 'looker']).code).toBe(0)
+    const bad = join(w.home.path, 'bad.toml')
+    writeFileSync(
+        bad,
+        'kind = "check"\napps = ["a"]\nevery = "1h"\nrun = ["x"]\ncolour = 1\n',
+    )
+    const lint = cli(w.home, ['jobs', 'lint', bad])
+    expect(lint.code).toBe(1)
+    expect(lint.stdout + lint.stderr).toContain('unknown key colour')
+    const due = JSON.parse(cli(w.home, ['due', '--json']).stdout) as {
+        jobs: { job: string }[]
+    }
+    expect(due.jobs.map((j) => j.job)).toContain('quick')
+    const watchers = JSON.parse(cli(w.home, ['watchers', '--json']).stdout) as {
+        jobs: { name: string }[]
+    }
+    expect(watchers.jobs.map((j) => j.name)).toContain('quick')
+})
+
+test('job findings come through the web api like any other finding', async () => {
+    const w = await agentWorld()
+    simpleCheck(w)
+    setMode(w, 'red')
+    await run(w, 'simple')
+    agentAnswer(w, [agentItem()])
+    await run(w, 'auth')
+    const server = startServer({
+        env: {
+            db: w.db,
+            ctx: w.ctx,
+            configDir: w.env.configDir,
+            version: '1',
+            home: w.env.home,
+        },
+        port: 0,
+        host: '127.0.0.1',
+        uiDir: null,
+        token: null,
+    })
+    try {
+        const base = `http://127.0.0.1:${server.port}`
+        const inbox = (await (
+            await fetch(`${base}/api/inbox`)
+        ).json()) as InboxResponse
+        expect(inbox.needsYou.map((i) => i.title)).toContain(
+            'Anyone can clear every note',
+        )
+        const all = (await (
+            await fetch(`${base}/api/findings?state=all`)
+        ).json()) as { findings: { id: string; watcher: string }[] }
+        const mine = all.findings.filter((f) => f.watcher === 'jobs')
+        expect(mine).toHaveLength(2)
+        for (const f of mine) {
+            const detail = (await (
+                await fetch(`${base}/api/findings/${f.id}`)
+            ).json()) as { finding: { detail: string } }
+            expect(detail.finding.detail).toContain('From your job')
+        }
+    } finally {
+        void server.stop(true)
+    }
+})

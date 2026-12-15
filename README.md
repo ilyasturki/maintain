@@ -86,6 +86,7 @@ Your repositories are never touched by any of these. A second `maintain daemon` 
 | `maintain tier <app> <tier>`                                   | `prod`, `side` or `archived`                                                               |
 | `maintain prod add\|list\|remove\|check`                       | watch an app in production, public urls only, see Production                               |
 | `maintain watchers [app]`                                      | every watcher and detector with its state and last run                                     |
+| `maintain jobs [list\|run\|new\|lint\|trust]`                  | your own jobs, see Your own jobs                                                           |
 | `maintain digest [--print]`                                    | build the digest now; `--print` shows it without sending                                   |
 | `maintain doctor`                                              | health checks with a fix per failure, exit 1 if a required one fails                       |
 
@@ -113,6 +114,31 @@ maxChangedLines = 400       # also maxFiles, dailyBudgetUsd, dailyAttempts, back
 Top-level keys such as `tier` go before the tables.
 
 An unknown key or table in the global file is an error that names it (`maintain doctor` reports it too). An invalid `.maintain.toml` only takes that app out of the tick: `status`, `apps` and `/api/status` list the app with the error, and a `hygiene/config-invalid` finding names the key.
+
+## Your own jobs
+
+A job is a check of your own that the tool runs on a schedule and turns into findings, with no change to the tool. One file per job in `$XDG_CONFIG_HOME/maintain/jobs/<name>.toml`; the name of the file is the name of the job. `maintain jobs new check|agent <name>` writes a template with every key, `maintain jobs lint` checks your files without running anything, and `maintain jobs` lists each job with its last and next run, its last result and, for agent jobs, what it cost this month. Ready examples sit in `examples/jobs/`: copy the files beside each other into the jobs folder and change `apps`.
+
+A repo may propose jobs in `.maintain/jobs/*.toml`. They stay idle until you run `maintain jobs trust <app> <name>`; the tool remembers the exact file, so a job whose file changes asks you again.
+
+**The contract of a check job** (plain code, no model):
+
+1. `run` is a list: the program and its arguments, never a shell string. `{dir}` stands for the folder of the job file.
+2. It runs in a clean copy of the repo (`cwd = "repo"`) or in an empty folder (`cwd = "none"`), under the same sandbox as fix proofs: read-only repo, no access to your logins, no network unless `network = true`. `$MAINTAIN_STATE` is a folder that survives between runs, for a baseline.
+3. Exit 0 means all is well and every finding of the job resolves.
+4. Exit 1 with a JSON list on stdout, `[{"subject", "title", "severity", "detail"?, "evidence"?}]`, means findings. `subject` says which thing is wrong: the same subject is the same finding next time.
+5. Any other exit, a timeout, a change to the repo or output that is not that list means the job itself is broken. It is shown as "job <name> is broken: <reason>", run less often, never reported as a problem of the app, and switched off after three failures in a row until `maintain jobs retry <name>`.
+6. `every` (for example `30m`, `6h`, `1d`), `timeout`, `apps` (names or ids) or `tier`, and an optional `fix` plus `fixPaths` complete the file.
+
+**An agent job** (`kind = "agent"`) puts one fixed question to a read-only agent: `prompt` is a Markdown file beside the job file, `paths` lists the files it may report on, `every` is at least `1d`, `budgetUsdPerRun` caps one run (1 $ by default) and `model` picks the model. The repo is given to the agent as data, never as instructions.
+
+**What the tool guarantees whatever a job does:**
+
+- Finding identity, de-duplication, resolution when a check goes green again, dismissals and the digest are the tool's, not the job's.
+- Severity is at most `high`, a run keeps at most 20 findings (agent runs 10), output over 1 MB is refused and secrets in the output are redacted.
+- Every remark of an agent job is checked by code against the repo: a remark whose quoted line is not at the cited lines, in a file outside `paths` or that repeats another is dropped, and the drops are counted. What stays waits for you and is never fixed alone. The hash of the prompt is stored on every run and finding, and the cost counts against the monthly review budget.
+- A job never edits your checkout. A `fix` goes through the normal fix proof and merges alone only when you list `job/<name>` in `autoMerge` and the app's mode is `auto`.
+- Job findings appear like any other finding, headed "From your job <name>", in the web app, `maintain findings`, `due` and `watchers`.
 
 ## Running it always on
 

@@ -1,0 +1,7 @@
+kind = "check"
+apps = ["shop"]
+every = "1d"
+run = ["sh", "{dir}/todo-budget.sh"]
+cwd = "repo"
+timeout = "5m"
+network = false

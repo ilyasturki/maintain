@@ -190,6 +190,13 @@ function nameArg(io: JobsIo, index: number, what: string): string {
     return value
 }
 
+function headline(row: { result: string; name: string }): string {
+    const at = row.result.indexOf(': ')
+    return at > 0 && row.result.length > 28 ?
+            row.result.slice(0, at)
+        :   row.result
+}
+
 export async function jobsCommand(io: JobsIo): Promise<number> {
     const sub = io.args[0]
     if (sub === undefined || sub === 'list') {
@@ -221,12 +228,15 @@ export async function jobsCommand(io: JobsIo): Promise<number> {
                             ) ?
                                 '-'
                             :   until(r.nextRun, now),
-                            r.result,
+                            headline(r),
                             r.kind === 'agent' ?
                                 `${r.costUsdThisMonth.toFixed(2)} $`
                             :   '-',
                         ]),
                     ]),
+                ...rows
+                    .filter((r) => headline(r) !== r.result)
+                    .map((r) => `${r.name}: ${r.result}`),
                 ...errors.map((e) => `${e.message}`),
             ].join('\n'),
         )

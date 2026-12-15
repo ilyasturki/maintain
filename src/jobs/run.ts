@@ -105,7 +105,16 @@ export function checkRaw(job: CheckJob, found: CheckFinding): RawFinding {
         ...(job.fix ?
             {
                 recipe: {
-                    commands: [job.fix],
+                    commands: [
+                        job.fix.map((arg) =>
+                            expandArg(arg, {
+                                dir:
+                                    job.source === 'repo' ?
+                                        REPO_JOBS_DIR
+                                    :   job.dir,
+                            }),
+                        ),
+                    ],
                     allowedPaths: job.fixPaths,
                     network: false,
                 },

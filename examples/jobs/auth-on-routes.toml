@@ -1,0 +1,7 @@
+kind = "agent"
+apps = ["shop"]
+every = "7d"
+prompt = "auth-on-routes.md"
+paths = ["src/**"]
+budgetUsdPerRun = 1
+model = "sonnet"
