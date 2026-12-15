@@ -13,7 +13,7 @@ import { makeHome, seed } from '../tests/kit.ts'
 type Fixtures = { served: Served; errors: string[] }
 
 const test = base.extend<Fixtures>({
-    served: async ({}, use) => {
+    served: async ({ browserName: _b }, use) => {
         const served = await serveFixture()
         await use(served)
         served.stop()
@@ -573,7 +573,8 @@ test('captures every screen', async ({ page, served }) => {
     ]
     for (const [name, path] of screens) {
         await page.goto(`${served.url}/${path}`)
-        await page.waitForLoadState('networkidle')
+        await expect(page.locator('main h1').first()).toBeVisible()
+        await page.waitForTimeout(400)
         await page.screenshot({
             path: join(dir, `${name}-${size}-${scheme}.png`),
             fullPage: false,

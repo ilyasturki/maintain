@@ -24,6 +24,7 @@
             const now = rows()
             const same = now.find((row) => row.dataset.id === id)
             ;(same ?? now[Math.min(index, now.length - 1)])?.focus()
+            return null
         })
     }
 

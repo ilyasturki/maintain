@@ -130,9 +130,10 @@
             gap: 0 24px;
             align-items: center;
             padding: 10px 0;
-            min-height: 56px;
+            min-height: 0;
         }
         .open {
+            min-height: 0;
             display: grid;
             grid-template-columns: 150px minmax(0, 1fr);
             gap: 0 24px;

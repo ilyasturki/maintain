@@ -32,7 +32,7 @@
 
     const attempts = $derived(finding?.attemptLog ?? [])
     const latestDiff = $derived(
-        [...attempts].reverse().find((a) => a.diff)?.diff ?? null,
+        attempts.toReversed().find((a) => a.diff)?.diff ?? null,
     )
     const cost = $derived(
         attempts.some((a) => a.costUsd !== null) ?
