@@ -14,6 +14,7 @@ import { PROD_DETECTORS } from '../src/detectors/prod/index.ts'
 import { checkAssets } from '../src/detectors/prod/assets.ts'
 import { inputFor } from '../src/detectors/prod/common.ts'
 import { productionHealthySince } from '../src/detectors/prod/health.ts'
+import { repoSide } from '../src/detectors/prod/repo-version.ts'
 import { type FakeCtx, fakeCtx, makeRepo } from './kit.ts'
 import { seedDb } from './seed.ts'
 import { buildDigest } from '../src/notify/digest.ts'
@@ -128,7 +129,8 @@ function scheduled(ctx: FakeCtx): FakeCtx {
 test('three detector runs in one second are not an outage, and a manual scan never counts', async () => {
     routes = { '*': { status: 503, body: 'down' } }
     const ctx = setup(WATCH())
-    for (let i = 0; i < 6; i++) expect(await detect(ctx, 'prod/down')).toEqual([])
+    for (let i = 0; i < 6; i++)
+        expect(await detect(ctx, 'prod/down')).toEqual([])
     scheduled(ctx)
     for (let i = 0; i < 3; i++) {
         expect(await detect(ctx, 'prod/down')).toEqual([])
@@ -673,4 +675,37 @@ test('a version that is not a commit hash gives no sha comparison', async () => 
         ),
     ).toBe(false)
     repo.cleanup()
+})
+
+test('the repo side reads the remote tip, not a stale local origin/main', async () => {
+    const tip = 'b'.repeat(40)
+    const ctx = fakeCtx({
+        exec: {
+            'git ls-remote origin refs/heads/main': {
+                stdout: `${tip}\trefs/heads/main\n`,
+            },
+            [`git cat-file -e ${tip}^{commit}`]: { code: 128 },
+            'git remote get-url origin': {
+                stdout: 'git@github.com:acme/shop.git',
+            },
+            [`gh api repos/acme/shop/contents/package.json?ref=${tip} -H Accept: application/vnd.github.raw`]:
+                { stdout: '{"version":"2.0.0"}' },
+            [`gh api repos/acme/shop/commits/${tip} --jq .commit.committer.date`]:
+                { stdout: '2026-03-01T10:00:00Z\n' },
+            [`gh run list --repo acme/shop --commit ${tip} --limit 20 --json status,conclusion`]:
+                { stdout: '[{"status":"completed","conclusion":"success"}]' },
+        },
+    })
+    const side = await repoSide(
+        ctx,
+        app({ remote: 'acme/shop' }),
+        'package',
+        '1.0.0',
+    )
+    expect(side).toMatchObject({
+        value: '2.0.0',
+        sha: tip,
+        sinceIso: '2026-03-01T10:00:00Z',
+        green: true,
+    })
 })

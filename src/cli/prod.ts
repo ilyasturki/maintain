@@ -1,5 +1,4 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
 import type { Ctx } from '../core/ctx.ts'
 import { ConfigError, UsageError } from '../core/errors.ts'
 import { resolvePolicy } from '../core/policy.ts'
@@ -13,7 +12,7 @@ import {
     withProdBlock,
     withoutProdBlock,
 } from '../core/prod-config.ts'
-import { type App, remoteHomepage } from '../core/registry.ts'
+import type { App } from '../core/registry.ts'
 import { parseToml } from '../core/toml.ts'
 import { PROD_CHECKS } from '../detectors/prod/index.ts'
 import type { RawFinding } from '../core/finding.ts'
@@ -66,25 +65,6 @@ export function counting(ctx: Ctx): {
     }
 }
 
-export async function homepageOf(ctx: Ctx, app: App): Promise<string | null> {
-    const raw = await ctx.readFile(join(app.path, 'package.json'))
-    if (raw !== null)
-        try {
-            const homepage = (JSON.parse(raw) as { homepage?: unknown })
-                .homepage
-            if (typeof homepage === 'string' && /^https?:\/\//.test(homepage))
-                return new URL(homepage).origin
-        } catch {
-            // fall through to the remote
-        }
-    if (app.remote && /github/.test(app.remote)) {
-        const homepage = await remoteHomepage(ctx, app.remote)
-        if (homepage && /^https?:\/\//.test(homepage))
-            return new URL(homepage).origin
-    }
-    return null
-}
-
 export function configFromFlags(
     urls: string[],
     flags: ProdFlags,
@@ -113,7 +93,7 @@ export function writeGlobal(
     before: string | null,
     app: string,
     config: Partial<ProdApp> | null,
-): void {
+): string {
     const next =
         config ?
             withProdBlock(before, app, config)
@@ -122,6 +102,7 @@ export function writeGlobal(
     if (table.prod !== undefined) parseProdGlobal(file, table.prod)
     mkdirSync(configDir, { recursive: true })
     writeFileSync(file, next)
+    return next
 }
 
 export async function listProd(ctx: Ctx, configDir: string) {

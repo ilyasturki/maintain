@@ -8,7 +8,20 @@ import {
     withProdBlock,
     withoutProdBlock,
 } from '../src/core/prod-config.ts'
-import { type Home, type Repo, cli, makeHome, makeRepo } from './kit.ts'
+import type { App } from '../src/core/registry.ts'
+import {
+    findVersionEndpoint,
+    homepageOf,
+    normaliseOrigin,
+} from '../src/cli/prod-discover.ts'
+import {
+    type Home,
+    type Repo,
+    cli,
+    fakeCtx,
+    makeHome,
+    makeRepo,
+} from './kit.ts'
 
 let home: Home
 let repo: Repo
@@ -118,10 +131,18 @@ test('prod check against a local server prints each probe and the request count'
     })
     try {
         const id = app()
-        expect(
-            cli(home, ['prod', 'add', id, `http://localhost:${server.port}`])
-                .code,
-        ).toBe(0)
+        const add = Bun.spawn(
+            [
+                'bun',
+                join(import.meta.dirname, '../src/cli.ts'),
+                'prod',
+                'add',
+                id,
+                `http://localhost:${server.port}`,
+            ],
+            { env: { ...process.env, ...home.env }, stdout: 'pipe' },
+        )
+        expect(await add.exited).toBe(0)
         const child = Bun.spawn(
             [
                 'bun',
@@ -193,4 +214,131 @@ test('the database migration keeps attempts and accepts the prod watcher', () =>
         reopened.query("SELECT id FROM apps WHERE id = 'a'").get(),
     ).not.toBeNull()
     reopened.close()
+})
+
+async function cliAsync(
+    args: string[],
+): Promise<{ code: number; stdout: string }> {
+    const child = Bun.spawn(
+        ['bun', join(import.meta.dirname, '../src/cli.ts'), ...args],
+        {
+            env: { ...process.env, ...home.env },
+            stdout: 'pipe',
+            stderr: 'pipe',
+        },
+    )
+    const stdout = await new Response(child.stdout).text()
+    return { code: await child.exited, stdout }
+}
+
+function versionServer(routes: Record<string, unknown>): Bun.Server<undefined> {
+    return Bun.serve({
+        port: 0,
+        fetch(request) {
+            const body = routes[new URL(request.url).pathname]
+            if (body === undefined) return new Response('no', { status: 404 })
+            return Response.json(body)
+        },
+    })
+}
+
+test('addresses typed without a scheme become https, and a path or http is refused', () => {
+    expect(normaliseOrigin('example.com', true)).toBe('https://example.com')
+    expect(normaliseOrigin(' Example.com ', true)).toBe('https://example.com')
+    expect(normaliseOrigin('https://example.com/en')).toBe(
+        'https://example.com',
+    )
+    expect(normaliseOrigin('https://example.com/en', true)).toBeNull()
+    expect(normaliseOrigin('http://example.com')).toBeNull()
+    expect(normaliseOrigin('localhost')).toBe('https://localhost')
+    expect(normaliseOrigin('nodots')).toBeNull()
+})
+
+test('the homepage comes from package.json or the stored owner/repo remote, scheme-less or not', async () => {
+    const remote = {
+        id: 'shop',
+        path: '/work/shop',
+        remote: 'acme/shop',
+    } as App
+    const ctx = fakeCtx({
+        exec: {
+            'gh api repos/acme/shop --jq .homepage': {
+                stdout: 'shop.example.com\n',
+            },
+        },
+    })
+    expect(await homepageOf(ctx, remote)).toBe('https://shop.example.com')
+    const local = fakeCtx({
+        files: { '/work/shop/package.json': '{"homepage":"blog.example.com"}' },
+    })
+    expect(await homepageOf(local, remote)).toBe('https://blog.example.com')
+    expect(await homepageOf(fakeCtx(), { ...remote, remote: null })).toBeNull()
+})
+
+test('the version endpoint is the first of four paths that answers json with a version or commit', async () => {
+    const sha = versionServer({
+        '/api/version': { version: '0.10.0', rev: 'd23450a2f1' },
+    })
+    const pkg = versionServer({ '/version.json': { version: 'v1.2.3' } })
+    const none = versionServer({ '/healthz': { status: 'ok' } })
+    try {
+        const real = fakeCtx()
+        real.fetch = (input, init) => fetch(input, init)
+        expect(
+            await findVersionEndpoint(real, `http://localhost:${sha.port}`),
+        ).toEqual({ path: '/api/version', key: 'rev', compare: 'sha' })
+        expect(
+            await findVersionEndpoint(real, `http://localhost:${pkg.port}`),
+        ).toEqual({ path: '/version.json', key: 'version', compare: 'package' })
+        expect(
+            await findVersionEndpoint(real, `http://localhost:${none.port}`),
+        ).toBeNull()
+    } finally {
+        await sha.stop(true)
+        await pkg.stop(true)
+        await none.stop(true)
+    }
+})
+
+test('prod add proposes the homepage and its version endpoint, and discover lists every app', async () => {
+    const server = versionServer({ '/version': { sha: 'abc1234def' } })
+    repo.write(
+        'package.json',
+        `{"name":"shop","homepage":"http://localhost:${server.port}/en"}`,
+    )
+    try {
+        const id = app()
+        const refused = await cliAsync(['prod', 'add', id])
+        expect(refused.code).not.toBe(0)
+        const added = await cliAsync(['prod', 'add', id, '--yes'])
+        expect(added.code).toBe(0)
+        const text = readFileSync(file(), 'utf8')
+        expect(text).toContain(`urls = ["http://localhost:${server.port}"]`)
+        expect(text).toContain(
+            'path = "/version", key = "sha", compare = "sha"',
+        )
+        const again = JSON.parse(
+            (await cliAsync(['prod', 'discover', '--json'])).stdout,
+        )
+        expect(again.proposals).toEqual([])
+        expect((await cliAsync(['prod', 'remove', id])).code).toBe(0)
+        const listed = JSON.parse(
+            (await cliAsync(['prod', 'discover', '--json'])).stdout,
+        )
+        expect(listed.proposals[0]).toMatchObject({
+            app: id,
+            version: { path: '/version', compare: 'sha' },
+        })
+        expect(listed.accepted).toEqual([])
+        expect(
+            existsSync(file()) ? readFileSync(file(), 'utf8') : '',
+        ).not.toContain(`[prod.${id}]`)
+        const yes = JSON.parse(
+            (await cliAsync(['prod', 'discover', '--yes', '--json'])).stdout,
+        )
+        expect(yes.accepted).toEqual([id])
+        expect(readFileSync(file(), 'utf8')).toContain(`[prod.${id}]`)
+    } finally {
+        await server.stop(true)
+    }
 })

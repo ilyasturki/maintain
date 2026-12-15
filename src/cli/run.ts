@@ -50,12 +50,19 @@ import {
     type ProdFlags,
     checkProd,
     configFromFlags,
-    homepageOf,
     listProd,
     reportText,
     writeGlobal,
 } from './prod.ts'
 import { loadProdGlobal } from '../core/prod-config.ts'
+import {
+    describeProposal,
+    homepageOf,
+    normaliseOrigin,
+    propose,
+    type Proposal,
+    proposalConfig,
+} from './prod-discover.ts'
 import { runDoctor } from '../daemon/doctor.ts'
 import { acquireLock, daemonLockPath, readLock } from '../daemon/lock.ts'
 import { abortableSleep, runDaemon } from '../daemon/daemon.ts'
@@ -156,6 +163,7 @@ Commands:
        [--version-path p --version-key k [--compare package|sha]]
                                 watch an app in production (public urls only)
   prod list | remove <app> | check <app>
+  prod discover [--yes]         propose every unwatched app that has a homepage
                                 list, stop or run the production probes now
   review <app> [--kind k] [--dry-run]
                                 run the monthly agent review now (kinds: security,
@@ -1365,9 +1373,66 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                         )
                         return 0
                     }
+                    if (sub === 'discover') {
+                        const proposals: Proposal[] = []
+                        const taken = new Set(
+                            Object.keys(loaded.prod?.apps ?? {}),
+                        )
+                        for (const candidate of listApps(db)) {
+                            if (taken.has(candidate.id)) continue
+                            const homepage = await homepageOf(io.ctx, candidate)
+                            if (homepage)
+                                proposals.push(
+                                    await propose(io.ctx, candidate, homepage),
+                                )
+                        }
+                        const accepted: string[] = []
+                        let text = loaded.text
+                        for (const proposal of proposals) {
+                            const yes =
+                                flags.yes
+                                || (!json
+                                    && io.confirm !== undefined
+                                    && (await io.confirm(
+                                        `Watch ${proposal.app} at ${describeProposal(proposal)}?`,
+                                    )))
+                            if (!yes) continue
+                            text = writeGlobal(
+                                configDirectory,
+                                loaded.file,
+                                text,
+                                proposal.app,
+                                proposalConfig(proposal),
+                            )
+                            accepted.push(proposal.app)
+                        }
+                        print({ proposals, accepted }, () =>
+                            proposals.length === 0 ?
+                                'no unwatched app has a homepage to propose'
+                            :   [
+                                    table(
+                                        proposals.map((p) => [
+                                            p.app,
+                                            p.url,
+                                            p.version ?
+                                                `${p.version.path} (${p.version.compare === 'sha' ? 'commit' : 'package'})`
+                                            :   'no version endpoint',
+                                            accepted.includes(p.app) ? 'watched'
+                                            :   '',
+                                        ]),
+                                    ),
+                                    accepted.length < proposals.length ?
+                                        'run with --yes to watch them all, or `maintain prod add <app>` for one'
+                                    :   '',
+                                ]
+                                    .filter(Boolean)
+                                    .join('\n'),
+                        )
+                        return 0
+                    }
                     if (!['add', 'remove', 'check'].includes(sub as string))
                         throw new UsageError(
-                            `unknown prod command "${sub}": add, list, remove, check`,
+                            `unknown prod command "${sub}": add, list, remove, check, discover`,
                         )
                     if (name === undefined)
                         throw new UsageError('missing an app')
@@ -1412,27 +1477,44 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                         )
                         return 0
                     }
-                    let target = url
+                    const typed =
+                        url ? (normaliseOrigin(url, true) ?? url) : null
+                    let target = typed
                     if (!target) {
-                        const found = await homepageOf(io.ctx, app)
-                        if (!found)
+                        target = await homepageOf(io.ctx, app)
+                        if (!target)
                             throw new UsageError(
                                 `no url given and no homepage found for ${app.id}: \`maintain prod add ${app.id} <url>\``,
                             )
-                        const yes =
-                            flags.yes
-                            || (!json
-                                && io.confirm !== undefined
-                                && (await io.confirm(
-                                    `Watch ${app.id} at ${found}?`,
-                                )))
-                        if (!yes)
-                            throw new UsageError(
-                                `${found} is the homepage of ${app.id}: confirm with --yes or give the url`,
-                            )
-                        target = found
                     }
                     const config = configFromFlags([target], flags)
+                    const wantsVersion = !config.version
+                    const proposal =
+                        (
+                            wantsVersion
+                            && /^https:|^http:\/\/localhost/.test(target)
+                        ) ?
+                            await propose(io.ctx, app, target)
+                        :   null
+                    const approve = async (question: string) =>
+                        flags.yes
+                        || (!json
+                            && io.confirm !== undefined
+                            && (await io.confirm(question)))
+                    if (!typed) {
+                        const question = `Watch ${app.id} at ${proposal ? describeProposal(proposal) : target}?`
+                        if (!(await approve(question)))
+                            throw new UsageError(
+                                `${target} is the homepage of ${app.id}: confirm with --yes or give the url`,
+                            )
+                        if (proposal?.version) config.version = proposal.version
+                    } else if (
+                        proposal?.version
+                        && (await approve(
+                            `Also compare versions through ${proposal.version.path} (${proposal.version.compare === 'sha' ? 'commit' : 'package version'})?`,
+                        ))
+                    )
+                        config.version = proposal.version
                     writeGlobal(
                         configDirectory,
                         loaded.file,
@@ -1441,9 +1523,20 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                         config,
                     )
                     print(
-                        { app: app.id, config },
+                        {
+                            app: app.id,
+                            config,
+                            proposed: proposal?.version ?? null,
+                        },
                         () =>
-                            `${app.id} is now watched at ${target}: \`maintain prod check ${app.id}\``,
+                            [
+                                `${app.id} is now watched at ${target}: \`maintain prod check ${app.id}\``,
+                                proposal?.version && !config.version ?
+                                    `${proposal.version.path} answers with a version: add --version-path ${proposal.version.path} --version-key ${proposal.version.key} --compare ${proposal.version.compare} to use it`
+                                :   '',
+                            ]
+                                .filter(Boolean)
+                                .join('\n'),
                     )
                     return 0
                 }

@@ -19,15 +19,57 @@ async function git(ctx: Ctx, app: App, args: string[]): Promise<string | null> {
     return result.code === 0 ? result.stdout.trim() : null
 }
 
-async function head(
-    ctx: Ctx,
-    app: App,
-): Promise<{ ref: string; sha: string } | null> {
+type Tip = { ref: string; sha: string; local: boolean }
+
+async function remoteTip(ctx: Ctx, app: App): Promise<string | null> {
+    try {
+        const out = await git(ctx, app, [
+            'ls-remote',
+            'origin',
+            `refs/heads/${app.defaultBranch}`,
+        ])
+        const sha = out?.split(/\s+/)[0]
+        return sha && /^[0-9a-f]{40}$/i.test(sha) ? sha : null
+    } catch {
+        return null
+    }
+}
+
+async function head(ctx: Ctx, app: App): Promise<Tip | null> {
+    const remote = await remoteTip(ctx, app)
+    if (remote) {
+        const known = await git(ctx, app, [
+            'cat-file',
+            '-e',
+            `${remote}^{commit}`,
+        ])
+        if (known !== null) return { ref: remote, sha: remote, local: true }
+        return { ref: remote, sha: remote, local: false }
+    }
     for (const ref of [`origin/${app.defaultBranch}`, app.defaultBranch]) {
         const sha = await git(ctx, app, ['rev-parse', ref])
-        if (sha) return { ref, sha }
+        if (sha) return { ref, sha, local: true }
     }
     return null
+}
+
+async function viaGh(
+    ctx: Ctx,
+    app: App,
+    args: string[],
+): Promise<string | null> {
+    try {
+        const repo = await githubRepo(app, ctx)
+        if (!repo) return null
+        return (
+            await gh(ctx, [
+                'api',
+                ...args.map((a) => a.replace('{repo}', repo)),
+            ])
+        ).trim()
+    } catch {
+        return null
+    }
 }
 
 async function ciGreen(
@@ -73,7 +115,14 @@ export async function repoSide(
     const tip = await head(ctx, app)
     if (!tip) return null
     if (compare === 'package') {
-        const file = await git(ctx, app, ['show', `${tip.ref}:package.json`])
+        const file =
+            tip.local ?
+                await git(ctx, app, ['show', `${tip.ref}:package.json`])
+            :   await viaGh(ctx, app, [
+                    'repos/{repo}/contents/package.json?ref=' + tip.sha,
+                    '-H',
+                    'Accept: application/vnd.github.raw',
+                ])
         if (!file) return null
         let value: string
         try {
@@ -84,15 +133,22 @@ export async function repoSide(
             return null
         }
         const escaped = value.replaceAll('.', '\\.')
-        const since = await git(ctx, app, [
-            'log',
-            '-1',
-            '--format=%cI',
-            `-G"version"\\s*:\\s*"${escaped}"`,
-            tip.ref,
-            '--',
-            'package.json',
-        ])
+        const since =
+            tip.local ?
+                await git(ctx, app, [
+                    'log',
+                    '-1',
+                    '--format=%cI',
+                    `-G"version"\\s*:\\s*"${escaped}"`,
+                    tip.ref,
+                    '--',
+                    'package.json',
+                ])
+            :   await viaGh(ctx, app, [
+                    `repos/{repo}/commits/${tip.sha}`,
+                    '--jq',
+                    '.commit.committer.date',
+                ])
         return {
             value,
             shownAs: value,
@@ -102,12 +158,19 @@ export async function repoSide(
         }
     }
     if (!/^[0-9a-f]{7,40}$/i.test(deployed)) return null
-    const first = await git(ctx, app, [
-        'log',
-        '--reverse',
-        '--format=%cI',
-        `${deployed}..${tip.ref}`,
-    ])
+    const first =
+        tip.local ?
+            await git(ctx, app, [
+                'log',
+                '--reverse',
+                '--format=%cI',
+                `${deployed}..${tip.ref}`,
+            ])
+        :   await viaGh(ctx, app, [
+                `repos/{repo}/compare/${deployed}...${tip.sha}`,
+                '--jq',
+                '.commits[0].commit.committer.date',
+            ])
     return {
         value: tip.sha,
         shownAs: tip.sha.slice(0, 7),
