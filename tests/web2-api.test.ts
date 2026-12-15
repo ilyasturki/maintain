@@ -126,7 +126,6 @@ test('serious findings group per app and cause, production first, and automatic 
         const inbox = await get<InboxResponse>('/api/inbox')
         expect(inbox.attention.map((row) => row.title)).toEqual([
             '14 vulnerable packages, 3 used in production',
-            'A key is tracked',
         ])
         expect(inbox.attention[0]).toMatchObject({
             appId: 'shop',
@@ -137,10 +136,12 @@ test('serious findings group per app and cause, production first, and automatic 
         expect(inbox.attention[0]?.findingIds.toSorted()).toEqual(
             [ids[1] as string, ids[0] as string].toSorted(),
         )
-        expect(inbox.attention[1]?.fixable).toBe(false)
-        expect(inbox.needsYou).toEqual([])
-        expect(inbox.count).toBe(2)
-        expect(inbox.rest).toEqual({ findings: 2, apps: 2 })
+        expect(inbox.needsYou.map((item) => item.title).toSorted()).toEqual([
+            'A key is tracked',
+            'medium and quiet',
+        ])
+        expect(inbox.count).toBe(3)
+        expect(inbox.rest).toEqual({ findings: 1, apps: 1 })
     } finally {
         server.stop(true)
     }

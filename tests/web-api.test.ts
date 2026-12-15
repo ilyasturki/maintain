@@ -145,11 +145,12 @@ test('the inbox lists what waits, what was done alone and the footer', async () 
         expect(inbox.proposed.map((i) => i.title)).toEqual(['proposed'])
         expect(inbox.needsYou.map((i) => i.title).toSorted()).toEqual([
             'idea',
+            'manual medium',
             'needs you',
         ])
         expect(inbox.needsYou.find((i) => i.title === 'idea')?.idea).toBe(true)
-        expect(inbox.count).toBe(3)
-        expect(inbox.rest).toEqual({ findings: 3, apps: 1 })
+        expect(inbox.count).toBe(4)
+        expect(inbox.rest).toEqual({ findings: 2, apps: 1 })
         expect(inbox.daemon.running).toBe(true)
         expect(inbox.done.map((i) => i.title)).toEqual(['merged recently'])
         expect(inbox.apps).toEqual({ total: 3, quiet: 1 })
