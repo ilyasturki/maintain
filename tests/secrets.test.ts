@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fakeCtx } from '../src/core/ctx.ts'
 import { SECRET_SHAPES } from '../src/core/secrets.ts'
@@ -312,9 +312,23 @@ test('secret-file: an .env.test whose header says test fixtures is info', async 
 })
 
 test('the tool scanning its own tree with its secret rules finds nothing', () => {
-    const files = git(resolve(import.meta.dirname, '..'), 'ls-files')
-        .split('\n')
-        .filter((file) => /\.(ts|svelte|md|json|toml|nix|sh|yml)$/.test(file))
+    const skipped = new Set([
+        'node_modules',
+        '.git',
+        'dist',
+        '.claude',
+        'playwright-report',
+        'test-results',
+    ])
+    const files = (
+        readdirSync(resolve(import.meta.dirname, '..'), {
+            recursive: true,
+        }) as string[]
+    ).filter(
+        (file) =>
+            !file.split('/').some((part) => skipped.has(part))
+            && /\.(ts|svelte|md|json|toml|nix|sh|yml)$/.test(file),
+    )
     const hits = files.flatMap((file) =>
         readFileSync(resolve(import.meta.dirname, '..', file), 'utf8')
             .split('\n')
