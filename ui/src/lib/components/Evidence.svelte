@@ -29,9 +29,23 @@
     {@const rows = ranked(view.rows)}
     {@const prod = rows.filter((row) => row.production).length}
     {@const fixable = rows.filter((row) => row.fixedIn).length}
+    {@const uses = [
+        prod ? `${prod} used in production` : '',
+        rows.length - prod ? `${rows.length - prod} only in development` : '',
+    ].filter(Boolean)}
     <p class="summary">
-        {plural(rows.length, 'vulnerable package')}: {prod} used in production,
-        {rows.length - prod} only in development. {fixable} can be fixed by an update.
+        {plural(rows.length, 'vulnerable package')}{uses.length ?
+            `: ${uses.join(', ')}`
+        :   ''}.
+        {#if fixable}
+            {fixable === rows.length ?
+                rows.length === 1 ?
+                    'It'
+                :   'All'
+            :   fixable} can be fixed by an update.
+        {:else}
+            None can be fixed by an update yet.
+        {/if}
     </p>
     <table class="pk">
         <thead>

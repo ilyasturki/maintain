@@ -1113,7 +1113,7 @@ test('captures every screen', async ({ page, served }) => {
         await page.waitForTimeout(400)
         await page.screenshot({
             path: join(dir, `${name}-${size}-${scheme}.png`),
-            fullPage: false,
+            fullPage: true,
         })
     }
 })
