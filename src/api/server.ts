@@ -31,6 +31,7 @@ export type ServerOptions = {
     host: string
     uiDir: string | null
     token?: string | null
+    onLink?: (path: string) => void
 }
 
 export const COOKIE = 'maintain_session'
@@ -130,7 +131,45 @@ function createGate(token: string, env: QueryEnv) {
     const sessions = new Map<string, number>()
     let attempts: number[] = []
 
+    const links = new Set<string>()
+
+    function issueLink(): string {
+        const nonce = randomBytes(24).toString('hex')
+        links.add(nonce)
+        return `/login/${nonce}`
+    }
+
+    function open(request: Request, url: URL, now: number): Response {
+        const id = randomBytes(32).toString('hex')
+        sessions.set(id, now + SESSION_MS)
+        const secure =
+            request.headers.get('x-forwarded-proto') === 'https'
+            || url.protocol === 'https:'
+        return new Response(null, {
+            status: 303,
+            headers: {
+                location: '/',
+                'set-cookie': `${COOKIE}=${id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_MS / 1000}${secure ? '; Secure' : ''}`,
+                'cache-control': 'no-store',
+            },
+        })
+    }
+
+    function useLink(request: Request, url: URL): Response {
+        const nonce = url.pathname.slice('/login/'.length)
+        if (request.method !== 'GET' || !links.delete(nonce))
+            return html(
+                '<p>This login link was used already or is not valid. <a href="/login">Log in with the token</a>.</p>',
+                401,
+            )
+        return open(request, url, env.ctx.now().getTime())
+    }
+
     function valid(request: Request): boolean {
+        const bearer = /^Bearer (.+)$/.exec(
+            request.headers.get('authorization') ?? '',
+        )?.[1]
+        if (bearer && equal(bearer, token)) return true
         const id = cookieOf(request, COOKIE)
         if (!id) return false
         const expires = sessions.get(id)
@@ -168,22 +207,10 @@ function createGate(token: string, env: QueryEnv) {
             )
         for (const [id, expires] of sessions)
             if (expires <= now) sessions.delete(id)
-        const id = randomBytes(32).toString('hex')
-        sessions.set(id, now + SESSION_MS)
-        const secure =
-            request.headers.get('x-forwarded-proto') === 'https'
-            || url.protocol === 'https:'
-        return new Response(null, {
-            status: 303,
-            headers: {
-                location: '/',
-                'set-cookie': `${COOKIE}=${id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_MS / 1000}${secure ? '; Secure' : ''}`,
-                'cache-control': 'no-store',
-            },
-        })
+        return open(request, url, now)
     }
 
-    return { valid, login }
+    return { valid, login, issueLink, useLink }
 }
 
 async function readBody(
@@ -425,11 +452,14 @@ function serveUi(uiDir: string | null, pathname: string): Response {
 export function startServer(options: ServerOptions): Bun.Server<undefined> {
     requireTokenFor(options.host, options.token ?? null)
     const gate = options.token ? createGate(options.token, options.env) : null
+    if (gate) options.onLink?.(gate.issueLink())
     async function handle(request: Request): Promise<Response> {
         const url = new URL(request.url)
         try {
             if (gate && url.pathname === '/login')
                 return await gate.login(request, url)
+            if (gate && url.pathname.startsWith('/login/'))
+                return gate.useLink(request, url)
             if (gate && !gate.valid(request))
                 return (
                         url.pathname === '/api'

@@ -1,5 +1,6 @@
 import { availableParallelism } from 'node:os'
 import { defineConfig, devices } from '@playwright/test'
+import { E2E_TOKEN } from './e2e/support.ts'
 
 const desktop = { width: 1280, height: 800 }
 const phone = { width: 390, height: 844 }
@@ -17,7 +18,10 @@ export default defineConfig({
         ['list'],
         ['html', { outputFolder: 'playwright-report', open: 'never' }],
     ],
-    use: { trace: 'on-first-retry' },
+    use: {
+        trace: 'on-first-retry',
+        extraHTTPHeaders: { authorization: `Bearer ${E2E_TOKEN}` },
+    },
     projects: [
         {
             name: 'desktop-light',

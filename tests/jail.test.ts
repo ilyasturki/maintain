@@ -146,7 +146,9 @@ sandboxed(
         const { dir } = await syncClone(w.env, w.app)
         const database = readdirSync(w.env.home).find((f) => f.endsWith('.db'))
         expect(database).toBeDefined()
+        writeFileSync(join(w.env.home, 'web-token'), 'secret-token')
         const targets = [
+            join(w.env.home, 'web-token'),
             join(fake, '.config/gh/hosts.yml'),
             join(fake, '.npmrc'),
             join(fake, '.local/state/other-app/state.db'),

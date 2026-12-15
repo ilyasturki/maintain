@@ -152,8 +152,8 @@ Commands:
   resume [app]                  lift a pause
   log [app] [--limit n]         the audit log, oldest first
   serve [--port n] [--host h]   web app and JSON API (default 127.0.0.1:4680);
-                                off loopback it needs MAINTAIN_TOKEN or [web] token,
-                                and a set token is required on loopback too
+                                always behind a token: MAINTAIN_TOKEN, [web] token,
+                                or one generated on first start; prints a one-time login link
   run                           one tick now: scan what is due, check production,
                                 fix what is allowed, review when due, notify
   due                           what runs when: last run, next run and why
@@ -1756,17 +1756,30 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                     if (!Number.isInteger(port) || port < 0 || port > 65535)
                         throw new UsageError('--port must be 0 to 65535')
                     const host = flag(parsed, 'host') ?? '127.0.0.1'
-                    const token = await loadToken(io.ctx, env.configDir, io.env)
+                    const web = await loadToken(
+                        io.ctx,
+                        env.configDir,
+                        io.env,
+                        env.home,
+                    )
+                    let link = ''
                     const server = startServer({
                         env,
                         port,
                         host,
-                        token,
+                        token: web.token,
                         uiDir: embeddedUiDir(io.sourceDir),
+                        onLink: (path) => {
+                            link = path
+                        },
                     })
-                    io.out(
-                        `maintain listening on http://${host}:${server.port}\n`,
-                    )
+                    const base = `http://${host}:${server.port}`
+                    io.out(`maintain listening on ${base}\n`)
+                    io.out(`log in once with ${base}${link}\n`)
+                    if (web.generatedAt)
+                        io.out(
+                            `the login token is in ${web.generatedAt} (or set MAINTAIN_TOKEN)\n`,
+                        )
                     await new Promise<never>(() => {})
                     return 0
                 }

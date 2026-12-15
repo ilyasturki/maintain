@@ -94,9 +94,10 @@ Lift a pause.`,
 The audit log, oldest first.`,
     serve: `maintain serve [--port n] [--host h]
 
-The web app and JSON API. Default 127.0.0.1:4680. Off loopback it needs
-MAINTAIN_TOKEN or a [web] token in config.toml; a token that is set is also
-required on loopback, entered in the form at /login.`,
+The web app and JSON API. Default 127.0.0.1:4680. It is always behind a
+token: MAINTAIN_TOKEN, a [web] token in config.toml, or one generated on first
+start in the tool's data folder. It prints a one-time login link; otherwise
+enter the token in the form at /login.`,
     run: `maintain run
 
 One tick now: scan what is due, check production, fix what is allowed, run a

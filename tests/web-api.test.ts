@@ -13,7 +13,11 @@ const NOW = new Date('2026-03-10T12:00:00.000Z')
 const hoursAgo = (h: number) =>
     new Date(NOW.getTime() - h * 3600_000).toISOString()
 
-function setup(token: string | null = null, host = '127.0.0.1') {
+function setup(
+    token: string | null = null,
+    host = '127.0.0.1',
+    onLink?: (path: string) => void,
+) {
     const db = openDb(':memory:')
     const ids = seedDb(db, {
         apps: [{ id: 'one' }, { id: 'two' }, { id: 'quiet' }],
@@ -112,6 +116,7 @@ function setup(token: string | null = null, host = '127.0.0.1') {
         host,
         uiDir: null,
         token,
+        onLink,
     })
     const base = `http://127.0.0.1:${server.port}`
     const post = (
@@ -493,6 +498,38 @@ test('a browser form post with Origin null is accepted only when Sec-Fetch-Site 
             })
         expect((await post('same-origin')).status).toBe(303)
         expect((await post('cross-site')).status).toBe(403)
+    } finally {
+        server.stop(true)
+    }
+})
+
+test('a one-time login link opens a session once, and a bearer token works for scripts', async () => {
+    let link = ''
+    const { server, base } = setup('s3cret', '127.0.0.1', (path) => {
+        link = path
+    })
+    try {
+        expect(link).toMatch(/^\/login\/[0-9a-f]{48}$/)
+        expect((await fetch(`${base}/api/inbox`)).status).toBe(401)
+        const opened = await fetch(base + link, { redirect: 'manual' })
+        expect(opened.status).toBe(303)
+        const cookie = opened.headers.get('set-cookie') ?? ''
+        expect(cookie).toContain('HttpOnly')
+        expect(cookie).not.toContain('s3cret')
+        const session = cookie.split(';')[0] as string
+        expect(
+            (await fetch(`${base}/api/inbox`, { headers: { cookie: session } }))
+                .status,
+        ).toBe(200)
+        const again = await fetch(base + link, { redirect: 'manual' })
+        expect(again.status).toBe(401)
+        expect(again.headers.get('set-cookie')).toBeNull()
+        const bearer = (token: string) =>
+            fetch(`${base}/api/inbox`, {
+                headers: { authorization: `Bearer ${token}` },
+            })
+        expect((await bearer('s3cret')).status).toBe(200)
+        expect((await bearer('wrong')).status).toBe(401)
     } finally {
         server.stop(true)
     }

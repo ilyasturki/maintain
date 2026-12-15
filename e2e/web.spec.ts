@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { type Page, expect, test as base } from '@playwright/test'
 import {
+    E2E_TOKEN,
     type Served,
     api,
     fixtureSpec,
@@ -49,6 +50,7 @@ const post = (
         method: 'POST',
         headers: {
             'x-maintain': '1',
+            authorization: `Bearer ${E2E_TOKEN}`,
             origin: served.url,
             'content-type': 'application/json',
         },
@@ -549,12 +551,9 @@ test.describe('global', () => {
 })
 
 test.describe('token gate', () => {
-    test('refuses off loopback without a token, and gates with one', async ({
-        page,
-    }) => {
+    test('gates off loopback and with a given token', async ({ page }) => {
         const home = makeHome()
         seed(home, fixtureSpec())
-        await expect(startServe(home, { host: '0.0.0.0' })).rejects.toThrow()
         const { url, child } = await startServe(home, {
             host: '0.0.0.0',
             token: 'sekret-token-123',

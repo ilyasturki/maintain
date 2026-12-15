@@ -13,6 +13,8 @@ export type Served = {
     stop(): void
 }
 
+export const E2E_TOKEN = 'TEST-e2e-token'
+
 export function startServe(
     home: Home,
     options: { host?: string; token?: string } = {},
@@ -23,7 +25,7 @@ export function startServe(
         env: {
             ...process.env,
             ...home.env,
-            ...(options.token ? { MAINTAIN_TOKEN: options.token } : {}),
+            MAINTAIN_TOKEN: options.token ?? E2E_TOKEN,
         },
         stdio: ['ignore', 'pipe', 'inherit'],
     })
@@ -390,7 +392,7 @@ export async function serveFixture(
     const { url, child } = await startServe(home, options)
     const ids: Record<string, string> = {}
     const response = await fetch(`${url}/api/findings?state=all`, {
-        headers: options.token ? {} : {},
+        headers: { authorization: `Bearer ${options.token ?? E2E_TOKEN}` },
     }).catch(() => null)
     if (response?.ok) {
         const body = (await response.json()) as {
@@ -416,5 +418,8 @@ export async function serveFixture(
 }
 
 export async function api<T>(served: Served, path: string): Promise<T> {
-    return (await (await fetch(`${served.url}${path}`)).json()) as T
+    const response = await fetch(`${served.url}${path}`, {
+        headers: { authorization: `Bearer ${E2E_TOKEN}` },
+    })
+    return (await response.json()) as T
 }

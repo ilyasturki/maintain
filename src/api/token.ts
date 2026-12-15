@@ -1,8 +1,30 @@
-import { join } from 'node:path'
+import { randomBytes } from 'node:crypto'
+import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import type { Ctx } from '../core/ctx.ts'
 import { ConfigError } from '../core/errors.ts'
 
+export type WebToken = { token: string; generatedAt: string | null }
+
 export async function loadToken(
+    ctx: Ctx,
+    configDir: string,
+    env: Record<string, string | undefined>,
+    dataDir: string,
+): Promise<WebToken> {
+    const given = await configuredToken(ctx, configDir, env)
+    if (given) return { token: given, generatedAt: null }
+    const file = join(dataDir, 'web-token')
+    const kept = (await ctx.readFile(file))?.trim()
+    if (kept) return { token: kept, generatedAt: null }
+    const token = randomBytes(32).toString('hex')
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, `${token}\n`, { mode: 0o600 })
+    chmodSync(file, 0o600)
+    return { token, generatedAt: file }
+}
+
+async function configuredToken(
     ctx: Ctx,
     configDir: string,
     env: Record<string, string | undefined>,
