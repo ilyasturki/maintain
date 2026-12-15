@@ -2,6 +2,7 @@ import { readFileSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { Ctx } from '../core/ctx.ts'
+import { safeGitOut } from '../core/git.ts'
 import type { Db } from '../core/db.ts'
 import { UserError } from '../core/errors.ts'
 import {
@@ -85,18 +86,8 @@ function underTemp(path: string): boolean {
 
 const TEST_NAME = /^TEST(?![a-z])/
 
-async function git(
-    ctx: Ctx,
-    cwd: string,
-    args: string[],
-): Promise<string | null> {
-    try {
-        const result = await ctx.exec('git', args, { cwd, timeoutMs: 15_000 })
-        return result.code === 0 ? result.stdout.trim() : null
-    } catch {
-        return null
-    }
-}
+const git = (ctx: Ctx, cwd: string, args: string[]): Promise<string | null> =>
+    safeGitOut(ctx, cwd, args, 15_000)
 
 export async function discover(
     db: Db,

@@ -17,6 +17,7 @@ import {
     pathPolicyFor,
 } from './gates.ts'
 import { type ProofCommand, type ProofRun, tail } from './proof.ts'
+import type { LockfileCheck } from './reinstall.ts'
 
 export const GATE_WORDS: Record<string, string> = {
     'gate:paths': 'it changed files it may not touch',
@@ -26,6 +27,7 @@ export const GATE_WORDS: Record<string, string> = {
     'gate:detector-clean': 'the problem is still reported after the change',
     'gate:no-new-findings': 'the change creates a new problem',
     'gate:test-integrity': 'the agent weakened the tests',
+    'gate:lockfile': 'the lockfile and the manifest disagree after the change',
 }
 
 export const gateWords = (name: string): string => GATE_WORDS[name] ?? name
@@ -48,6 +50,7 @@ export type GateInput = {
     before: ScanResult
     scanAfter: () => Promise<ScanResult>
     add: (proof: Proof) => Proof
+    lockfile?: LockfileCheck | null
 }
 
 export function diffFiles(summary: DiffSummary): string[] {
@@ -129,6 +132,16 @@ export async function runGates(input: GateInput): Promise<boolean> {
         ),
         record(gateTests(diff)),
         record(gateSecrets(diff)),
+        ...(input.lockfile ?
+            [
+                record({
+                    name: 'gate:lockfile',
+                    ok: input.lockfile.ok,
+                    detail: input.lockfile.detail,
+                    durationMs: input.lockfile.durationMs,
+                }),
+            ]
+        :   []),
         ...(input.agentTouched ?
             [record(await gateTestIntegrity(env, dir, base, diff, finding))]
         :   []),

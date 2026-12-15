@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Ctx, ExecOptions } from '../core/ctx.ts'
+import { allowsUnsandboxed } from '../core/policy.ts'
 import type { FixEnv } from './env.ts'
 
 const ENV_ALLOW = [
@@ -17,10 +18,23 @@ const ENV_ALLOW = [
     'NIX_PROFILES',
 ]
 
-const SECRET_DIRS = ['.ssh', '.gnupg', '.aws', '.config/gh', '.config/claude']
+const TOOLCHAIN_DIRS = [
+    '.rustup',
+    '.volta',
+    '.nvm',
+    '.asdf',
+    '.pyenv',
+    '.rbenv',
+    '.local/share/fnm',
+    '.local/share/mise',
+]
 
-export function scratchHome(env: FixEnv): string {
-    const dir = join(env.home, 'scratch', 'home')
+const HIDDEN_SYSTEM_DIRS = ['/run/user', '/mnt', '/media', '/srv']
+
+export const scratchDir = (cloneDir: string): string => `${cloneDir}.scratch`
+
+export function scratchHome(cloneDir: string): string {
+    const dir = join(scratchDir(cloneDir), 'home')
     mkdirSync(dir, { recursive: true })
     return dir
 }
@@ -29,6 +43,7 @@ export function commandEnv(
     env: FixEnv,
     extra: Record<string, string | undefined> = {},
     source: Record<string, string | undefined> = process.env,
+    cloneDir = join(env.home, 'work', 'default'),
 ): Record<string, string> {
     const out: Record<string, string> = {}
     for (const key of ENV_ALLOW) {
@@ -37,7 +52,7 @@ export function commandEnv(
     }
     for (const [key, value] of Object.entries(extra))
         if (value !== undefined) out[key] = value
-    out.HOME = scratchHome(env)
+    out.HOME = scratchHome(cloneDir)
     out.CI = '1'
     return out
 }
@@ -76,6 +91,31 @@ export async function sandboxActive(env: FixEnv): Promise<boolean> {
     return env.sandbox ?? (await sandboxAvailable(env.ctx))
 }
 
+export const NEEDS_SANDBOX =
+    'needs the sandbox: install bubblewrap (bwrap), or set allowUnsandboxed = true under [fix] in config.toml to run the repo code without one'
+
+export async function sandboxRefusal(env: FixEnv): Promise<string | null> {
+    if (await sandboxActive(env)) return null
+    const allowed =
+        env.allowUnsandboxed
+        ?? (await allowsUnsandboxed(env.ctx, env.configDir))
+    return allowed ? null : NEEDS_SANDBOX
+}
+
+export function toolchainDirs(
+    realHome: string,
+    path: string | undefined,
+    exists: (path: string) => boolean = existsSync,
+): string[] {
+    const under = (dir: string): boolean =>
+        dir !== realHome && dir.startsWith(`${realHome}/`)
+    const found = [
+        ...(path ?? '').split(':').filter((dir) => dir && under(dir)),
+        ...TOOLCHAIN_DIRS.map((dir) => join(realHome, dir)),
+    ]
+    return [...new Set(found)].filter((dir) => exists(dir))
+}
+
 export function bwrapArgv(
     cmd: string,
     args: readonly string[],
@@ -84,16 +124,24 @@ export function bwrapArgv(
         scratch: string
         network: boolean
         realHome?: string
+        maintainHome?: string
+        path?: string
         exists?: (path: string) => boolean
+        resolve?: (path: string) => string
     },
 ): string[] {
     const exists = options.exists ?? existsSync
-    const hidden: string[] = []
-    if (options.realHome)
-        for (const dir of SECRET_DIRS) {
-            const path = join(options.realHome, dir)
-            if (exists(path)) hidden.push('--tmpfs', path)
-        }
+    const resolveLink =
+        options.resolve ?? ((path: string) => realpathSync(path))
+    const hide = [
+        ...(options.realHome ? [options.realHome] : []),
+        ...(options.maintainHome ? [options.maintainHome] : []),
+        ...HIDDEN_SYSTEM_DIRS.filter((dir) => exists(dir)),
+    ]
+    const tools =
+        options.realHome ?
+            toolchainDirs(options.realHome, options.path, exists)
+        :   []
     return [
         '--die-with-parent',
         '--unshare-pid',
@@ -108,10 +156,14 @@ export function bwrapArgv(
         '/proc',
         '--tmpfs',
         '/tmp',
-        ...hidden,
+        ...hide.flatMap((dir) => ['--tmpfs', dir]),
+        ...tools.flatMap((dir) => ['--ro-bind', resolveLink(dir), dir]),
         '--bind',
         options.cwd,
         options.cwd,
+        ...(exists(join(options.cwd, '.git')) ?
+            ['--ro-bind', join(options.cwd, '.git'), join(options.cwd, '.git')]
+        :   []),
         '--bind',
         options.scratch,
         options.scratch,
@@ -131,7 +183,7 @@ export function cloneCtx(
     return {
         ...ctx,
         exec(cmd, args, opts: ExecOptions = {}) {
-            const clean = commandEnv(env, opts.env)
+            const clean = commandEnv(env, opts.env, process.env, opts.cwd)
             if (!options.sandbox || !opts.cwd)
                 return ctx.exec(cmd, args, {
                     ...opts,
@@ -139,13 +191,17 @@ export function cloneCtx(
                     cleanEnv: true,
                 })
             clean.TMPDIR = '/tmp'
+            const scratch = scratchDir(opts.cwd)
+            mkdirSync(scratch, { recursive: true })
             return ctx.exec(
                 'bwrap',
                 bwrapArgv(cmd, args, {
                     cwd: opts.cwd,
-                    scratch: scratchHome(env),
+                    scratch,
                     network: options.network,
                     realHome: process.env.HOME,
+                    maintainHome: env.home,
+                    path: clean.PATH,
                 }),
                 { ...opts, env: clean, cleanEnv: true },
             )

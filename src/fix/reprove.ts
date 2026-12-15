@@ -14,7 +14,7 @@ import {
     installDependencies,
     runProof,
 } from './proof.ts'
-import { cloneCtx, sandboxActive } from './sandbox.ts'
+import { cloneCtx, sandboxActive, sandboxRefusal } from './sandbox.ts'
 import { detectorsFor } from '../jobs/detector.ts'
 import { runGates } from './verify.ts'
 
@@ -37,6 +37,8 @@ export async function reprove(
             reason: 'the proven base commit is unknown',
             proofs,
         }
+    const refusal = await sandboxRefusal(env)
+    if (refusal) return { ok: false, reason: refusal, proofs }
     const { repo } = await loadConfigs(ctx, app, env.configDir)
     const limits = await resolveFixLimits(ctx, app, env.configDir)
     const timeout = limits.proofTimeoutMinutes * 60_000

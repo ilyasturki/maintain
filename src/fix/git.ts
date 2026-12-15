@@ -1,5 +1,7 @@
+import { safeGit } from '../core/git.ts'
 import type { ExecResult } from '../core/ctx.ts'
 import { CI_ENV, FixError, type FixEnv } from './env.ts'
+import { assertConfigUnchanged } from './gitconfig.ts'
 
 const IDENTITY = {
     GIT_AUTHOR_NAME: 'maintain',
@@ -8,15 +10,16 @@ const IDENTITY = {
     GIT_COMMITTER_EMAIL: 'maintain@localhost',
 }
 
-export function git(
+export async function git(
     env: FixEnv,
     cwd: string,
     args: string[],
     opts: { input?: string; timeoutMs?: number } = {},
 ): Promise<ExecResult> {
-    return env.ctx.exec('git', args, {
-        cwd,
-        env: { ...CI_ENV, ...IDENTITY },
+    assertConfigUnchanged(cwd)
+    return await safeGit(env.ctx, cwd, args, {
+        extra: { ...CI_ENV, ...IDENTITY },
+        credentials: true,
         input: opts.input,
         timeoutMs: opts.timeoutMs ?? 120_000,
     })
@@ -40,7 +43,10 @@ export function readOwner(
     appPath: string,
     args: string[],
 ): Promise<ExecResult> {
-    return git(env, appPath, ['--no-optional-locks', ...args])
+    return safeGit(env.ctx, appPath, ['--no-optional-locks', ...args], {
+        extra: { ...CI_ENV, ...IDENTITY },
+        timeoutMs: 120_000,
+    })
 }
 
 export async function readOwnerOut(

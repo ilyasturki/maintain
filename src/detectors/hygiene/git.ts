@@ -1,4 +1,5 @@
 import type { Ctx } from '../../core/ctx.ts'
+import { safeGit } from '../../core/git.ts'
 import type { App } from '../../core/registry.ts'
 
 export async function git(
@@ -6,10 +7,7 @@ export async function git(
     app: App,
     args: string[],
 ): Promise<string | null> {
-    const result = await ctx.exec('git', args, {
-        cwd: app.path,
-        timeoutMs: 30_000,
-    })
+    const result = await safeGit(ctx, app.path, args)
     return result.code === 0 ? result.stdout : null
 }
 

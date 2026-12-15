@@ -215,7 +215,7 @@ echo " $n pass"
     expect(seen).not.toContain('GH_TOKEN')
     expect(seen).not.toContain('ANTHROPIC')
     expect(seen).toContain('CI=1')
-    expect(seen).toContain(`HOME=${join(w.home.path, 'state', 'scratch')}`)
+    expect(seen).toMatch(/HOME=\S*\.scratch\/home/)
 })
 
 test('approve reruns every gate when the branch has moved and merges if they pass', async () => {
@@ -299,19 +299,38 @@ test('a second attempt reuses the open pull request of its branch and updates it
     )
 })
 
-test('the sandbox hides secret folders, drops the network unless asked, and keeps only the clone writable', () => {
+test('the sandbox hides the home and the tool data, drops the network unless asked, and keeps only the clone writable', () => {
+    const present = new Set([
+        '/home/me/.bun/bin',
+        '/home/me/.rustup',
+        '/clone/.git',
+        '/run/user',
+    ])
     const options = {
         cwd: '/clone',
-        scratch: '/scratch',
+        scratch: '/clone.scratch',
         realHome: '/home/me',
-        exists: (path: string) => path === '/home/me/.ssh',
+        maintainHome: '/home/me/.local/state/maintain',
+        path: '/usr/bin:/home/me/.bun/bin:/home/me/.cache/other',
+        exists: (path: string) => present.has(path),
+        resolve: (path: string) => path,
     }
     const offline = bwrapArgv('sh', ['-c', 'x'], { ...options, network: false })
+    const text = offline.join(' ')
     expect(offline).toContain('--unshare-net')
-    expect(offline.join(' ')).toContain('--tmpfs /home/me/.ssh')
-    expect(offline.join(' ')).not.toContain('/home/me/.aws')
-    expect(offline.join(' ')).toContain('--ro-bind / /')
-    expect(offline.join(' ')).toContain('--bind /clone /clone')
+    expect(text).toContain(
+        '--tmpfs /home/me --tmpfs /home/me/.local/state/maintain',
+    )
+    expect(text).toContain('--tmpfs /run/user')
+    expect(text).toContain('--ro-bind /home/me/.bun/bin /home/me/.bun/bin')
+    expect(text).toContain('--ro-bind /home/me/.rustup /home/me/.rustup')
+    expect(text).not.toContain('.cache/other')
+    expect(text).toContain('--ro-bind / /')
+    expect(text).toContain('--bind /clone /clone')
+    expect(text).toContain('--ro-bind /clone/.git /clone/.git')
+    expect(text.indexOf('--tmpfs /home/me')).toBeLessThan(
+        text.indexOf('--bind /clone /clone'),
+    )
     expect(offline.slice(-4)).toEqual(['--', 'sh', '-c', 'x'])
     expect(bwrapArgv('sh', [], { ...options, network: true })).not.toContain(
         '--unshare-net',
@@ -335,7 +354,7 @@ test('a command gets an allow list of the environment, a scratch home and CI=1',
         PATH: '/bin',
         LANG: 'C',
         EXTRA: 'yes',
-        HOME: join(w.env.home, 'scratch', 'home'),
+        HOME: join(w.env.home, 'work', 'default.scratch', 'home'),
         CI: '1',
     })
 })

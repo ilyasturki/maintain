@@ -210,12 +210,18 @@ export async function gateTestIntegrity(
         (c) =>
             c.status !== 'A' && (isTestFile(c.path) || SNAPSHOT.test(c.path)),
     )
-    if (touched.length === 0)
+    if (touched.length === 0) {
+        const added = diff.changes.filter(
+            (c) => c.status === 'A' && isTestFile(c.path),
+        )
         return proof(
             'gate:test-integrity',
             true,
-            'the agent changed no test file and no snapshot',
+            added.length > 0 ?
+                `the agent added ${plural(added.length, 'test file')} (${added.map((c) => c.path).join(', ')}) and changed no existing test or snapshot`
+            :   'the agent changed no test file and no snapshot',
         )
+    }
     const red: string[] = []
     const amber: string[] = []
     const snapshots = touched.filter((c) => SNAPSHOT.test(c.path))

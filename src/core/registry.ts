@@ -1,6 +1,7 @@
 import { realpath } from 'node:fs/promises'
 import { basename, dirname, resolve, sep } from 'node:path'
 import type { Ctx } from './ctx.ts'
+import { safeGitOut } from './git.ts'
 import type { Db } from './db.ts'
 import { ConfigError, UserError } from './errors.ts'
 import { recordEvent } from './events.ts'
@@ -96,14 +97,8 @@ export async function detectStacks(ctx: Ctx, root: string): Promise<Stack[]> {
     return STACKS.filter((stack) => found.has(stack))
 }
 
-async function git(
-    ctx: Ctx,
-    cwd: string,
-    args: string[],
-): Promise<string | null> {
-    const result = await ctx.exec('git', args, { cwd, timeoutMs: 15_000 })
-    return result.code === 0 ? result.stdout.trim() : null
-}
+const git = (ctx: Ctx, cwd: string, args: string[]): Promise<string | null> =>
+    safeGitOut(ctx, cwd, args, 15_000)
 
 async function defaultBranch(ctx: Ctx, root: string): Promise<string> {
     const origin = await git(ctx, root, [

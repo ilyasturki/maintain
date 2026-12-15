@@ -243,6 +243,7 @@ cat "$d/$mode.json"
             detectors,
             claudeBin: bin,
             sandbox: false,
+            allowUnsandboxed: true,
             sleep: async () => {},
             checksPollMs: 1,
             checksDeadlineMs: 50,

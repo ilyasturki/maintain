@@ -5,6 +5,7 @@
   makeWrapper,
   osv-scanner,
   gitleaks,
+  bubblewrap,
 }:
 
 let
@@ -83,6 +84,7 @@ stdenv.mkDerivation {
       lib.makeBinPath [
         osv-scanner
         gitleaks
+        bubblewrap
       ]
     }
     runHook postInstall

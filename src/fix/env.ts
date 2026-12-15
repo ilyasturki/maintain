@@ -15,6 +15,7 @@ export type FixEnv = {
     agentTimeoutMs?: number
     projectRoot?: string
     sandbox?: boolean
+    allowUnsandboxed?: boolean
 }
 
 export class FixError extends Error {}

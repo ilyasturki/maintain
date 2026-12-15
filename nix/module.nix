@@ -28,12 +28,13 @@ in
         pkgs.nix
         pkgs.coreutils
         pkgs.bash
+        pkgs.bubblewrap
       ];
-      defaultText = lib.literalExpression "[ pkgs.git pkgs.gh pkgs.nix pkgs.coreutils pkgs.bash ]";
+      defaultText = lib.literalExpression "[ pkgs.git pkgs.gh pkgs.nix pkgs.coreutils pkgs.bash pkgs.bubblewrap ]";
       example = lib.literalExpression "[ pkgs.git pkgs.gh pkgs.nix pkgs.claude-code pkgs.bun ]";
       description = ''
         Programs the daemon can run: they make up its PATH, next to the maintain package's own
-        tools (osv-scanner, gitleaks). Add `claude-code` here for agent fixes, and the toolchain
+        tools (osv-scanner, gitleaks, bubblewrap, the sandbox fixes need). Add `claude-code` here for agent fixes, and the toolchain
         of your apps (bun, nodejs, cargo, go, uv) for the checks that run in their repositories.
       '';
     };

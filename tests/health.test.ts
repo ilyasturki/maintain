@@ -74,7 +74,9 @@ test('doctor says whether the sandbox is active', async () => {
     expect(row(off, 'sandbox').ok).toBe(false)
     expect(row(off, 'sandbox').detail).toContain('inactive')
     expect(row(off, 'sandbox').fix).toContain('bubblewrap')
-    expect(off.ok).toBe(true)
+    expect(row(off, 'sandbox').required).toBe(true)
+    expect(row(off, 'sandbox').detail).toContain('fixing is off')
+    expect(off.ok).toBe(false)
 })
 
 test('doctor: everything present is ok', async () => {

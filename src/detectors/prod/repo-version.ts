@@ -1,4 +1,5 @@
 import type { Ctx } from '../../core/ctx.ts'
+import { safeGitOut } from '../../core/git.ts'
 import type { Compare } from '../../core/prod-config.ts'
 import type { App } from '../../core/registry.ts'
 import { githubRepo, gh } from '../ci/gh.ts'
@@ -11,13 +12,8 @@ export type RepoSide = {
     green: boolean | null
 }
 
-async function git(ctx: Ctx, app: App, args: string[]): Promise<string | null> {
-    const result = await ctx.exec('git', args, {
-        cwd: app.path,
-        timeoutMs: 15_000,
-    })
-    return result.code === 0 ? result.stdout.trim() : null
-}
+const git = (ctx: Ctx, app: App, args: string[]): Promise<string | null> =>
+    safeGitOut(ctx, app.path, args, 15_000)
 
 type Tip = { ref: string; sha: string; local: boolean }
 

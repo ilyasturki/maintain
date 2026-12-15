@@ -5,7 +5,7 @@ import type { Ctx } from '../core/ctx.ts'
 import { getMeta } from '../core/meta.ts'
 import type { HealthCheck, HealthResponse } from '../api/types.ts'
 import { ConfigError } from '../core/errors.ts'
-import { parseGlobalFull } from '../core/policy.ts'
+import { allowsUnsandboxed, parseGlobalFull } from '../core/policy.ts'
 import { sandboxAvailable } from '../fix/sandbox.ts'
 import { readLock, lockPath } from './lock.ts'
 
@@ -249,6 +249,39 @@ function diskCheck(env: DoctorEnv): HealthCheck {
         :   { ...base, ok: true, detail: `${gb} GB free`, fix: null }
 }
 
+async function sandboxCheck(env: DoctorEnv): Promise<HealthCheck> {
+    if (await sandboxAvailable(env.ctx))
+        return {
+            id: 'sandbox',
+            label: 'sandbox',
+            ok: true,
+            required: false,
+            detail: "active: repo code runs without network unless a recipe needs it, and cannot read your home folder, your tokens or the tool's own data",
+            fix: null,
+        }
+    const allowed =
+        env.configDir ?
+            await allowsUnsandboxed(env.ctx, env.configDir).catch(() => false)
+        :   false
+    return allowed ?
+            {
+                id: 'sandbox',
+                label: 'sandbox',
+                ok: false,
+                required: false,
+                detail: 'inactive, and allowUnsandboxed is on: fixes run the repo code on this machine with your files readable',
+                fix: 'install bubblewrap (`bwrap`) and remove allowUnsandboxed from [fix] in config.toml',
+            }
+        :   {
+                id: 'sandbox',
+                label: 'sandbox',
+                ok: false,
+                required: true,
+                detail: "inactive: fixing is off, since a fix runs the repo's own install and test code (scanning is unaffected)",
+                fix: 'install bubblewrap (`bwrap`) and make sure it can create user namespaces, or set allowUnsandboxed = true under [fix] in config.toml',
+            }
+}
+
 export async function runDoctor(env: DoctorEnv): Promise<HealthResponse> {
     const { ctx } = env
     const gh = await probe(ctx, 'gh', ['--version'])
@@ -301,23 +334,7 @@ export async function runDoctor(env: DoctorEnv): Promise<HealthResponse> {
             await probe(ctx, 'gitleaks', ['version']),
             'install gitleaks (the nix package or the dev shell has it)',
         ),
-        (await sandboxAvailable(ctx)) ?
-            {
-                id: 'sandbox',
-                label: 'sandbox',
-                ok: true,
-                required: false,
-                detail: 'active: proofs and recipes run without network unless a recipe needs it, with your secret folders hidden',
-                fix: null,
-            }
-        :   {
-                id: 'sandbox',
-                label: 'sandbox',
-                ok: false,
-                required: false,
-                detail: 'inactive: proofs and recipes run without a sandbox, with a cleaned environment only',
-                fix: 'install bubblewrap (`bwrap`) and make sure it can create user namespaces',
-            },
+        await sandboxCheck(env),
         await claudeCheck(env),
         ...(await configCheck(env).then((c) => (c ? [c] : []))),
         databaseCheck(env.db),

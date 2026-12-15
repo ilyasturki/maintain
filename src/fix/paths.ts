@@ -42,6 +42,7 @@ type Row = { allow: string[]; deny: string[] }
 export const KIND_PATHS: Record<string, Row> = {
     deps: { allow: [...MANIFESTS, ...SOURCE], deny: WORKFLOW_LIKE },
     security: { allow: [...MANIFESTS, ...SOURCE], deny: WORKFLOW_LIKE },
+    'security/vuln': { allow: [...MANIFESTS, ...SOURCE], deny: WORKFLOW_LIKE },
     ci: { allow: [...WORKFLOWS, ...SOURCE], deny: LOCKFILES },
     'hygiene/no-readme': { allow: ['README*', 'docs/**'], deny: [] },
     hygiene: { allow: SOURCE, deny: [...WORKFLOW_LIKE, ...LOCKFILES] },

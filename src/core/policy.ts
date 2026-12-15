@@ -64,7 +64,11 @@ export type RepoConfig = {
     fix: Partial<FixLimits>
 }
 
-export type GlobalConfig = { policy: Partial<Policy>; fix: Partial<FixLimits> }
+export type GlobalConfig = {
+    policy: Partial<Policy>
+    fix: Partial<FixLimits>
+    allowUnsandboxed?: boolean
+}
 
 export function parsePolicyTable(
     file: string,
@@ -181,10 +185,24 @@ export function parseDepsTable(
 
 const FIX_KEYS = Object.keys(DEFAULT_FIX_LIMITS) as (keyof FixLimits)[]
 
-function parseFixTable(file: string, value: unknown): Partial<FixLimits> {
+function parseFixTable(
+    file: string,
+    value: unknown,
+    global = false,
+): Partial<FixLimits> & { allowUnsandboxed?: boolean } {
     if (!isTable(value)) return fail(file, 'fix', 'a table')
-    rejectUnknown(file, value, 'fix.', FIX_KEYS)
-    const out: Partial<FixLimits> = {}
+    rejectUnknown(
+        file,
+        value,
+        'fix.',
+        global ? [...FIX_KEYS, 'allowUnsandboxed'] : FIX_KEYS,
+    )
+    const out: Partial<FixLimits> & { allowUnsandboxed?: boolean } = {}
+    if (global && value.allowUnsandboxed !== undefined) {
+        if (typeof value.allowUnsandboxed !== 'boolean')
+            fail(file, 'fix.allowUnsandboxed', 'true or false')
+        out.allowUnsandboxed = value.allowUnsandboxed
+    }
     for (const key of FIX_KEYS) {
         const entry = value[key]
         if (entry === undefined) continue
@@ -252,13 +270,27 @@ export function parseGlobalFull(file: string, text: string): GlobalConfig {
     const table = parseToml(file, text)
     rejectUnknown(file, table, '', ['policy', 'fix', ...GLOBAL_SECTIONS])
     parseSections(file, table, 'global')
+    const parsed =
+        table.fix === undefined ?
+            undefined
+        :   parseFixTable(file, table.fix, true)
     return {
         policy:
             table.policy === undefined ?
                 {}
             :   parsePolicyTable(file, table.policy),
-        fix: table.fix === undefined ? {} : parseFixTable(file, table.fix),
+        fix: table.fix === undefined ? {} : fixLimitsOnly(parsed),
+        ...(parsed?.allowUnsandboxed === undefined ?
+            {}
+        :   { allowUnsandboxed: parsed.allowUnsandboxed }),
     }
+}
+
+function fixLimitsOnly(
+    parsed: (Partial<FixLimits> & { allowUnsandboxed?: boolean }) | undefined,
+): Partial<FixLimits> {
+    const { allowUnsandboxed: _, ...limits } = parsed ?? {}
+    return limits
 }
 
 const EMPTY_REPO: RepoConfig = {
@@ -310,6 +342,17 @@ export async function resolvePolicy(
         tier,
         modeChosen: chosen !== undefined,
     }
+}
+
+export async function allowsUnsandboxed(
+    ctx: Ctx,
+    configDirectory: string,
+): Promise<boolean> {
+    const file = join(configDirectory, 'config.toml')
+    const text = await ctx.readFile(file)
+    return text === null ? false : (
+            parseGlobalFull(file, text).allowUnsandboxed === true
+        )
 }
 
 export async function resolveFixLimits(

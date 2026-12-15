@@ -34,7 +34,7 @@ import { commitMessage, prBody } from './body.ts'
 import { branchFor, discardBranch, prepareClone, targetApp } from './clone.ts'
 import { checkEligibility, isPaused, tierDefaults } from './eligibility.ts'
 import { CI_ENV, FixError, type FixEnv } from './env.ts'
-import { cloneCtx, sandboxActive } from './sandbox.ts'
+import { cloneCtx, sandboxActive, sandboxRefusal } from './sandbox.ts'
 import { decide } from './verdict.ts'
 import { detectorsFor } from '../jobs/detector.ts'
 import { gateWords, runGates } from './verify.ts'
@@ -71,6 +71,7 @@ import {
     pushBranch,
 } from './publish.ts'
 import { runMergePr } from './merge-pr.ts'
+import { type LockfileCheck, refreshAfterAgent } from './reinstall.ts'
 import { tryRepairs } from './repairs.ts'
 import { loadGlobalSettings } from '../daemon/global.ts'
 import { buildLimits, buildPrompt } from '../review/build.ts'
@@ -193,6 +194,12 @@ export async function attemptFix(
         && parkedUntil(env)
     )
         return skipped(`the agent queue is parked until ${parkedUntil(env)}`)
+    const refusal = await sandboxRefusal(env)
+    if (refusal) {
+        if (!hasEvent(env, finding.id, 'needs_sandbox'))
+            note(env, finding, 'needs_sandbox', { reason: refusal })
+        return skipped(refusal)
+    }
     const lock = acquireLock(`${env.home}/work/${app.id}.lock`, ctx.now())
     if (!lock) return skipped('another attempt is running on this app')
     try {
@@ -432,6 +439,23 @@ async function runLocked(
                     })
                 ).text
             :   ''
+        let lockfile: LockfileCheck | null = null
+        const refreshManifests = async (): Promise<void> => {
+            const result = await refreshAfterAgent(
+                env,
+                installCtx,
+                dir,
+                timeout,
+            )
+            if (!result) return
+            lockfile = result
+            add({
+                name: 'reinstall',
+                ok: result.ok,
+                detail: result.detail,
+                durationMs: result.durationMs,
+            })
+        }
         const runAgentStep = async (
             failure?: string,
         ): Promise<'ok' | AttemptResult> => {
@@ -513,6 +537,7 @@ async function runLocked(
                         reason: `the agent says ${verdict.status}: ${verdict.summary}`,
                     },
                 )
+            await refreshManifests()
             return 'ok'
         }
 
@@ -597,6 +622,8 @@ async function runLocked(
                 detail: `the recipe wrote ${finding.recipe?.writes?.length ?? 0} files and ran ${finding.recipe?.commands.length ?? 0} commands`,
                 durationMs: 0,
             })
+            if (finding.detector.startsWith('security/vuln'))
+                await refreshManifests()
         } else {
             const step = await runAgentStep()
             if (step !== 'ok') return step
@@ -695,6 +722,7 @@ async function runLocked(
             before,
             scanAfter: () => scanClone(ctx, detectors, app, dir),
             add,
+            lockfile,
         })
         if (!green) {
             const red = proofs
@@ -874,6 +902,16 @@ async function runLocked(
         const message = error instanceof Error ? error.message : String(error)
         return await conclude('error', 'open', { error: message })
     }
+}
+
+function hasEvent(env: FixEnv, findingId: string, action: string): boolean {
+    return (
+        env.db
+            .query(
+                'SELECT 1 FROM events WHERE finding_id = ? AND action = ? LIMIT 1',
+            )
+            .get(findingId, action) !== null
+    )
 }
 
 export async function previousReason(

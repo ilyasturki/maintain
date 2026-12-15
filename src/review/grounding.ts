@@ -1,4 +1,5 @@
 import type { Ctx } from '../core/ctx.ts'
+import { safeGit } from '../core/git.ts'
 import { normalise } from './identity.ts'
 import {
     CAPS,
@@ -64,12 +65,7 @@ export type Git = (
 ) => Promise<{ code: number | null; stdout: string }>
 
 export function gitAt(ctx: Ctx, dir: string): Git {
-    return (args) =>
-        ctx.exec('git', args, {
-            cwd: dir,
-            cleanEnv: false,
-            env: { GIT_TERMINAL_PROMPT: '0' },
-        })
+    return (args) => safeGit(ctx, dir, args)
 }
 
 export async function blobLines(

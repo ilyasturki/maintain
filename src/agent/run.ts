@@ -45,7 +45,16 @@ export function agentEnv(
     return env
 }
 
-const NEVER_TOOLS = ['Bash', 'WebFetch', 'WebSearch', 'NotebookEdit']
+const NEVER_TOOLS = [
+    'Bash',
+    'WebFetch',
+    'WebSearch',
+    'NotebookEdit',
+    'Edit(./.git/**)',
+    'Write(./.git/**)',
+    'Edit(./**/.git/**)',
+    'Write(./**/.git/**)',
+]
 
 export const AGENT_TOOLS = [
     'Read(./**)',

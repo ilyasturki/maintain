@@ -4,6 +4,7 @@ import type { Finding } from '../core/finding.ts'
 import type { App } from '../core/registry.ts'
 import { FixError, type FixEnv } from './env.ts'
 import { git, gitOut, readOwnerOut } from './git.ts'
+import { snapshotConfig } from './gitconfig.ts'
 
 export function targetApp(app: App, finding: Finding): App {
     if (finding.detector !== 'ci/update-branch-red') return app
@@ -35,6 +36,7 @@ export async function syncClone(
     if (!existsSync(join(dir, '.git'))) {
         mkdirSync(dirname(dir), { recursive: true })
         await gitOut(env, dirname(dir), ['clone', '-q', '--', app.path, dir])
+        snapshotConfig(dir)
     } else {
         await gitOut(env, dir, ['fetch', '-q', '--prune', 'origin'])
     }
@@ -51,6 +53,7 @@ export async function syncClone(
                 await gitOut(env, dir, ['remote', 'add', 'upstream', url])
             else if (have.stdout.trim() !== url)
                 await gitOut(env, dir, ['remote', 'set-url', 'upstream', url])
+            snapshotConfig(dir)
             await gitOut(env, dir, ['fetch', '-q', '--prune', 'upstream'])
             baseRef = `upstream/${app.defaultBranch}`
         }
