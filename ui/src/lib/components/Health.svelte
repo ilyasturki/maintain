@@ -18,9 +18,9 @@
         </button>
         {#if open}
             <div class="panel" role="region" aria-label="Failing checks">
-                {#each store.health ?? [] as check (check.name)}
+                {#each store.health ?? [] as check (check.id)}
                     <div class="check" class:bad={!check.ok}>
-                        <b>{check.name}</b>
+                        <b>{check.label}</b>
                         <span class="muted">
                             {check.ok ? 'fine' : check.detail}
                         </span>

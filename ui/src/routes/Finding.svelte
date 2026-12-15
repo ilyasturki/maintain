@@ -70,7 +70,7 @@
             | 'cancel-intent',
         reason?: string,
     ) {
-        if (!finding || busy) return
+        if (!finding) return
         busy = true
         asking = null
         await perform(finding, action, {

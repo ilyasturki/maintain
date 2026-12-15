@@ -93,7 +93,7 @@ Commands:
   resume [app]                  lift a pause
   log [app] [--limit n]         the audit log, oldest first
   serve [--port n] [--host h]   web app and JSON API (default 127.0.0.1:4680);
-                                off loopback it needs MAINTAIN_TOKEN or [web] tokenFile
+                                off loopback it needs MAINTAIN_TOKEN or [web] token
   run                           one tick now: scan what is due, then notify
   due                           what runs when: last run, next run and why
   daemon [--interval s]         run a tick every minute until stopped

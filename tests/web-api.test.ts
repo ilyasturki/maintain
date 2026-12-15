@@ -95,6 +95,7 @@ function setup(token: string | null = null, host = '127.0.0.1') {
             ctx: fakeCtx({ now: NOW }),
             configDir: '/nonexistent',
             version: '1',
+            home: '/nonexistent',
         },
         port: 0,
         host,

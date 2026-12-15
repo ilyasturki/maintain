@@ -1,5 +1,4 @@
 import { listAttempts } from '../core/attempts.ts'
-import { ConfigError } from '../core/errors.ts'
 import type { Ctx } from '../core/ctx.ts'
 import type { Db } from '../core/db.ts'
 import { UsageError, UserError } from '../core/errors.ts'

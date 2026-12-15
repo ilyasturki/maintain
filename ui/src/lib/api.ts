@@ -6,6 +6,7 @@ import type {
     EventsResponse,
     FindingResponse,
     FindingsResponse,
+    HealthResponse,
     InboxResponse,
 } from '../../../src/api/types.ts'
 
@@ -74,7 +75,8 @@ export const setAppPause = (id: string, paused: boolean) =>
     )
 
 export type HealthCheck = {
-    name: string
+    id: string
+    label: string
     ok: boolean
     detail: string
     fix: string | null
@@ -82,19 +84,7 @@ export type HealthCheck = {
 
 export async function loadHealth(): Promise<HealthCheck[] | null> {
     const response = await fetch('/api/health')
-    if (response.status === 404) return null
     if (!response.ok) return null
-    const body = (await response.json()) as unknown
-    const list =
-        Array.isArray(body) ? body : (body as { checks?: unknown }).checks
-    if (!Array.isArray(list)) return null
-    return list.map((raw) => {
-        const row = raw as Record<string, unknown>
-        return {
-            name: String(row.name ?? row.id ?? 'check'),
-            ok: row.ok === true,
-            detail: String(row.detail ?? ''),
-            fix: (row.fix ?? row.howToFix ?? null) as string | null,
-        }
-    })
+    const body = (await response.json()) as HealthResponse
+    return Array.isArray(body.checks) ? body.checks : null
 }

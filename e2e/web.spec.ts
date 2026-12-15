@@ -173,7 +173,10 @@ test.describe('inbox', () => {
             .poll(async () => (await finding(served, id)).intent)
             .toBe('approve')
         await expect(
-            page.getByText('Approved, merging on the next pass').first(),
+            page
+                .getByRole('main')
+                .getByText('Approved, merging on the next pass')
+                .first(),
         ).toBeVisible()
         await page.keyboard.press('Enter')
         await expect(page).toHaveURL(new RegExp(`#/f/${id}`))
@@ -273,7 +276,10 @@ test.describe('finding', () => {
         await page.goto(`${served.url}/#/f/${id}`)
         await page.getByRole('button', { name: /Approve and merge/ }).click()
         await expect(
-            page.getByText('Approved, merging on the next pass').first(),
+            page
+                .getByRole('main')
+                .getByText('Approved, merging on the next pass')
+                .first(),
         ).toBeVisible()
         expect((await finding(served, id)).intent).toBe('approve')
         await page
@@ -346,7 +352,10 @@ test.describe('finding', () => {
             .poll(async () => (await finding(served, id)).intent)
             .toBe('fix')
         await expect(
-            page.getByText('Fix requested, starting on the next pass').first(),
+            page
+                .getByRole('main')
+                .getByText('Fix requested, starting on the next pass')
+                .first(),
         ).toBeVisible()
     })
 
@@ -474,25 +483,24 @@ test.describe('global', () => {
         page,
         served,
     }) => {
+        const check = (id: string, ok: boolean) => ({
+            id,
+            label: id,
+            ok,
+            required: true,
+            detail: ok ? '' : 'not logged in',
+            fix: ok ? null : 'Run gh auth login',
+        })
+        let checks = [check('git', true)]
+        await page.route('**/api/health', (route) =>
+            route.fulfill({ json: { ok: true, checks } }),
+        )
         await page.goto(served.url)
+        await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
         await expect(page.getByRole('button', { name: /failing/ })).toHaveCount(
             0,
         )
-        await page.route('**/api/health', (route) =>
-            route.fulfill({
-                json: {
-                    checks: [
-                        {
-                            name: 'gh',
-                            ok: false,
-                            detail: 'not logged in',
-                            fix: 'Run gh auth login',
-                        },
-                        { name: 'git', ok: true },
-                    ],
-                },
-            }),
-        )
+        checks = [check('gh', false), check('git', true)]
         await page.reload()
         await page.getByRole('button', { name: /1 check failing/ }).click()
         await expect(page.getByText('Run gh auth login')).toBeVisible()

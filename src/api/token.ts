@@ -17,14 +17,14 @@ export async function loadToken(
     } catch {
         return null
     }
-    const web = table.web as { tokenFile?: unknown } | undefined
-    if (web?.tokenFile === undefined) return null
-    if (typeof web.tokenFile !== 'string')
-        throw new ConfigError(`${file}: web.tokenFile must be a path`)
-    const secret = await ctx.readFile(web.tokenFile)
-    if (secret === null)
+    const web = table.web as { token?: unknown } | undefined
+    if (web?.token === undefined) return null
+    if (typeof web.token !== 'string')
         throw new ConfigError(
-            `${file}: cannot read web.tokenFile ${web.tokenFile}`,
+            `${file}: web.token must be the path of a file holding the token`,
         )
+    const secret = await ctx.readFile(web.token)
+    if (secret === null)
+        throw new ConfigError(`${file}: cannot read web.token ${web.token}`)
     return secret.trim() || null
 }

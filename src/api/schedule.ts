@@ -1,17 +1,5 @@
-import { WATCHERS, type Watcher } from '../core/types.ts'
-
-const MINUTE = 60_000
-const HOUR = 60 * MINUTE
-
-export const WATCHER_INTERVAL_MS: Record<Watcher, number> = {
-    ci: 15 * MINUTE,
-    security: 6 * HOUR,
-    deps: 24 * HOUR,
-    hygiene: 24 * HOUR,
-    review: 30 * 24 * HOUR,
-}
-
-export const ALL_WATCHERS: readonly Watcher[] = WATCHERS
+import { DEFAULT_INTERVAL_MS } from '../core/settings.ts'
+import type { Watcher } from '../core/types.ts'
 
 export function nextRun(
     watcher: Watcher,
@@ -19,6 +7,6 @@ export function nextRun(
     now: Date,
 ): string | null {
     if (!lastRun) return null
-    const due = new Date(lastRun).getTime() + WATCHER_INTERVAL_MS[watcher]
+    const due = new Date(lastRun).getTime() + DEFAULT_INTERVAL_MS[watcher]
     return new Date(Math.max(due, now.getTime())).toISOString()
 }

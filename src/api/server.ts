@@ -41,7 +41,7 @@ export function isLoopbackHost(host: string): boolean {
 export function requireTokenFor(host: string, token: string | null): void {
     if (!isLoopbackHost(host) && !token)
         throw new UsageError(
-            `refusing to serve on ${host} without a token: anyone who can reach it could approve and undo merges. Set MAINTAIN_TOKEN, or [web] tokenFile in config.toml, or bind 127.0.0.1`,
+            `refusing to serve on ${host} without a token: anyone who can reach it could approve and undo merges. Set MAINTAIN_TOKEN, or [web] token in config.toml, or bind 127.0.0.1`,
         )
 }
 
