@@ -1,4 +1,5 @@
 import { readFileSync, readdirSync, realpathSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { Ctx } from '../core/ctx.ts'
 import type { Db } from '../core/db.ts'
@@ -75,6 +76,15 @@ function walk(
     }
 }
 
+const TEMP_ROOTS = ['/tmp', '/var/tmp', '/private/tmp', '/private/var/folders']
+
+function underTemp(path: string): boolean {
+    const roots = [...TEMP_ROOTS, tmpdir()]
+    return roots.some((root) => path === root || path.startsWith(`${root}/`))
+}
+
+const TEST_NAME = /^TEST(?![a-z])/
+
 async function git(
     ctx: Ctx,
     cwd: string,
@@ -95,6 +105,7 @@ export async function discover(
     depth: number,
 ): Promise<Discovery> {
     const found: string[] = []
+    const rootOf = new Map<string, string>()
     const skipped: Discovery['skipped'] = []
     for (const dir of dirs) {
         let real: string
@@ -103,7 +114,9 @@ export async function discover(
         } catch {
             throw new UserError(`${dir} does not exist`)
         }
+        const before = found.length
         walk(real, depth, found, skipped)
+        for (const path of found.slice(before)) rootOf.set(path, real)
     }
     const out: Discovery = { candidates: [], alreadyAdded: [], skipped }
     const seen = new Set<string>()
@@ -111,6 +124,14 @@ export async function discover(
     for (const path of found) {
         if (seen.has(path)) continue
         seen.add(path)
+        if (TEST_NAME.test(path.split('/').at(-1) as string)) {
+            skipped.push({ path, why: 'test repository' })
+            continue
+        }
+        if (underTemp(path) && !underTemp(rootOf.get(path) ?? path)) {
+            skipped.push({ path, why: 'temp directory' })
+            continue
+        }
         if (findApp(db, path)) {
             out.alreadyAdded.push(path)
             continue

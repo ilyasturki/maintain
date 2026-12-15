@@ -89,7 +89,7 @@ test('a bare maintain prints help and exits 0; version prints the version', () =
 test('init --yes from the built binary adds, scans and leaves the mode unchosen', () => {
     const home = makeHome()
     const repo = makeRepo({
-        name: 'TEST-built',
+        name: 'app-built',
         files: { 'package.json': '{}' },
     })
     try {

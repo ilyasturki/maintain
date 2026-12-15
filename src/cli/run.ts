@@ -102,6 +102,7 @@ import {
     wrap,
     couldNotRunLines,
 } from './format.ts'
+import { archivedLines, tierTable } from './tier-text.ts'
 import { COMMAND_HELP } from './help.ts'
 import type { RunSummary } from '../core/scan.ts'
 import { plainReason } from '../notify/text.ts'
@@ -505,18 +506,18 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                     print({ apps }, () =>
                         apps.length === 0 ?
                             'no apps: `maintain add <path>`'
-                        :   table(
-                                [
-                                    ['APP', 'MODE', 'TIER', 'WHY THE TIER'],
-                                    ...apps.map((a) => [
+                        :   tierTable(
+                                ['APP', 'MODE', 'TIER'],
+                                apps.map((a) => ({
+                                    cells: [
                                         a.name,
                                         a.mode ?? 'not chosen',
                                         a.tier,
-                                        a.tierReasons.join('; ') || '-',
-                                    ]),
-                                ],
-                                undefined,
-                                [3],
+                                    ],
+                                    name: a.name,
+                                    tier: a.tier,
+                                    why: a.tierReasons,
+                                })),
                             ),
                     )
                     return 0
@@ -1226,21 +1227,23 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                     const found = await discover(db, io.ctx, dirs, depth)
                     const text = (): string => {
                         const lines: string[] = []
+                        const active = found.candidates.filter(
+                            (c) => c.tier !== 'archived',
+                        )
                         if (found.candidates.length === 0)
                             lines.push('no new repositories found')
-                        else
+                        else if (active.length > 0)
                             lines.push(
-                                table(
+                                tierTable(
                                     [
-                                        [
-                                            'NAME',
-                                            'STACKS',
-                                            'REMOTE',
-                                            'LAST COMMIT',
-                                            'TIER',
-                                            'WHY',
-                                        ],
-                                        ...found.candidates.map((c) => [
+                                        'NAME',
+                                        'STACKS',
+                                        'REMOTE',
+                                        'LAST COMMIT',
+                                        'TIER',
+                                    ],
+                                    active.map((c) => ({
+                                        cells: [
                                             c.name,
                                             c.stacks.join(',') || '-',
                                             c.remote ?? '-',
@@ -1248,13 +1251,24 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                                                 ago(c.lastCommit, now())
                                             :   'never',
                                             c.tier,
-                                            c.tierReasons.join('; '),
-                                        ]),
-                                    ],
-                                    undefined,
-                                    [5],
+                                        ],
+                                        name: c.name,
+                                        tier: c.tier,
+                                        why: c.tierReasons,
+                                    })),
                                 ),
                             )
+                        lines.push(
+                            ...archivedLines(
+                                found.candidates
+                                    .filter((c) => c.tier === 'archived')
+                                    .map((c) => ({
+                                        name: c.name,
+                                        path: c.path,
+                                        why: c.tierReasons,
+                                    })),
+                            ),
+                        )
                         if (found.alreadyAdded.length > 0)
                             lines.push(
                                 `${found.alreadyAdded.length} already added`,

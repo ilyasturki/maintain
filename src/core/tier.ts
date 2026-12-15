@@ -9,28 +9,35 @@ export type TierSignals = {
     deployConfigs: string[]
     dockerfile: boolean
     homepage: string | null
+    homepageAnswer: { url: string; status: number } | null
     deployRun: { workflow: string; at: string } | null
     namedBy: string | null
+    namedVia: string | null
 }
 
 export type TierGuess = { tier: Tier; reasons: string[] }
 
 export function guessTier(signals: TierSignals): TierGuess {
     const reasons: string[] = []
-    if (signals.deployConfigs.length > 0)
-        reasons.push(`deploy config ${signals.deployConfigs.join(', ')}`)
-    if (signals.dockerfile) reasons.push('has a Dockerfile')
+    if (signals.homepageAnswer)
+        reasons.push(
+            `its homepage ${signals.homepageAnswer.url} answers (${signals.homepageAnswer.status})`,
+        )
+    if (signals.namedBy)
+        reasons.push(
+            `${signals.namedBy} names it as ${signals.namedVia ?? 'a deployed service'}`,
+        )
     if (signals.deployRun)
         reasons.push(
             `${signals.deployRun.workflow} ran on ${signals.deployRun.at.slice(0, 10)}`,
         )
-    if (signals.homepage) reasons.push(`homepage ${signals.homepage}`)
-    if (signals.namedBy)
-        reasons.push(`${signals.namedBy} uses it as a nix input`)
+    if (signals.deployConfigs.length > 0)
+        reasons.push(`deploy config ${signals.deployConfigs.join(', ')}`)
+    if (reasons.length > 0) return { tier: 'prod', reasons }
     const dormant =
         signals.lastCommitDays === null
         || signals.lastCommitDays >= DORMANT_DAYS
-    if (dormant && !signals.deployRun)
+    if (dormant)
         return {
             tier: 'archived',
             reasons: [
@@ -39,16 +46,17 @@ export function guessTier(signals: TierSignals): TierGuess {
                 :   `no commit for ${signals.lastCommitDays} ${signals.lastCommitDays === 1 ? 'day' : 'days'}`,
             ],
         }
-    if (reasons.length > 0) return { tier: 'prod', reasons }
-    return {
-        tier: 'side',
-        reasons: [
-            signals.commitsLast30Days > 0 ?
-                `${signals.commitsLast30Days} ${signals.commitsLast30Days === 1 ? 'commit' : 'commits'} in the last 30 days`
-            :   `last commit ${signals.lastCommitDays} ${signals.lastCommitDays === 1 ? 'day' : 'days'} ago`,
-            'no sign of a deployment',
-        ],
-    }
+    const why = [
+        signals.commitsLast30Days > 0 ?
+            `${signals.commitsLast30Days} ${signals.commitsLast30Days === 1 ? 'commit' : 'commits'} in the last 30 days`
+        :   `last commit ${signals.lastCommitDays} ${signals.lastCommitDays === 1 ? 'day' : 'days'} ago`,
+        'no sign of a deployment',
+    ]
+    if (signals.homepage && !signals.homepageAnswer)
+        why.push(`its homepage ${signals.homepage} does not answer`)
+    if (signals.dockerfile)
+        why.push('a Dockerfile alone does not mean it is deployed')
+    return { tier: 'side', reasons: why }
 }
 
 const DEPLOY_FILES = [
@@ -69,6 +77,8 @@ export type TierOrigin = {
     repo: string | null
     homepage: string | null
     namedBy: string | null
+    namedVia: string | null
+    others: readonly { id: string; path: string }[]
 }
 
 const DEPLOY_WORKFLOW = /(?:release|deploy)[^/]*\.ya?ml$/i
@@ -101,6 +111,106 @@ export async function githubSignals(
             at: run.created_at,
         })),
     }
+}
+
+const HOMEPAGE_TTL_MS = 7 * 86_400_000
+
+export function normalizeHomepage(raw: string): string | null {
+    const text = raw.trim()
+    if (!text) return null
+    try {
+        const url = new URL(
+            /^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`,
+        )
+        return url.protocol === 'https:' || url.protocol === 'http:' ?
+                url.href.replace(/\/$/, '')
+            :   null
+    } catch {
+        return null
+    }
+}
+
+export async function homepageAnswers(
+    ctx: Ctx,
+    raw: string,
+): Promise<{ url: string; status: number } | null> {
+    const url = normalizeHomepage(raw)
+    if (!url) return null
+    const key = `tier-homepage-${url}`
+    const cached = await ctx.cache.read(key)
+    let status: number | null | undefined
+    if (cached && ctx.now().getTime() - cached.at.getTime() < HOMEPAGE_TTL_MS)
+        try {
+            status = (JSON.parse(cached.text) as { status: number | null })
+                .status
+        } catch {
+            status = undefined
+        }
+    if (status === undefined) {
+        try {
+            const response = await ctx.fetch(url, {
+                method: 'HEAD',
+                redirect: 'follow',
+                signal: AbortSignal.timeout(8_000),
+            })
+            status = response.status
+        } catch {
+            status = null
+        }
+        await ctx.cache.write(key, JSON.stringify({ status }))
+    }
+    const answers =
+        status !== null
+        && (status < 400 || status === 401 || status === 403 || status === 405)
+    return answers ? { url, status: status as number } : null
+}
+
+const escapePattern = (text: string): string =>
+    text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+export async function namedByDeployment(
+    ctx: Ctx,
+    repo: string | null,
+    host: string | null,
+    others: readonly { id: string; path: string }[],
+): Promise<{ app: string; via: string } | null> {
+    const slug =
+        repo ?
+            new RegExp(`(?<![\\w.-])${escapePattern(repo)}(?![\\w.-])`, 'i')
+        :   null
+    for (const other of others) {
+        if (slug) {
+            const flake = await ctx.readFile(`${other.path}/flake.nix`)
+            if (flake && slug.test(flake))
+                return { app: other.id, via: 'a flake input' }
+            const composes = [
+                ...(await ctx.glob('*compose*.{yml,yaml}', other.path)),
+                ...(await ctx.glob('*/*compose*.{yml,yaml}', other.path)),
+            ]
+            for (const file of composes) {
+                const text = await ctx.readFile(`${other.path}/${file}`)
+                if (text && slug.test(text))
+                    return { app: other.id, via: `a service in ${file}` }
+            }
+        }
+        if (host) {
+            const hostPattern = new RegExp(
+                `(?<![\\w.-])${escapePattern(host)}(?![\\w.-])`,
+                'i',
+            )
+            const caddies = [
+                ...(await ctx.glob('Caddyfile*', other.path)),
+                ...(await ctx.glob('*.caddy', other.path)),
+                ...(await ctx.glob('*/Caddyfile*', other.path)),
+            ]
+            for (const file of caddies) {
+                const text = await ctx.readFile(`${other.path}/${file}`)
+                if (text && hostPattern.test(text))
+                    return { app: other.id, via: `a site in ${file}` }
+            }
+        }
+    }
+    return null
 }
 
 export async function namedByApp(
@@ -169,6 +279,24 @@ export async function collectTierSignals(
             homepage = null
         }
     }
+    const homepageAnswer =
+        homepage ? await homepageAnswers(ctx, homepage) : null
+    let namedBy = origin.namedBy ?? null
+    let namedVia = origin.namedVia ?? null
+    if (!namedBy && origin.others && origin.others.length > 0) {
+        const host =
+            homepage ?
+                new URL(normalizeHomepage(homepage) ?? 'http://-').hostname
+            :   null
+        const named = await namedByDeployment(
+            ctx,
+            origin.repo ?? null,
+            host && host !== '-' ? host : null,
+            origin.others,
+        )
+        namedBy = named?.app ?? null
+        namedVia = named?.via ?? null
+    }
     return {
         lastCommitDays:
             lastAt ?
@@ -181,8 +309,10 @@ export async function collectTierSignals(
             /^(?:Dockerfile|Containerfile)(?:\..+)?$/.test(file),
         ),
         homepage,
+        homepageAnswer,
         deployRun,
-        namedBy: origin.namedBy ?? null,
+        namedBy,
+        namedVia,
     }
 }
 
@@ -194,6 +324,5 @@ export async function guessRepoTier(
     others: readonly { id: string; path: string }[],
 ): Promise<TierGuess> {
     const repo = remote && /github\.com/.test(remoteUrl ?? '') ? remote : null
-    const namedBy = repo ? await namedByApp(ctx, repo, others) : null
-    return guessTier(await collectTierSignals(ctx, root, { repo, namedBy }))
+    return guessTier(await collectTierSignals(ctx, root, { repo, others }))
 }

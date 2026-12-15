@@ -23,7 +23,8 @@ import { planFix } from '../fix/index.ts'
 import { deliver } from '../notify/channels.ts'
 import { type Message } from '../notify/types.ts'
 import type { Ctx } from '../core/ctx.ts'
-import { couldNotRunLines, plural, table, wrap } from './format.ts'
+import { couldNotRunLines, plural, wrap } from './format.ts'
+import { archivedLines, tierTable } from './tier-text.ts'
 import { writeUnit } from './unit.ts'
 import type { CliIo } from './run.ts'
 
@@ -186,22 +187,34 @@ export async function runInit(
     if (found.candidates.length === 0)
         say(`  no new repositories under ${dirs.join(', ')}`)
     else {
-        say(
-            table(
-                [
-                    ['#', 'NAME', 'TIER', 'WHY', 'LAST COMMIT'],
-                    ...found.candidates.map((c, i) => [
-                        String(i + 1),
-                        c.name,
-                        c.tier,
-                        c.tierReasons.join('; '),
-                        c.lastCommit?.slice(0, 10) ?? 'never',
-                    ]),
-                ],
-                undefined,
-                [3],
-            ),
-        )
+        const shown = found.candidates.filter((c) => c.tier !== 'archived')
+        if (shown.length > 0)
+            say(
+                tierTable(
+                    ['#', 'NAME', 'TIER', 'LAST COMMIT'],
+                    shown.map((c, i) => ({
+                        cells: [
+                            String(i + 1),
+                            c.name,
+                            c.tier,
+                            c.lastCommit?.slice(0, 10) ?? 'never',
+                        ],
+                        name: c.name,
+                        tier: c.tier,
+                        why: c.tierReasons,
+                    })),
+                ),
+            )
+        for (const line of archivedLines(
+            found.candidates
+                .filter((c) => c.tier === 'archived')
+                .map((c) => ({
+                    name: c.name,
+                    path: c.path,
+                    why: c.tierReasons,
+                })),
+        ))
+            say(line)
         const fallback = 'active'
         const answer =
             options.select
@@ -210,14 +223,14 @@ export async function runInit(
                 fallback,
             ))
         const picks = answer.split(',').map((x) => x.trim())
-        selected = found.candidates.filter((c, i) =>
+        selected = found.candidates.filter((c) =>
             picks.some(
                 (p) =>
                     p === 'all'
                     || (p === 'active' && c.tier !== 'archived')
                     || p === c.tier
                     || p === c.name
-                    || p === String(i + 1),
+                    || p === String(shown.indexOf(c) + 1),
             ),
         )
         if (answer === 'none') selected = []

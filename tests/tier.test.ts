@@ -1,14 +1,17 @@
+import { spawnSync } from 'node:child_process'
 import { afterEach, expect, test } from 'bun:test'
 import { fakeCtx } from '../src/core/ctx.ts'
 import {
     collectTierSignals,
     guessRepoTier,
     guessTier,
+    homepageAnswers,
     namedByApp,
+    namedByDeployment,
     type TierSignals,
 } from '../src/core/tier.ts'
 import { apiRun, ghCtx } from './gh-kit.ts'
-import { type Repo, cli, makeHome, makeRepo } from './kit.ts'
+import { GIT_ENV, type Repo, cli, makeHome, makeRepo } from './kit.ts'
 
 const repos: Repo[] = []
 function repo(spec: Parameters<typeof makeRepo>[0] = {}): Repo {
@@ -32,11 +35,13 @@ const quiet: TierSignals = {
     deployConfigs: [],
     dockerfile: false,
     homepage: null,
+    homepageAnswer: null,
     deployRun: null,
     namedBy: null,
+    namedVia: null,
 }
 
-test('prod needs a sign of deployment, each one named in the reasons', () => {
+test('prod needs a sign of deployment, each one named in the reasons, strongest first', () => {
     expect(guessTier({ ...quiet, deployConfigs: ['railway.json'] })).toEqual({
         tier: 'prod',
         reasons: ['deploy config railway.json'],
@@ -46,15 +51,34 @@ test('prod needs a sign of deployment, each one named in the reasons', () => {
             ...quiet,
             dockerfile: true,
             homepage: 'https://x.dev',
+            homepageAnswer: { url: 'https://x.dev', status: 200 },
             deployRun: { workflow: 'release.yml', at: '2026-02-01T10:00:00Z' },
             namedBy: 'nixos',
+            namedVia: 'a flake input',
         }).reasons,
     ).toEqual([
-        'has a Dockerfile',
+        'its homepage https://x.dev answers (200)',
+        'nixos names it as a flake input',
         'release.yml ran on 2026-02-01',
-        'homepage https://x.dev',
-        'nixos uses it as a nix input',
     ])
+})
+
+test('a Dockerfile alone is not production, and a homepage that stays silent is said', () => {
+    expect(
+        guessTier({
+            ...quiet,
+            dockerfile: true,
+            homepage: 'https://x.dev',
+        }),
+    ).toEqual({
+        tier: 'side',
+        reasons: [
+            '4 commits in the last 30 days',
+            'no sign of a deployment',
+            'its homepage https://x.dev does not answer',
+            'a Dockerfile alone does not mean it is deployed',
+        ],
+    })
 })
 
 test('without a sign of deployment an active repo is side and says why', () => {
@@ -106,17 +130,110 @@ test('only a release or deploy workflow run of the last 90 days counts', async (
     expect(found.lastCommitDays).toBe(0)
 })
 
+function withFetch(
+    ctx: ReturnType<typeof ghCtx>,
+    answers: Record<string, number>,
+    seen: { url: string; method?: string }[] = [],
+) {
+    return {
+        ...ctx,
+        async fetch(input: string | URL, init?: RequestInit) {
+            seen.push({ url: String(input), method: init?.method })
+            const status = answers[String(input)]
+            if (status === undefined) throw new Error('no route')
+            return new Response('', { status })
+        },
+    }
+}
+
 test('a workflow file that never ran is no evidence, and the homepage comes from the remote', async () => {
     const r = repo({ files: { '.github/workflows/release.yml': '' } })
     const signals = await collectTierSignals(
-        ghCtx(inDays(0), { info: { homepage: 'https://x.dev' } }),
+        withFetch(ghCtx(inDays(0), { info: { homepage: 'https://x.dev' } }), {
+            'https://x.dev': 200,
+        }),
         r.path,
         { repo: 'o/r' },
     )
     expect(signals).toMatchObject({
         deployRun: null,
         homepage: 'https://x.dev',
+        homepageAnswer: { url: 'https://x.dev', status: 200 },
     })
+})
+
+test('a homepage without a scheme gets one, is asked once with HEAD and the answer is kept for 7 days', async () => {
+    const seen: { url: string; method?: string }[] = []
+    const ctx = fakeCtx({ now: '2026-03-01T00:00:00Z' })
+    const probe = {
+        ...ctx,
+        async fetch(input: string | URL, init?: RequestInit) {
+            seen.push({ url: String(input), method: init?.method })
+            return new Response('', { status: 200 })
+        },
+    }
+    expect(await homepageAnswers(probe, 'kilorep.com')).toEqual({
+        url: 'https://kilorep.com',
+        status: 200,
+    })
+    await homepageAnswers(probe, 'https://kilorep.com/')
+    expect(seen).toEqual([{ url: 'https://kilorep.com', method: 'HEAD' }])
+    ctx.advance(8 * 86_400_000)
+    await homepageAnswers(probe, 'kilorep.com')
+    expect(seen).toHaveLength(2)
+})
+
+test('a homepage that errors or says 404 or 500 is not an answer', async () => {
+    const ctx = fakeCtx({ now: '2026-03-01T00:00:00Z' })
+    const status = (code: number) => ({
+        ...ctx,
+        async fetch() {
+            return new Response('', { status: code })
+        },
+    })
+    expect(await homepageAnswers(status(404), 'a.example.com')).toBeNull()
+    expect(await homepageAnswers(status(503), 'b.example.com')).toBeNull()
+    expect(await homepageAnswers(status(403), 'c.example.com')).toMatchObject({
+        status: 403,
+    })
+    expect(
+        await homepageAnswers(
+            {
+                ...ctx,
+                async fetch() {
+                    throw new Error('dns')
+                },
+            },
+            'd.example.com',
+        ),
+    ).toBeNull()
+})
+
+test('a repo named in another registered repo compose or Caddy file is deployed', async () => {
+    const ctx = fakeCtx({
+        files: {
+            '/infra/flake.nix': 'inputs.x.url = "github:me/other";',
+            '/infra/compose.yml':
+                'services:\n  web:\n    image: ghcr.io/me/shop:latest\n',
+            '/edge/Caddyfile':
+                'shop.example.com {\n  reverse_proxy web:3000\n}\n',
+        },
+    })
+    const others = [
+        { id: 'infra', path: '/infra' },
+        { id: 'edge', path: '/edge' },
+    ]
+    expect(await namedByDeployment(ctx, 'me/shop', null, others)).toEqual({
+        app: 'infra',
+        via: 'a service in compose.yml',
+    })
+    expect(
+        await namedByDeployment(ctx, 'me/blog', 'shop.example.com', others),
+    ).toEqual({ app: 'edge', via: 'a site in Caddyfile' })
+    expect(
+        await namedByDeployment(ctx, 'me/blog', 'blog.example.com', others),
+    ).toBeNull()
+    expect(await namedByDeployment(ctx, 'me/sho', null, others)).toBeNull()
 })
 
 test('a repo is prod when another registered repo names it as a nix input', async () => {
@@ -138,7 +255,10 @@ test('a repo is prod when another registered repo names it as a nix input', asyn
 
 test('guessRepoTier reads GitHub only for github.com remotes', async () => {
     const r = repo()
-    const ctx = ghCtx(inDays(0), { info: { homepage: 'https://x.dev' } })
+    const ctx = withFetch(
+        ghCtx(inDays(0), { info: { homepage: 'https://x.dev' } }),
+        { 'https://x.dev': 200 },
+    )
     const github = await guessRepoTier(
         ctx,
         r.path,
@@ -165,8 +285,56 @@ test('discover shows why each repo got its tier', () => {
             .slice(0, -1)
             .join('/')
         const out = cli(home, ['discover', parent, '--depth', '1']).stdout
-        expect(out).toContain('WHY')
+        expect(out).toContain('Why each tier')
         expect(out).toContain('deploy config railway.json')
+    } finally {
+        home.cleanup()
+    }
+})
+
+test('discover never proposes a TEST repo, and lists archived ones as skipped with the way to add them', () => {
+    const home = makeHome()
+    try {
+        const first = repo({ name: 'shop', files: { 'railway.json': '{}' } })
+        const parent = first.path.split('/').slice(0, -1).join('/')
+        const demo = makeRepo({ name: 'TEST-demo', parent })
+        const old = makeRepo({ name: 'old-site', parent })
+        spawnSync(
+            'git',
+            ['commit', '--amend', '--no-edit', '--allow-empty', '-q'],
+            {
+                cwd: old.path,
+                env: {
+                    ...process.env,
+                    ...GIT_ENV,
+                    GIT_COMMITTER_DATE: '2020-01-01T00:00:00Z',
+                },
+            },
+        )
+        repos.push(demo, old)
+        const out = cli(home, ['discover', parent, '--depth', '1']).stdout
+        expect(out).toContain('shop')
+        expect(out).not.toContain('TEST-demo ')
+        expect(out).toContain('skipped 1 (test repository)')
+        expect(out).toContain('skipped: archived (1)')
+        expect(out).toContain('maintain add <path>')
+        expect(out).toContain(`old-site: no commit for`)
+        expect(out).toContain(old.path)
+    } finally {
+        home.cleanup()
+    }
+})
+
+test('status shows the whole reason of a tier, never cut in the middle', () => {
+    const home = makeHome()
+    try {
+        const r = repo({
+            files: { 'railway.json': '{}', Procfile: '', 'fly.toml': '' },
+        })
+        cli(home, ['add', r.path])
+        const out = cli(home, ['apps']).stdout.replaceAll(/\s+/g, ' ')
+        expect(out).toContain('deploy config railway.json, fly.toml, Procfile')
+        expect(out).not.toContain('…')
     } finally {
         home.cleanup()
     }

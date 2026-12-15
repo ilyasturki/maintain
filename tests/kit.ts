@@ -7,7 +7,7 @@ import type { SeedSpec } from './seed.ts'
 export { fakeCtx, type FakeCtx, type FakeCtxOptions } from '../src/core/ctx.ts'
 export type { SeedSpec } from './seed.ts'
 
-const GIT_ENV = {
+export const GIT_ENV = {
     GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_CONFIG_SYSTEM: '/dev/null',
     GIT_AUTHOR_NAME: 'Test',

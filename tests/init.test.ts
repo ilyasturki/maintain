@@ -30,7 +30,7 @@ async function cliAsync(home: Home, args: string[]): Promise<string> {
 
 function fleet(): { dir: string; home: Home; cleanup(): void } {
     const dir = mkdtempSync(join(tmpdir(), 'maintain-fleet-'))
-    const repos = ['TEST-one', 'TEST-two'].map((name) =>
+    const repos = ['app-one', 'app-two'].map((name) =>
         makeRepo({
             name,
             parent: dir,
