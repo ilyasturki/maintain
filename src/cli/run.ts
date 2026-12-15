@@ -152,7 +152,8 @@ Commands:
   resume [app]                  lift a pause
   log [app] [--limit n]         the audit log, oldest first
   serve [--port n] [--host h]   web app and JSON API (default 127.0.0.1:4680);
-                                off loopback it needs MAINTAIN_TOKEN or [web] token
+                                off loopback it needs MAINTAIN_TOKEN or [web] token,
+                                and a set token is required on loopback too
   run                           one tick now: scan what is due, check production,
                                 fix what is allowed, review when due, notify
   due                           what runs when: last run, next run and why

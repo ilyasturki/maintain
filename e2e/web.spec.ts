@@ -559,23 +559,55 @@ test.describe('token gate', () => {
             host: '0.0.0.0',
             token: 'sekret-token-123',
         })
+        const violations: string[] = []
+        page.on('console', (message) => {
+            if (/content security policy/i.test(message.text()))
+                violations.push(message.text())
+        })
         try {
             expect((await fetch(`${url}/api/status`)).status).toBe(401)
-            const login = await fetch(`${url}/login?token=sekret-token-123`, {
+            const legacy = await fetch(`${url}/login?token=sekret-token-123`, {
                 redirect: 'manual',
             })
-            expect(login.status).toBe(303)
-            await page.goto(`${url}/login?token=sekret-token-123`)
+            expect(legacy.status).toBe(200)
+            expect(legacy.headers.get('set-cookie')).toBeNull()
+            await page.goto(`${url}/`)
+            await expect(page.getByText('This page is locked')).toBeVisible()
+            await page.getByRole('link', { name: 'Log in' }).click()
+            await page.getByLabel('Token').fill('wrong')
+            await page.getByRole('button', { name: 'Log in' }).click()
+            await expect(page.getByText('Wrong token.')).toBeVisible()
+            await page.goto(`${url}/login`)
+            await page.getByLabel('Token').fill('sekret-token-123')
+            await page.getByRole('button', { name: 'Log in' }).click()
             await expect(page.getByRole('heading', { level: 1 })).toHaveText(
                 '7 waiting for you',
             )
-            expect(
-                (
-                    await fetch(`${url}/login?token=wrong`, {
-                        redirect: 'manual',
-                    })
-                ).status,
-            ).toBe(401)
+            expect(violations).toEqual([])
+        } finally {
+            child.kill()
+            home.cleanup()
+        }
+    })
+
+    test('a token set on loopback is enforced too', async ({ page }) => {
+        const home = makeHome()
+        seed(home, fixtureSpec())
+        const { url, child } = await startServe(home, {
+            token: 'sekret-token-123',
+        })
+        try {
+            expect((await fetch(`${url}/api/status`)).status).toBe(401)
+            await page.goto(`${url}/login`)
+            await page.getByLabel('Token').fill('sekret-token-123')
+            await page.getByRole('button', { name: 'Log in' }).click()
+            await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+                '7 waiting for you',
+            )
+            const cookie = (await page.context().cookies(url))[0]
+            expect(cookie?.value).not.toContain('sekret')
+            expect(cookie?.httpOnly).toBe(true)
+            expect(cookie?.sameSite).toBe('Strict')
         } finally {
             child.kill()
             home.cleanup()

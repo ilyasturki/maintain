@@ -99,10 +99,11 @@ function setup(token: string | null = null, host = '127.0.0.1') {
             },
         ],
     })
+    const ctx = fakeCtx({ now: NOW })
     const server = startServer({
         env: {
             db,
-            ctx: fakeCtx({ now: NOW }),
+            ctx,
             configDir: '/nonexistent',
             version: '1',
             home: '/nonexistent',
@@ -123,7 +124,7 @@ function setup(token: string | null = null, host = '127.0.0.1') {
             headers: { 'x-maintain': '1', origin: base, ...headers },
             body: body === undefined ? undefined : JSON.stringify(body),
         })
-    return { db, ids, server, base, post }
+    return { db, ids, server, base, post, ctx }
 }
 
 test('the inbox lists what waits, what was done alone and the footer', async () => {
@@ -313,33 +314,185 @@ test('an app detail lists its watchers with the last run, the next run and the l
     }
 })
 
-test('off loopback the server needs a token, set as a cookie by /login', async () => {
+const form = (token: string) => ({
+    method: 'POST',
+    redirect: 'manual' as const,
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ token }).toString(),
+})
+
+async function sessionCookie(base: string, token: string): Promise<string> {
+    const ok = await fetch(`${base}/login`, form(token))
+    expect(ok.status).toBe(303)
+    return (ok.headers.get('set-cookie') ?? '').split(';')[0] as string
+}
+
+test('off loopback the server needs a token', () => {
     expect(() => setup(null, '0.0.0.0')).toThrow(/without a token/)
-    const { server, base } = setup('s3cret', '0.0.0.0')
+})
+
+test('a token set on loopback is required too, and POST /login gives a session cookie', async () => {
+    const { server, base } = setup('s3cret')
     try {
         expect((await fetch(`${base}/api/inbox`)).status).toBe(401)
-        expect((await fetch(`${base}/`)).status).toBe(401)
-        expect(
-            (await fetch(`${base}/login?token=nope`, { redirect: 'manual' }))
-                .status,
-        ).toBe(401)
-        const ok = await fetch(`${base}/login?token=s3cret`, {
-            redirect: 'manual',
-        })
-        expect(ok.status).toBe(303)
-        const cookie = (ok.headers.get('set-cookie') ?? '').split(
-            ';',
-        )[0] as string
+        const locked = await fetch(`${base}/`)
+        expect(locked.status).toBe(401)
+        expect(await locked.text()).toContain('href="/login"')
+        const cookie = await sessionCookie(base, 's3cret')
         expect(
             (await fetch(`${base}/api/inbox`, { headers: { cookie } })).status,
         ).toBe(200)
         expect(
             (
                 await fetch(`${base}/api/inbox`, {
-                    headers: { cookie: 'maintain_token=wrong' },
+                    headers: { cookie: 'maintain_session=wrong' },
                 })
             ).status,
         ).toBe(401)
+        const json = await fetch(`${base}/login`, {
+            method: 'POST',
+            redirect: 'manual',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ token: 's3cret' }),
+        })
+        expect(json.status).toBe(303)
+    } finally {
+        server.stop(true)
+    }
+})
+
+test('with no token on loopback nothing is gated', async () => {
+    const { server, base } = setup(null)
+    try {
+        expect((await fetch(`${base}/api/inbox`)).status).toBe(200)
+    } finally {
+        server.stop(true)
+    }
+})
+
+test('the session cookie is an opaque id with strict flags, Secure behind https', async () => {
+    const { server, base } = setup('s3cret')
+    try {
+        const plain = await fetch(`${base}/login`, form('s3cret'))
+        const set = plain.headers.get('set-cookie') ?? ''
+        expect(set).not.toContain('s3cret')
+        expect(set).toMatch(/^maintain_session=[0-9a-f]{64};/)
+        expect(set).toContain('HttpOnly')
+        expect(set).toContain('SameSite=Strict')
+        expect(set).toContain('Path=/')
+        expect(set).not.toContain('Secure')
+        const proxied = await fetch(base + '/login', {
+            ...form('s3cret'),
+            headers: {
+                ...form('s3cret').headers,
+                'x-forwarded-proto': 'https',
+            },
+        })
+        expect(proxied.headers.get('set-cookie')).toContain('; Secure')
+    } finally {
+        server.stop(true)
+    }
+})
+
+test('GET /login serves a form and ignores ?token=', async () => {
+    const { server, base } = setup('s3cret')
+    try {
+        const page = await fetch(`${base}/login?token=s3cret`, {
+            redirect: 'manual',
+        })
+        expect(page.status).toBe(200)
+        expect(page.headers.get('set-cookie')).toBeNull()
+        const text = await page.text()
+        expect(text).toContain('method="post"')
+        expect(text).not.toContain('<script')
+        expect((await fetch(`${base}/api/inbox`)).status).toBe(401)
+    } finally {
+        server.stop(true)
+    }
+})
+
+test('a wrong token is 401 and a foreign Origin is 403', async () => {
+    const { server, base } = setup('s3cret')
+    try {
+        const wrong = await fetch(`${base}/login`, form('nope'))
+        expect(wrong.status).toBe(401)
+        expect(wrong.headers.get('set-cookie')).toBeNull()
+        const foreign = await fetch(`${base}/login`, {
+            ...form('s3cret'),
+            headers: {
+                ...form('s3cret').headers,
+                origin: 'https://evil.example',
+            },
+        })
+        expect(foreign.status).toBe(403)
+    } finally {
+        server.stop(true)
+    }
+})
+
+test('login is limited to 5 attempts a minute, even with the right token', async () => {
+    const { server, base, ctx } = setup('s3cret')
+    try {
+        for (let i = 0; i < 5; i++)
+            expect((await fetch(`${base}/login`, form('nope'))).status).toBe(
+                401,
+            )
+        const blocked = await fetch(`${base}/login`, form('s3cret'))
+        expect(blocked.status).toBe(429)
+        expect(Number(blocked.headers.get('retry-after'))).toBeGreaterThan(0)
+        ctx.setNow(new Date(NOW.getTime() + 61_000))
+        expect((await fetch(`${base}/login`, form('s3cret'))).status).toBe(303)
+    } finally {
+        server.stop(true)
+    }
+})
+
+test('every response carries the security headers', async () => {
+    const { server, base } = setup('s3cret')
+    try {
+        const cookie = await sessionCookie(base, 's3cret')
+        const responses = [
+            await fetch(`${base}/api/inbox`, { headers: { cookie } }),
+            await fetch(`${base}/api/nope`, { headers: { cookie } }),
+            await fetch(`${base}/`, { headers: { cookie } }),
+            await fetch(`${base}/login`),
+            await fetch(`${base}/login`, form('nope')),
+            await fetch(`${base}/api/inbox`),
+            await fetch(`${base}/`),
+            await fetch(`${base}/`, { method: 'PUT', headers: { cookie } }),
+        ]
+        expect(responses.map((r) => r.status)).toEqual([
+            200, 404, 404, 200, 401, 401, 401, 405,
+        ])
+        for (const response of responses) {
+            expect(response.headers.get('x-content-type-options')).toBe(
+                'nosniff',
+            )
+            expect(response.headers.get('referrer-policy')).toBe('no-referrer')
+            const csp = response.headers.get('content-security-policy') ?? ''
+            expect(csp).toContain("default-src 'none'")
+            expect(csp).toContain("script-src 'self'")
+            expect(csp).toContain("frame-ancestors 'none'")
+        }
+    } finally {
+        server.stop(true)
+    }
+})
+
+test('a browser form post with Origin null is accepted only when Sec-Fetch-Site says same-origin', async () => {
+    const { server, base } = setup('s3cret')
+    try {
+        const post = (site: string) =>
+            fetch(`${base}/login`, {
+                ...form('s3cret'),
+                headers: {
+                    ...form('s3cret').headers,
+                    origin: 'null',
+                    'sec-fetch-site': site,
+                },
+            })
+        expect((await post('same-origin')).status).toBe(303)
+        expect((await post('cross-site')).status).toBe(403)
     } finally {
         server.stop(true)
     }

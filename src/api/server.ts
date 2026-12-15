@@ -1,5 +1,5 @@
 import { expiryFrom } from '../core/expiry.ts'
-import { timingSafeEqual } from 'node:crypto'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { existsSync, statSync } from 'node:fs'
 import { extname, join, normalize, sep } from 'node:path'
 import { UsageError, UserError } from '../core/errors.ts'
@@ -33,7 +33,7 @@ export type ServerOptions = {
     token?: string | null
 }
 
-export const COOKIE = 'maintain_token'
+export const COOKIE = 'maintain_session'
 
 export function isLoopbackHost(host: string): boolean {
     return LOOPBACK.has(host) || host === '::1'
@@ -60,19 +60,124 @@ function cookieOf(request: Request, name: string): string | null {
     return null
 }
 
-function login(request: Request, url: URL, token: string): Response {
-    const given = url.searchParams.get('token') ?? ''
-    if (!equal(given, token))
-        return new Response('Wrong token.', { status: 401 })
-    const secure = request.headers.get('x-forwarded-proto') === 'https'
-    return new Response(null, {
-        status: 303,
-        headers: {
-            location: '/',
-            'set-cookie': `${COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000${secure ? '; Secure' : ''}`,
-            'cache-control': 'no-store',
-        },
+const SESSION_MS = 30 * 24 * 3600_000
+const LOGIN_ATTEMPTS = 5
+const LOGIN_WINDOW_MS = 60_000
+
+const SECURITY_HEADERS: Record<string, string> = {
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'no-referrer',
+    'content-security-policy':
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+}
+
+function secured(response: Response): Response {
+    const headers = new Headers(response.headers)
+    for (const [name, value] of Object.entries(SECURITY_HEADERS))
+        headers.set(name, value)
+    return new Response(response.body, {
+        status: response.status,
+        statusText: response.statusText,
+        headers,
     })
+}
+
+function html(body: string, status = 200): Response {
+    return new Response(
+        `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>maintain</title></head><body>${body}</body></html>`,
+        {
+            status,
+            headers: {
+                'content-type': 'text/html; charset=utf-8',
+                'cache-control': 'no-store',
+            },
+        },
+    )
+}
+
+const LOGIN_FORM =
+    '<h1>maintain</h1><form method="post" action="/login"><label>Token <input type="password" name="token" autocomplete="current-password" autofocus required></label> <button type="submit">Log in</button></form>'
+
+const LOCKED_PAGE =
+    '<h1>Locked</h1><p>This page is locked. <a href="/login">Log in</a> with the token first.</p>'
+
+async function givenToken(request: Request): Promise<string> {
+    const type = request.headers.get('content-type') ?? ''
+    try {
+        if (type.includes('application/json')) {
+            const body = (await request.json()) as { token?: unknown }
+            return typeof body?.token === 'string' ? body.token : ''
+        }
+        return (await request.formData()).get('token')?.toString() ?? ''
+    } catch {
+        return ''
+    }
+}
+
+function loginOriginOk(request: Request): boolean {
+    const site = request.headers.get('sec-fetch-site')
+    if (site) return site === 'same-origin' || site === 'none'
+    return !request.headers.get('origin') || sameOrigin(request)
+}
+
+function createGate(token: string, env: QueryEnv) {
+    const sessions = new Map<string, number>()
+    let attempts: number[] = []
+
+    function valid(request: Request): boolean {
+        const id = cookieOf(request, COOKIE)
+        if (!id) return false
+        const expires = sessions.get(id)
+        if (expires === undefined) return false
+        if (expires <= env.ctx.now().getTime()) {
+            sessions.delete(id)
+            return false
+        }
+        return true
+    }
+
+    async function login(request: Request, url: URL): Promise<Response> {
+        if (request.method === 'GET' || request.method === 'HEAD')
+            return html(LOGIN_FORM)
+        if (request.method !== 'POST')
+            return new Response('Method not allowed', { status: 405 })
+        if (!loginOriginOk(request))
+            return new Response('Forbidden', { status: 403 })
+        const now = env.ctx.now().getTime()
+        attempts = attempts.filter((at) => at > now - LOGIN_WINDOW_MS)
+        if (attempts.length >= LOGIN_ATTEMPTS) {
+            const wait = Math.ceil(
+                ((attempts[0] as number) + LOGIN_WINDOW_MS - now) / 1000,
+            )
+            return new Response('Too many attempts. Try again later.', {
+                status: 429,
+                headers: { 'retry-after': String(Math.max(1, wait)) },
+            })
+        }
+        attempts.push(now)
+        if (!equal(await givenToken(request), token))
+            return html(
+                '<p>Wrong token. <a href="/login">Try again</a>.</p>',
+                401,
+            )
+        for (const [id, expires] of sessions)
+            if (expires <= now) sessions.delete(id)
+        const id = randomBytes(32).toString('hex')
+        sessions.set(id, now + SESSION_MS)
+        const secure =
+            request.headers.get('x-forwarded-proto') === 'https'
+            || url.protocol === 'https:'
+        return new Response(null, {
+            status: 303,
+            headers: {
+                location: '/',
+                'set-cookie': `${COOKIE}=${id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_MS / 1000}${secure ? '; Secure' : ''}`,
+                'cache-control': 'no-store',
+            },
+        })
+    }
+
+    return { valid, login }
 }
 
 async function readBody(
@@ -313,58 +418,52 @@ function serveUi(uiDir: string | null, pathname: string): Response {
 
 export function startServer(options: ServerOptions): Bun.Server<undefined> {
     requireTokenFor(options.host, options.token ?? null)
+    const gate = options.token ? createGate(options.token, options.env) : null
+    async function handle(request: Request): Promise<Response> {
+        const url = new URL(request.url)
+        try {
+            if (gate && url.pathname === '/login')
+                return await gate.login(request, url)
+            if (gate && !gate.valid(request))
+                return (
+                        url.pathname === '/api'
+                            || url.pathname.startsWith('/api/')
+                    ) ?
+                        json(
+                            {
+                                error: 'unauthorized: log in at /login first',
+                            },
+                            401,
+                        )
+                    :   html(LOCKED_PAGE, 401)
+            if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
+                if (!hostIsAllowed(request, options.host))
+                    return json(
+                        { error: 'forbidden: unexpected Host header' },
+                        403,
+                    )
+                return await api(request, url, options.env)
+            }
+            if (request.method !== 'GET' && request.method !== 'HEAD')
+                return new Response('Method not allowed', { status: 405 })
+            return serveUi(options.uiDir, url.pathname)
+        } catch (error) {
+            if (error instanceof TransitionError)
+                return json({ error: error.message }, 409)
+            if (error instanceof UsageError)
+                return json({ error: error.message }, 400)
+            if (error instanceof UserError)
+                return json({ error: error.message }, 404)
+            options.env.ctx.log('error', String(error))
+            return json({ error: 'internal error' }, 500)
+        }
+    }
+
     return Bun.serve({
         port: options.port,
         hostname: options.host,
         async fetch(request) {
-            const url = new URL(request.url)
-            try {
-                const token = options.token ?? null
-                if (token && url.pathname === '/login')
-                    return login(request, url, token)
-                if (
-                    token
-                    && !isLoopbackHost(options.host)
-                    && !equal(cookieOf(request, COOKIE) ?? '', token)
-                )
-                    return url.pathname.startsWith('/api/') ?
-                            json(
-                                {
-                                    error: 'unauthorized: open /login?token=… first',
-                                },
-                                401,
-                            )
-                        :   new Response(
-                                'Locked. Open /login?token=<your token> once on this device.',
-                                {
-                                    status: 401,
-                                    headers: { 'content-type': 'text/plain' },
-                                },
-                            )
-                if (
-                    url.pathname === '/api'
-                    || url.pathname.startsWith('/api/')
-                ) {
-                    if (!hostIsAllowed(request, options.host))
-                        return json(
-                            { error: 'forbidden: unexpected Host header' },
-                            403,
-                        )
-                    return await api(request, url, options.env)
-                }
-                if (request.method !== 'GET' && request.method !== 'HEAD')
-                    return new Response('Method not allowed', { status: 405 })
-                return serveUi(options.uiDir, url.pathname)
-            } catch (error) {
-                if (error instanceof TransitionError)
-                    return json({ error: error.message }, 409)
-                if (error instanceof UsageError)
-                    return json({ error: error.message }, 400)
-                if (error instanceof UserError)
-                    return json({ error: error.message }, 404)
-                options.env.ctx.log('error', String(error))
-                return json({ error: 'internal error' }, 500)
-            }
+            return secured(await handle(request))
         },
     })
 }

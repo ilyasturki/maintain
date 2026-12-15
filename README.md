@@ -457,6 +457,7 @@ minReleaseAgeDays = 5
 A POST needs the header `x-maintain: 1` and an `Origin` that matches the host, so another site open in the browser cannot trigger one.
 A request whose `Host` is not loopback is refused while the server is bound to loopback, which stops DNS rebinding.
 Errors are `{ "error": "..." }` with 400, 403, 404 or 409.
+With a token set (`MAINTAIN_TOKEN` or `[web] token`) the server asks for it on loopback too, so a reverse proxy to `127.0.0.1` gets no free pass. Open `/login` and submit the token in the form (`POST /login`; `/login?token=` no longer works). The browser then holds a random session id in an `HttpOnly`, `SameSite=Strict` cookie (30 days, never the token itself) and every response carries `nosniff`, `no-referrer` and a strict `Content-Security-Policy`. Login is limited to 5 attempts a minute; the 6th gets 429.
 
 ### The test kit
 
