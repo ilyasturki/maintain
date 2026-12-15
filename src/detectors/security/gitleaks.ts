@@ -7,6 +7,7 @@ import {
     allowLine,
     isAllowed,
     isFixture,
+    notInstalled,
     securityConfig,
     trackedFiles,
 } from './common.ts'
@@ -54,34 +55,27 @@ async function config(ctx: Ctx, app: App): Promise<string> {
 
 async function leaks(ctx: Ctx, app: App, mode: 'dir' | 'git') {
     const { allow } = await securityConfig(ctx, app)
-    let result
-    try {
-        result = await ctx.exec(
-            'gitleaks',
-            [
-                mode,
-                '.',
-                '--report-format',
-                'json',
-                '--report-path',
-                '-',
-                '--redact',
-                '--no-banner',
-                '--exit-code',
-                '0',
-            ],
-            {
-                cwd: app.path,
-                timeoutMs: 600_000,
-                env: { GITLEAKS_CONFIG_TOML: await config(ctx, app) },
-            },
-        )
-    } catch (error) {
-        throw new Error(
-            `gitleaks could not run (${(error as Error).message}): install it or enter the nix dev shell`,
-            { cause: error },
-        )
-    }
+    const result = await ctx.exec(
+        'gitleaks',
+        [
+            mode,
+            '.',
+            '--report-format',
+            'json',
+            '--report-path',
+            '-',
+            '--redact',
+            '--no-banner',
+            '--exit-code',
+            '0',
+        ],
+        {
+            cwd: app.path,
+            timeoutMs: 600_000,
+            env: { GITLEAKS_CONFIG_TOML: await config(ctx, app) },
+        },
+    )
+    if (result.missing) throw new Error(notInstalled('gitleaks'))
     if (result.timedOut) throw new Error('gitleaks timed out')
     if (result.code !== 0)
         throw new Error(

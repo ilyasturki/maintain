@@ -57,17 +57,11 @@ export async function githubRepo(app: App, ctx: Ctx): Promise<string | null> {
 }
 
 export async function gh(ctx: Ctx, args: string[]): Promise<string> {
-    let result
-    try {
-        result = await ctx.exec('gh', args, { timeoutMs: 60_000 })
-    } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code
-        if (code === 'ENOENT' || /ENOENT|not found/i.test(String(error)))
-            throw new GhError(
-                'gh is not installed: the CI and hygiene detectors read GitHub through it',
-            )
-        throw error
-    }
+    const result = await ctx.exec('gh', args, { timeoutMs: 60_000 })
+    if (result.missing)
+        throw new GhError(
+            'gh is not installed: the CI and hygiene detectors read GitHub through it',
+        )
     if (result.timedOut) throw new GhError(`gh ${args[0]} timed out`)
     if (result.code === 0) return result.stdout
     const stderr = result.stderr.trim()

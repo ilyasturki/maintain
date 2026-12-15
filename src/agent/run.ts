@@ -140,6 +140,10 @@ export async function runAgent<T>(
         error: null,
         raw: result.stdout,
     }
+    if (result.missing) {
+        out.error = `${result.missing} is not installed`
+        return out
+    }
     if (result.timedOut) {
         out.error = `the agent did not finish within ${Math.max(1, Math.round(request.timeoutMs / 1000))} s and was stopped`
         return out

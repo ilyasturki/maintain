@@ -39,6 +39,7 @@ type Probe = { present: boolean; code: number | null; stdout: string }
 async function probe(ctx: Ctx, cmd: string, args: string[]): Promise<Probe> {
     try {
         const result = await ctx.exec(cmd, args, { timeoutMs: 15_000 })
+        if (result.missing) return { present: false, code: null, stdout: '' }
         return { present: true, code: result.code, stdout: result.stdout }
     } catch {
         return { present: false, code: null, stdout: '' }

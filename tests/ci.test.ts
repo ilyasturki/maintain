@@ -365,9 +365,13 @@ test('redact masks tokens, keys, bearer values and private keys', () => {
 test('a missing or logged-out gh is a failed run with a clear error', async () => {
     const r = repo()
     githubRepoFixture(r)
-    const missing = Object.assign(new Error('spawn gh ENOENT'), {
-        code: 'ENOENT',
-    })
+    const missing = {
+        code: 127,
+        stdout: '',
+        stderr: 'Executable not found in $PATH: "gh"',
+        timedOut: false,
+        missing: 'gh',
+    }
     await expect(
         ciRed.run(appOf(r), ghCtx(NOW, { fail: missing })),
     ).rejects.toThrow('gh is not installed')

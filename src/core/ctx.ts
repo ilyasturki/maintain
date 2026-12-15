@@ -18,6 +18,7 @@ export type ExecResult = {
     stdout: string
     stderr: string
     timedOut: boolean
+    missing?: string
 }
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error'
@@ -123,20 +124,35 @@ export function realCtx(
             },
         },
         async exec(cmd, args, opts = {}) {
-            const proc = Bun.spawn([cmd, ...args], {
-                cwd: opts.cwd,
-                env:
-                    opts.cleanEnv ? (opts.env as Record<string, string>)
-                    : opts.env ? { ...process.env, ...opts.env }
-                    : process.env,
-                stdin:
-                    opts.input === undefined ?
-                        'ignore'
-                    :   new Blob([opts.input]),
-                stdout: 'pipe',
-                stderr: 'pipe',
-                detached: opts.group === true,
-            })
+            const spawn = () =>
+                Bun.spawn([cmd, ...args], {
+                    cwd: opts.cwd,
+                    env:
+                        opts.cleanEnv ? (opts.env as Record<string, string>)
+                        : opts.env ? { ...process.env, ...opts.env }
+                        : process.env,
+                    stdin:
+                        opts.input === undefined ?
+                            'ignore'
+                        :   new Blob([opts.input]),
+                    stdout: 'pipe',
+                    stderr: 'pipe',
+                    detached: opts.group === true,
+                })
+            let proc: ReturnType<typeof spawn>
+            try {
+                proc = spawn()
+            } catch (error) {
+                if (/Executable not found/.test((error as Error).message))
+                    return {
+                        code: 127,
+                        stdout: '',
+                        stderr: `Executable not found in $PATH: "${cmd}"`,
+                        timedOut: false,
+                        missing: cmd,
+                    }
+                throw error
+            }
             const signal = (name: NodeJS.Signals): void => {
                 try {
                     if (opts.group) process.kill(-proc.pid, name)

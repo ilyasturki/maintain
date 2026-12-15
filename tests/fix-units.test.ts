@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { agentArgs, agentEnv, parseReset, runAgent } from '../src/agent/run.ts'
 import { FIX_SCHEMA, validate } from '../src/agent/schema.ts'
-import { realCtx } from '../src/core/ctx.ts'
+import { fakeCtx, realCtx } from '../src/core/ctx.ts'
 import { DEFAULT_FIX_LIMITS } from '../src/core/policy.ts'
 import { commitMessage } from '../src/fix/body.ts'
 import { branchFor } from '../src/fix/clone.ts'
@@ -489,19 +489,49 @@ test('a gave_up finding comes back only through the fix path', () => {
 })
 
 test('dependencies are installed from the lockfile in the clone, and only when there is one', async () => {
-    const ctx = realCtx({ quiet: true })
-    expect(await installDependencies(ctx, temp(), 60_000)).toBeNull()
-    expect(
-        await installDependencies(ctx, temp({ 'package.json': '{}' }), 60_000),
-    ).toBeNull()
-    const dir = temp({
-        'package.json': '{"name":"x"}',
-        'package-lock.json': JSON.stringify({
-            name: 'x',
-            lockfileVersion: 3,
-            packages: { '': { name: 'x' } },
-        }),
+    const dir = '/clone'
+    const installed = async (files: string[], exec = {}) => {
+        const ctx = fakeCtx({
+            files: Object.fromEntries(files.map((f) => [`${dir}/${f}`, ''])),
+            exec,
+        })
+        return { run: await installDependencies(ctx, dir, 60_000), ctx }
+    }
+    expect((await installed([])).run).toBeNull()
+    expect((await installed(['package.json'])).run).toBeNull()
+    const npm = await installed(['package.json', 'package-lock.json'], {
+        'npm ci': { stdout: 'added 1 package' },
     })
-    const run = await installDependencies(ctx, dir, 60_000)
-    expect(run?.ok).toBe(true)
+    expect(npm.run?.ok).toBe(true)
+    expect(npm.ctx.calls.filter((c) => c.kind === 'exec')).toHaveLength(1)
+    const bun = await installed(['package.json', 'bun.lock'], {
+        'bun install --frozen-lockfile': {
+            code: 1,
+            stderr: 'lockfile changed',
+        },
+    })
+    expect(bun.run?.ok).toBe(false)
+})
+
+test('a tool that is not installed is a failed run naming it, never a throw', async () => {
+    const result = await realCtx({ quiet: true }).exec(
+        'maintain-no-such-tool',
+        ['--version'],
+    )
+    expect(result).toMatchObject({
+        code: 127,
+        missing: 'maintain-no-such-tool',
+        timedOut: false,
+    })
+    expect(result.stderr).toContain('maintain-no-such-tool')
+    const run = await installDependencies(
+        {
+            ...fakeCtx({ files: { '/c/package.json': '', '/c/bun.lock': '' } }),
+            exec: async () => result,
+        },
+        '/c',
+        1000,
+    )
+    expect(run?.ok).toBe(false)
+    expect(run?.output).toContain('maintain-no-such-tool')
 })

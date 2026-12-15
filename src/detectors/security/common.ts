@@ -51,6 +51,9 @@ export function basename(path: string): string {
     return path.slice(path.lastIndexOf('/') + 1)
 }
 
+export const notInstalled = (tool: string): string =>
+    `${tool} could not run (Executable not found in $PATH: "${tool}"): install it or enter the nix dev shell`
+
 export async function run(
     ctx: Ctx,
     tool: string,
@@ -58,15 +61,8 @@ export async function run(
     cwd: string,
     timeoutMs = 300_000,
 ) {
-    let result
-    try {
-        result = await ctx.exec(tool, args, { cwd, timeoutMs })
-    } catch (error) {
-        throw new Error(
-            `${tool} could not run (${(error as Error).message}): install it or enter the nix dev shell`,
-            { cause: error },
-        )
-    }
+    const result = await ctx.exec(tool, args, { cwd, timeoutMs })
+    if (result.missing) throw new Error(notInstalled(tool))
     if (result.timedOut) throw new Error(`${tool} timed out`)
     return result
 }

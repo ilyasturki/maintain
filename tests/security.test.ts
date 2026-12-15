@@ -289,7 +289,14 @@ test('secret: a gitleaks crash or missing binary fails the run and keeps the fin
     const missing: FakeCtx = {
         ...ctx,
         exec: async (cmd, args, opts) => {
-            if (cmd === 'gitleaks') throw new Error('not found')
+            if (cmd === 'gitleaks')
+                return {
+                    code: 127,
+                    stdout: '',
+                    stderr: 'Executable not found in $PATH: "gitleaks"',
+                    timedOut: false,
+                    missing: 'gitleaks',
+                }
             return ctx.exec(cmd, args, opts)
         },
     }
