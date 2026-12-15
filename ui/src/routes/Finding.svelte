@@ -404,6 +404,18 @@
     }
     .sticky .actions {
         padding: 0;
+        display: flex;
+        gap: 8px;
+    }
+    .sticky .actions :global(button) {
+        flex: 1;
+    }
+    .sticky .actions :global(button:first-child:not(:only-child)) {
+        order: 2;
+        flex: 2;
+    }
+    .cols {
+        padding-bottom: 96px;
     }
     @media (min-width: 900px) {
         .cols {
@@ -426,6 +438,10 @@
         }
         .sticky .actions {
             padding: 16px 0 0;
+            display: grid;
+        }
+        .cols {
+            padding-bottom: 0;
         }
         kbd {
             display: inline;

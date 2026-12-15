@@ -72,6 +72,28 @@ export function proofText(proof: Proof): string {
     return `${proof.name} ${proof.detail}`.trim()
 }
 
+export function proofChips(proofs: Proof[]): { text: string; ok: boolean }[] {
+    const merged = new Map<
+        string,
+        { text: string; ok: boolean; details: string[] }
+    >()
+    for (const proof of proofs) {
+        const base = proof.name.replace(/\s+(before|after)$/i, '').trim()
+        const detail = proof.detail
+            .replace(/^(pass|green|clean|ok)$/i, '')
+            .trim()
+        const entry = merged.get(base) ?? { text: base, ok: true, details: [] }
+        entry.ok &&= proof.ok
+        if (detail && !entry.details.includes(detail))
+            entry.details.push(detail)
+        merged.set(base, entry)
+    }
+    return [...merged.values()].map((entry) => ({
+        text: [entry.text, ...entry.details].join(' '),
+        ok: entry.ok,
+    }))
+}
+
 export const WATCHER_NAMES: Record<string, string> = {
     security: 'Security watcher',
     deps: 'Dependency watcher',

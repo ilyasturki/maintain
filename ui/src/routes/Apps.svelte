@@ -142,6 +142,7 @@
         font-size: 1rem;
     }
     .check {
+        flex: 1 1 100%;
         display: inline-flex;
         align-items: center;
         gap: 8px;

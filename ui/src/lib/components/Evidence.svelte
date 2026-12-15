@@ -81,7 +81,7 @@
         color: var(--ink2);
         min-width: 9rem;
         flex: none;
-        text-transform: capitalize;
+        font-size: 0.8125rem;
     }
     .kv b {
         font-weight: 400;
@@ -94,7 +94,7 @@
         border: 1px solid var(--rule);
         border-radius: 4px;
         padding: 10px 12px;
-        max-height: 18rem;
+        max-height: 10rem;
         overflow: auto;
         white-space: pre-wrap;
         overflow-wrap: anywhere;

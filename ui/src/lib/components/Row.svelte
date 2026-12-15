@@ -1,7 +1,7 @@
 <script lang="ts">
     import type { InboxItem } from '../../../../src/api/types.ts'
     import { perform } from '../actions.ts'
-    import { INTENT_PENDING, proofText } from '../words.ts'
+    import { INTENT_PENDING, proofChips } from '../words.ts'
     import Button from './Button.svelte'
 
     let {
@@ -35,8 +35,8 @@
                 <span class="pending">{INTENT_PENDING[item.intent]}</span>
             {:else if item.proofs.length > 0}
                 <span class="proofs mono">
-                    {#each item.proofs as proof (proof.name)}
-                        <span class:n={!proof.ok}>{proofText(proof)}</span>
+                    {#each proofChips(item.proofs) as chip (chip.text)}
+                        <span class:n={!chip.ok}>{chip.text}</span>
                     {/each}
                 </span>
             {/if}
@@ -89,6 +89,8 @@
         font-weight: 600;
         color: var(--wait);
         margin-right: 6px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
     }
     .proofs {
         display: flex;
@@ -128,7 +130,7 @@
         .row {
             grid-template-columns: minmax(0, 1fr) auto;
             gap: 0 24px;
-            align-items: center;
+            align-items: start;
             padding: 10px 0;
             min-height: 0;
         }
