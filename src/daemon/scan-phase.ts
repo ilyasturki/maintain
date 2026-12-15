@@ -163,7 +163,7 @@ export const scanPhase: Phase = {
     async run({ db, ctx, configDir, detectors, stop }) {
         const global = await loadGlobalSettings(ctx, configDir)
         const did: string[] = []
-        const guarded = withoutNix({ ...ctx, configDir })
+        const guarded = withoutNix({ ...ctx, configDir, scheduled: true })
         for (const app of listApps(db)) {
             if (stop()) break
             const plan = await planApp(ctx, app, configDir, global, detectors)

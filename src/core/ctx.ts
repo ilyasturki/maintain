@@ -34,6 +34,7 @@ export type TlsPeer = {
 
 export type Ctx = {
     configDir?: string
+    scheduled?: boolean
     tls: { peer(host: string, port: number): Promise<TlsPeer> }
     cache: {
         read(key: string): Promise<CacheEntry | null>

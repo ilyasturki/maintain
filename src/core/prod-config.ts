@@ -19,9 +19,13 @@ export type ProdApp = {
 }
 
 export const DEFAULT_VERSION_LAG_HOURS = 24
+export const DEFAULT_NETWORK_PROBE = 'https://www.cloudflare.com/cdn-cgi/trace'
+export const DEFAULT_DEPLOY_WAIT_MINUTES = 30
 
 export type ProdGlobal = {
     versionLagHours: number | null
+    networkProbe: string | null
+    deployWaitMinutes: number | null
     apps: Record<string, Partial<ProdApp>>
 }
 
@@ -31,6 +35,8 @@ export type ProdConfig = {
     expect: string | null
     version: ProdVersion | null
     versionLagHours: number
+    networkProbe: string
+    deployWaitMinutes: number
     hash: string
 }
 
@@ -63,6 +69,20 @@ function origin(file: string, key: string, value: unknown): string {
     )
         return bad()
     return parsed.origin
+}
+
+function probeUrl(file: string, key: string, value: unknown): string {
+    try {
+        const parsed = new URL(String(value))
+        if (
+            parsed.protocol === 'https:'
+            || (parsed.protocol === 'http:' && isLocalHost(parsed.hostname))
+        )
+            return parsed.href
+    } catch {
+        // reported below
+    }
+    return fail(file, key, 'an https url such as "https://example.org/"')
 }
 
 function route(file: string, key: string, value: unknown): string {
@@ -140,9 +160,20 @@ export function parseProdApp(
 
 export function parseProdGlobal(file: string, value: unknown): ProdGlobal {
     if (!isTable(value)) return fail(file, 'prod', 'a table')
-    const out: ProdGlobal = { versionLagHours: null, apps: {} }
+    const out: ProdGlobal = {
+        versionLagHours: null,
+        networkProbe: null,
+        deployWaitMinutes: null,
+        apps: {},
+    }
     for (const [key, entry] of Object.entries(value)) {
-        if (key === 'versionLagHours') {
+        if (key === 'networkProbe')
+            out.networkProbe = probeUrl(file, 'prod.networkProbe', entry)
+        else if (key === 'deployWaitMinutes') {
+            if (typeof entry !== 'number' || !(entry > 0))
+                fail(file, 'prod.deployWaitMinutes', 'a number of minutes')
+            out.deployWaitMinutes = entry as number
+        } else if (key === 'versionLagHours') {
             if (typeof entry !== 'number' || !(entry >= 0))
                 fail(file, 'prod.versionLagHours', 'a number of hours')
             out.versionLagHours = entry as number
@@ -183,6 +214,9 @@ export function resolveProd(
     }
     return {
         ...config,
+        networkProbe: global?.networkProbe ?? DEFAULT_NETWORK_PROBE,
+        deployWaitMinutes:
+            global?.deployWaitMinutes ?? DEFAULT_DEPLOY_WAIT_MINUTES,
         hash: createHash('sha256')
             .update(JSON.stringify(config))
             .digest('hex')

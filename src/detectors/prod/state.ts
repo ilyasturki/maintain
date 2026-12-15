@@ -18,7 +18,7 @@ export type Verify = {
 }
 
 export type ProdState = {
-    fails: Record<string, { n: number; since: string }>
+    fails: Record<string, { n: number; since: string; last?: string }>
     version: string | null
     verify: Verify | null
     pending: Pending[]

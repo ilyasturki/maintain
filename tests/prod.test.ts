@@ -103,7 +103,8 @@ function setup(
     return real
 }
 
-const WATCH = (extra = '') => `[prod.shop]\nurls = ["${origin}"]\n${extra}`
+const WATCH = (extra = '') =>
+    `[prod]\nnetworkProbe = "${origin}/network-probe"\n\n[prod.shop]\nurls = ["${origin}"]\n${extra}`
 
 async function detect(ctx: FakeCtx, id: string, a = app()) {
     const detector = PROD_DETECTORS.find((d) => d.id === id)!
@@ -117,33 +118,107 @@ beforeEach(() => {
     }
 })
 
-test('two failed probes give no finding, three do, recovery clears it', async () => {
+const TICK = 10 * 60_000
+
+function scheduled(ctx: FakeCtx): FakeCtx {
+    ctx.scheduled = true
+    return ctx
+}
+
+test('three detector runs in one second are not an outage, and a manual scan never counts', async () => {
     routes = { '*': { status: 503, body: 'down' } }
     const ctx = setup(WATCH())
+    for (let i = 0; i < 6; i++) expect(await detect(ctx, 'prod/down')).toEqual([])
+    scheduled(ctx)
+    for (let i = 0; i < 3; i++) {
+        expect(await detect(ctx, 'prod/down')).toEqual([])
+        ctx.advance(1000)
+    }
+})
+
+test('down needs strikes spread over fifteen minutes, then says since when', async () => {
+    routes = { '*': { status: 503, body: 'down' } }
+    const ctx = scheduled(setup(WATCH()))
     const outcomes: number[] = []
     for (let i = 0; i < 3; i++) {
         outcomes.push((await detect(ctx, 'prod/down')).length)
-        ctx.advance(60_000)
+        ctx.advance(TICK)
     }
     expect(outcomes).toEqual([0, 0, 1])
+    ctx.advance(-TICK)
     const [found] = await detect(ctx, 'prod/down')
     expect(found?.severity).toBe('critical')
     expect(found?.title).toContain('503')
+    expect(found?.detail).toContain('since 00:00 UTC on 2026-03-02')
     routes = { '*': { body: 'ok' } }
-    ctx.advance(60_000)
+    ctx.advance(TICK)
     expect(await detect(ctx, 'prod/down')).toEqual([])
     routes = { '*': { status: 503 } }
-    ctx.advance(60_000)
+    ctx.advance(TICK)
     expect(await detect(ctx, 'prod/down')).toEqual([])
+})
+
+test('a one-minute cadence needs the full fifteen minutes before it alerts', async () => {
+    routes = { '*': { status: 503, body: 'down' } }
+    const ctx = scheduled(setup(WATCH()))
+    let alerts = 0
+    for (let i = 0; i < 14; i++) {
+        alerts += (await detect(ctx, 'prod/down')).length
+        ctx.advance(60_000)
+    }
+    expect(alerts).toBe(0)
+    ctx.advance(60_000)
+    expect((await detect(ctx, 'prod/down')).length).toBe(1)
+})
+
+test('a sleep of more than 45 minutes resets the strikes', async () => {
+    routes = { '*': { status: 503, body: 'down' } }
+    const ctx = scheduled(setup(WATCH()))
+    await detect(ctx, 'prod/down')
+    ctx.advance(TICK)
+    await detect(ctx, 'prod/down')
+    ctx.advance(8 * 3_600_000)
+    expect(await detect(ctx, 'prod/down')).toEqual([])
+    ctx.advance(TICK)
+    expect(await detect(ctx, 'prod/down')).toEqual([])
+    ctx.advance(TICK)
+    const [found] = await detect(ctx, 'prod/down')
+    expect(found?.detail).toContain('since 08:10 UTC')
+})
+
+test('no network here: nothing is counted and an open alert stays', async () => {
+    routes = { '*': { status: 503, body: 'down' } }
+    const ctx = scheduled(setup(WATCH()))
+    for (let i = 0; i < 3; i++) {
+        await detect(ctx, 'prod/down')
+        ctx.advance(TICK)
+    }
+    ctx.advance(-TICK)
+    expect((await detect(ctx, 'prod/down')).length).toBe(1)
+    const offline = scheduled(
+        setup(
+            `[prod]\nnetworkProbe = "http://localhost:1/x"\n\n[prod.shop]\nurls = ["${origin}"]\n`,
+        ),
+    )
+    for (let i = 0; i < 5; i++) {
+        expect(await detect(offline, 'prod/down')).toEqual([])
+        offline.advance(TICK)
+    }
+    expect(
+        offline.calls.some(
+            (c) => c.kind === 'log' && c.message.includes('no network here'),
+        ),
+    ).toBe(true)
 })
 
 test('down is high on a side app and skipped when the app has no table', async () => {
     routes = { '*': { status: 500 } }
     const ctx = setup(WATCH())
+    scheduled(ctx)
     const side = app({ tier: 'side' })
     for (let i = 0; i < 2; i++) {
         await detect(ctx, 'prod/down', side)
-        ctx.advance(60_000)
+        ctx.advance(TICK)
     }
     expect((await detect(ctx, 'prod/down', side))[0]?.severity).toBe('high')
     const bare = setup('')
@@ -325,12 +400,12 @@ test('requests are GET or HEAD with the maintain user agent and never leave the 
             return Response.redirect(`http://127.0.0.1:${other.port}/`, 302)
         },
     })
-    const toml = `[prod.shop]\nurls = ["http://localhost:${redirect.port}"]\n`
-    const ctx = setup(toml)
+    const toml = `[prod]\nnetworkProbe = "${origin}/p"\n\n[prod.shop]\nurls = ["http://localhost:${redirect.port}"]\n`
+    const ctx = scheduled(setup(toml))
     let found: Awaited<ReturnType<typeof detect>> = []
     for (let i = 0; i < 3; i++) {
         found = await detect(ctx, 'prod/down')
-        ctx.advance(60_000)
+        ctx.advance(TICK)
     }
     expect(agent).toMatch(/^maintain\//)
     expect(found[0]?.title).toContain('redirects')
@@ -491,7 +566,7 @@ test('down pushes once when it becomes a finding and once on recovery', async ()
     db = openDb(join(dir, `push-${Math.random()}.db`))
     seedDb(db, { apps: [{ id: 'shop', tier: 'prod' }] })
     routes = { '*': { status: 502, body: 'bad' } }
-    const ctx = setup(WATCH())
+    const ctx = scheduled(setup(WATCH()))
     const options = { detectors: PROD_DETECTORS, watchers: ['prod' as const] }
     let cursor = 0
     const queue = (): number => {
@@ -505,7 +580,7 @@ test('down pushes once when it becomes a finding and once on recovery', async ()
         return result.queued
     }
     const run = async () => {
-        ctx.advance(60_000)
+        ctx.advance(TICK)
         await scan(db, ctx, [app()], options)
     }
     for (let i = 0; i < 2; i++) await run()
@@ -557,10 +632,10 @@ test('assets decodes html entities in urls', async () => {
 
 test('a 403 from bot protection is not an outage', async () => {
     routes = { '*': { status: 403, body: 'challenge' } }
-    const ctx = setup(WATCH())
+    const ctx = scheduled(setup(WATCH()))
     for (let i = 0; i < 4; i++) {
         expect(await detect(ctx, 'prod/down')).toEqual([])
-        ctx.advance(60_000)
+        ctx.advance(TICK)
     }
 })
 
@@ -568,10 +643,10 @@ test('removing the table resolves the open prod findings', async () => {
     db = openDb(join(dir, `inactive-${Math.random()}.db`))
     seedDb(db, { apps: [{ id: 'shop', tier: 'prod' }] })
     routes = { '*': { status: 500 } }
-    const ctx = setup(WATCH())
+    const ctx = scheduled(setup(WATCH()))
     const options = { detectors: PROD_DETECTORS, watchers: ['prod' as const] }
     for (let i = 0; i < 3; i++) {
-        ctx.advance(60_000)
+        ctx.advance(TICK)
         await scan(db, ctx, [app()], options)
     }
     const open = () =>
