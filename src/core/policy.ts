@@ -3,7 +3,15 @@ import type { Ctx } from './ctx.ts'
 import { GLOBAL_SECTIONS, REPO_SECTIONS, parseSections } from './settings.ts'
 import { fail, isTable, parseToml, rejectUnknown } from './toml.ts'
 import type { App } from './registry.ts'
-import { MODES, type Mode, type Policy, TIERS, type Tier } from './types.ts'
+import {
+    BOT_PRS,
+    type BotPrs,
+    MODES,
+    type Mode,
+    type Policy,
+    TIERS,
+    type Tier,
+} from './types.ts'
 
 export const DEFAULT_POLICY: Policy = {
     mode: 'report',
@@ -12,6 +20,8 @@ export const DEFAULT_POLICY: Policy = {
     maxAttempts: 2,
     budgetUsdPerFix: 2,
     agentAutoMerge: false,
+    botAuthors: [],
+    botPrMinAgeHours: 24,
 }
 
 export type FixLimits = {
@@ -69,6 +79,9 @@ export function parsePolicyTable(
         'maxAttempts',
         'budgetUsdPerFix',
         'agentAutoMerge',
+        'botAuthors',
+        'botPrMinAgeHours',
+        'botPrs',
     ])
     const out: Partial<Policy> = {}
     if (value.mode !== undefined) {
@@ -103,6 +116,27 @@ export function parsePolicyTable(
         if (typeof value.agentAutoMerge !== 'boolean')
             fail(file, `${prefix}agentAutoMerge`, 'true or false')
         out.agentAutoMerge = value.agentAutoMerge
+    }
+    if (value.botAuthors !== undefined) {
+        if (
+            !Array.isArray(value.botAuthors)
+            || !value.botAuthors.every((name) => typeof name === 'string')
+        )
+            fail(file, `${prefix}botAuthors`, 'a list of account names')
+        out.botAuthors = value.botAuthors as string[]
+    }
+    if (value.botPrMinAgeHours !== undefined) {
+        if (
+            typeof value.botPrMinAgeHours !== 'number'
+            || !(value.botPrMinAgeHours >= 0)
+        )
+            fail(file, `${prefix}botPrMinAgeHours`, 'a number of hours')
+        out.botPrMinAgeHours = value.botPrMinAgeHours
+    }
+    if (value.botPrs !== undefined) {
+        if (!BOT_PRS.includes(value.botPrs as BotPrs))
+            fail(file, `${prefix}botPrs`, `one of ${BOT_PRS.join(', ')}`)
+        out.botPrs = value.botPrs as BotPrs
     }
     return out
 }

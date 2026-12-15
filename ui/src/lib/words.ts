@@ -104,6 +104,7 @@ export const WATCHER_NAMES: Record<string, string> = {
     ci: 'CI watcher',
     hygiene: 'Hygiene watcher',
     prod: 'Production watcher',
+    release: 'Release watcher',
     review: 'Monthly review',
 }
 

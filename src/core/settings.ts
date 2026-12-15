@@ -3,6 +3,7 @@ import type { Ctx } from './ctx.ts'
 import { ConfigError } from './errors.ts'
 import type { App } from './registry.ts'
 import { validateProd } from './prod-config.ts'
+import { validateRelease } from './release-config.ts'
 import { type Table, fail, isTable, parseToml, rejectUnknown } from './toml.ts'
 import { WATCHERS, type Watcher } from './types.ts'
 
@@ -18,6 +19,7 @@ export const DEFAULT_INTERVAL_MS: Record<Watcher, number> = {
     review: 30 * DAY_MS,
     prod: 10 * MINUTE_MS,
     jobs: 15 * MINUTE_MS,
+    release: DAY_MS,
 }
 
 export const GLOBAL_SECTIONS = [
@@ -35,6 +37,7 @@ export const REPO_SECTIONS = [
     'watchers',
     'detectors',
     'prod',
+    'release',
 ] as const
 
 export type Sections = {
@@ -239,6 +242,7 @@ export function parseSections(
     const detectors =
         detectorsTable ? booleans(file, detectorsTable, 'detectors.') : {}
     validateProd(file, table, scope)
+    validateRelease(file, table)
     const out: ReturnType<typeof parseSections> = {
         schedule,
         watchers,

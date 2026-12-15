@@ -9,6 +9,7 @@ export const WATCHERS = [
     'review',
     'prod',
     'jobs',
+    'release',
 ] as const
 export type Watcher = (typeof WATCHERS)[number]
 
@@ -16,6 +17,7 @@ export const FIXES = [
     'deterministic',
     'agent',
     'feature',
+    'merge-pr',
     'manual',
     'none',
 ] as const
@@ -80,7 +82,13 @@ export type Policy = {
     maxAttempts: number
     budgetUsdPerFix: number
     agentAutoMerge: boolean
+    botAuthors: string[]
+    botPrMinAgeHours: number
+    botPrs?: BotPrs
 }
+
+export const BOT_PRS = ['merge', 'propose', 'report'] as const
+export type BotPrs = (typeof BOT_PRS)[number]
 
 export type Json =
     null | boolean | number | string | Json[] | { [key: string]: Json }

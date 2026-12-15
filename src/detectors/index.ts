@@ -13,6 +13,7 @@ import { runtimeEol } from './deps/runtime-eol.ts'
 import { dirty } from './hygiene/dirty.ts'
 import { largeFile } from './hygiene/large-file.ts'
 import { PROD_DETECTORS } from './prod/index.ts'
+import { RELEASE_DETECTORS } from './release/index.ts'
 import { noGitignore } from './hygiene/no-gitignore.ts'
 import { noLicense } from './hygiene/no-license.ts'
 import { noReadme } from './hygiene/no-readme.ts'
@@ -53,4 +54,5 @@ export const DETECTORS: Detector[] = [
     ciUpdateBranchRed,
     ciDeprecatedRuntime,
     ...PROD_DETECTORS,
+    ...RELEASE_DETECTORS,
 ]
