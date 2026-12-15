@@ -29,10 +29,6 @@ export function satisfiesNpm(version: string, range: string): boolean {
     }
 }
 
-export function normalizeRange(range: string): string {
-    return range.trim().replace(/\s*,\s*/g, ' ')
-}
-
 export function satisfiesCargo(version: string, requirement: string): boolean {
     const parts = requirement
         .split(',')

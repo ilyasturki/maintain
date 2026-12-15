@@ -173,5 +173,3 @@ optional and never fail the check.`,
 
 Print the version.`,
 }
-
-export const SEVERITY_WORDS = list(SEVERITIES)

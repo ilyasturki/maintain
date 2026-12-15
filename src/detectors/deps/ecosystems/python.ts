@@ -52,10 +52,6 @@ export function declaredRequirements(
     return out
 }
 
-export function hasPythonDependencies(pyproject: Table): boolean {
-    return declaredRequirements(pyproject).length > 0
-}
-
 type PypiResponse = {
     info?: { version?: string }
     releases?: Record<

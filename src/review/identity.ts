@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto'
-import type { ReviewKind } from './types.ts'
 
 export function normalise(text: string): string {
     return text.replace(/\s+/g, ' ').trim()
@@ -7,15 +6,6 @@ export function normalise(text: string): string {
 
 const sha = (text: string): string =>
     createHash('sha256').update(text).digest('hex')
-
-export function itemId(
-    appId: string,
-    kind: ReviewKind,
-    file: string,
-    quote: string,
-): string {
-    return sha([appId, kind, file, normalise(quote)].join('|'))
-}
 
 export function subjectOf(file: string, quote: string): string {
     return `${file}#${sha(normalise(quote)).slice(0, 16)}`

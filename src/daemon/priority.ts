@@ -15,7 +15,5 @@ export async function lowerPriority(
         await ctx.exec('ionice', ['-c', '3', '-p', String(pid)], {
             timeoutMs: 5000,
         })
-    } catch {
-        // ionice is optional
-    }
+    } catch {}
 }

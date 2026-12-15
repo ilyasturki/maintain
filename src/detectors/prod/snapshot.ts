@@ -87,7 +87,3 @@ export function snapshotOf(
     perApp.set(key, { at: now, promise })
     return promise
 }
-
-export function isHtml(reply: Reply): boolean {
-    return reply.status === 200 && /html/.test(reply.contentType ?? 'html')
-}

@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import type { Ctx } from './ctx.ts'
-import { ConfigError } from './errors.ts'
 import type { App } from './registry.ts'
 import { type Table, fail, isTable, parseToml, rejectUnknown } from './toml.ts'
 
@@ -244,10 +243,6 @@ export async function loadProdConfig(
     let global: ProdGlobal | null = null
     if (configDir) global = (await loadProdGlobal(ctx, configDir)).prod
     return resolveProd(app.id, global)
-}
-
-export function configProblem(error: unknown): string | null {
-    return error instanceof ConfigError ? error.message : null
 }
 
 function tomlString(value: string): string {

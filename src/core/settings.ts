@@ -1,6 +1,5 @@
 import { join } from 'node:path'
 import type { Ctx } from './ctx.ts'
-import { ConfigError } from './errors.ts'
 import type { App } from './registry.ts'
 import { clampSections } from './ceiling.ts'
 import { validateProd } from './prod-config.ts'
@@ -131,9 +130,7 @@ function url(file: string, key: string, value: unknown): string {
         const parsed = new URL(text)
         if (parsed.protocol === 'http:' || parsed.protocol === 'https:')
             return text.replace(/\/+$/, '')
-    } catch {
-        // fall through to the failure below
-    }
+    } catch {}
     return fail(file, key, 'an http or https URL')
 }
 
@@ -345,8 +342,4 @@ export async function loadAppSettings(
             ...(table.prod === undefined ? [] : ['prod']),
         ],
     }
-}
-
-export function configErrorOf(error: unknown): string | null {
-    return error instanceof ConfigError ? error.message : null
 }

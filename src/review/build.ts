@@ -5,10 +5,6 @@ import type { FixLimits } from '../core/policy.ts'
 import type { ReviewSettings } from '../core/settings.ts'
 import template from './prompts/build.md' with { type: 'text' }
 
-export const BUILD_PROMPT_VERSION = /^<!-- version: (\d+) -->/.exec(
-    template,
-)?.[1]
-
 export function buildLimits(
     limits: FixLimits,
     review: ReviewSettings,

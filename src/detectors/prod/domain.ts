@@ -27,9 +27,7 @@ async function lookup(ctx: Ctx, domain: string): Promise<Rdap> {
     if (cached && ctx.now().getTime() - cached.at.getTime() < DAY_MS)
         try {
             return JSON.parse(cached.text) as Rdap
-        } catch {
-            // fetch again
-        }
+        } catch {}
     let result: Rdap = { expires: null, known: false }
     try {
         const response = await ctx.fetch(`https://rdap.org/domain/${domain}`, {

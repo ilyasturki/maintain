@@ -65,9 +65,7 @@ export async function slow(
                 && ctx.now().getTime() - cached.at.getTime() < DAY_MS
             )
                 return value.findings
-        } catch {
-            // recompute below
-        }
+        } catch {}
     }
     const findings = await compute()
     await ctx.cache.write(key, JSON.stringify({ hash, findings }))

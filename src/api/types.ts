@@ -245,7 +245,6 @@ export type DiffResponse = {
 }
 
 export type ActionBody = { reason?: string; mode?: string; tier?: string }
-export type PauseResponse = { paused: boolean }
 export type ErrorResponse = { error: string }
 
 export type FindingFilters = {

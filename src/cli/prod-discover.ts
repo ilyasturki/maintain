@@ -56,9 +56,7 @@ export async function homepageOf(ctx: Ctx, app: App): Promise<string | null> {
             const found =
                 typeof homepage === 'string' ? normaliseOrigin(homepage) : null
             if (found) return found
-        } catch {
-            // fall through to the remote
-        }
+        } catch {}
     if (app.remote) {
         const homepage = await remoteHomepage(ctx, app.remote)
         if (homepage) return normaliseOrigin(homepage)

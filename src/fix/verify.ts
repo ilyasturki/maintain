@@ -1,4 +1,4 @@
-import type { DiffSummary, Proof } from '../core/attempts.ts'
+import type { Proof } from '../core/attempts.ts'
 import type { Ctx } from '../core/ctx.ts'
 import { type Finding, fingerprint } from '../core/finding.ts'
 import type { FixLimits } from '../core/policy.ts'
@@ -51,10 +51,6 @@ export type GateInput = {
     scanAfter: () => Promise<ScanResult>
     add: (proof: Proof) => Proof
     lockfile?: LockfileCheck | null
-}
-
-export function diffFiles(summary: DiffSummary): string[] {
-    return summary.files.map((f) => f.path)
 }
 
 async function ciCheck(ctx: Ctx, input: GateInput): Promise<CiCheck | null> {

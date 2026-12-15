@@ -108,13 +108,6 @@ export function finishReview(
     })
 }
 
-export function getReview(db: Db, id: number): ReviewRecord | null {
-    const row = db
-        .query<Row, [number]>(`SELECT ${COLUMNS} FROM reviews WHERE id = ?`)
-        .get(id)
-    return row ? toRecord(row) : null
-}
-
 export function listReviews(
     db: Db,
     appId?: string,
@@ -126,16 +119,6 @@ export function listReviews(
         )
         .all(appId ?? null, appId ?? null, limit)
         .map(toRecord)
-}
-
-export function reviewAnswer(db: Db, id: number): string | null {
-    return (
-        db
-            .query<{ answer: string | null }, [number]>(
-                'SELECT answer FROM reviews WHERE id = ?',
-            )
-            .get(id)?.answer ?? null
-    )
 }
 
 export function monthStart(now: Date): string {
