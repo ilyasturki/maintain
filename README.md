@@ -16,16 +16,16 @@ nix build .#default                  # ./result/bin/maintain, one executable wit
 maintain init ~/Projects
 ```
 
-`maintain init` walks you through six steps and is safe to run twice:
+`maintain init` walks you through six steps and is safe to run twice. Nothing is chosen for you: it never sets a mode unless you answer a prompt or pass a flag.
 
 1. Checks the tools it needs (`git`, and optionally `gh`, `nix`, `osv-scanner`, `gitleaks`, `claude`) and says how to get each missing one.
 2. Finds git repositories under the folders you give (the current folder by default), guesses each one's tier and says why, and asks which to watch.
-3. Scans them once and shows what it would do, changing nothing: for example "in auto, 6 fixes would merge alone today (4 lockfile updates, 2 flake updates), 9 would wait for you, 41 findings are only reported".
-4. Asks for a mode per tier or per app (see below).
+3. Scans them once and shows what it would do, changing nothing: for example "in auto, 6 fixes would merge alone today (4 lockfile updates, 2 flake updates), 9 would wait for you, 41 findings are only reported". The same rules decide this summary, `maintain fix --dry-run` and a real fix, so they always agree.
+4. Asks which mode each tier gets. Press Enter and the mode stays unset. When it finishes it counts the apps still without one and prints the command to set it.
 5. Sets up notifications (ntfy or a webhook, with a test push you confirm) and the web address used in links.
 6. Offers to keep it running (`maintain install --systemd`, or the home-manager module) and prints how to pause, stop and remove it.
 
-Every prompt has a default and `--yes` takes them all; flags answer the questions without a terminal: `--select`, `--mode`, `--mode-prod`, `--mode-side`, `--mode shop=propose`, `--ntfy`, `--webhook`, `--web-url`, `--systemd`. `maintain init --help` lists them.
+With no terminal, or with `--yes`, init answers every question except the mode with its default and leaves the mode unset. Flags answer the questions without a terminal: `--select`, `--mode-prod <mode>`, `--mode-side <mode>`, `--mode shop=propose,blog=report` (one app each), `--ntfy`, `--webhook`, `--web-url`, `--systemd`. `maintain init --help` lists them, and `maintain log` records each mode change as yours, with where it came from (`you (flag)`, `you (init prompt)`, `you (mode command)`).
 
 **What it will do to your repositories.** Nothing, until you choose a mode. A fix is built in a clone under `$MAINTAIN_HOME/work/<app>` on a branch named `maintain/…`; your working tree and index are never touched. It never merges a fix that has no passing test, never merges on a red CI, never deletes or skips a test to make a fix pass, and never acts while paused.
 
@@ -38,7 +38,11 @@ Every prompt has a default and `--yes` takes them all; flags answer the question
 | `propose`  | prepares a fix and opens a branch or pull request, and waits for `maintain approve`              |
 | `auto`     | merges alone what a safe recipe changed, with a strong proof and green checks; proposes the rest |
 
-Change it with `maintain mode [<app>… | --all | --tier <tier>] <report|propose|auto>`, or on the app's page in the web app. Tiers: `prod` (something people use: nothing merges without you unless you say so), `side` (a project of yours: `auto` is the recommended mode) and `archived` (only security is watched).
+Set it with `maintain mode [<app>… | --all | --tier <tier>] <report|propose|auto>`, or on the app's page in the web app. Tiers: `prod` (something people use: nothing merges without you unless you say so), `side` (a project of yours) and `archived` (only security is watched).
+
+**What to do today.** Once init has run, `maintain` with no argument (or `maintain today`) prints at most five lines and a count: the things most worth your time across every app. Production comes before side projects, real risks before development-only ones, and a fix that is ready before one that needs you. The same problem on several apps is one line ("×9 apps"). `maintain findings` lists the rest in the same order, and takes `--severity`, `--top n` and `--app`.
+
+If a tool is missing, such as `osv-scanner`, the checks that need it are skipped and `maintain scan` says so once ("security checks skipped on 43 apps: osv-scanner is not installed"). That is not a failure: the scan still exits 0.
 
 ## Stop, pause, uninstall
 
@@ -52,37 +56,38 @@ Your repositories are never touched by any of these. A second `maintain daemon` 
 
 ## Commands
 
-| Command                                             | What it does                                                                               |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `maintain init [<dir>...]`                          | guided first run, see above                                                                |
-| `maintain mode [<app>… \| --all \| --tier t] <m>`   | `report`, `propose` or `auto`                                                              |
-| `maintain uninstall [--data]`                       | remove the unit (and the data)                                                             |
-| `maintain version` / `maintain <command> --help`    | version / the command's options and their valid values                                     |
-| `maintain add <path>...`                            | register git repositories (twice is a no-op)                                               |
-| `maintain apps` / `remove <app>`                    | list or unregister apps                                                                    |
-| `maintain scan [app...] [--watcher w]`              | run the detectors now                                                                      |
-| `maintain status`                                   | open findings per severity, last scan, paused                                              |
-| `maintain findings [app] [--state s] [--watcher w]` | list findings; `--state` is a state, `active` (default) or `all`                           |
-| `maintain show <finding>`                           | one finding with events and attempts; an id prefix works                                   |
-| `maintain dismiss` / `reopen <finding>`             | ignore a finding (`--for 90d` lets it lapse) / bring it back, also one waiting on you      |
-| `maintain approve` / `reject` / `undo <finding>`    | merge a proposed fix, close it, or revert a merged one                                     |
-| `maintain fix [<finding> \| --next \| --pending]`   | prove and propose a fix now; `--dry-run` prints the plan only                              |
-| `maintain attempts <finding>`                       | every attempt with its proofs                                                              |
-| `maintain review <app> [--kind k] [--dry-run]`      | run the monthly agent review now; `--dry-run` prints what it would get                     |
-| `maintain reviews [app]`                            | past reviews with cost, time, kept and dropped items                                       |
-| `maintain pause` / `resume [app]`                   | no app means everything                                                                    |
-| `maintain log [app] [--limit n]`                    | the audit log, oldest first                                                                |
-| `maintain serve [--port n] [--host h]`              | web app and JSON API, `127.0.0.1:4680` by default                                          |
-| `maintain run`                                      | one tick: scan what is due, check production, fix what is allowed, review when due, notify |
-| `maintain due`                                      | per app and watcher: last run, next run, why                                               |
-| `maintain daemon [--interval s]`                    | tick every minute until SIGTERM or SIGINT                                                  |
-| `maintain install --systemd [--dir d]`              | write the user unit and print the commands to enable it                                    |
-| `maintain discover <dir>... [--depth 2] [--yes]`    | find git repos and add them after confirmation                                             |
-| `maintain tier <app> <tier>`                        | `prod`, `side` or `archived`                                                               |
-| `maintain prod add\|list\|remove\|check`            | watch an app in production, public urls only, see Production                               |
-| `maintain watchers [app]`                           | every watcher and detector with its state and last run                                     |
-| `maintain digest [--print]`                         | build the digest now; `--print` shows it without sending                                   |
-| `maintain doctor`                                   | health checks with a fix per failure, exit 1 if a required one fails                       |
+| Command                                                        | What it does                                                                               |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `maintain init [<dir>...]`                                     | guided first run, see above                                                                |
+| `maintain mode [<app>… \| --all \| --tier t] <m>`              | `report`, `propose` or `auto`                                                              |
+| `maintain uninstall [--data]`                                  | remove the unit (and the data)                                                             |
+| `maintain version` / `maintain <command> --help`               | version / the command's options and their valid values                                     |
+| `maintain add <path>...`                                       | register git repositories (twice is a no-op)                                               |
+| `maintain apps` / `remove <app>`                               | list or unregister apps                                                                    |
+| `maintain scan [app...] [--watcher w]`                         | run the detectors now                                                                      |
+| `maintain today`                                               | at most five ranked lines of what to do first; also plain `maintain`                       |
+| `maintain status [app]`                                        | open findings per severity, last scan, paused                                              |
+| `maintain findings [app] [--state s] [--severity s] [--top n]` | list findings, most important first; `--state` is a state, `active` (default) or `all`     |
+| `maintain show <finding>`                                      | one finding with events and attempts; an id prefix works                                   |
+| `maintain dismiss` / `reopen <finding>`                        | ignore a finding (`--for 90d` lets it lapse) / bring it back, also one waiting on you      |
+| `maintain approve` / `reject` / `undo <finding>`               | merge a proposed fix, close it, or revert a merged one                                     |
+| `maintain fix [<finding> \| --next \| --pending]`              | prove and propose a fix now; `--dry-run` prints the plan only                              |
+| `maintain attempts <finding>`                                  | every attempt with its proofs                                                              |
+| `maintain review <app> [--kind k] [--dry-run]`                 | run the monthly agent review now; `--dry-run` prints what it would get                     |
+| `maintain reviews [app]`                                       | past reviews with cost, time, kept and dropped items                                       |
+| `maintain pause` / `resume [app]`                              | no app means everything                                                                    |
+| `maintain log [app] [--limit n]`                               | the audit log, oldest first                                                                |
+| `maintain serve [--port n] [--host h]`                         | web app and JSON API, `127.0.0.1:4680` by default                                          |
+| `maintain run`                                                 | one tick: scan what is due, check production, fix what is allowed, review when due, notify |
+| `maintain due`                                                 | per app and watcher: last run, next run, why                                               |
+| `maintain daemon [--interval s]`                               | tick every minute until SIGTERM or SIGINT                                                  |
+| `maintain install --systemd [--dir d]`                         | write the user unit and print the commands to enable it                                    |
+| `maintain discover <dir>... [--depth 2] [--yes]`               | find git repos and add them after confirmation                                             |
+| `maintain tier <app> <tier>`                                   | `prod`, `side` or `archived`                                                               |
+| `maintain prod add\|list\|remove\|check`                       | watch an app in production, public urls only, see Production                               |
+| `maintain watchers [app]`                                      | every watcher and detector with its state and last run                                     |
+| `maintain digest [--print]`                                    | build the digest now; `--print` shows it without sending                                   |
+| `maintain doctor`                                              | health checks with a fix per failure, exit 1 if a required one fails                       |
 
 Every read command takes `--json`: the output is complete before the process exits (pipes are safe), an error is `{ "error": "…" }` on stdout with exit 1, and the shape is the same as as the matching API response (`src/api/types.ts`): `add` gives `{added}`, `apps` `{apps}`, `scan` `{runs}`, `status` the status response, `findings` `{findings}`, `show` `{finding}`, `log` `{events}`.
 Exit codes: 0 fine, 1 error, 2 usage, 3 a fix skipped or parked; a bare `maintain` prints help and exits 0. Colour only on a TTY, tables fit 80 columns, app ids match in any case, and `scan` prints one line per app (`--verbose` for the table).
