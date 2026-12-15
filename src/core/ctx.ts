@@ -1,0 +1,192 @@
+import { readFile } from 'node:fs/promises'
+
+export type ExecOptions = {
+    cwd?: string
+    env?: Record<string, string | undefined>
+    input?: string
+    timeoutMs?: number
+}
+
+export type ExecResult = {
+    code: number | null
+    stdout: string
+    stderr: string
+    timedOut: boolean
+}
+
+export type LogLevel = 'debug' | 'info' | 'warn' | 'error'
+
+export type Ctx = {
+    exec(
+        cmd: string,
+        args: readonly string[],
+        opts?: ExecOptions,
+    ): Promise<ExecResult>
+    fetch(input: string | URL, init?: RequestInit): Promise<Response>
+    now(): Date
+    readFile(path: string): Promise<string | null>
+    glob(pattern: string, cwd: string): Promise<string[]>
+    log(level: LogLevel, message: string): void
+}
+
+const DEFAULT_TIMEOUT_MS = 60_000
+
+export function realCtx(options: { quiet?: boolean } = {}): Ctx {
+    return {
+        async exec(cmd, args, opts = {}) {
+            const proc = Bun.spawn([cmd, ...args], {
+                cwd: opts.cwd,
+                env: opts.env ? { ...process.env, ...opts.env } : process.env,
+                stdin:
+                    opts.input === undefined ?
+                        'ignore'
+                    :   new Blob([opts.input]),
+                stdout: 'pipe',
+                stderr: 'pipe',
+            })
+            let timedOut = false
+            const timer = setTimeout(() => {
+                timedOut = true
+                proc.kill('SIGKILL')
+            }, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS)
+            try {
+                const [stdout, stderr, code] = await Promise.all([
+                    new Response(proc.stdout).text(),
+                    new Response(proc.stderr).text(),
+                    proc.exited,
+                ])
+                return {
+                    code: timedOut ? null : code,
+                    stdout,
+                    stderr,
+                    timedOut,
+                }
+            } finally {
+                clearTimeout(timer)
+            }
+        },
+        fetch: (input, init) => fetch(input, init),
+        now: () => new Date(),
+        async readFile(path) {
+            try {
+                return await readFile(path, 'utf8')
+            } catch (error) {
+                if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+                    return null
+                throw error
+            }
+        },
+        async glob(pattern, cwd) {
+            const found = await Array.fromAsync(
+                new Bun.Glob(pattern).scan({ cwd, dot: true }),
+            )
+            return found.toSorted()
+        },
+        log(level, message) {
+            if (options.quiet && level !== 'error') return
+            process.stderr.write(`${level}: ${message}\n`)
+        },
+    }
+}
+
+export type FakeCall =
+    | { kind: 'exec'; cmd: string; args: readonly string[]; opts?: ExecOptions }
+    | { kind: 'fetch'; url: string; init?: RequestInit }
+    | { kind: 'readFile'; path: string }
+    | { kind: 'glob'; pattern: string; cwd: string }
+    | { kind: 'log'; level: LogLevel; message: string }
+
+export type FakeExecHandler =
+    | Partial<ExecResult>
+    | ((
+          args: readonly string[],
+          opts: ExecOptions | undefined,
+      ) => Partial<ExecResult>)
+
+export type FakeFetchFixture = {
+    status?: number
+    body?: string
+    json?: unknown
+}
+
+export type FakeCtxOptions = {
+    now?: Date | string
+    files?: Record<string, string>
+    exec?: Record<string, FakeExecHandler>
+    fetch?: Record<string, FakeFetchFixture>
+}
+
+export type FakeCtx = Ctx & {
+    calls: FakeCall[]
+    files: Record<string, string>
+    setNow(now: Date | string): void
+    advance(ms: number): void
+}
+
+export function execKey(cmd: string, args: readonly string[]): string {
+    return [cmd, ...args].join(' ')
+}
+
+export function fakeCtx(options: FakeCtxOptions = {}): FakeCtx {
+    let current = new Date(options.now ?? '2026-01-01T00:00:00.000Z')
+    const files = { ...options.files }
+    const calls: FakeCall[] = []
+    return {
+        calls,
+        files,
+        setNow(now) {
+            current = new Date(now)
+        },
+        advance(ms) {
+            current = new Date(current.getTime() + ms)
+        },
+        async exec(cmd, args, opts) {
+            calls.push({ kind: 'exec', cmd, args, opts })
+            const handler = options.exec?.[execKey(cmd, args)]
+            if (!handler)
+                throw new Error(
+                    `fake ctx: no exec fixture for \`${execKey(cmd, args)}\``,
+                )
+            const result =
+                typeof handler === 'function' ? handler(args, opts) : handler
+            return {
+                code: 0,
+                stdout: '',
+                stderr: '',
+                timedOut: false,
+                ...result,
+            }
+        },
+        async fetch(input) {
+            const url = String(input)
+            calls.push({ kind: 'fetch', url })
+            const fixture = options.fetch?.[url]
+            if (!fixture)
+                throw new Error(`fake ctx: no fetch fixture for ${url}`)
+            return new Response(
+                fixture.json === undefined ?
+                    (fixture.body ?? '')
+                :   JSON.stringify(fixture.json),
+                { status: fixture.status ?? 200 },
+            )
+        },
+        now: () => new Date(current),
+        async readFile(path) {
+            calls.push({ kind: 'readFile', path })
+            return files[path] ?? null
+        },
+        async glob(pattern, cwd) {
+            calls.push({ kind: 'glob', pattern, cwd })
+            const prefix = cwd.endsWith('/') ? cwd : `${cwd}/`
+            const glob = new Bun.Glob(pattern)
+            return Object.keys(files)
+                .filter((path) => path.startsWith(prefix))
+                .map((path) => path.slice(prefix.length))
+                .filter((path) => glob.match(path))
+                .toSorted()
+        },
+        log(level, message) {
+            calls.push({ kind: 'log', level, message })
+        },
+    }
+}

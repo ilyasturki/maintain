@@ -1,0 +1,148 @@
+import { Database } from 'bun:sqlite'
+import { mkdirSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+
+export type Db = Database
+
+export function homeDir(env: Record<string, string | undefined>): string {
+    if (env.MAINTAIN_HOME) return env.MAINTAIN_HOME
+    const state = env.XDG_STATE_HOME || join(homedir(), '.local', 'state')
+    return join(state, 'maintain')
+}
+
+export function configDir(env: Record<string, string | undefined>): string {
+    const config = env.XDG_CONFIG_HOME || join(homedir(), '.config')
+    return join(config, 'maintain')
+}
+
+const MIGRATIONS: string[] = [
+    `
+    CREATE TABLE meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );
+
+    CREATE TABLE apps (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        path TEXT NOT NULL UNIQUE,
+        remote TEXT,
+        default_branch TEXT NOT NULL,
+        stacks TEXT NOT NULL DEFAULT '[]',
+        tier TEXT NOT NULL DEFAULT 'side' CHECK (tier IN ('prod', 'side', 'archived')),
+        policy TEXT NOT NULL DEFAULT '{}',
+        paused INTEGER NOT NULL DEFAULT 0,
+        added_at TEXT NOT NULL
+    );
+
+    CREATE TABLE findings (
+        id TEXT PRIMARY KEY,
+        app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+        watcher TEXT NOT NULL CHECK (watcher IN ('security', 'deps', 'ci', 'hygiene', 'review')),
+        detector TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        severity TEXT NOT NULL CHECK (severity IN ('critical', 'high', 'medium', 'low', 'info')),
+        title TEXT NOT NULL,
+        detail TEXT NOT NULL DEFAULT '',
+        evidence TEXT NOT NULL DEFAULT 'null',
+        fix TEXT NOT NULL CHECK (fix IN ('deterministic', 'agent', 'manual', 'none')),
+        state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'queued', 'fixing', 'proposed', 'merged', 'needs_you', 'gave_up', 'reverted', 'dismissed', 'resolved')),
+        intent TEXT CHECK (intent IN ('approve', 'reject', 'undo', 'fix')),
+        recipe TEXT,
+        first_seen TEXT NOT NULL,
+        last_seen TEXT NOT NULL,
+        resolved_at TEXT,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        branch TEXT,
+        pr_url TEXT,
+        merged_sha TEXT
+    );
+    CREATE INDEX findings_app_state ON findings (app_id, state);
+    CREATE INDEX findings_detector ON findings (app_id, detector);
+
+    CREATE TABLE events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts TEXT NOT NULL,
+        app_id TEXT,
+        finding_id TEXT,
+        actor TEXT NOT NULL CHECK (actor IN ('watcher', 'runner', 'agent', 'user', 'daemon')),
+        action TEXT NOT NULL,
+        detail TEXT NOT NULL DEFAULT 'null'
+    );
+    CREATE INDEX events_app ON events (app_id, id);
+    CREATE INDEX events_finding ON events (finding_id, id);
+    CREATE TRIGGER events_no_update BEFORE UPDATE ON events
+    BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;
+    CREATE TRIGGER events_no_delete BEFORE DELETE ON events
+    BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;
+
+    CREATE TABLE attempts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        finding_id TEXT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
+        n INTEGER NOT NULL,
+        started_at TEXT NOT NULL,
+        finished_at TEXT,
+        outcome TEXT CHECK (outcome IN ('merged', 'proposed', 'failed_gate', 'agent_failed', 'parked', 'error')),
+        how TEXT NOT NULL CHECK (how IN ('recipe', 'agent')),
+        base_sha TEXT,
+        head_sha TEXT,
+        branch TEXT,
+        pr_url TEXT,
+        cost_usd REAL,
+        agent_session TEXT,
+        proofs TEXT NOT NULL DEFAULT '[]',
+        diff TEXT,
+        error TEXT,
+        UNIQUE (finding_id, n)
+    );
+
+    CREATE TABLE runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+        watcher TEXT NOT NULL,
+        detector TEXT NOT NULL,
+        started_at TEXT NOT NULL,
+        finished_at TEXT,
+        ok INTEGER,
+        error TEXT,
+        found INTEGER
+    );
+    CREATE INDEX runs_app ON runs (app_id, id);
+    `,
+]
+
+export function openDb(path: string): Db {
+    if (path !== ':memory:') mkdirSync(join(path, '..'), { recursive: true })
+    const db = new Database(path, { create: true, strict: true })
+    db.exec('PRAGMA journal_mode = WAL')
+    db.exec('PRAGMA foreign_keys = ON')
+    db.exec('PRAGMA busy_timeout = 5000')
+    migrate(db)
+    return db
+}
+
+export function openHome(home: string): Db {
+    return openDb(join(home, 'maintain.db'))
+}
+
+function migrate(db: Db): void {
+    const current =
+        db.query<{ user_version: number }, []>('PRAGMA user_version').get()
+            ?.user_version ?? 0
+    for (let version = current; version < MIGRATIONS.length; version++) {
+        const sql = MIGRATIONS[version] as string
+        db.transaction(() => {
+            db.exec(sql)
+            db.exec(`PRAGMA user_version = ${version + 1}`)
+        })()
+    }
+}
+
+export function schemaVersion(db: Db): number {
+    return (
+        db.query<{ user_version: number }, []>('PRAGMA user_version').get()
+            ?.user_version ?? 0
+    )
+}

@@ -1,0 +1,328 @@
+import { createHash } from 'node:crypto'
+import type { Db } from './db.ts'
+import { UserError } from './errors.ts'
+import { recordEvent } from './events.ts'
+import type { Recipe } from './recipe.ts'
+import {
+    ACTIVE_STATES,
+    type Intent,
+    type Actor,
+    type FindingState,
+    type Fix,
+    type Json,
+    type Severity,
+    type Watcher,
+} from './types.ts'
+
+export type RawFinding = {
+    kind: string
+    subject: string
+    severity: Severity
+    title: string
+    detail: string
+    evidence: Json
+    fix: Fix
+    recipe?: Recipe
+}
+
+export type Finding = {
+    id: string
+    appId: string
+    watcher: Watcher
+    detector: string
+    kind: string
+    subject: string
+    severity: Severity
+    title: string
+    detail: string
+    evidence: Json
+    fix: Fix
+    state: FindingState
+    intent: Intent | null
+    recipe: Recipe | null
+    firstSeen: string
+    lastSeen: string
+    resolvedAt: string | null
+    attempts: number
+    branch: string | null
+    prUrl: string | null
+    mergedSha: string | null
+}
+
+export function fingerprint(
+    appId: string,
+    detector: string,
+    kind: string,
+    subject: string,
+): string {
+    return createHash('sha256')
+        .update([appId, detector, kind, subject].join('|'))
+        .digest('hex')
+}
+
+const ANY_BUT_DISMISSED: FindingState[] = [
+    'open',
+    'queued',
+    'fixing',
+    'proposed',
+    'merged',
+    'needs_you',
+    'gave_up',
+    'reverted',
+    'resolved',
+]
+
+const NON_FINAL: FindingState[] = [...ACTIVE_STATES]
+
+const TRANSITIONS: Record<FindingState, Set<FindingState>> = {
+    open: new Set(['queued']),
+    queued: new Set(['fixing']),
+    fixing: new Set(['proposed', 'merged', 'needs_you', 'gave_up']),
+    proposed: new Set(['merged', 'open']),
+    merged: new Set(['reverted']),
+    reverted: new Set(['open']),
+    needs_you: new Set(),
+    gave_up: new Set(),
+    dismissed: new Set(['open']),
+    resolved: new Set(['open']),
+}
+
+for (const state of NON_FINAL) TRANSITIONS[state].add('dismissed')
+for (const state of ANY_BUT_DISMISSED) {
+    if (state !== 'resolved') TRANSITIONS[state].add('resolved')
+}
+
+export function canTransition(from: FindingState, to: FindingState): boolean {
+    return TRANSITIONS[from].has(to)
+}
+
+export class TransitionError extends UserError {}
+
+export type FindingPatch = Partial<
+    Pick<Finding, 'attempts' | 'branch' | 'prUrl' | 'mergedSha'>
+>
+
+export type TransitionOptions = {
+    actor: Actor
+    now: Date
+    action?: string
+    detail?: Json
+    patch?: FindingPatch
+}
+
+const ROW = `
+    id, app_id AS appId, watcher, detector, kind, subject, severity, title,
+    detail, evidence, fix, state, intent, recipe, first_seen AS firstSeen,
+    last_seen AS lastSeen, resolved_at AS resolvedAt, attempts, branch,
+    pr_url AS prUrl, merged_sha AS mergedSha`
+
+type Row = Omit<Finding, 'evidence' | 'recipe'> & {
+    evidence: string
+    recipe: string | null
+}
+
+export function toFinding(row: Row): Finding {
+    return {
+        ...row,
+        evidence: JSON.parse(row.evidence) as Json,
+        recipe: row.recipe === null ? null : (JSON.parse(row.recipe) as Recipe),
+    }
+}
+
+export function getFinding(db: Db, id: string): Finding | null {
+    const row = db
+        .query<Row, [string]>(`SELECT ${ROW} FROM findings WHERE id = ?`)
+        .get(id)
+    return row ? toFinding(row) : null
+}
+
+export function resolveFindingId(db: Db, idOrPrefix: string): Finding {
+    if (idOrPrefix.length < 4)
+        throw new UserError(
+            `finding id prefix "${idOrPrefix}" is too short (4 characters at least)`,
+        )
+    const rows = db
+        .query<Row, [string]>(
+            `SELECT ${ROW} FROM findings WHERE id LIKE ? || '%' ORDER BY id LIMIT 3`,
+        )
+        .all(idOrPrefix.toLowerCase())
+    if (rows.length === 0)
+        throw new UserError(`no finding matches "${idOrPrefix}"`)
+    if (rows.length > 1)
+        throw new UserError(
+            `"${idOrPrefix}" matches several findings: give more characters`,
+        )
+    return toFinding(rows[0] as Row)
+}
+
+export function transition(
+    db: Db,
+    id: string,
+    to: FindingState,
+    options: TransitionOptions,
+): Finding {
+    return db.transaction(() => {
+        const finding = getFinding(db, id)
+        if (!finding) throw new UserError(`no finding ${id}`)
+        if (!canTransition(finding.state, to))
+            throw new TransitionError(
+                `a ${finding.state} finding cannot become ${to}`,
+            )
+        const ts = options.now.toISOString()
+        const patch = options.patch ?? {}
+        db.query(
+            `UPDATE findings SET
+                state = $to,
+                resolved_at = $resolvedAt,
+                attempts = $attempts,
+                branch = $branch,
+                pr_url = $prUrl,
+                merged_sha = $mergedSha
+             WHERE id = $id`,
+        ).run({
+            id,
+            to,
+            resolvedAt: to === 'resolved' ? ts : null,
+            attempts: patch.attempts ?? finding.attempts,
+            branch: patch.branch === undefined ? finding.branch : patch.branch,
+            prUrl: patch.prUrl === undefined ? finding.prUrl : patch.prUrl,
+            mergedSha:
+                patch.mergedSha === undefined ?
+                    finding.mergedSha
+                :   patch.mergedSha,
+        })
+        recordEvent(db, {
+            ts,
+            appId: finding.appId,
+            findingId: id,
+            actor: options.actor,
+            action: options.action ?? to,
+            detail: {
+                from: finding.state,
+                to,
+                ...(options.detail as object | undefined),
+            },
+        })
+        return getFinding(db, id) as Finding
+    })()
+}
+
+const INTENT_FROM: Record<Intent, FindingState[]> = {
+    approve: ['proposed'],
+    reject: ['proposed'],
+    undo: ['merged'],
+    fix: ['open', 'needs_you'],
+}
+
+export function setIntent(
+    db: Db,
+    id: string,
+    intent: Intent | null,
+    options: { actor: Actor; now: Date },
+): Finding {
+    return db.transaction(() => {
+        const finding = getFinding(db, id)
+        if (!finding) throw new UserError(`no finding ${id}`)
+        if (intent && !INTENT_FROM[intent].includes(finding.state))
+            throw new TransitionError(
+                `${intent} applies to a ${INTENT_FROM[intent].join(' or ')} finding, this one is ${finding.state}`,
+            )
+        db.query('UPDATE findings SET intent = ? WHERE id = ?').run(intent, id)
+        recordEvent(db, {
+            ts: options.now.toISOString(),
+            appId: finding.appId,
+            findingId: id,
+            actor: options.actor,
+            action: intent ?? 'intent_cleared',
+            detail: { intent, previous: finding.intent },
+        })
+        return getFinding(db, id) as Finding
+    })()
+}
+
+export function upsertDetected(
+    db: Db,
+    appId: string,
+    watcher: Watcher,
+    detector: string,
+    raw: RawFinding,
+    now: Date,
+): { id: string; outcome: 'created' | 'touched' | 'reappeared' } {
+    const id = fingerprint(appId, detector, raw.kind, raw.subject)
+    const ts = now.toISOString()
+    const existing = getFinding(db, id)
+    if (!existing) {
+        db.query(
+            `INSERT INTO findings (id, app_id, watcher, detector, kind, subject, severity, title, detail, evidence, fix, recipe, state, first_seen, last_seen)
+             VALUES ($id, $appId, $watcher, $detector, $kind, $subject, $severity, $title, $detail, $evidence, $fix, $recipe, 'open', $ts, $ts)`,
+        ).run({
+            id,
+            appId,
+            watcher,
+            detector,
+            kind: raw.kind,
+            subject: raw.subject,
+            severity: raw.severity,
+            title: raw.title,
+            detail: raw.detail,
+            evidence: JSON.stringify(raw.evidence),
+            fix: raw.fix,
+            recipe: raw.recipe ? JSON.stringify(raw.recipe) : null,
+            ts,
+        })
+        recordEvent(db, {
+            ts,
+            appId,
+            findingId: id,
+            actor: 'watcher',
+            action: 'detected',
+            detail: { detector, severity: raw.severity },
+        })
+        return { id, outcome: 'created' }
+    }
+    db.query(
+        `UPDATE findings SET severity = $severity, title = $title, detail = $detail,
+            evidence = $evidence, fix = $fix, recipe = $recipe, last_seen = $ts WHERE id = $id`,
+    ).run({
+        id,
+        severity: raw.severity,
+        title: raw.title,
+        detail: raw.detail,
+        evidence: JSON.stringify(raw.evidence),
+        fix: raw.fix,
+        recipe: raw.recipe ? JSON.stringify(raw.recipe) : null,
+        ts,
+    })
+    if (existing.state === 'resolved') {
+        transition(db, id, 'open', {
+            actor: 'watcher',
+            now,
+            action: 'reappeared',
+        })
+        return { id, outcome: 'reappeared' }
+    }
+    return { id, outcome: 'touched' }
+}
+
+export function resolveMissing(
+    db: Db,
+    appId: string,
+    detector: string,
+    seen: Set<string>,
+    now: Date,
+): number {
+    const rows = db
+        .query<{ id: string }, [string, string]>(
+            `SELECT id FROM findings
+             WHERE app_id = ? AND detector = ? AND state NOT IN ('dismissed', 'resolved')
+             ORDER BY id`,
+        )
+        .all(appId, detector)
+    let resolved = 0
+    for (const { id } of rows) {
+        if (seen.has(id)) continue
+        transition(db, id, 'resolved', { actor: 'watcher', now })
+        resolved++
+    }
+    return resolved
+}

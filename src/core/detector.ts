@@ -1,0 +1,12 @@
+import type { Ctx } from './ctx.ts'
+import type { RawFinding } from './finding.ts'
+import type { App } from './registry.ts'
+import type { Watcher } from './types.ts'
+
+export type Detector = {
+    id: string
+    watcher: Watcher
+    title: string
+    applies(app: App): boolean
+    run(app: App, ctx: Ctx): Promise<RawFinding[]>
+}

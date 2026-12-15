@@ -1,0 +1,154 @@
+import type { Ctx } from './ctx.ts'
+import type { Db } from './db.ts'
+import type { Detector } from './detector.ts'
+import {
+    type RawFinding,
+    fingerprint,
+    resolveMissing,
+    upsertDetected,
+} from './finding.ts'
+import type { App } from './registry.ts'
+import { FIXES, SEVERITIES, type Watcher } from './types.ts'
+
+export type ScanOptions = {
+    detectors: Detector[]
+    watchers?: Watcher[]
+    timeoutMs?: number
+}
+
+export type RunSummary = {
+    appId: string
+    detector: string
+    watcher: Watcher
+    ok: boolean
+    found: number
+    error: string | null
+}
+
+const DEFAULT_TIMEOUT_MS = 120_000
+
+function validate(detector: Detector, raw: RawFinding): void {
+    const where = `${detector.id} reported`
+    if (!raw.kind || !raw.subject)
+        throw new Error(`${where} a finding without kind or subject`)
+    if (!SEVERITIES.includes(raw.severity))
+        throw new Error(`${where} an unknown severity "${raw.severity}"`)
+    if (!FIXES.includes(raw.fix))
+        throw new Error(`${where} an unknown fix "${raw.fix}"`)
+}
+
+function withTimeout<T>(
+    promise: Promise<T>,
+    ms: number,
+    what: string,
+): Promise<T> {
+    let timer: Timer
+    const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(
+            () => reject(new Error(`${what} timed out after ${ms} ms`)),
+            ms,
+        )
+    })
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
+}
+
+export async function scan(
+    db: Db,
+    ctx: Ctx,
+    apps: App[],
+    options: ScanOptions,
+): Promise<RunSummary[]> {
+    const summaries: RunSummary[] = []
+    for (const app of apps) {
+        for (const detector of options.detectors) {
+            if (
+                options.watchers
+                && !options.watchers.includes(detector.watcher)
+            )
+                continue
+            if (!detector.applies(app)) continue
+            summaries.push(
+                await runDetector(
+                    db,
+                    ctx,
+                    app,
+                    detector,
+                    options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+                ),
+            )
+        }
+    }
+    return summaries
+}
+
+async function runDetector(
+    db: Db,
+    ctx: Ctx,
+    app: App,
+    detector: Detector,
+    timeoutMs: number,
+): Promise<RunSummary> {
+    const startedAt = ctx.now()
+    const runId = Number(
+        db
+            .query(
+                'INSERT INTO runs (app_id, watcher, detector, started_at) VALUES (?, ?, ?, ?)',
+            )
+            .run(app.id, detector.watcher, detector.id, startedAt.toISOString())
+            .lastInsertRowid,
+    )
+    const summary: RunSummary = {
+        appId: app.id,
+        detector: detector.id,
+        watcher: detector.watcher,
+        ok: false,
+        found: 0,
+        error: null,
+    }
+    try {
+        const reported = await withTimeout(
+            detector.run(app, ctx),
+            timeoutMs,
+            detector.id,
+        )
+        for (const raw of reported) validate(detector, raw)
+        const now = ctx.now()
+        db.transaction(() => {
+            const seen = new Set<string>()
+            for (const raw of reported) {
+                const id = fingerprint(
+                    app.id,
+                    detector.id,
+                    raw.kind,
+                    raw.subject,
+                )
+                if (seen.has(id)) continue
+                seen.add(id)
+                upsertDetected(
+                    db,
+                    app.id,
+                    detector.watcher,
+                    detector.id,
+                    raw,
+                    now,
+                )
+            }
+            resolveMissing(db, app.id, detector.id, seen, now)
+            summary.found = seen.size
+        })()
+        summary.ok = true
+    } catch (error) {
+        summary.error = error instanceof Error ? error.message : String(error)
+        ctx.log('warn', `${detector.id} on ${app.id}: ${summary.error}`)
+    }
+    db.query(
+        'UPDATE runs SET finished_at = ?, ok = ?, error = ?, found = ? WHERE id = ?',
+    ).run(
+        ctx.now().toISOString(),
+        summary.ok ? 1 : 0,
+        summary.error,
+        summary.ok ? summary.found : null,
+        runId,
+    )
+    return summary
+}
