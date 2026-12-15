@@ -1,10 +1,12 @@
+import { ConfigError } from '../core/errors.ts'
 import { isGloballyPaused } from '../core/meta.ts'
 import { listApps } from '../core/registry.ts'
+import { loadAppSettings } from '../core/settings.ts'
 import { loadGlobalSettings } from '../daemon/global.ts'
 import type { Phase } from '../daemon/types.ts'
 import type { FixEnv } from '../fix/env.ts'
 import { parkedUntil } from '../review/run.ts'
-import { planJobs } from './due.ts'
+import { type JobPlan, planJobs } from './due.ts'
 import { loadJobs } from './load.ts'
 import { runJob } from './run.ts'
 
@@ -37,9 +39,25 @@ export const jobsPhase: Phase = {
                     || a.app.id.localeCompare(b.app.id),
             )
         const parked = parkedUntil(env)
+        const enabled = new Map<string, boolean>()
+        const appEnabled = async (plan: JobPlan): Promise<boolean> => {
+            const known = enabled.get(plan.app.id)
+            if (known !== undefined) return known
+            let on: boolean
+            try {
+                on = (await loadAppSettings(ctx, plan.app, settings)).watcherOn
+                    .jobs
+            } catch (error) {
+                if (!(error instanceof ConfigError)) throw error
+                on = false
+            }
+            enabled.set(plan.app.id, on)
+            return on
+        }
         let started = 0
         for (const plan of due) {
             if (started >= MAX_PER_TICK || stop()) break
+            if (!(await appEnabled(plan))) continue
             const { job } = plan.loaded
             if (job.kind === 'agent' && parked) {
                 did.push(`${plan.app.id}: ${job.name} parked until ${parked}`)

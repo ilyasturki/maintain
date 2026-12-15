@@ -6,6 +6,7 @@ import { getState } from './store.ts'
 import type { Job } from './types.ts'
 
 const BACKOFF_START_MS = 30 * MINUTE_MS
+const REFUSED_RETRY_MS = 60 * MINUTE_MS
 
 export function nextRunAt(
     job: Job,
@@ -18,6 +19,8 @@ export function nextRunAt(
 ): Date {
     if (!last?.lastRun) return now
     const at = Date.parse(last.lastRun)
+    if (last.lastStatus === 'refused')
+        return new Date(at + Math.min(job.every, REFUSED_RETRY_MS))
     if (last.lastStatus === 'broken')
         return new Date(
             at

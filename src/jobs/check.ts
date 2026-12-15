@@ -18,7 +18,12 @@ export type CheckFinding = {
 
 export type CheckOutcome =
     | { status: 'green' }
-    | { status: 'findings'; findings: CheckFinding[]; dropped: number }
+    | {
+          status: 'findings'
+          findings: CheckFinding[]
+          dropped: number
+          overflow: string[]
+      }
     | { status: 'broken'; reason: string }
 
 const MAX_TEXT = 4000
@@ -127,6 +132,7 @@ export function parseOutput(stdout: string): CheckOutcome {
         status: 'findings',
         findings: ranked.slice(0, MAX_FINDINGS_PER_RUN),
         dropped,
+        overflow: ranked.slice(MAX_FINDINGS_PER_RUN).map((f) => f.subject),
     }
 }
 

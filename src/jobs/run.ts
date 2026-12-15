@@ -32,7 +32,7 @@ import {
     jobPrompt,
 } from './agent.ts'
 import { type CheckFinding, execCheck } from './check.ts'
-import { REPO_JOBS_DIR, type LoadedJob } from './load.ts'
+import { REPO_JOBS_DIR, type LoadedJob, trustHash } from './load.ts'
 import { expandArg, sha256 } from './parse.ts'
 import { finishRun, getState, saveState, startRun } from './store.ts'
 import {
@@ -66,6 +66,30 @@ const refused = (reason: string): JobOutcome => ({
     costUsd: 0,
     runId: null,
 })
+
+function refusedRepo(
+    env: FixEnv,
+    app: App,
+    job: Job,
+    reason: string,
+    options: { dryRun?: boolean; manual?: boolean },
+): JobOutcome {
+    if (!options.dryRun && !options.manual) {
+        const { db, ctx } = env
+        const previous = getState(db, job.name, app.id)
+        saveState(db, {
+            job: job.name,
+            appId: app.id,
+            lastRun: ctx.now().toISOString(),
+            lastStatus: 'refused',
+            lastReason: reason,
+            lastFound: previous?.lastFound ?? null,
+            failures: previous?.failures ?? 0,
+            disabled: previous?.disabled ?? false,
+        })
+    }
+    return refused(reason)
+}
 
 export function jobsClone(env: FixEnv, app: App): string {
     return join(env.home, 'jobs', app.id)
@@ -153,7 +177,7 @@ function recordFindings(
     app: App,
     job: Job,
     raws: RawFinding[],
-    options: { resolve: boolean },
+    options: { resolve: boolean; held?: string[] },
 ): { ids: string[]; dismissed: number } {
     const { db } = env
     const now = env.ctx.now()
@@ -161,9 +185,16 @@ function recordFindings(
     return db.transaction(() => {
         const seen = new Set<string>()
         let dismissed = 0
+        for (const subject of options.held ?? [])
+            seen.add(fingerprint(app.id, detector, 'check', subject))
         for (const raw of raws) {
             const id = fingerprint(app.id, detector, raw.kind, raw.subject)
-            if (getFinding(db, id)?.state === 'dismissed') {
+            const existing = getFinding(db, id)
+            if (
+                existing?.state === 'dismissed'
+                && (existing.dismissUntil === null
+                    || Date.parse(existing.dismissUntil) > now.getTime())
+            ) {
                 dismissed++
                 seen.add(id)
                 continue
@@ -269,13 +300,12 @@ async function verifyRepoJob(
     const text = await env.ctx.readFile(join(base, `${job.name}.toml`))
     if (text === null)
         return `the job file is not on the default branch of ${job.name}'s repo yet`
-    let hash = sha256(text)
     if (job.kind === 'agent') {
         const prompt = await env.ctx.readFile(join(base, job.prompt))
         if (prompt === null)
             return 'the prompt file is not on the default branch yet'
-        hash = sha256(`${text}\0${prompt}`)
     }
+    const hash = await trustHash(env.ctx, base, job, text)
     return hash === job.hash ?
             null
         :   'the job file on the default branch is not the one you trusted: run maintain jobs lint, then trust it again'
@@ -381,7 +411,7 @@ async function runCheck(
             )
         }
         const mismatch = await verifyRepoJob(env, loaded, cwd)
-        if (mismatch) return refused(mismatch)
+        if (mismatch) return refusedRepo(env, app, job, mismatch, options)
         if (job.source === 'repo') jobDir = join(cwd, REPO_JOBS_DIR)
     } else cwd = noneDir(env, app)
     const argv = argvOf(job, jobDir)
@@ -444,7 +474,10 @@ async function runCheck(
         app,
         job,
         findings.map((found) => checkRaw(job, found)),
-        { resolve: true },
+        {
+            resolve: true,
+            held: result.status === 'findings' ? result.overflow : [],
+        },
     )
     const drops: JobDrops =
         result.status === 'findings' && result.dropped > 0 ?
@@ -499,7 +532,7 @@ async function runAgentJob(
         })
     }
     const mismatch = await verifyRepoJob(env, loaded, dir)
-    if (mismatch) return refused(mismatch)
+    if (mismatch) return refusedRepo(env, app, job, mismatch, options)
     const base = job.source === 'repo' ? join(dir, REPO_JOBS_DIR) : job.dir
     const question = (await ctx.readFile(join(base, job.prompt))) ?? ''
     const promptHash = sha256(question)

@@ -106,6 +106,7 @@ function rowOf(
         .filter((v): v is Date => v !== null)
         .toSorted((a, b) => a.getTime() - b.getTime())[0]
     const broken = states.find((s) => s.lastStatus === 'broken')
+    const refused = states.find((s) => s.lastStatus === 'refused')
     const found = states.reduce((n, s) => n + (s.lastFound ?? 0), 0)
     const disabled = states.some((s) => s.disabled)
     let result: string
@@ -116,6 +117,8 @@ function rowOf(
     else if (disabled) result = `switched off: maintain jobs retry ${job.name}`
     else if (broken)
         result = `job ${job.name} is broken: ${broken.lastReason ?? 'unknown'}`
+    else if (refused)
+        result = `refused: ${refused.lastReason ?? 'the repo copy is not the trusted one'}`
     else if (states.length === 0) result = 'not run yet'
     else if (states.some((s) => s.lastStatus === 'limited'))
         result = 'waiting for the agent usage limit'

@@ -20,14 +20,18 @@ export async function detectorsFor(
     const loaded = await loadJobs(env.ctx, env.db, env.configDir, apps)
     const entry = jobByName(loaded, name, finding.appId)
     const id = detectorIdOf(name)
-    const job = entry?.job.kind === 'check' ? entry.job : null
+    const trusted = entry?.trust === 'owner' || entry?.trust === 'trusted'
+    const job = trusted && entry?.job.kind === 'check' ? entry.job : null
     const detector: Detector = {
         id,
         watcher: 'jobs',
         title: `your job ${name}`,
         applies: () => true,
         async run(app) {
-            if (!job) throw new Error(`the job ${name} is not there any more`)
+            if (!job)
+                throw new Error(
+                    `the job ${name} is not there any more or is not trusted`,
+                )
             const run = cloneCtx(env, {
                 network: job.network,
                 sandbox: await sandboxActive(env),

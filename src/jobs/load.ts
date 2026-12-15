@@ -31,6 +31,32 @@ export function jobsDir(configDir: string): string {
     return join(configDir, 'jobs')
 }
 
+function beside(job: Job): string[] {
+    if (job.kind === 'agent') return [job.prompt]
+    if (job.source !== 'repo') return []
+    const names = new Set<string>()
+    for (const arg of [...job.run, ...(job.fix ?? [])])
+        for (const match of arg.matchAll(/\{dir\}\/([\w.\-/]+)/g)) {
+            const name = match[1] as string
+            if (!name.split('/').includes('..')) names.add(name)
+        }
+    return [...names].toSorted()
+}
+
+export async function trustHash(
+    ctx: Ctx,
+    dir: string,
+    job: Job,
+    text: string,
+): Promise<string> {
+    const names = beside(job)
+    if (names.length === 0) return sha256(text)
+    const parts = [text]
+    for (const name of names)
+        parts.push((await ctx.readFile(join(dir, name))) ?? '')
+    return sha256(parts.join('\0'))
+}
+
 async function read(
     ctx: Ctx,
     file: string,
@@ -39,13 +65,13 @@ async function read(
     const text = await ctx.readFile(file)
     if (text === null) throw new ConfigError(`${file}: cannot read the file`)
     const job = parseJob({ file, text, source })
-    if (job.kind !== 'agent') return job
-    const prompt = await ctx.readFile(join(job.dir, job.prompt))
-    if (prompt === null)
-        throw new ConfigError(
-            `${file}: the prompt file ${job.prompt} is not beside the job file`,
-        )
-    return { ...job, hash: sha256(`${text}\0${prompt}`) }
+    if (job.kind === 'agent') {
+        if ((await ctx.readFile(join(job.dir, job.prompt))) === null)
+            throw new ConfigError(
+                `${file}: the prompt file ${job.prompt} is not beside the job file`,
+            )
+    }
+    return { ...job, hash: await trustHash(ctx, job.dir, job, text) }
 }
 
 function matches(job: Job, app: App): boolean {
