@@ -56,6 +56,7 @@ import {
 } from './prod.ts'
 import { loadProdGlobal } from '../core/prod-config.ts'
 import { runDoctor } from '../daemon/doctor.ts'
+import { acquireLock, daemonLockPath, readLock } from '../daemon/lock.ts'
 import { abortableSleep, runDaemon } from '../daemon/daemon.ts'
 import { discover } from '../daemon/discover.ts'
 import { loadGlobalSettings } from '../daemon/global.ts'
@@ -779,6 +780,17 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                         throw new UsageError(
                             '--interval must be seconds, above 0',
                         )
+                    const held = acquireLock(daemonLockPath(home), now())
+                    if (!held) {
+                        const state = readLock(daemonLockPath(home))
+                        const info = state.state === 'held' ? state.info : null
+                        io.err(
+                            info ?
+                                `maintain: another daemon is already running (process ${info.pid}, since ${info.startedAt}); stop it first, or let it keep running\n`
+                            :   'maintain: another daemon is already running\n',
+                        )
+                        return 1
+                    }
                     const stop = (): void => controller.abort()
                     process.on('SIGTERM', stop)
                     process.on('SIGINT', stop)
@@ -797,6 +809,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                                 ),
                         })
                     } finally {
+                        held.release()
                         process.off('SIGTERM', stop)
                         process.off('SIGINT', stop)
                         db.close()

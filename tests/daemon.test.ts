@@ -183,6 +183,41 @@ test('lock: a second holder is refused, a dead holder is taken over', () => {
     expect(acquireLock(path, new Date(START), () => false)).not.toBeNull()
 })
 
+test('lock: a reused pid with another start time is stale, and the holder is named', () => {
+    const path = lockPath(dir)
+    const first = acquireLock(
+        path,
+        new Date(START),
+        () => true,
+        4242,
+        () => '100',
+    )!
+    expect(
+        readLock(
+            path,
+            () => true,
+            () => '100',
+        ).state,
+    ).toBe('held')
+    expect(
+        readLock(
+            path,
+            () => true,
+            () => '999',
+        ).state,
+    ).toBe('stale')
+    expect(
+        acquireLock(
+            path,
+            new Date(START),
+            () => true,
+            4343,
+            () => '999',
+        ),
+    ).not.toBeNull()
+    first.release()
+})
+
 test('tick: a second tick exits at once and says so', async () => {
     const held = acquireLock(lockPath(dir), new Date(START))!
     const report = await runTick(env())

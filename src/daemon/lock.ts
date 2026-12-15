@@ -1,7 +1,7 @@
 import { closeSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 
-export type LockInfo = { pid: number; startedAt: string }
+export type LockInfo = { pid: number; startedAt: string; start?: string }
 
 export type LockState =
     | { state: 'free' }
@@ -10,6 +10,20 @@ export type LockState =
 
 export function lockPath(home: string): string {
     return join(home, 'tick.lock')
+}
+
+export function daemonLockPath(home: string): string {
+    return join(home, 'daemon.lock')
+}
+
+// Field 22 of /proc/<pid>/stat: unique per process even when a pid is reused.
+export function processStart(pid: number): string | undefined {
+    try {
+        const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+        return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]
+    } catch {
+        return undefined
+    }
 }
 
 export function pidAlive(pid: number): boolean {
@@ -24,6 +38,7 @@ export function pidAlive(pid: number): boolean {
 export function readLock(
     path: string,
     alive: (pid: number) => boolean = pidAlive,
+    startOf: (pid: number) => string | undefined = processStart,
 ): LockState {
     let text: string
     try {
@@ -34,7 +49,9 @@ export function readLock(
     try {
         const info = JSON.parse(text) as LockInfo
         if (typeof info.pid !== 'number') return { state: 'stale', info: null }
-        return alive(info.pid) ?
+        const current = info.start === undefined ? undefined : startOf(info.pid)
+        const sameProcess = info.start === undefined || current === info.start
+        return alive(info.pid) && sameProcess ?
                 { state: 'held', info }
             :   { state: 'stale', info }
     } catch {
@@ -49,16 +66,24 @@ export function acquireLock(
     now: Date,
     alive: (pid: number) => boolean = pidAlive,
     pid: number = process.pid,
+    startOf: (pid: number) => string | undefined = processStart,
 ): Lock | null {
     for (let attempt = 0; attempt < 2; attempt++) {
         try {
             const fd = openSync(path, 'wx')
-            writeSync(fd, JSON.stringify({ pid, startedAt: now.toISOString() }))
+            writeSync(
+                fd,
+                JSON.stringify({
+                    pid,
+                    startedAt: now.toISOString(),
+                    start: startOf(pid),
+                }),
+            )
             closeSync(fd)
             return { release: () => rmSync(path, { force: true }) }
         } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-            if (readLock(path, alive).state === 'held') return null
+            if (readLock(path, alive, startOf).state === 'held') return null
             rmSync(path, { force: true })
         }
     }

@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { expect, test } from 'bun:test'
+import { acquireLock, daemonLockPath } from '../src/daemon/lock.ts'
 import { type Home, cli, makeHome, makeRepo, seed } from './kit.ts'
 
 function withHome(run: (home: Home) => void): void {
@@ -403,4 +404,23 @@ test('mode sets one app, all apps or a tier, and apps and status show it', () =>
         ).toHaveLength(2)
     })
     repo.cleanup()
+})
+
+test('a second daemon exits at once and names the process that holds the lock', () => {
+    const home = makeHome()
+    try {
+        cli(home, ['status'])
+        const held = acquireLock(
+            daemonLockPath(home.env.MAINTAIN_HOME as string),
+            new Date(),
+        )!
+        const result = cli(home, ['daemon', '--interval', '1'])
+        expect(result.code).toBe(1)
+        expect(result.stderr).toContain(
+            `another daemon is already running (process ${process.pid}`,
+        )
+        held.release()
+    } finally {
+        home.cleanup()
+    }
 })
