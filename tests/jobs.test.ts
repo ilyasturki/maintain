@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { startServer } from '../src/api/server.ts'
 import type { InboxResponse } from '../src/api/types.ts'
 import { getFinding, setIntent, transition } from '../src/core/finding.ts'
@@ -451,6 +451,26 @@ test('the jobs phase runs what is due, skips what is not and reports a broken fi
     expect((await jobsPhase.run(tick)).did.join('\n')).toContain('quick green')
 })
 
+function startupTool(name: string): string | null {
+    try {
+        const path =
+            readFileSync('/proc/self/environ', 'utf8')
+                .split('\0')
+                .find((entry) => entry.startsWith('PATH='))
+                ?.slice(5) ?? ''
+        for (const dir of path.split(':'))
+            if (dir && existsSync(join(dir, name))) return join(dir, name)
+    } catch {
+        return null
+    }
+    return null
+}
+
+const extraDirs = ['bwrap', 'true']
+    .map((name) => startupTool(name))
+    .filter((found) => found !== null)
+    .map((found) => dirname(found))
+process.env.PATH = [process.env.PATH, ...extraDirs].join(':')
 const hasBwrap = await sandboxAvailable(realCtx({ quiet: true }))
 
 test.skipIf(!hasBwrap)(
@@ -504,6 +524,29 @@ exit 1
     expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.1')
     await run(w, 'version-sync')
     expect(jobFindings(w, 'version-sync')[0]?.state).toBe('merged')
+})
+
+test('a fix command can name a script beside the job file with {dir}', async () => {
+    const w = await setup({
+        config: `${VERIFY}[policy]\nmode = "auto"\nautoMerge = ["job/version-sync"]\n`,
+    })
+    writeJob(
+        w,
+        'version-sync',
+        `kind = "check"\napps = ["${w.app.id}"]\nevery = "1h"\nrun = ["sh", "{dir}/sync.sh"]\nfix = ["sh", "{dir}/fix.sh"]\nfixPaths = ["VERSION"]\n`,
+        {
+            'sync.sh': `[ "$(cat VERSION)" = "$(cat latest.txt)" ] && exit 0
+echo '[{"subject":"VERSION","title":"VERSION is behind latest.txt","severity":"medium"}]'
+exit 1
+`,
+            'fix.sh': 'cp latest.txt VERSION\n',
+        },
+    )
+    await run(w, 'version-sync')
+    const [row] = jobFindings(w, 'version-sync')
+    const result = await attemptFix(w.env, row?.id as string)
+    expect(result.status).toBe('merged')
+    expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.1')
 })
 
 test('without autoMerge the same fix is only proposed', async () => {

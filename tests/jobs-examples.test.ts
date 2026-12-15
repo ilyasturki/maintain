@@ -122,45 +122,45 @@ test('todo-budget runs as a job: green on the first run, the baseline kept betwe
     )
 })
 
-const hasCurl = Bun.which('curl') !== null
+const FAKE_CURL = `#!/bin/sh
+for url; do :; done
+case "$url" in
+  */broken) printf 500 ;;
+  */expired) echo "SSL certificate problem: certificate has expired" >&2; exit 60 ;;
+  */down) echo "Failed to connect to the host" >&2; exit 7 ;;
+  *) printf 200 ;;
+esac
+`
 
-test.skipIf(!hasCurl)(
-    'http-up reports a URL that does not answer 200 and stays green otherwise',
-    async () => {
-        const dir = scratch()
-        cpSync(join(EXAMPLES, 'http-up.sh'), join(dir, 'http-up.sh'))
-        const server = Bun.serve({
-            port: 0,
-            hostname: '127.0.0.1',
-            fetch: (request) =>
-                new Response('x', {
-                    status:
-                        new URL(request.url).pathname === '/broken' ? 500 : 200,
-                }),
-        })
-        try {
-            const base = `http://127.0.0.1:${server.port}`
-            writeFileSync(join(dir, 'http-up.urls'), `${base}/\n\n${base}/ok\n`)
-            expect(await sh(join(dir, 'http-up.sh'), dir, {})).toMatchObject({
-                code: 0,
-            })
-            writeFileSync(
-                join(dir, 'http-up.urls'),
-                `${base}/\n${base}/broken\nhttp://127.0.0.1:1/\n`,
-            )
-            const result = await sh(join(dir, 'http-up.sh'), dir, {})
-            expect(result.code).toBe(1)
-            const parsed = parseOutput(result.out)
-            expect(
-                parsed.status === 'findings'
-                    && parsed.findings.map((f) => f.subject).toSorted(),
-            ).toEqual([`${base}/broken`, 'http://127.0.0.1:1/'].toSorted())
-            expect(result.out).toContain('answered 500 instead of 200')
-        } finally {
-            void server.stop(true)
-        }
-    },
-)
+test('http-up reports urls that fail or answer wrongly and stays green otherwise', async () => {
+    const dir = scratch()
+    const bin = join(dir, 'bin')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'curl'), FAKE_CURL, { mode: 0o755 })
+    cpSync(join(EXAMPLES, 'http-up.sh'), join(dir, 'http-up.sh'))
+    const env = { PATH: `${bin}:${process.env.PATH ?? ''}`, TMPDIR: dir }
+    writeFileSync(
+        join(dir, 'http-up.urls'),
+        'https://example.com/\n\nhttps://example.com/health\n',
+    )
+    expect(await sh(join(dir, 'http-up.sh'), dir, env)).toMatchObject({
+        code: 0,
+        out: '',
+    })
+    writeFileSync(
+        join(dir, 'http-up.urls'),
+        'https://a.example.com/\nhttps://a.example.com/broken\nhttps://a.example.com/expired\nhttps://a.example.com/down\n',
+    )
+    const result = await sh(join(dir, 'http-up.sh'), dir, env)
+    expect(result.code).toBe(1)
+    const parsed = parseOutput(result.out)
+    expect(parsed.status).toBe('findings')
+    expect(result.out).toContain('it answered 500 instead of 200')
+    expect(result.out).toContain('its certificate is not valid')
+    expect(result.out).toContain('it did not answer')
+    expect(result.out).not.toContain('https://a.example.com/ is down')
+    expect(parsed.status === 'findings' && parsed.findings).toHaveLength(3)
+})
 
 test('auth-on-routes runs as an agent job with its prompt file and keeps a grounded remark', async () => {
     const reviewDir = join(import.meta.dirname, 'fixtures/review')
