@@ -88,7 +88,7 @@ Your repositories are never touched by any of these. A second `maintain daemon` 
 | `maintain install --systemd [--dir d]`                                | write the user unit and print the commands to enable it                                    |
 | `maintain discover <dir>... [--depth 2] [--yes]`                      | find git repos and add them after confirmation                                             |
 | `maintain tier <app> <tier>`                                          | `prod`, `side` or `archived`                                                               |
-| `maintain prod add\|list\|remove\|check`                              | watch an app in production, public urls only, see Production                               |
+| `maintain prod add\|list\|remove\|check\|discover`                    | watch an app in production, public urls only, see Production                               |
 | `maintain watchers [app]`                                             | every watcher and detector with its state and last run                                     |
 | `maintain jobs [list\|run\|new\|lint\|trust\|retry\|disable\|enable]` | your own jobs, see Your own jobs                                                           |
 | `maintain digest [--print]`                                           | build the digest now; `--print` shows it without sending                                   |
@@ -217,14 +217,6 @@ The unit's `PATH` holds only the folders where `doctor` found each tool (`git`, 
 
 `maintain doctor` (and `GET /api/health`) checks git (required), gh, nix, osv-scanner, gitleaks and claude (optional: a missing one is marked optional, not failed), says which gh config dir and which claude login it read, whether `ANTHROPIC_API_KEY` would override your subscription, `config.toml`, the database, the age of the last tick, the lock and the disk under `$MAINTAIN_HOME`.
 
-## The web app and its token
-
-```sh
-maintain serve            # prints a one-time login link for http://127.0.0.1:4680
-```
-
-The web app and the JSON API in [The API](#the-api) are one server. The server always asks for a token, on loopback too, so a reverse proxy to `127.0.0.1` gets no free pass. The token is `MAINTAIN_TOKEN`, then `[web] token` (the path of a file holding it), then one generated on first start and kept in `$MAINTAIN_HOME/web-token` (mode 600; code run in the sandbox cannot see that folder). `maintain serve` prints a one-time login link: open it and you are in, once; the link dies when used or when the server stops. Otherwise open `/login` and submit the token (`POST /login`; `/login?token=` does not work), or send `Authorization: Bearer <token>` from a script. The browser then holds a random session id in an `HttpOnly`, `SameSite=Strict` cookie (30 days, never the token itself) and every response carries `nosniff`, `no-referrer` and a strict `Content-Security-Policy`. Login is limited to 5 attempts a minute; the 6th gets 429.
-
 ## Schedules
 
 | Watcher  | Every |
@@ -249,6 +241,14 @@ review = false           # switch a watcher off
 ```
 
 `maintain watchers` lists every watcher and detector with its state; `maintain status` shows what is switched off.
+
+## The web app and its token
+
+```sh
+maintain serve            # prints a one-time login link for http://127.0.0.1:4680
+```
+
+The web app and the JSON API in [The API](#the-api) are one server. The server always asks for a token, on loopback too, so a reverse proxy to `127.0.0.1` gets no free pass. The token is `MAINTAIN_TOKEN`, then `[web] token` (the path of a file holding it), then one generated on first start and kept in `$MAINTAIN_HOME/web-token` (mode 600; code run in the sandbox cannot see that folder). `maintain serve` prints a one-time login link: open it and you are in, once; the link dies when used or when the server stops. Otherwise open `/login` and submit the token (`POST /login`; `/login?token=` does not work), or send `Authorization: Bearer <token>` from a script. The browser then holds a random session id in an `HttpOnly`, `SameSite=Strict` cookie (30 days, never the token itself) and every response carries `nosniff`, `no-referrer` and a strict `Content-Security-Policy`. Login is limited to 5 attempts a minute; the 6th gets 429.
 
 ## Production
 
@@ -312,6 +312,28 @@ url = "https://example.org/hook"            # JSON POST
 
 `maintain digest --print` shows the digest on stdout without sending or advancing anything.
 
+## The sandbox
+
+A fix runs a stranger's install scripts and tests beside your tokens, so the tool runs that code in a sandbox (`bwrap`, bubblewrap) and refuses to run it without one.
+
+What the code inside can see and do:
+
+- **Hidden:** your whole home folder (`.ssh`, `.config/gh`, `.npmrc`, `.local/state`, your other repositories), `$MAINTAIN_HOME` (the tool's database and other clones), `/run/user`, `/mnt`, `/media` and `/srv`. A scratch home next to the clone and an empty `/tmp` stand in for them.
+- **Visible, read-only:** the rest of the system, including `/nix`, and the toolchain folders found on the daemon's `PATH` or in the usual places (`~/.bun`, `~/.cargo`, `~/.rustup`, `~/.volta`, `~/.nvm`, `~/.asdf`, `~/.pyenv`).
+- **Writable:** the clone and its scratch home. `.git` inside the clone is read-only, so the code cannot plant a hook or change the clone's git settings.
+- **Network:** off, unless the recipe says `network = true` (dependency recipes do) or it is the install step.
+
+Every `git` command the tool runs in a clone goes through one wrapper: no hooks (`core.hooksPath=/dev/null`), no fsmonitor, no pager, no system or global git config, no credential helper from the repository. The wrapper also refuses to run when the clone's `.git/config` gained a key since the clone was made.
+
+Without a working `bwrap` the tool does not run the repository's code: a check job is refused with the same words (it is not reported broken), and a fix is skipped with "needs the sandbox: install bubblewrap (bwrap)" once per finding, `maintain doctor` marks the sandbox as failed for fixing, and scanning is unaffected. The nix package and the NixOS module put `bubblewrap` on the daemon's `PATH`. To run the code anyway, set `allowUnsandboxed = true` under `[fix]` in your own `config.toml` (a repository's `.maintain.toml` cannot set it, and `doctor` keeps warning while it is on):
+
+```toml
+[fix]
+allowUnsandboxed = true
+```
+
+What the sandbox does not cover: the agent. It runs on your machine, not inside the sandbox, with `Read`, `Edit`, `Write`, `Glob` and `Grep` limited to the clone (`.git` denied) and no shell. Hostile text from a repository, advisory, pull request or log reaches it only escaped (tags turned into plain text), capped in length and with secret-looking values redacted.
+
 ## How a fix is proven
 
 A fix never runs in your checkout. The tool works in its own clone at `$MAINTAIN_HOME/work/<app>`, on a branch `maintain/<kind>-<8 chars of the finding id>` cut from the default branch. Your working tree and index are never touched.
@@ -348,28 +370,6 @@ Then it proposes or merges, failing closed:
 `maintain fix` exits 0 when the fix was merged (`fixed and merged`) or proposed (`fix proposed`), 1 when a gate failed or the attempt errored, and 3 when it was skipped, parked or waits for you. `maintain log` names the proof on each proof event, and `maintain run` reports a skipped fix once per reason, not once per app.
 
 The tool never: modifies your checkout on its own (only an explicit `approve` fast-forwards it, and only when it is clean), merges a weak or unproven fix alone, merges an agent-written fix alone unless `agentAutoMerge` is on, merges on a red default-branch CI, kills or restarts a process it did not start, binds a port in your dev range, opens a GUI or plays a sound, deletes or skips a test to make a fix pass, retries a rejected or reverted fix by itself, or acts while paused. `maintain scan <app>` still works on a paused app.
-
-## The sandbox
-
-A fix runs a stranger's install scripts and tests beside your tokens, so the tool runs that code in a sandbox (`bwrap`, bubblewrap) and refuses to run it without one.
-
-What the code inside can see and do:
-
-- **Hidden:** your whole home folder (`.ssh`, `.config/gh`, `.npmrc`, `.local/state`, your other repositories), `$MAINTAIN_HOME` (the tool's database and other clones), `/run/user`, `/mnt`, `/media` and `/srv`. A scratch home next to the clone and an empty `/tmp` stand in for them.
-- **Visible, read-only:** the rest of the system, including `/nix`, and the toolchain folders found on the daemon's `PATH` or in the usual places (`~/.bun`, `~/.cargo`, `~/.rustup`, `~/.volta`, `~/.nvm`, `~/.asdf`, `~/.pyenv`).
-- **Writable:** the clone and its scratch home. `.git` inside the clone is read-only, so the code cannot plant a hook or change the clone's git settings.
-- **Network:** off, unless the recipe says `network = true` (dependency recipes do) or it is the install step.
-
-Every `git` command the tool runs in a clone goes through one wrapper: no hooks (`core.hooksPath=/dev/null`), no fsmonitor, no pager, no system or global git config, no credential helper from the repository. The wrapper also refuses to run when the clone's `.git/config` gained a key since the clone was made.
-
-Without a working `bwrap` the tool does not run the repository's code: a check job is refused with the same words (it is not reported broken), and a fix is skipped with "needs the sandbox: install bubblewrap (bwrap)" once per finding, `maintain doctor` marks the sandbox as failed for fixing, and scanning is unaffected. The nix package and the NixOS module put `bubblewrap` on the daemon's `PATH`. To run the code anyway, set `allowUnsandboxed = true` under `[fix]` in your own `config.toml` (a repository's `.maintain.toml` cannot set it, and `doctor` keeps warning while it is on):
-
-```toml
-[fix]
-allowUnsandboxed = true
-```
-
-What the sandbox does not cover: the agent. It runs on your machine, not inside the sandbox, with `Read`, `Edit`, `Write`, `Glob` and `Grep` limited to the clone (`.git` denied) and no shell. Hostile text from a repository, advisory, pull request or log reaches it only escaped (tags turned into plain text), capped in length and with secret-looking values redacted.
 
 ## The monthly review
 
