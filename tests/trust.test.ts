@@ -525,11 +525,12 @@ test('no-gitignore is merged alone by default', () => {
     expect(DEFAULT_AUTO_MERGE).toContain('hygiene/no-gitignore')
 })
 
+const resolve = (path: string): string =>
+    path === '/home/me/.profile/bin' ? '/nix/store/abc-env/bin'
+    : path === '/home/me/.bun/bin' ? '/home/me/.bun/bin'
+    : path
+
 test('a PATH entry under the home that is only a link into the store is swapped for its real path, so no home folder is bound', () => {
-    const resolve = (path: string): string =>
-        path === '/home/me/.profile/bin' ? '/nix/store/abc-env/bin'
-        : path === '/home/me/.bun/bin' ? '/home/me/.bun/bin'
-        : path
     expect(
         sandboxPath(
             '/home/me',
