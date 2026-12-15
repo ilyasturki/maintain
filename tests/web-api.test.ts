@@ -7,6 +7,7 @@ import type {
 } from '../src/api/types.ts'
 import { fakeCtx } from '../src/core/ctx.ts'
 import { openDb } from '../src/core/db.ts'
+import { holdDaemon, makeHome } from './kit.ts'
 import { seedDb } from './seed.ts'
 
 const NOW = new Date('2026-03-10T12:00:00.000Z')
@@ -16,8 +17,11 @@ const hoursAgo = (h: number) =>
 function setup(
     token: string | null = null,
     host = '127.0.0.1',
+    daemon = true,
     onLink?: (path: string) => void,
 ) {
+    const home = makeHome().path
+    if (daemon) holdDaemon(home)
     const db = openDb(':memory:')
     const ids = seedDb(db, {
         apps: [{ id: 'one' }, { id: 'two' }, { id: 'quiet' }],
@@ -110,7 +114,7 @@ function setup(
             ctx,
             configDir: '/nonexistent',
             version: '1',
-            home: '/nonexistent',
+            home,
         },
         port: 0,
         host,
@@ -141,11 +145,12 @@ test('the inbox lists what waits, what was done alone and the footer', async () 
         expect(inbox.proposed.map((i) => i.title)).toEqual(['proposed'])
         expect(inbox.needsYou.map((i) => i.title).toSorted()).toEqual([
             'idea',
-            'manual medium',
             'needs you',
         ])
         expect(inbox.needsYou.find((i) => i.title === 'idea')?.idea).toBe(true)
-        expect(inbox.count).toBe(4)
+        expect(inbox.count).toBe(3)
+        expect(inbox.rest).toEqual({ findings: 3, apps: 1 })
+        expect(inbox.daemon.running).toBe(true)
         expect(inbox.done.map((i) => i.title)).toEqual(['merged recently'])
         expect(inbox.apps).toEqual({ total: 3, quiet: 1 })
         expect(inbox.footer.spendToday).toBe(0.42)
@@ -505,7 +510,7 @@ test('a browser form post with Origin null is accepted only when Sec-Fetch-Site 
 
 test('a one-time login link opens a session once, and a bearer token works for scripts', async () => {
     let link = ''
-    const { server, base } = setup('s3cret', '127.0.0.1', (path) => {
+    const { server, base } = setup('s3cret', '127.0.0.1', true, (path) => {
         link = path
     })
     try {

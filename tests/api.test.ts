@@ -8,6 +8,7 @@ import type {
 } from '../src/api/types.ts'
 import { fakeCtx } from '../src/core/ctx.ts'
 import { openDb } from '../src/core/db.ts'
+import { holdDaemon, makeHome } from './kit.ts'
 import { seedDb } from './seed.ts'
 
 let server: ReturnType<typeof startServer>
@@ -16,6 +17,8 @@ let ids: string[]
 const db = openDb(':memory:')
 
 beforeEach(() => {
+    const home = makeHome().path
+    holdDaemon(home)
     ids = seedDb(db, {
         apps: [{ id: 'one', stacks: ['bun'] }],
         findings: [
@@ -50,7 +53,7 @@ beforeEach(() => {
             ctx: fakeCtx(),
             configDir: '/nonexistent',
             version: '9.9.9',
-            home: '/nonexistent',
+            home,
         },
         port: 0,
         host: '127.0.0.1',

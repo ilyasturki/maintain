@@ -16,15 +16,20 @@ import {
     type Actor,
     SEVERITIES,
     STATES,
+    type Severity,
     WATCHERS,
     type Json,
     type Policy,
     type Watcher,
 } from '../core/types.ts'
 import { DETECTORS } from '../detectors/index.ts'
+import { matchesAutoMerge } from '../fix/eligibility.ts'
+import { daemonState } from './now.ts'
 import { nextRun } from './schedule.ts'
 import type {
     AppDetail,
+    AttentionRow,
+    Forecast,
     Disabled,
     AppSummary,
     EventRecord,
@@ -171,10 +176,12 @@ export async function getAppDetail(
 ): Promise<AppDetail> {
     const app = requireApp(env.db, idOrPath)
     const { policy } = await appConfig(env, app)
+    const summary = await appSummary(env, app)
     return {
-        ...(await appSummary(env, app)),
+        ...summary,
         policy,
-        watchers: watcherStatuses(env, app.id),
+        watchers: watcherStatuses(env, summary),
+        forecast: forecastFor(env, summary, policy),
     }
 }
 
@@ -308,32 +315,70 @@ export function getFindingDetail(db: Db, id: string): FindingDetail {
     }
 }
 
-function watcherStatuses(env: QueryEnv, appId: string): WatcherStatus[] {
+function forecastFor(env: QueryEnv, app: AppSummary, policy: Policy): Forecast {
+    const rows = env.db
+        .query<{ id: string }, [string]>(
+            `SELECT id FROM findings WHERE app_id = ? AND state IN ('open', 'proposed') AND hold = 0`,
+        )
+        .all(app.id)
+    const out: Forecast = {
+        mode: app.mode,
+        mergeAlone: 0,
+        waitForYou: 0,
+        onlyReported: 0,
+    }
+    for (const { id } of rows) {
+        const finding = getFinding(env.db, id) as Finding
+        const fixable =
+            finding.state === 'proposed'
+            || (['deterministic', 'agent'].includes(finding.fix)
+                && finding.watcher !== 'review')
+        if (!fixable) continue
+        if (app.mode === null || app.mode === 'report') out.onlyReported++
+        else if (
+            app.mode === 'auto'
+            && finding.state === 'open'
+            && (finding.fix === 'deterministic' || policy.agentAutoMerge)
+            && matchesAutoMerge(policy.autoMerge, finding)
+        )
+            out.mergeAlone++
+        else out.waitForYou++
+    }
+    return out
+}
+
+function watcherStatuses(env: QueryEnv, app: AppSummary): WatcherStatus[] {
     const now = env.ctx.now()
-    return WATCHERS.map((watcher) => {
-        const last = env.db
-            .query<{ at: string | null }, [string, string]>(
-                'SELECT MAX(finished_at) AS at FROM runs WHERE app_id = ? AND watcher = ? AND ok = 1',
-            )
-            .get(appId, watcher)
-        const latest = env.db
-            .query<
-                { ok: number | null; error: string | null },
-                [string, string]
-            >(
-                'SELECT ok, error FROM runs WHERE app_id = ? AND watcher = ? AND finished_at IS NOT NULL ORDER BY id DESC LIMIT 1',
-            )
-            .get(appId, watcher)
-        return {
-            watcher,
-            lastRun: last?.at ?? null,
-            nextRun:
-                DETECTORS.some((d) => d.watcher === watcher) ?
-                    nextRun(watcher, last?.at ?? null, now)
-                :   null,
-            lastError: latest && latest.ok === 0 ? latest.error : null,
-        }
-    })
+    const appId = app.id
+    return WATCHERS.filter(
+        (watcher) => !app.disabled.watchers.includes(watcher),
+    )
+        .filter((watcher) => watcher !== 'prod' || app.prodWatched)
+        .filter((watcher) => watcher !== 'review' || app.tier !== 'archived')
+        .map((watcher) => {
+            const last = env.db
+                .query<{ at: string | null }, [string, string]>(
+                    'SELECT MAX(finished_at) AS at FROM runs WHERE app_id = ? AND watcher = ? AND ok = 1',
+                )
+                .get(appId, watcher)
+            const latest = env.db
+                .query<
+                    { ok: number | null; error: string | null },
+                    [string, string]
+                >(
+                    'SELECT ok, error FROM runs WHERE app_id = ? AND watcher = ? AND finished_at IS NOT NULL ORDER BY id DESC LIMIT 1',
+                )
+                .get(appId, watcher)
+            return {
+                watcher,
+                lastRun: last?.at ?? null,
+                nextRun:
+                    DETECTORS.some((d) => d.watcher === watcher) ?
+                        nextRun(watcher, last?.at ?? null, now)
+                    :   null,
+                lastError: latest && latest.ok === 0 ? latest.error : null,
+            }
+        })
 }
 
 function idsOf(db: Db, sql: string, ...params: string[]): string[] {
@@ -358,9 +403,74 @@ function inboxItem(db: Db, id: string, doneAt: string | null): InboxItem {
         ...finding,
         idea: finding.fix === 'feature',
         proofs,
+        files: last?.diff?.files.length ?? 0,
         costUsd,
         doneAt,
     }
+}
+
+type Plain = Record<string, Json>
+
+function packagesOf(finding: Finding): Plain[] {
+    const packages = (finding.evidence as Plain | null)?.packages
+    return Array.isArray(packages) ? (packages as Plain[]) : []
+}
+
+const worstOf = (severities: Severity[]): Severity =>
+    severities.toSorted(
+        (a, b) => SEVERITIES.indexOf(a) - SEVERITIES.indexOf(b),
+    )[0] as Severity
+
+function attentionRows(
+    findings: Finding[],
+    apps: Map<string, { tier: AppSummary['tier']; automatic: boolean }>,
+): AttentionRow[] {
+    const groups = new Map<string, Finding[]>()
+    for (const finding of findings) {
+        const key = `${finding.appId}|${finding.detector}|${finding.kind === 'vuln-major' ? 'vuln' : finding.kind}`
+        groups.set(key, [...(groups.get(key) ?? []), finding])
+    }
+    const rows = [...groups].map(([key, members]): AttentionRow => {
+        const first = members[0] as Finding
+        const app = apps.get(first.appId)
+        const packages = new Map<string, Plain>()
+        for (const member of members)
+            for (const row of packagesOf(member))
+                if (row.notice !== true)
+                    packages.set(`${row.name}@${row.installed}`, row)
+        const production = [...packages.values()].filter(
+            (row) => row.scope !== 'development',
+        ).length
+        const title =
+            packages.size > 0 ?
+                `${packages.size} vulnerable ${packages.size === 1 ? 'package' : 'packages'}, ${production === 0 ? 'none used in production' : `${production} used in production`}`
+            : members.length > 1 ?
+                `${first.title} (and ${members.length - 1} more like it)`
+            :   first.title
+        return {
+            key,
+            appId: first.appId,
+            tier: app?.tier ?? 'side',
+            severity: worstOf(members.map((m) => m.severity)),
+            title,
+            findingIds: members.map((m) => m.id),
+            fixable: members.some(
+                (m) =>
+                    ['deterministic', 'agent'].includes(m.fix)
+                    && m.state === 'open',
+            ),
+            intent: members.find((m) => m.intent)?.intent ?? null,
+            production,
+        }
+    })
+    return rows.toSorted(
+        (a, b) =>
+            SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity)
+            || Number(b.tier === 'prod') - Number(a.tier === 'prod')
+            || b.production - a.production
+            || a.appId.localeCompare(b.appId)
+            || a.key.localeCompare(b.key),
+    )
 }
 
 export async function getInbox(env: QueryEnv): Promise<InboxResponse> {
@@ -378,6 +488,38 @@ export async function getInbox(env: QueryEnv): Promise<InboxResponse> {
             OR (state = 'open' AND (watcher = 'review' OR (watcher = 'jobs' AND kind = 'agent')))
          ORDER BY ${SEVERITY_ORDER}, first_seen, id`,
     ).map((id) => inboxItem(db, id, null))
+
+    const apps = listApps(db)
+    const settings = new Map<
+        string,
+        { tier: AppSummary['tier']; automatic: boolean }
+    >()
+    for (const app of apps) {
+        const { tier, policy, modeChosen } = await appConfig(env, app)
+        settings.set(app.id, {
+            tier,
+            automatic: modeChosen && policy.mode !== 'report',
+        })
+    }
+    const serious = idsOf(
+        db,
+        `SELECT id FROM findings
+         WHERE state IN ('open', 'gave_up') AND severity IN ('critical', 'high') AND watcher != 'review'
+         ORDER BY ${SEVERITY_ORDER}, first_seen, id`,
+    )
+        .map((id) => getFinding(db, id) as Finding)
+        .filter(
+            (finding) =>
+                !(
+                    settings.get(finding.appId)?.automatic
+                    && ['deterministic', 'agent'].includes(finding.fix)
+                    && finding.state === 'open'
+                    && !finding.hold
+                )
+                && !needsYou.some((item) => item.id === finding.id),
+        )
+    const attention = attentionRows(serious, settings)
+
     const since = new Date(now.getTime() - 7 * 24 * 3600_000).toISOString()
     const mergedRows = db
         .query<{ id: string; at: string }, [string]>(
@@ -388,15 +530,18 @@ export async function getInbox(env: QueryEnv): Promise<InboxResponse> {
         .all(since)
     const done = mergedRows.map((row) => inboxItem(db, row.id, row.at))
 
-    const apps = listApps(db)
-    const activeApps = new Set(
-        db
-            .query<{ app_id: string }, []>(
-                `SELECT DISTINCT app_id FROM findings WHERE state IN (${ACTIVE_STATES.map((s) => `'${s}'`).join(', ')})`,
-            )
-            .all()
-            .map((row) => row.app_id),
-    )
+    const shown = new Set([
+        ...proposed.map((item) => item.id),
+        ...needsYou.map((item) => item.id),
+        ...serious.map((finding) => finding.id),
+    ])
+    const openRows = db
+        .query<{ id: string; app_id: string }, []>(
+            `SELECT id, app_id FROM findings WHERE state IN (${ACTIVE_STATES.map((s) => `'${s}'`).join(', ')})`,
+        )
+        .all()
+    const activeApps = new Set(openRows.map((row) => row.app_id))
+    const rest = openRows.filter((row) => !shown.has(row.id))
     const lastScan =
         db
             .query<{ at: string | null }, []>(
@@ -422,14 +567,20 @@ export async function getInbox(env: QueryEnv): Promise<InboxResponse> {
             )
             .get(day)?.total ?? 0
     return {
-        count: proposed.length + needsYou.length,
+        count: proposed.length + needsYou.length + attention.length,
         proposed,
         needsYou,
+        attention,
         done,
         apps: {
             total: apps.length,
             quiet: apps.filter((app) => !activeApps.has(app.id)).length,
         },
+        rest: {
+            findings: rest.length,
+            apps: new Set(rest.map((row) => row.app_id)).size,
+        },
+        daemon: daemonState(env),
         footer: {
             lastScan,
             nextScan: nexts[0] ?? null,

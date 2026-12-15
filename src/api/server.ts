@@ -11,8 +11,17 @@ import {
     transition,
 } from '../core/finding.ts'
 import { setGlobalPause } from '../core/meta.ts'
-import { requireApp, setMode, setPaused } from '../core/registry.ts'
-import { INTENTS, type Intent, MODES, type Mode } from '../core/types.ts'
+import { requireApp, setMode, setPaused, setTier } from '../core/registry.ts'
+import {
+    INTENTS,
+    type Intent,
+    MODES,
+    type Mode,
+    TIERS,
+    type Tier,
+} from '../core/types.ts'
+import { getFindingDiff } from './diff.ts'
+import { actNow } from './now.ts'
 import {
     type QueryEnv,
     getAppDetail,
@@ -313,6 +322,17 @@ async function api(
                     resolveFindingId(db, parts[1] as string).id,
                 ),
             })
+        if (
+            parts[0] === 'findings'
+            && parts.length === 3
+            && parts[2] === 'diff'
+        )
+            return json(
+                await getFindingDiff(
+                    env,
+                    resolveFindingId(db, parts[1] as string).id,
+                ),
+            )
         if (parts[0] === 'health' && parts.length === 1)
             return json(
                 await runDoctor({
@@ -371,14 +391,22 @@ async function api(
                         'nothing is pending on this finding',
                     )
                 setIntent(db, finding.id, null, { actor: 'user', now })
-            } else if (INTENTS.includes(action as Intent))
+            } else if (INTENTS.includes(action as Intent)) {
                 setIntent(db, finding.id, action as Intent, {
                     actor: 'user',
                     now,
                     reason,
                 })
-            else return json({ error: 'not found' }, 404)
-            return json({ finding: getFindingDetail(db, finding.id) })
+                const outcome = await actNow(env, finding.id)
+                return json({
+                    finding: getFindingDetail(db, finding.id),
+                    outcome,
+                })
+            } else return json({ error: 'not found' }, 404)
+            return json({
+                finding: getFindingDetail(db, finding.id),
+                outcome: { ran: false, status: 'done', reason: null },
+            })
         }
         if (parts[0] === 'apps' && parts.length === 3 && parts[2] === 'mode') {
             const app = requireApp(db, decodeURIComponent(parts[1] as string))
@@ -391,6 +419,19 @@ async function api(
                     400,
                 )
             setMode(db, ctx, app, body.mode as Mode)
+            return json({ app: await getAppDetail(env, app.id) })
+        }
+        if (parts[0] === 'apps' && parts.length === 3 && parts[2] === 'tier') {
+            const app = requireApp(db, decodeURIComponent(parts[1] as string))
+            const body = (await request.json().catch(() => ({}))) as {
+                tier?: unknown
+            }
+            if (!TIERS.includes(body.tier as Tier))
+                return json(
+                    { error: `tier must be one of ${TIERS.join(', ')}` },
+                    400,
+                )
+            setTier(db, ctx, app, body.tier as Tier)
             return json({ app: await getAppDetail(env, app.id) })
         }
         if (

@@ -133,3 +133,14 @@ export function cli(home: Home, args: string[]): Cli {
         stderr: result.stderr,
     }
 }
+
+export function holdDaemon(home: string): void {
+    mkdirSync(home, { recursive: true })
+    writeFileSync(
+        join(home, 'daemon.lock'),
+        JSON.stringify({
+            pid: process.pid,
+            startedAt: new Date().toISOString(),
+        }),
+    )
+}

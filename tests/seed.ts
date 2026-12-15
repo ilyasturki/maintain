@@ -9,6 +9,7 @@ import type {
     Fix,
     Intent,
     Json,
+    Mode,
     Severity,
     Stack,
     Tier,
@@ -57,6 +58,7 @@ export type SeedApp = {
     remote?: string | null
     stacks?: Stack[]
     tier?: Tier
+    mode?: Mode
     paused?: boolean
 }
 
@@ -84,7 +86,7 @@ export function seedDb(db: Db, spec: SeedSpec): string[] {
         for (const app of spec.apps ?? [])
             db.query(
                 `INSERT INTO apps (id, name, path, remote, default_branch, stacks, tier, policy, paused, added_at)
-                 VALUES ($id, $name, $path, $remote, 'main', $stacks, $tier, '{}', $paused, $at)`,
+                 VALUES ($id, $name, $path, $remote, 'main', $stacks, $tier, $policy, $paused, $at)`,
             ).run({
                 id: app.id,
                 name: app.name ?? app.id,
@@ -92,6 +94,7 @@ export function seedDb(db: Db, spec: SeedSpec): string[] {
                 remote: app.remote ?? null,
                 stacks: JSON.stringify(app.stacks ?? []),
                 tier: app.tier ?? 'side',
+                policy: JSON.stringify(app.mode ? { mode: app.mode } : {}),
                 paused: app.paused ? 1 : 0,
                 at: AT,
             })
