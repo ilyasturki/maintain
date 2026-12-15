@@ -481,6 +481,8 @@ Try it on a repo without touching it: `MAINTAIN_HOME=$(mktemp -d) maintain add .
 
 `bun run check` runs lint (oxlint), typecheck (tsc and svelte-check), the format check, `bun test` and the UI build. `bun run e2e` builds the UI and runs the Playwright specs in chromium at 1280×800 and 390×844; off CI it enters `nix develop .#e2e` for the browsers.
 
+`bash scripts/ci-replay.sh` replays what `.github/workflows/ci.yml` runs on the last commit of the branch: a clean `git archive` copy, an empty `HOME`, a `PATH` holding only bun, node, git, bash and coreutils, `CI=true`, two CPUs, then `bun install --frozen-lockfile && bun run check` and the workflow's e2e command. It prints both exit codes and exits 0 only when both are 0; set `PLAYWRIGHT_BROWSERS_PATH` to a Playwright browsers folder where the workflow's `playwright install` step cannot run.
+
 ## Where it comes from
 
 The idea, in the owner's words (in French):
