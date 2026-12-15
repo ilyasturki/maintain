@@ -93,7 +93,7 @@ export function checkEligibility(
             )
         const last = db
             .query<{ at: string | null }, [string]>(
-                'SELECT MAX(finished_at) AS at FROM attempts WHERE finding_id = ?',
+                "SELECT MAX(finished_at) AS at FROM attempts WHERE finding_id = ? AND outcome != 'parked'",
             )
             .get(finding.id)?.at
         if (

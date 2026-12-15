@@ -29,20 +29,33 @@ export function isTestFile(path: string): boolean {
 
 type Pkg = { scripts?: Record<string, string> }
 
+const TEST_GLOBS = [
+    '**/*.test.*',
+    '**/*.spec.*',
+    '**/*_test.go',
+    '**/test_*.py',
+    '**/*_test.py',
+    'tests/**',
+    'test/**',
+]
+
 async function hasTests(ctx: Ctx, root: string): Promise<boolean> {
-    const files = await ctx.glob(
-        '{**/*.test.*,**/*.spec.*,**/*_test.go,**/test_*.py,**/*_test.py,tests/**,test/**}',
-        root,
-    )
-    return files.some(
-        (file) => !file.startsWith('node_modules/') && isTestFile(file),
-    )
+    for (const pattern of TEST_GLOBS) {
+        const files = await ctx.glob(pattern, root)
+        if (
+            files.some(
+                (file) => !file.includes('node_modules/') && isTestFile(file),
+            )
+        )
+            return true
+    }
+    return false
 }
 
 export async function detectProof(
     ctx: Ctx,
     root: string,
-    configured: string[] | undefined,
+    configured?: string[],
 ): Promise<ProofCommand> {
     if (configured)
         return { argv: configured, source: 'config', strength: 'strong' }

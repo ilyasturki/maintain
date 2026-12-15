@@ -454,6 +454,12 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                                         :   ''),
                                 ],
                                 ['fix', detail.fix],
+                                ...(detail.hold ?
+                                    [['held', 'no retry without a fix intent']]
+                                :   []),
+                                ...(detail.intentReason ?
+                                    [['intent reason', detail.intentReason]]
+                                :   []),
                                 ['first seen', detail.firstSeen],
                                 ['last seen', detail.lastSeen],
                             ]),
@@ -482,6 +488,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                                     e.ts,
                                     e.actor,
                                     e.action,
+                                    eventReason(e.detail),
                                 ]),
                             ),
                         )
@@ -1026,4 +1033,12 @@ function queueText(result: Awaited<ReturnType<typeof processQueue>>): string {
     if (result.parkedUntil)
         lines.push(`agent queue parked until ${result.parkedUntil}`)
     return lines.length === 0 ? 'nothing to do' : lines.join('\n')
+}
+
+function eventReason(detail: unknown): string {
+    const reason =
+        detail && typeof detail === 'object' ?
+            (detail as { reason?: unknown }).reason
+        :   null
+    return typeof reason === 'string' ? `reason: ${reason}` : ''
 }

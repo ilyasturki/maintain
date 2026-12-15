@@ -231,4 +231,72 @@ test('discover prints a table and adds nothing without --yes, then adds with --y
         ).toHaveLength(1)
     })
     repo.cleanup()
+
+test('fix, attempts, approve, undo and reject run the pipeline from the command line', () => {
+    const repo = makeRepo({ files: { 'package.json': '{}' } })
+    const home = makeHome()
+    try {
+        seed(home, {
+            apps: [{ id: 'work', path: repo.path }],
+            findings: [
+                {
+                    app: 'work',
+                    detector: 'hygiene/no-readme',
+                    kind: 'no-readme',
+                    subject: 'README',
+                    watcher: 'hygiene',
+                    severity: 'low',
+                    fix: 'deterministic',
+                    recipe: {
+                        commands: [
+                            ['sh', '-c', 'printf "# app\\n" > README.md'],
+                        ],
+                        allowedPaths: ['README.md'],
+                    },
+                },
+            ],
+        })
+        const listed = JSON.parse(cli(home, ['findings', '--json']).stdout)
+            .findings as { id: string }[]
+        const short = (listed[0] as { id: string }).id.slice(0, 8)
+        const before = repo.git('status', '--porcelain')
+
+        const plan = cli(home, ['fix', short, '--dry-run'])
+        expect(plan.code).toBe(0)
+        expect(plan.stdout).toContain('would run')
+        expect(plan.stdout).toContain('proposed only')
+        expect(repo.git('status', '--porcelain')).toBe(before)
+        expect(cli(home, ['attempts', short]).stdout).toContain('no attempts')
+
+        const fixed = cli(home, ['fix', short, '--json'])
+        expect(fixed.code).toBe(0)
+        const attempts = cli(home, ['attempts', short]).stdout
+        expect(attempts).toContain('#1 recipe proposed')
+        expect(attempts).toContain('pass gate:detector-clean')
+        expect(repo.git('branch', '--list', 'maintain/*')).toContain(
+            'maintain/no-readme-',
+        )
+
+        expect(cli(home, ['reject', short, '--reason', 'not now']).code).toBe(0)
+        const shown = cli(home, ['show', short]).stdout
+        expect(shown).toContain('rejected')
+        expect(shown).toContain('reason: not now')
+        expect(shown).toContain('no retry without a fix intent')
+        expect(repo.git('branch', '--list', 'maintain/*')).toBe('')
+        expect(cli(home, ['fix', '--pending']).stdout).toContain(
+            'nothing to do',
+        )
+
+        expect(cli(home, ['fix', short]).code).toBe(0)
+        const approved = cli(home, ['approve', short])
+        expect(approved.code).toBe(0)
+        expect(repo.git('show', 'HEAD:README.md')).toBe('# app')
+        const undone = cli(home, ['undo', short, '--reason', 'oops'])
+        expect(undone.code).toBe(0)
+        expect(repo.git('ls-files', 'README.md')).toBe('')
+        expect(cli(home, ['approve', short]).code).toBe(1)
+    } finally {
+        home.cleanup()
+        repo.cleanup()
+    }
 })

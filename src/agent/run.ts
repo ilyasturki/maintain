@@ -10,6 +10,7 @@ export type AgentRequest = {
     allowedTools: string[]
     model: string
     bin?: string
+    graceMs?: number
 }
 
 export type AgentResult<T> = {
@@ -109,7 +110,7 @@ export async function runAgent<T>(
         cleanEnv: true,
         group: true,
         timeoutMs: request.timeoutMs,
-        graceMs: 10_000,
+        graceMs: request.graceMs ?? 10_000,
     })
     const out: AgentResult<T> = {
         ok: false,
@@ -123,7 +124,7 @@ export async function runAgent<T>(
         raw: result.stdout,
     }
     if (result.timedOut) {
-        out.error = `the agent did not finish within ${Math.round(request.timeoutMs / 1000)} s and was stopped`
+        out.error = `the agent did not finish within ${Math.max(1, Math.round(request.timeoutMs / 1000))} s and was stopped`
         return out
     }
     let parsed: Raw | null = null

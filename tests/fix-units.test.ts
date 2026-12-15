@@ -1,0 +1,441 @@
+import { afterEach, expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { agentArgs, agentEnv, parseReset, runAgent } from '../src/agent/run.ts'
+import { FIX_SCHEMA, validate } from '../src/agent/schema.ts'
+import { realCtx } from '../src/core/ctx.ts'
+import { DEFAULT_FIX_LIMITS } from '../src/core/policy.ts'
+import { commitMessage } from '../src/fix/body.ts'
+import { branchFor } from '../src/fix/clone.ts'
+import { matchesAutoMerge } from '../src/fix/eligibility.ts'
+import {
+    gatePaths,
+    gateSecrets,
+    gateTests,
+    type Diff,
+} from '../src/fix/gates.ts'
+import { acquireLock } from '../src/fix/lock.ts'
+import { countWarnings, detectProof, parseCounts } from '../src/fix/proof.ts'
+import { attemptFix } from '../src/fix/index.ts'
+import {
+    TransitionError,
+    getFinding,
+    transition,
+    type Finding,
+} from '../src/core/finding.ts'
+import { seedDb } from './seed.ts'
+import { openDb } from '../src/core/db.ts'
+import { type World, fakeSecret, makeWorld } from './fixkit.ts'
+
+const cleanups: (() => void)[] = []
+afterEach(() => {
+    for (const run of cleanups.splice(0)) run()
+})
+
+function temp(files: Record<string, string> = {}): string {
+    const dir = mkdtempSync(join(tmpdir(), 'maintain-unit-'))
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+    for (const [file, content] of Object.entries(files)) {
+        mkdirSync(join(dir, file, '..'), { recursive: true })
+        writeFileSync(join(dir, file), content)
+    }
+    return dir
+}
+
+function stub(script: string): string {
+    const dir = temp({ claude: `#!/bin/sh\n${script}\n` })
+    Bun.spawnSync(['chmod', '+x', join(dir, 'claude')])
+    return join(dir, 'claude')
+}
+
+const request = (bin: string, timeoutMs = 10_000) => ({
+    cwd: tmpdir(),
+    prompt: 'p',
+    schema: FIX_SCHEMA,
+    budgetUsd: 0.5,
+    timeoutMs,
+    allowedTools: ['Read'],
+    model: 'sonnet',
+    bin,
+})
+
+const fixture = (name: string): string =>
+    join(import.meta.dirname, 'fixtures/agent', name)
+
+test('runAgent returns the validated structured answer of a real run', async () => {
+    const result = await runAgent(
+        realCtx({ quiet: true }),
+        request(stub(`cat ${fixture('success.json')}`)),
+    )
+    expect(result.ok).toBe(true)
+    expect(result.structured).toMatchObject({ status: 'fixed' })
+    expect(result.costUsd).toBeGreaterThan(0)
+    expect(result.sessionId).toBeTruthy()
+    expect(result.limited).toBe(false)
+})
+
+test('runAgent reports a real cannot_fix answer and keeps the denials of a denied run', async () => {
+    const ctx = realCtx({ quiet: true })
+    const cannot = await runAgent(
+        ctx,
+        request(stub(`cat ${fixture('cannot_fix.json')}`)),
+    )
+    expect(cannot.structured).toMatchObject({ status: 'cannot_fix' })
+    const denied = await runAgent(
+        ctx,
+        request(stub(`cat ${fixture('needs_human_denied.json')}`)),
+    )
+    expect(denied.permissionDenials.length).toBeGreaterThan(0)
+})
+
+test('runAgent turns a usage limit into limited, with the reset time', async () => {
+    const result = await runAgent(
+        realCtx({ quiet: true }),
+        request(stub(`cat ${fixture('limited.json')}; exit 1`)),
+    )
+    expect(result.ok).toBe(false)
+    expect(result.limited).toBe(true)
+    expect(result.limitResetAt).toBeTruthy()
+})
+
+test('runAgent refuses an answer without structured output and non json output', async () => {
+    const ctx = realCtx({ quiet: true })
+    const invalid = await runAgent(
+        ctx,
+        request(stub(`cat ${fixture('invalid.json')}`)),
+    )
+    expect(invalid.ok).toBe(false)
+    expect(invalid.error).toBeTruthy()
+    const text = await runAgent(ctx, request(stub('echo not json')))
+    expect(text.ok).toBe(false)
+    expect(text.error).toContain('JSON')
+})
+
+test(
+    'runAgent kills the whole process group on timeout',
+    { timeout: 20_000 },
+    async () => {
+        const marker = join(temp(), 'child-alive')
+        const bin = stub(`(sleep 3; echo alive > ${marker}) &\nsleep 30`)
+        const started = Date.now()
+        const result = await runAgent(realCtx({ quiet: true }), {
+            ...request(bin, 300),
+            graceMs: 500,
+        })
+        expect(result.ok).toBe(false)
+        expect(Date.now() - started).toBeLessThan(15_000)
+        await Bun.sleep(3500)
+        expect(await Bun.file(marker).exists()).toBe(false)
+    },
+)
+
+test('the agent environment is an allow list and the flags are the settled ones', () => {
+    const env = agentEnv({
+        PATH: '/bin',
+        HOME: '/h',
+        GITHUB_TOKEN: 'x',
+        ANTHROPIC_API_KEY: 'y',
+        CLAUDE_CONFIG_DIR: '/c',
+    })
+    expect(Object.keys(env).toSorted()).toEqual([
+        'CI',
+        'CLAUDE_CONFIG_DIR',
+        'HOME',
+        'PATH',
+    ])
+    const args = agentArgs(request('claude'))
+    expect(args).toContain('--safe-mode')
+    expect(args).toContain('--no-session-persistence')
+    expect(
+        args.slice(
+            args.indexOf('--permission-mode'),
+            args.indexOf('--permission-mode') + 2,
+        ),
+    ).toEqual(['--permission-mode', 'dontAsk'])
+})
+
+test('parseReset reads an epoch and a clock time', () => {
+    const now = new Date(2026, 5, 1, 10, 0, 0)
+    expect(parseReset('limit|1790000000', now)).toBe(
+        new Date(1790000000 * 1000).toISOString(),
+    )
+    const at = new Date(parseReset('resets 11pm (Europe/Paris)', now) as string)
+    expect(at.getHours()).toBe(23)
+    expect(at.getTime()).toBeGreaterThan(now.getTime())
+    expect(parseReset('nothing here', now)).toBeNull()
+})
+
+test('the schema validator accepts a verdict and names the broken field', () => {
+    const ok = {
+        status: 'fixed',
+        summary: 's',
+        filesChanged: [],
+        commandsRun: [],
+    }
+    expect(validate(FIX_SCHEMA, ok)).toBeNull()
+    expect(validate(FIX_SCHEMA, { ...ok, status: 'maybe' })).toContain('status')
+    expect(validate(FIX_SCHEMA, { ...ok, filesChanged: [1] })).toContain(
+        'filesChanged',
+    )
+    expect(validate(FIX_SCHEMA, { status: 'fixed' })).toContain('summary')
+})
+
+test('the proof counts read bun, cargo, jest and pytest output', () => {
+    expect(parseCounts(' 12 pass\n 0 fail\n')).toBe(12)
+    expect(
+        parseCounts(
+            'test result: ok. 7 passed; 0 failed\ntest result: ok. 3 passed; 0 failed',
+        ),
+    ).toBe(10)
+    expect(parseCounts('Tests:       2 failed, 8 passed, 10 total')).toBe(8)
+    expect(parseCounts('===== 5 passed in 0.1s =====')).toBe(5)
+    expect(parseCounts('nothing')).toBeNull()
+    expect(countWarnings('warning: x\nfine\nWARN y')).toBe(2)
+})
+
+test('the proof command is read from config or detected by stack, with its strength', async () => {
+    const ctx = realCtx({ quiet: true })
+    expect(await detectProof(ctx, temp(), ['make', 'ci'])).toMatchObject({
+        argv: ['make', 'ci'],
+        strength: 'strong',
+        source: 'config',
+    })
+    expect(await detectProof(ctx, temp())).toMatchObject({ strength: 'none' })
+    const bun = temp({
+        'package.json': JSON.stringify({ scripts: { check: 'oxlint' } }),
+        'bun.lock': '',
+    })
+    expect(await detectProof(ctx, bun)).toMatchObject({
+        argv: ['bun', 'run', 'check'],
+        strength: 'weak',
+    })
+    const tested = temp({
+        'package.json': '{}',
+        'bun.lock': '',
+        'src/a.test.ts': '',
+    })
+    expect(await detectProof(ctx, tested)).toMatchObject({
+        argv: ['bun', 'test'],
+        strength: 'strong',
+    })
+    expect(
+        await detectProof(ctx, temp({ 'go.mod': 'module x', 'a_test.go': '' })),
+    ).toMatchObject({ argv: ['go', 'test', './...'], strength: 'strong' })
+    expect(
+        await detectProof(ctx, temp({ 'go.mod': 'module x' })),
+    ).toMatchObject({ strength: 'weak' })
+    expect(
+        await detectProof(ctx, temp({ 'Cargo.toml': '', 'tests/a.rs': '' })),
+    ).toMatchObject({ argv: ['cargo', 'test'] })
+    expect(
+        await detectProof(
+            ctx,
+            temp({ 'pyproject.toml': '', 'tests/test_a.py': '' }),
+        ),
+    ).toMatchObject({ argv: ['pytest'] })
+    expect(
+        await detectProof(ctx, temp({ 'flake.nix': '{ checks = {}; }' })),
+    ).toMatchObject({ argv: ['nix', 'flake', 'check'], strength: 'strong' })
+    expect(await detectProof(ctx, temp({ 'flake.nix': '{ }' }))).toMatchObject({
+        strength: 'weak',
+    })
+})
+
+test('the lock is exclusive and released', () => {
+    const path = join(temp(), 'a.lock')
+    const first = acquireLock(path, new Date())
+    expect(first).not.toBeNull()
+    expect(acquireLock(path, new Date())).toBeNull()
+    first?.release()
+    expect(acquireLock(path, new Date())).not.toBeNull()
+})
+
+const diffOf = (paths: string[], lines: string[] = [], status = 'M'): Diff => ({
+    summary: {
+        files: paths.map((path) => ({ path, added: 1, removed: 0 })),
+        total: { added: paths.length, removed: 0 },
+    },
+    changes: paths.map((path) => ({ path, status })),
+    addedLines: lines,
+})
+
+const finding = (over: Partial<Finding> = {}): Finding =>
+    ({
+        id: 'abcdef0123456789',
+        watcher: 'deps',
+        detector: 'deps/outdated',
+        kind: 'outdated',
+        title: 'Update left-pad to 1.3.1',
+        evidence: { class: 'patch' },
+        recipe: null,
+        ...over,
+    }) as Finding
+
+test('the path gate names every offending file and honours the size caps', () => {
+    const policy = { allowed: ['package.json'], agent: false, extra: [] }
+    expect(
+        gatePaths(
+            diffOf(['package.json']),
+            finding(),
+            policy,
+            DEFAULT_FIX_LIMITS,
+        ).ok,
+    ).toBe(true)
+    const bad = gatePaths(
+        diffOf(['package.json', 'src/x.ts', '.env', '.git/config']),
+        finding(),
+        policy,
+        DEFAULT_FIX_LIMITS,
+    )
+    expect(bad.ok).toBe(false)
+    expect(bad.detail).toContain('src/x.ts')
+    expect(bad.detail).toContain('secret file name')
+    expect(bad.detail).toContain('inside .git')
+    const agent = { allowed: ['**'], agent: true, extra: [] }
+    expect(
+        gatePaths(
+            diffOf(['.github/workflows/ci.yml']),
+            finding(),
+            agent,
+            DEFAULT_FIX_LIMITS,
+        ).ok,
+    ).toBe(false)
+    expect(
+        gatePaths(
+            diffOf(['.github/workflows/ci.yml']),
+            finding({ watcher: 'ci' }),
+            agent,
+            DEFAULT_FIX_LIMITS,
+        ).ok,
+    ).toBe(true)
+    expect(
+        gatePaths(
+            diffOf(['bun.lock']),
+            finding({ watcher: 'hygiene' }),
+            agent,
+            DEFAULT_FIX_LIMITS,
+        ).ok,
+    ).toBe(false)
+    expect(
+        gatePaths(diffOf(['bun.lock']), finding(), agent, DEFAULT_FIX_LIMITS)
+            .ok,
+    ).toBe(true)
+    const big = diffOf(Array.from({ length: 25 }, (_, i) => `f${i}.txt`))
+    expect(
+        gatePaths(big, finding(), agent, DEFAULT_FIX_LIMITS).detail,
+    ).toContain('files, over')
+    expect(
+        gatePaths(
+            diffOf(['.env.example']),
+            finding(),
+            agent,
+            DEFAULT_FIX_LIMITS,
+        ).ok,
+    ).toBe(true)
+})
+
+test('the test gate catches deleted and skipped tests across stacks', () => {
+    expect(gateTests(diffOf(['src/a.ts'])).ok).toBe(true)
+    expect(gateTests(diffOf(['tests/a.test.js'], [], 'D')).ok).toBe(false)
+    expect(gateTests(diffOf(['src/a.test.ts'], [], 'D')).ok).toBe(false)
+    expect(gateTests(diffOf(['a_test.go'], [], 'D')).ok).toBe(false)
+    for (const line of [
+        "test.skip('a', f)",
+        "it.only('a', f)",
+        "xit('a', f)",
+        '@pytest.mark.skip',
+        't.Skip("x")',
+        '#[ignore]',
+    ])
+        expect(gateTests(diffOf(['tests/a.test.js'], [line])).ok).toBe(false)
+})
+
+test('the secret gate matches common secret shapes in added lines only', () => {
+    expect(gateSecrets(diffOf(['a'], ['const a = 1'])).ok).toBe(true)
+    expect(gateSecrets(diffOf(['a'], [fakeSecret()])).ok).toBe(false)
+    expect(
+        gateSecrets(
+            diffOf(['a'], [['-----BEGIN', 'RSA PRIVATE KEY-----'].join(' ')]),
+        ).ok,
+    ).toBe(false)
+    expect(
+        gateSecrets(diffOf(['a'], [['ghp', 'a'.repeat(36)].join('_')])).ok,
+    ).toBe(false)
+    expect(
+        gateSecrets(diffOf(['a'], ['api_key = "' + 'x'.repeat(20) + '"'])).ok,
+    ).toBe(false)
+})
+
+test('autoMerge entries match by detector, detector and class, or watcher and class', () => {
+    const f = finding()
+    expect(matchesAutoMerge(['deps/outdated'], f)).toBe(true)
+    expect(matchesAutoMerge(['deps/outdated:patch'], f)).toBe(true)
+    expect(matchesAutoMerge(['deps/patch'], f)).toBe(true)
+    expect(matchesAutoMerge(['deps/outdated:minor'], f)).toBe(false)
+    expect(matchesAutoMerge(['deps/outdated:major', 'security/vuln'], f)).toBe(
+        false,
+    )
+    expect(matchesAutoMerge([], f)).toBe(false)
+})
+
+test('branch names and commit messages follow the conventions', () => {
+    expect(branchFor('flake-input-stale', 'abcdef0123456789')).toBe(
+        'maintain/flake-input-stale-abcdef01',
+    )
+    expect(branchFor('Weird Kind!', 'abcdef0123456789')).toBe(
+        'maintain/weird-kind-abcdef01',
+    )
+    const message = commitMessage(finding())
+    expect(message).toBe('fix(deps): update left-pad to 1.3.1 [abcdef01]')
+    expect(
+        commitMessage(finding({ title: 'x'.repeat(200) })).length,
+    ).toBeLessThanOrEqual(72)
+})
+
+test('a nix hash mismatch is repaired in the file holding the hash and recorded as a proof', async () => {
+    const OLD = `sha256-${'A'.repeat(43)}=`
+    const NEW = `sha256-${'B'.repeat(43)}=`
+    const script = `[ -f VERSION ] || exit 1
+n=$(cat tests/passing.txt)
+if [ "$(cat VERSION)" = "1.0.1" ] && [ "$(cat hash.txt)" != "${NEW}" ]; then
+  echo "error: hash mismatch in fixed-output derivation"
+  echo "         specified: $(cat hash.txt)"
+  echo "            got:    ${NEW}"
+  exit 1
+fi
+echo " $n pass"
+`
+    const w: World = await makeWorld({
+        files: { 'test.sh': script, 'hash.txt': OLD },
+    })
+    cleanups.push(() => w.cleanup())
+    await w.scanAll()
+    const id = w.findingId()
+    const result = await attemptFix(w.env, id)
+    expect(result.status).toBe('merged')
+    expect(w.repo.git('show', 'HEAD:hash.txt')).toBe(NEW)
+    const proofs = w.db
+        .query<{ proofs: string }, [string]>(
+            'SELECT proofs FROM attempts WHERE finding_id = ?',
+        )
+        .get(id)
+    expect(proofs?.proofs).toContain('repair:nix-hash-mismatch')
+    expect(getFinding(w.db, id)?.state).toBe('merged')
+})
+
+test('a gave_up finding comes back only through the fix path', () => {
+    const db = openDb(':memory:')
+    const [id] = seedDb(db, {
+        apps: [{ id: 'a' }],
+        findings: [{ app: 'a', state: 'gave_up' }],
+    }) as [string]
+    const now = new Date()
+    expect(() => transition(db, id, 'open', { actor: 'user', now })).toThrow(
+        TransitionError,
+    )
+    expect(
+        transition(db, id, 'open', { actor: 'runner', now, viaFix: true })
+            .state,
+    ).toBe('open')
+})
