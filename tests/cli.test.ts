@@ -306,3 +306,15 @@ test('fix, attempts, approve, undo and reject run the pipeline from the command 
         repo.cleanup()
     }
 })
+
+test('dismiss --reason is stored and shown, and cleared on reopen', () => {
+    withHome((home) => {
+        seed(home, { apps: [{ id: 'x' }], findings: [{ app: 'x' }] })
+        const id = JSON.parse(cli(home, ['findings', '--json']).stdout)
+            .findings[0].id
+        expect(cli(home, ['dismiss', id, '--reason', 'a fixture']).code).toBe(0)
+        expect(cli(home, ['show', id]).stdout).toContain('a fixture')
+        expect(cli(home, ['reopen', id]).code).toBe(0)
+        expect(cli(home, ['show', id]).stdout).not.toContain('a fixture')
+    })
+})

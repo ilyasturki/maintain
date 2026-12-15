@@ -1,4 +1,5 @@
 import { embeddedUiDir, startServer } from '../api/server.ts'
+import { loadToken } from '../api/token.ts'
 import {
     type QueryEnv,
     getFindingDetail,
@@ -78,7 +79,8 @@ Commands:
   findings [app] [--state s] [--watcher w]
                                 list findings (default: every state still open)
   show <finding>                one finding with its events and attempts
-  dismiss <finding>             ignore a finding, even while detectors report it
+  dismiss <finding> [--reason r]
+                                ignore a finding, even while detectors report it
   reopen <finding>              reopen a dismissed finding
   approve <finding>             approve a proposed fix and merge it
   reject <finding> [--reason t] close a proposed fix and remember why
@@ -90,7 +92,8 @@ Commands:
   pause [app]                   stop the tool acting, on one app or on all
   resume [app]                  lift a pause
   log [app] [--limit n]         the audit log, oldest first
-  serve [--port n] [--host h]   web app and JSON API (default 127.0.0.1:4680)
+  serve [--port n] [--host h]   web app and JSON API (default 127.0.0.1:4680);
+                                off loopback it needs MAINTAIN_TOKEN or [web] tokenFile
   run                           one tick now: scan what is due, then notify
   due                           what runs when: last run, next run and why
   daemon [--interval s]         run a tick every minute until stopped
@@ -195,6 +198,13 @@ function parse(argv: string[]): Parsed {
 function flag(parsed: Parsed, name: string): string | undefined {
     const value = parsed.flags.get(name)
     return typeof value === 'string' ? value : undefined
+}
+
+function reason(parsed: Parsed): string | undefined {
+    const value = flag(parsed, 'reason')?.trim()
+    if (value && value.length > 500)
+        throw new UsageError('--reason is 500 characters at most')
+    return value || undefined
 }
 
 function need(parsed: Parsed, what: string, count = 1): string[] {
@@ -460,6 +470,9 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                                 ...(detail.intentReason ?
                                     [['intent reason', detail.intentReason]]
                                 :   []),
+                                ...(detail.dismissReason ?
+                                    [['reason', detail.dismissReason]]
+                                :   []),
                                 ['first seen', detail.firstSeen],
                                 ['last seen', detail.lastSeen],
                             ]),
@@ -509,6 +522,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                         {
                             actor: 'user',
                             now: now(),
+                            reason: reason(parsed),
                         },
                     )
                     print(
@@ -957,10 +971,12 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                     if (!Number.isInteger(port) || port < 0 || port > 65535)
                         throw new UsageError('--port must be 0 to 65535')
                     const host = flag(parsed, 'host') ?? '127.0.0.1'
+                    const token = await loadToken(io.ctx, env.configDir, io.env)
                     const server = startServer({
                         env,
                         port,
                         host,
+                        token,
                         uiDir: embeddedUiDir(io.sourceDir),
                     })
                     io.out(

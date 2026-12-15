@@ -62,7 +62,17 @@ export type HealthCheck = {
 
 export type HealthResponse = { ok: boolean; checks: HealthCheck[] }
 
-export type AppDetail = AppSummary & { policy: Policy }
+export type WatcherStatus = {
+    watcher: Watcher
+    lastRun: string | null
+    nextRun: string | null
+    lastError: string | null
+}
+
+export type AppDetail = AppSummary & {
+    policy: Policy
+    watchers: WatcherStatus[]
+}
 
 export type FindingSummary = {
     id: string
@@ -91,6 +101,7 @@ export type FindingSummary = {
     mergedAt: string | null
     mergedAlone: boolean
     watch: 'open' | 'green' | 'red' | 'none' | null
+    dismissReason: string | null
 }
 
 export type EventRecord = {
@@ -101,6 +112,7 @@ export type EventRecord = {
     actor: Actor
     action: string
     detail: Json
+    findingTitle: string | null
 }
 
 export type Proof = {
@@ -151,7 +163,30 @@ export type AppsResponse = { apps: AppSummary[] }
 export type AppResponse = { app: AppDetail }
 export type FindingsResponse = { findings: FindingSummary[] }
 export type FindingResponse = { finding: FindingDetail }
-export type EventsResponse = { events: EventRecord[] }
+export type EventsResponse = { events: EventRecord[]; next: number | null }
+
+export type InboxItem = FindingSummary & {
+    idea: boolean
+    proofs: Proof[]
+    costUsd: number | null
+    doneAt: string | null
+}
+
+export type InboxResponse = {
+    count: number
+    proposed: InboxItem[]
+    needsYou: InboxItem[]
+    done: InboxItem[]
+    apps: { total: number; quiet: number }
+    footer: {
+        lastScan: string | null
+        nextScan: string | null
+        spendToday: number
+        paused: boolean
+    }
+}
+
+export type ActionBody = { reason?: string }
 export type PauseResponse = { paused: boolean }
 export type ErrorResponse = { error: string }
 

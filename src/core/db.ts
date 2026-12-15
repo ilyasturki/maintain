@@ -138,6 +138,9 @@ const MIGRATIONS: string[] = [
     ALTER TABLE findings ADD COLUMN merged_alone INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE findings ADD COLUMN watch TEXT CHECK (watch IN ('open', 'green', 'red', 'none'));
     `,
+    `
+    ALTER TABLE findings ADD COLUMN dismiss_reason TEXT;
+    `,
 ]
 
 export const SCHEMA_VERSION = MIGRATIONS.length

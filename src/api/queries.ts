@@ -1,4 +1,5 @@
 import { listAttempts } from '../core/attempts.ts'
+import { ConfigError } from '../core/errors.ts'
 import type { Ctx } from '../core/ctx.ts'
 import type { Db } from '../core/db.ts'
 import { UsageError, UserError } from '../core/errors.ts'
@@ -11,12 +12,16 @@ import { loadGlobalSettings } from '../daemon/global.ts'
 import { type App, listApps, requireApp } from '../core/registry.ts'
 import {
     ACTIVE_STATES,
+    ACTORS,
+    type Actor,
     SEVERITIES,
     STATES,
     WATCHERS,
     type Json,
     type Policy,
+    type Watcher,
 } from '../core/types.ts'
+import { nextRun } from './schedule.ts'
 import type {
     AppDetail,
     Disabled,
@@ -25,8 +30,12 @@ import type {
     FindingDetail,
     FindingFilters,
     FindingSummary,
+    InboxItem,
+    InboxResponse,
+    Proof,
     SeverityCounts,
     StatusResponse,
+    WatcherStatus,
 } from './types.ts'
 
 export type QueryEnv = {
@@ -144,7 +153,11 @@ export async function getAppDetail(
 ): Promise<AppDetail> {
     const app = requireApp(env.db, idOrPath)
     const { policy } = await appConfig(env, app)
-    return { ...(await appSummary(env, app)), policy }
+    return {
+        ...(await appSummary(env, app)),
+        policy,
+        watchers: watcherStatuses(env, app.id),
+    }
 }
 
 export async function getStatus(env: QueryEnv): Promise<StatusResponse> {
@@ -207,31 +220,64 @@ export function listFindings(
 
 type EventRow = Omit<EventRecord, 'detail'> & { detail: string }
 
-export function listEvents(
+export type EventFilters = {
+    app?: string
+    finding?: string
+    actor?: string
+    before?: number
+    limit?: number
+}
+
+export function listEvents(db: Db, filters: EventFilters = {}): EventRecord[] {
+    return listEventsPage(db, filters).events
+}
+
+export function listEventsPage(
     db: Db,
-    filters: { app?: string; finding?: string; limit?: number } = {},
-): EventRecord[] {
+    filters: EventFilters = {},
+): { events: EventRecord[]; next: number | null } {
     const limit = filters.limit ?? 200
     if (!Number.isInteger(limit) || limit < 1)
         throw new UsageError('limit must be a whole number, 1 or more')
     const where: string[] = []
-    const params: string[] = []
+    const params: (string | number)[] = []
     if (filters.app) {
-        where.push('app_id = ?')
+        where.push('e.app_id = ?')
         params.push(filters.app)
     }
     if (filters.finding) {
-        where.push('finding_id = ?')
+        where.push('e.finding_id = ?')
         params.push(filters.finding)
     }
-    return db
-        .query<EventRow, string[]>(
-            `SELECT id, ts, app_id AS appId, finding_id AS findingId, actor, action, detail
-             FROM events ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-             ORDER BY id DESC LIMIT ${limit}`,
+    if (filters.actor) {
+        if (!ACTORS.includes(filters.actor as Actor))
+            throw new UsageError(`unknown actor "${filters.actor}"`)
+        where.push('e.actor = ?')
+        params.push(filters.actor)
+    }
+    if (filters.before !== undefined) {
+        if (!Number.isInteger(filters.before))
+            throw new UsageError('before must be an event id')
+        where.push('e.id < ?')
+        params.push(filters.before)
+    }
+    const rows = db
+        .query<EventRow, (string | number)[]>(
+            `SELECT e.id, e.ts, e.app_id AS appId, e.finding_id AS findingId, e.actor, e.action, e.detail,
+                    f.title AS findingTitle
+             FROM events e LEFT JOIN findings f ON f.id = e.finding_id
+             ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+             ORDER BY e.id DESC LIMIT ${limit + 1}`,
         )
         .all(...params)
-        .map((row) => ({ ...row, detail: JSON.parse(row.detail) as Json }))
+    const page = rows.slice(0, limit)
+    return {
+        events: page.map((row) => ({
+            ...row,
+            detail: JSON.parse(row.detail) as Json,
+        })),
+        next: rows.length > limit ? (page.at(-1)?.id ?? null) : null,
+    }
 }
 
 export function getFindingDetail(db: Db, id: string): FindingDetail {
@@ -241,5 +287,136 @@ export function getFindingDetail(db: Db, id: string): FindingDetail {
         ...toSummary(finding),
         events: listEvents(db, { finding: id, limit: 500 }).toReversed(),
         attemptLog: listAttempts(db, id),
+    }
+}
+
+function watcherStatuses(env: QueryEnv, appId: string): WatcherStatus[] {
+    const now = env.ctx.now()
+    return WATCHERS.map((watcher) => {
+        const last = env.db
+            .query<{ at: string | null }, [string, string]>(
+                'SELECT MAX(finished_at) AS at FROM runs WHERE app_id = ? AND watcher = ? AND ok = 1',
+            )
+            .get(appId, watcher)
+        const latest = env.db
+            .query<
+                { ok: number | null; error: string | null },
+                [string, string]
+            >(
+                'SELECT ok, error FROM runs WHERE app_id = ? AND watcher = ? AND finished_at IS NOT NULL ORDER BY id DESC LIMIT 1',
+            )
+            .get(appId, watcher)
+        return {
+            watcher,
+            lastRun: last?.at ?? null,
+            nextRun: nextRun(watcher, last?.at ?? null, now),
+            lastError: latest && latest.ok === 0 ? latest.error : null,
+        }
+    })
+}
+
+function idsOf(db: Db, sql: string, ...params: string[]): string[] {
+    return db
+        .query<{ id: string }, string[]>(sql)
+        .all(...params)
+        .map((row) => row.id)
+}
+
+const SEVERITY_ORDER = `CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END`
+
+function inboxItem(db: Db, id: string, doneAt: string | null): InboxItem {
+    const finding = toSummary(getFinding(db, id) as Finding)
+    const attempts = listAttempts(db, id)
+    const last = attempts.at(-1)
+    const proofs: Proof[] = last?.proofs ?? []
+    const costUsd =
+        attempts.some((a) => a.costUsd !== null) ?
+            attempts.reduce((sum, a) => sum + (a.costUsd ?? 0), 0)
+        :   null
+    return {
+        ...finding,
+        idea:
+            finding.watcher === 'review' && finding.kind.startsWith('feature'),
+        proofs,
+        costUsd,
+        doneAt,
+    }
+}
+
+export async function getInbox(env: QueryEnv): Promise<InboxResponse> {
+    const { db, ctx } = env
+    const now = ctx.now()
+    const proposed = idsOf(
+        db,
+        `SELECT id FROM findings WHERE state = 'proposed' ORDER BY ${SEVERITY_ORDER}, first_seen, id`,
+    ).map((id) => inboxItem(db, id, null))
+    const needsYou = idsOf(
+        db,
+        `SELECT id FROM findings
+         WHERE state = 'needs_you'
+            OR (state = 'open' AND fix IN ('manual', 'none') AND severity IN ('critical', 'high', 'medium'))
+            OR (state = 'open' AND watcher = 'review' AND kind LIKE 'feature%')
+         ORDER BY ${SEVERITY_ORDER}, first_seen, id`,
+    ).map((id) => inboxItem(db, id, null))
+    const since = new Date(now.getTime() - 7 * 24 * 3600_000).toISOString()
+    const mergedRows = db
+        .query<{ id: string; at: string }, [string]>(
+            `SELECT f.id AS id, MAX(e.ts) AS at FROM findings f
+             JOIN events e ON e.finding_id = f.id AND json_extract(e.detail, '$.to') = 'merged'
+             WHERE f.state = 'merged'
+             GROUP BY f.id HAVING MAX(e.ts) >= ?
+             ORDER BY at DESC, f.id LIMIT 50`,
+        )
+        .all(since)
+    const done = mergedRows.map((row) => inboxItem(db, row.id, row.at))
+
+    const apps = listApps(db)
+    const activeApps = new Set(
+        db
+            .query<{ app_id: string }, []>(
+                `SELECT DISTINCT app_id FROM findings WHERE state IN (${ACTIVE_STATES.map((s) => `'${s}'`).join(', ')})`,
+            )
+            .all()
+            .map((row) => row.app_id),
+    )
+    const lastScan =
+        db
+            .query<{ at: string | null }, []>(
+                'SELECT MAX(finished_at) AS at FROM runs WHERE ok = 1',
+            )
+            .get()?.at ?? null
+    const lastRuns = db
+        .query<{ app_id: string; watcher: Watcher; at: string }, []>(
+            `SELECT r.app_id, r.watcher, MAX(r.finished_at) AS at FROM runs r
+             JOIN apps a ON a.id = r.app_id
+             WHERE r.ok = 1 AND a.paused = 0 GROUP BY r.app_id, r.watcher`,
+        )
+        .all()
+    const nexts = lastRuns
+        .map((row) => nextRun(row.watcher, row.at, now))
+        .filter((value): value is string => value !== null)
+        .toSorted()
+    const day = now.toISOString().slice(0, 10)
+    const spend =
+        db
+            .query<{ total: number | null }, [string]>(
+                'SELECT SUM(cost_usd) AS total FROM attempts WHERE substr(started_at, 1, 10) = ?',
+            )
+            .get(day)?.total ?? 0
+    return {
+        count: proposed.length + needsYou.length,
+        proposed,
+        needsYou,
+        done,
+        apps: {
+            total: apps.length,
+            quiet: apps.filter((app) => !activeApps.has(app.id)).length,
+        },
+        footer: {
+            lastScan,
+            nextScan: nexts[0] ?? null,
+            spendToday: Math.round(spend * 100) / 100,
+            paused: isGloballyPaused(db),
+        },
     }
 }

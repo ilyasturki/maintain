@@ -4,9 +4,11 @@ import { recordEvent } from '../src/core/events.ts'
 import { fingerprint } from '../src/core/finding.ts'
 import type { Recipe } from '../src/core/recipe.ts'
 import type {
+    Actor,
     FindingState,
     Fix,
     Intent,
+    Json,
     Severity,
     Stack,
     Tier,
@@ -26,6 +28,7 @@ export type SeedFinding = {
     severity?: Severity
     title?: string
     detail?: string
+    evidence?: Json
     fix?: Fix
     state?: FindingState
     intent?: Intent | null
@@ -33,6 +36,14 @@ export type SeedFinding = {
     branch?: string | null
     prUrl?: string | null
     mergedSha?: string | null
+    dismissReason?: string | null
+    firstSeen?: string
+    events?: {
+        ts: string
+        actor?: Actor
+        action: string
+        detail?: Json
+    }[]
     attempts?: SeedAttempt[]
 }
 
@@ -45,7 +56,17 @@ export type SeedApp = {
     paused?: boolean
 }
 
+export type SeedRun = {
+    app: string
+    watcher: Watcher
+    detector?: string
+    finishedAt: string
+    ok?: boolean
+    error?: string | null
+}
+
 export type SeedSpec = {
+    runs?: SeedRun[]
     apps?: SeedApp[]
     findings?: SeedFinding[]
     paused?: boolean
@@ -76,8 +97,8 @@ export function seedDb(db: Db, spec: SeedSpec): string[] {
             const id = fingerprint(finding.app, detector, kind, subject)
             const state = finding.state ?? 'open'
             db.query(
-                `INSERT INTO findings (id, app_id, watcher, detector, kind, subject, severity, title, detail, evidence, fix, recipe, state, intent, first_seen, last_seen, resolved_at, attempts, branch, pr_url, merged_sha)
-                 VALUES ($id, $app, $watcher, $detector, $kind, $subject, $severity, $title, $detail, 'null', $fix, $recipe, $state, $intent, $at, $at, $resolvedAt, $attempts, $branch, $prUrl, $mergedSha)`,
+                `INSERT INTO findings (id, app_id, watcher, detector, kind, subject, severity, title, detail, evidence, fix, recipe, state, intent, first_seen, last_seen, resolved_at, attempts, branch, pr_url, merged_sha, dismiss_reason)
+                 VALUES ($id, $app, $watcher, $detector, $kind, $subject, $severity, $title, $detail, $evidence, $fix, $recipe, $state, $intent, $first, $at, $resolvedAt, $attempts, $branch, $prUrl, $mergedSha, $dismissReason)`,
             ).run({
                 id,
                 app: finding.app,
@@ -88,11 +109,14 @@ export function seedDb(db: Db, spec: SeedSpec): string[] {
                 severity: finding.severity ?? 'medium',
                 title: finding.title ?? `Seeded ${state} finding`,
                 detail: finding.detail ?? '',
+                evidence: JSON.stringify(finding.evidence ?? null),
                 fix: finding.fix ?? 'none',
                 recipe: finding.recipe ? JSON.stringify(finding.recipe) : null,
                 state,
                 intent: finding.intent ?? null,
                 at: AT,
+                first: finding.firstSeen ?? AT,
+                dismissReason: finding.dismissReason ?? null,
                 resolvedAt: state === 'resolved' ? AT : null,
                 attempts: finding.attempts?.length ?? 0,
                 branch: finding.branch ?? null,
@@ -106,6 +130,15 @@ export function seedDb(db: Db, spec: SeedSpec): string[] {
                 actor: 'watcher',
                 action: 'detected',
             })
+            for (const event of finding.events ?? [])
+                recordEvent(db, {
+                    ts: event.ts,
+                    appId: finding.app,
+                    findingId: id,
+                    actor: event.actor ?? 'runner',
+                    action: event.action,
+                    detail: event.detail ?? null,
+                })
             for (const attempt of finding.attempts ?? [])
                 insertAttempt(db, {
                     ...attempt,
@@ -114,6 +147,18 @@ export function seedDb(db: Db, spec: SeedSpec): string[] {
                 })
             ids.push(id)
         }
+        for (const run of spec.runs ?? [])
+            db.query(
+                `INSERT INTO runs (app_id, watcher, detector, started_at, finished_at, ok, error, found)
+                 VALUES ($app, $watcher, $detector, $at, $at, $ok, $error, 0)`,
+            ).run({
+                app: run.app,
+                watcher: run.watcher,
+                detector: run.detector ?? `${run.watcher}/seed`,
+                at: run.finishedAt,
+                ok: run.ok === false ? 0 : 1,
+                error: run.error ?? null,
+            })
         if (spec.paused)
             db.query(
                 "INSERT INTO meta (key, value) VALUES ('paused', '1')",

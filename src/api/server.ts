@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto'
 import { existsSync, statSync } from 'node:fs'
 import { extname, join, normalize, sep } from 'node:path'
 import { UsageError, UserError } from '../core/errors.ts'
@@ -15,9 +16,10 @@ import {
     type QueryEnv,
     getAppDetail,
     getFindingDetail,
+    getInbox,
     getStatus,
     listAppSummaries,
-    listEvents,
+    listEventsPage,
     listFindings,
 } from './queries.ts'
 import type { FindingFilters } from './types.ts'
@@ -27,6 +29,67 @@ export type ServerOptions = {
     port: number
     host: string
     uiDir: string | null
+    token?: string | null
+}
+
+export const COOKIE = 'maintain_token'
+
+export function isLoopbackHost(host: string): boolean {
+    return LOOPBACK.has(host) || host === '::1'
+}
+
+export function requireTokenFor(host: string, token: string | null): void {
+    if (!isLoopbackHost(host) && !token)
+        throw new UsageError(
+            `refusing to serve on ${host} without a token: anyone who can reach it could approve and undo merges. Set MAINTAIN_TOKEN, or [web] tokenFile in config.toml, or bind 127.0.0.1`,
+        )
+}
+
+function equal(a: string, b: string): boolean {
+    const x = new TextEncoder().encode(a)
+    const y = new TextEncoder().encode(b)
+    return x.length === y.length && timingSafeEqual(x, y)
+}
+
+function cookieOf(request: Request, name: string): string | null {
+    for (const part of (request.headers.get('cookie') ?? '').split(';')) {
+        const [key, ...rest] = part.trim().split('=')
+        if (key === name) return decodeURIComponent(rest.join('='))
+    }
+    return null
+}
+
+function login(request: Request, url: URL, token: string): Response {
+    const given = url.searchParams.get('token') ?? ''
+    if (!equal(given, token))
+        return new Response('Wrong token.', { status: 401 })
+    const secure = request.headers.get('x-forwarded-proto') === 'https'
+    return new Response(null, {
+        status: 303,
+        headers: {
+            location: '/',
+            'set-cookie': `${COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000${secure ? '; Secure' : ''}`,
+            'cache-control': 'no-store',
+        },
+    })
+}
+
+async function readBody(request: Request): Promise<{ reason?: string }> {
+    const text = await request.text()
+    if (!text) return {}
+    let parsed: unknown
+    try {
+        parsed = JSON.parse(text)
+    } catch {
+        throw new UsageError('the body must be JSON')
+    }
+    const reason = (parsed as { reason?: unknown } | null)?.reason
+    if (reason === undefined || reason === null) return {}
+    if (typeof reason !== 'string') throw new UsageError('reason must be text')
+    const trimmed = reason.trim()
+    if (trimmed.length > 500)
+        throw new UsageError('reason is 500 characters at most')
+    return trimmed ? { reason: trimmed } : {}
 }
 
 function json(body: unknown, status = 200): Response {
@@ -69,6 +132,8 @@ async function api(
     if (request.method === 'GET') {
         if (parts[0] === 'status' && parts.length === 1)
             return json(await getStatus(env))
+        if (parts[0] === 'inbox' && parts.length === 1)
+            return json(await getInbox(env))
         if (parts[0] === 'apps' && parts.length === 1)
             return json({ apps: await listAppSummaries(env) })
         if (parts[0] === 'apps' && parts.length === 2)
@@ -110,16 +175,21 @@ async function api(
                 }),
             )
         if (parts[0] === 'events' && parts.length === 1)
-            return json({
-                events: listEvents(db, {
+            return json(
+                listEventsPage(db, {
                     app: query.get('app') ?? undefined,
                     finding: query.get('finding') ?? undefined,
+                    actor: query.get('actor') ?? undefined,
+                    before:
+                        query.get('before') ?
+                            Number(query.get('before'))
+                        :   undefined,
                     limit:
                         query.get('limit') ?
                             Number(query.get('limit'))
                         :   undefined,
                 }),
-            })
+            )
         return json({ error: 'not found' }, 404)
     }
 
@@ -135,14 +205,26 @@ async function api(
         if (parts[0] === 'findings' && parts.length === 3) {
             const finding = resolveFindingId(db, parts[1] as string)
             const action = parts[2] as string
+            const { reason } = await readBody(request)
             if (action === 'dismiss')
-                transition(db, finding.id, 'dismissed', { actor: 'user', now })
+                transition(db, finding.id, 'dismissed', {
+                    actor: 'user',
+                    now,
+                    reason,
+                })
             else if (action === 'reopen')
                 transition(db, finding.id, 'open', { actor: 'user', now })
-            else if (INTENTS.includes(action as Intent))
+            else if (action === 'cancel-intent') {
+                if (!finding.intent)
+                    throw new TransitionError(
+                        'nothing is pending on this finding',
+                    )
+                setIntent(db, finding.id, null, { actor: 'user', now })
+            } else if (INTENTS.includes(action as Intent))
                 setIntent(db, finding.id, action as Intent, {
                     actor: 'user',
                     now,
+                    reason,
                 })
             else return json({ error: 'not found' }, 404)
             return json({ finding: getFindingDetail(db, finding.id) })
@@ -204,12 +286,35 @@ function serveUi(uiDir: string | null, pathname: string): Response {
 }
 
 export function startServer(options: ServerOptions): Bun.Server<undefined> {
+    requireTokenFor(options.host, options.token ?? null)
     return Bun.serve({
         port: options.port,
         hostname: options.host,
         async fetch(request) {
             const url = new URL(request.url)
             try {
+                const token = options.token ?? null
+                if (token && url.pathname === '/login')
+                    return login(request, url, token)
+                if (
+                    token
+                    && !isLoopbackHost(options.host)
+                    && !equal(cookieOf(request, COOKIE) ?? '', token)
+                )
+                    return url.pathname.startsWith('/api/') ?
+                            json(
+                                {
+                                    error: 'unauthorized: open /login?token=… first',
+                                },
+                                401,
+                            )
+                        :   new Response(
+                                'Locked. Open /login?token=<your token> once on this device.',
+                                {
+                                    status: 401,
+                                    headers: { 'content-type': 'text/plain' },
+                                },
+                            )
                 if (
                     url.pathname === '/api'
                     || url.pathname.startsWith('/api/')

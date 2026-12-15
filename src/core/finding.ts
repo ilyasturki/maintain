@@ -52,6 +52,7 @@ export type Finding = {
     mergedAt: string | null
     mergedAlone: boolean
     watch: 'open' | 'green' | 'red' | 'none' | null
+    dismissReason: string | null
 }
 
 export function fingerprint(
@@ -124,6 +125,7 @@ export type TransitionOptions = {
     detail?: Json
     patch?: FindingPatch
     viaFix?: boolean
+    reason?: string
 }
 
 const ROW = `
@@ -131,7 +133,8 @@ const ROW = `
     detail, evidence, fix, state, intent, recipe, first_seen AS firstSeen,
     last_seen AS lastSeen, resolved_at AS resolvedAt, attempts, branch,
     pr_url AS prUrl, merged_sha AS mergedSha, hold, intent_reason AS intentReason,
-    merged_at AS mergedAt, merged_alone AS mergedAlone, watch`
+    merged_at AS mergedAt, merged_alone AS mergedAlone, watch,
+    dismiss_reason AS dismissReason`
 
 type Row = Omit<Finding, 'evidence' | 'recipe' | 'hold' | 'mergedAlone'> & {
     evidence: string
@@ -211,11 +214,13 @@ export function transition(
                 hold = $hold,
                 merged_at = $mergedAt,
                 merged_alone = $mergedAlone,
-                watch = $watch
+                watch = $watch,
+                dismiss_reason = $dismissReason
              WHERE id = $id`,
         ).run({
             id,
             to,
+            dismissReason: to === 'dismissed' ? (options.reason ?? null) : null,
             resolvedAt: to === 'resolved' ? ts : null,
             attempts: patch.attempts ?? finding.attempts,
             branch: patch.branch === undefined ? finding.branch : patch.branch,
@@ -242,6 +247,7 @@ export function transition(
                 from: finding.state,
                 to,
                 ...(finding.intent ? { clearedIntent: finding.intent } : {}),
+                ...(options.reason ? { reason: options.reason } : {}),
                 ...(options.detail as object | undefined),
             },
         })
