@@ -1561,7 +1561,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                                     `${app.id} is no longer watched in production`
                                 :   `${app.id} was not in the global config`,
                                 inRepo ?
-                                    `its .maintain.toml still has a [prod] table: delete it to stop the probes`
+                                    `its .maintain.toml has a [prod] table that the tool ignores: only your own config says what is probed`
                                 :   '',
                             ]
                                 .filter(Boolean)

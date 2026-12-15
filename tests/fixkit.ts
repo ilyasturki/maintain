@@ -163,6 +163,7 @@ export type WorldOptions = {
     detectors?: Detector[]
     remote?: boolean
     config?: string
+    globalConfig?: string
     mode?: Mode | null
     ownerCheckedOut?: boolean
 }
@@ -173,6 +174,13 @@ export async function makeWorld(options: WorldOptions = {}): Promise<World> {
     const files = { ...BASE_FILES, ...options.files }
     if (options.config !== undefined) files['.maintain.toml'] = options.config
     const repo = makeRepo({ files, remote: true })
+    if (options.globalConfig !== undefined) {
+        mkdirSync(join(home.path, 'config'), { recursive: true })
+        writeFileSync(
+            join(home.path, 'config', 'config.toml'),
+            options.globalConfig,
+        )
+    }
     const db = openHome(join(home.path, 'state'))
     const clock: Clock = { at: new Date('2026-06-01T10:00:00.000Z') }
     const calls: GhCall[] = []

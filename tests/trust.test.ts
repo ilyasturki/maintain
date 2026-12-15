@@ -177,7 +177,8 @@ test('an agent that removes assertions from a test file is refused in plain word
 test('an agent that only adds to a test file is flagged amber and stays proposed even with agentAutoMerge on', async () => {
     const w = await setup({
         detectors: [staleVersion(VERSION_RECIPE, 'agent'), noLicense],
-        config: `${VERIFY}[policy]\nagentAutoMerge = true\n`,
+        config: VERIFY,
+        globalConfig: '[policy]\nagentAutoMerge = true\n',
         files: TESTED,
     })
     w.stub.mode('success', `${FIX}; echo "// kept" >> src/a.test.ts`)

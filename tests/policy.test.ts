@@ -7,6 +7,7 @@ import {
     parseRepoConfig,
     resolvePolicy,
 } from '../src/core/policy.ts'
+import { DEFAULT_AUTO_MERGE } from '../src/core/policy-defaults.ts'
 import type { App } from '../src/core/registry.ts'
 
 const app: App = {
@@ -28,7 +29,7 @@ test('defaults, global config, the app policy and .maintain.toml stack in that o
             '/cfg/config.toml':
                 '[policy]\nmode = "propose"\nmaxFixesPerDay = 9\nmaxAttempts = 1\n',
             '/repo/a/.maintain.toml':
-                'tier = "prod"\n[policy]\nmaxFixesPerDay = 2\nautoMerge = ["deps/patch"]\n',
+                'tier = "prod"\n[policy]\nmaxFixesPerDay = 2\nautoMerge = ["deps/outdated:patch"]\n',
         },
     })
     const { policy, tier } = await resolvePolicy(ctx, app, '/cfg')
@@ -38,14 +39,18 @@ test('defaults, global config, the app policy and .maintain.toml stack in that o
         mode: 'propose',
         maxAttempts: 3,
         maxFixesPerDay: 2,
-        autoMerge: ['deps/patch'],
+        autoMerge: ['deps/outdated:patch'],
     })
 })
 
 test('without any file the policy is the default and the tier is the app tier', async () => {
     const { policy, tier } = await resolvePolicy(fakeCtx(), app, '/cfg')
     expect(tier).toBe('side')
-    expect(policy).toEqual({ ...DEFAULT_POLICY, maxAttempts: 3 })
+    expect(policy).toEqual({
+        ...DEFAULT_POLICY,
+        autoMerge: DEFAULT_AUTO_MERGE,
+        maxAttempts: 3,
+    })
 })
 
 test.each([

@@ -195,12 +195,8 @@ export function validateProd(
 export function resolveProd(
     appId: string,
     global: ProdGlobal | null,
-    repo: Partial<ProdApp> | null,
 ): ProdConfig | null {
-    const merged: Partial<ProdApp> = {
-        ...global?.apps[appId],
-        ...repo,
-    }
+    const merged: Partial<ProdApp> = { ...global?.apps[appId] }
     if (!merged.urls || merged.urls.length === 0) return null
     const config = {
         urls: merged.urls,
@@ -247,15 +243,7 @@ export async function loadProdConfig(
 ): Promise<ProdConfig | null> {
     let global: ProdGlobal | null = null
     if (configDir) global = (await loadProdGlobal(ctx, configDir)).prod
-    const repoFile = join(app.path, '.maintain.toml')
-    const repoText = await ctx.readFile(repoFile)
-    let repo: Partial<ProdApp> | null = null
-    if (repoText !== null) {
-        const table = parseToml(repoFile, repoText)
-        if (table.prod !== undefined)
-            repo = parseProdApp(repoFile, table.prod, 'prod.')
-    }
-    return resolveProd(app.id, global, repo)
+    return resolveProd(app.id, global)
 }
 
 export function configProblem(error: unknown): string | null {

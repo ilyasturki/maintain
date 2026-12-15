@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import type { Ctx } from './ctx.ts'
 import { ConfigError } from './errors.ts'
 import type { App } from './registry.ts'
+import { clampSections } from './ceiling.ts'
 import { validateProd } from './prod-config.ts'
 import { validateRelease } from './release-config.ts'
 import { type Table, fail, isTable, parseToml, rejectUnknown } from './toml.ts'
@@ -329,11 +330,21 @@ export async function loadAppSettings(
     ctx: Ctx,
     app: App,
     global: GlobalSettings,
-): Promise<Effective> {
+): Promise<Effective & { overreach: string[] }> {
     const file = join(app.path, '.maintain.toml')
     const text = await ctx.readFile(file)
-    if (text === null) return effective(global)
-    return effective(global, parseSections(file, parseToml(file, text), 'repo'))
+    const base = effective(global)
+    if (text === null) return { ...base, overreach: [] }
+    const table = parseToml(file, text)
+    const repo = parseSections(file, table, 'repo')
+    const clamped = clampSections(global, base.intervalMs, repo)
+    return {
+        ...effective(global, clamped.value),
+        overreach: [
+            ...clamped.overreach,
+            ...(table.prod === undefined ? [] : ['prod']),
+        ],
+    }
 }
 
 export function configErrorOf(error: unknown): string | null {

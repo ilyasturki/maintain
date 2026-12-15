@@ -8,6 +8,7 @@ import { getMeta, setMeta } from '../core/meta.ts'
 import type { App } from '../core/registry.ts'
 
 export const CONFIG_DETECTOR = 'hygiene/config-invalid'
+export const OVERREACH_DETECTOR = 'hygiene/config-overreach'
 
 // The error is recorded once per change of the file, and the finding is touched on every tick.
 export async function recordConfigState(
@@ -64,4 +65,35 @@ export async function recordConfigState(
             detail: { error },
         })
     })()
+}
+
+export async function recordOverreach(
+    db: Db,
+    ctx: Ctx,
+    app: App,
+    keys: string[],
+): Promise<void> {
+    const now = ctx.now()
+    if (keys.length === 0) {
+        resolveMissing(db, app.id, OVERREACH_DETECTOR, new Set(), now)
+        return
+    }
+    const sorted = [...new Set(keys)].toSorted()
+    const list = sorted.join(', ')
+    upsertDetected(
+        db,
+        app.id,
+        'hygiene',
+        OVERREACH_DETECTOR,
+        {
+            kind: 'config-overreach',
+            subject: '.maintain.toml',
+            severity: 'low',
+            title: `this repo's settings ask for more than you allowed: ${list}`,
+            detail: `The tool ignores these keys of .maintain.toml, because a repo can only lower what you set with \`maintain mode\` or in your own config.toml: ${list}. Remove them from the repo, or raise the setting yourself.`,
+            evidence: { keys: sorted },
+            fix: 'manual',
+        },
+        now,
+    )
 }

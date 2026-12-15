@@ -3,6 +3,8 @@ import type { Ctx } from './ctx.ts'
 import { GLOBAL_SECTIONS, REPO_SECTIONS, parseSections } from './settings.ts'
 import { fail, isTable, parseToml, rejectUnknown } from './toml.ts'
 import type { App } from './registry.ts'
+import { clampDeps, clampFix, clampPolicy } from './ceiling.ts'
+import { tierDefaults } from './policy-defaults.ts'
 import {
     BOT_PRS,
     type BotPrs,
@@ -300,24 +302,51 @@ const EMPTY_REPO: RepoConfig = {
     fix: {},
 }
 
+export type Configs = {
+    global: GlobalConfig
+    repo: RepoConfig
+    ownerPolicy: Policy
+    ownerMode: Mode | undefined
+    overreach: string[]
+}
+
 export async function loadConfigs(
     ctx: Ctx,
     app: App,
     configDirectory: string,
-): Promise<{ global: GlobalConfig; repo: RepoConfig }> {
+    defaults: (tier: Tier) => Partial<Policy> = tierDefaults,
+): Promise<Configs> {
     const globalFile = join(configDirectory, 'config.toml')
     const globalText = await ctx.readFile(globalFile)
     const repoFile = join(app.path, '.maintain.toml')
     const repoText = await ctx.readFile(repoFile)
+    const global =
+        globalText === null ?
+            { policy: {}, fix: {} }
+        :   parseGlobalFull(globalFile, globalText)
+    const parsed =
+        repoText === null ? EMPTY_REPO : parseRepoConfig(repoFile, repoText)
+    const ownerPolicy: Policy = {
+        ...DEFAULT_POLICY,
+        ...defaults(app.tier),
+        ...global.policy,
+        ...app.policy,
+    }
+    const ownerMode = app.policy.mode ?? global.policy.mode
+    const policy = clampPolicy(ownerPolicy, ownerMode, parsed.policy)
+    const fix = clampFix({ ...DEFAULT_FIX_LIMITS, ...global.fix }, parsed.fix)
+    const deps = clampDeps(DEFAULT_DEPS, parsed.deps)
     return {
-        global:
-            globalText === null ?
-                { policy: {}, fix: {} }
-            :   parseGlobalFull(globalFile, globalText),
-        repo:
-            repoText === null ? EMPTY_REPO : (
-                parseRepoConfig(repoFile, repoText)
-            ),
+        global,
+        repo: {
+            ...parsed,
+            policy: policy.value,
+            fix: fix.value,
+            deps: deps.value,
+        },
+        ownerPolicy,
+        ownerMode,
+        overreach: [...policy.overreach, ...fix.overreach, ...deps.overreach],
     }
 }
 
@@ -325,22 +354,28 @@ export async function resolvePolicy(
     ctx: Ctx,
     app: App,
     configDirectory: string,
-    tierDefaults?: (tier: Tier) => Partial<Policy>,
-): Promise<{ policy: Policy; tier: Tier; modeChosen: boolean }> {
-    const { global, repo } = await loadConfigs(ctx, app, configDirectory)
-    const tier = repo.tier ?? app.tier
-    const chosen = repo.policy.mode ?? app.policy.mode ?? global.policy.mode
+    defaults: (tier: Tier) => Partial<Policy> = tierDefaults,
+): Promise<{
+    policy: Policy
+    tier: Tier
+    modeChosen: boolean
+    overreach: string[]
+}> {
+    const { repo, ownerPolicy, ownerMode, overreach } = await loadConfigs(
+        ctx,
+        app,
+        configDirectory,
+        defaults,
+    )
     return {
         policy: {
-            ...DEFAULT_POLICY,
-            ...tierDefaults?.(tier),
-            ...global.policy,
-            ...app.policy,
+            ...ownerPolicy,
             ...repo.policy,
-            mode: chosen ?? DEFAULT_POLICY.mode,
+            mode: repo.policy.mode ?? ownerMode ?? DEFAULT_POLICY.mode,
         },
-        tier,
-        modeChosen: chosen !== undefined,
+        tier: repo.tier ?? app.tier,
+        modeChosen: ownerMode !== undefined,
+        overreach,
     }
 }
 
@@ -371,5 +406,8 @@ export async function resolveDepsConfig(
     const file = join(app.path, '.maintain.toml')
     const text = await ctx.readFile(file)
     const repo = text === null ? null : parseRepoConfig(file, text)
-    return { ...DEFAULT_DEPS, ...repo?.deps }
+    return {
+        ...DEFAULT_DEPS,
+        ...clampDeps(DEFAULT_DEPS, repo?.deps ?? {}).value,
+    }
 }

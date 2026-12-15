@@ -34,11 +34,13 @@ async function setup(
 }
 
 const FIX = 'cp latest.txt VERSION'
-const AGENT_MERGES =
-    '[verify]\ncommand = "sh test.sh"\n[policy]\nagentAutoMerge = true\n'
+const AGENT_MERGES = {
+    config: '[verify]\ncommand = "sh test.sh"\n',
+    globalConfig: '[policy]\nagentAutoMerge = true\n',
+}
 
 test('an agent fix is checked by the same gates and merged', async () => {
-    const w = await setup({ config: AGENT_MERGES })
+    const w = await setup(AGENT_MERGES)
     w.stub.mode('success', FIX)
     const id = w.findingId()
     const result = await attemptFix(w.env, id)
@@ -112,7 +114,7 @@ for (const [mode, status, state] of [
 }
 
 test('a usage limit parks the queue without counting an attempt', async () => {
-    const w = await setup({ config: AGENT_MERGES })
+    const w = await setup(AGENT_MERGES)
     w.stub.mode('limit')
     const id = w.findingId()
     const result = await attemptFix(w.env, id)
@@ -162,7 +164,7 @@ test('a failing recipe proof gets one agent repair step before the gates', async
     }
     world = await makeWorld({
         detectors: [staleVersion(broken), noLicense],
-        config: AGENT_MERGES,
+        ...AGENT_MERGES,
     })
     const w = world
     await w.scanAll()

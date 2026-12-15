@@ -169,7 +169,7 @@ test('prod check against a local server prints each probe and the request count'
     }
 })
 
-test('a [prod] table in .maintain.toml is accepted and unknown keys are refused', () => {
+test('a [prod] table in .maintain.toml is never used: only the owner config says what is probed', () => {
     expect(
         parseProdApp(
             'f',
@@ -181,9 +181,7 @@ test('a [prod] table in .maintain.toml is accepted and unknown keys are refused'
     repo.commit('chore: prod table', {
         '.maintain.toml': '[prod]\nurls = ["https://shop.example.com"]\n',
     })
-    expect(cli(home, ['prod', 'check', app()]).stderr).not.toContain(
-        'no [prod.',
-    )
+    expect(cli(home, ['prod', 'check', app()]).stderr).toContain('no [prod.')
 })
 
 test('block helpers replace and remove one app without touching the others', () => {

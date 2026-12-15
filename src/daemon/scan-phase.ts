@@ -13,7 +13,7 @@ import {
 } from '../core/settings.ts'
 import { WATCHERS, type Watcher } from '../core/types.ts'
 import { reviewRows } from '../review/due.ts'
-import { recordConfigState } from './config-check.ts'
+import { recordConfigState, recordOverreach } from './config-check.ts'
 import { loadGlobalSettings } from './global.ts'
 import { type DueApp, type DueRow, type RunRow, computeDue } from './due.ts'
 import type { Phase } from './types.ts'
@@ -52,7 +52,12 @@ export function recentRuns(db: Db, appId: string): RunRow[] {
         .map((row) => ({ ...row, ok: row.ok === 1 }))
 }
 
-export type AppPlan = { app: App; due: DueApp; settings: Effective | null }
+export type AppPlan = {
+    app: App
+    due: DueApp
+    settings: Effective | null
+    overreach: string[]
+}
 
 // A watcher whose every detector is switched off counts as off.
 export function dueAppFor(
@@ -111,11 +116,12 @@ export async function planApp(
     detectors: Detector[],
 ): Promise<AppPlan> {
     try {
-        const { tier } = await resolvePolicy(ctx, app, configDir)
+        const { tier, overreach } = await resolvePolicy(ctx, app, configDir)
         const settings = await loadAppSettings(ctx, app, global)
         return {
             app,
             settings,
+            overreach: [...overreach, ...settings.overreach],
             due: dueAppFor(
                 app,
                 tier,
@@ -129,6 +135,7 @@ export async function planApp(
         return {
             app,
             settings: null,
+            overreach: [],
             due: dueAppFor(app, app.tier, null, error.message, detectors),
         }
     }
@@ -168,6 +175,7 @@ export const scanPhase: Phase = {
             if (stop()) break
             const plan = await planApp(ctx, app, configDir, global, detectors)
             await recordConfigState(db, ctx, app, plan.due.configError)
+            await recordOverreach(db, ctx, app, plan.overreach)
             if (plan.due.configError) {
                 did.push(`${app.id}: skipped, ${plan.due.configError}`)
                 continue

@@ -1,3 +1,4 @@
+import type { Policy } from '../src/core/types.ts'
 import { afterEach, expect, test } from 'bun:test'
 import { ciBotPr } from '../src/detectors/ci/pulls.ts'
 import { allowedBy } from '../src/detectors/ci/bot-pr-gates.ts'
@@ -110,9 +111,13 @@ function scenario(...specs: Spec[]): GhWorld {
     return world
 }
 
-async function run(world: GhWorld, files: Record<string, string> = {}) {
+async function run(
+    world: GhWorld,
+    files: Record<string, string> = {},
+    policy: Partial<Policy> = {},
+) {
     const r = repo({ files })
-    return ciBotPr.run(appOf(r), ghCtx(NOW, world))
+    return ciBotPr.run(appOf(r, { policy }), ghCtx(NOW, world))
 }
 
 const evidenceOf = (
@@ -319,9 +324,7 @@ test('the cooldown is a policy number and shows in plain words', async () => {
 test('a human account named in botAuthors is judged like a robot', async () => {
     const world = scenario({ author: 'alice' })
     expect(await run(world)).toEqual([])
-    const [f] = await run(world, {
-        '.maintain.toml': '[policy]\nbotAuthors = ["alice"]\n',
-    })
+    const [f] = await run(world, {}, { botAuthors: ['alice'] })
     expect(f).toMatchObject({ fix: 'merge-pr', subject: '#1' })
 })
 
@@ -430,8 +433,6 @@ test('a zero cooldown judges a pull request that is minutes old', async () => {
         created: new Date(Date.parse(NOW) - 600_000).toISOString(),
     })
     expect(await run(young)).toEqual([])
-    const [f] = await run(young, {
-        '.maintain.toml': '[policy]\nbotPrMinAgeHours = 0\n',
-    })
+    const [f] = await run(young, {}, { botPrMinAgeHours: 0 })
     expect(f).toMatchObject({ fix: 'merge-pr' })
 })

@@ -335,14 +335,48 @@ test('tick: an invalid .maintain.toml skips that app, once per change, and the o
     ).toEqual({ state: 'resolved' })
 })
 
-test('tick: a detector switched off globally or per app does not run', async () => {
+test('tick: a repo file that asks for more than the owner allowed is reported once as a low finding and ignored', async () => {
+    seedDb(db, { apps: [{ id: 'a', path: '/seed/a' }] })
+    const ctx = fakeCtx({
+        now: new Date(START),
+        files: {
+            '/seed/a/.maintain.toml':
+                '[policy]\nmode = "auto"\nagentAutoMerge = true\n',
+        },
+    })
+    await runTick(env(ctx))
+    await runTick(env(ctx))
+    const rows = db
+        .query<{ severity: string; title: string; state: string }, []>(
+            "SELECT severity, title, state FROM findings WHERE detector = 'hygiene/config-overreach'",
+        )
+        .all()
+    expect(rows).toEqual([
+        {
+            severity: 'low',
+            title: "this repo's settings ask for more than you allowed: agentAutoMerge, mode",
+            state: 'open',
+        },
+    ])
+    ctx.files['/seed/a/.maintain.toml'] = ''
+    await runTick(env(ctx))
+    expect(
+        db
+            .query(
+                "SELECT state FROM findings WHERE detector = 'hygiene/config-overreach'",
+            )
+            .get(),
+    ).toEqual({ state: 'resolved' })
+})
+
+test('tick: a detector switched off globally or per app does not run, and a repo cannot switch one back on', async () => {
     seedDb(db, {
         apps: [
             { id: 'a', path: '/seed/a' },
             { id: 'b', path: '/seed/b' },
         ],
     })
-    const ctx = fakeCtx({
+    const off = fakeCtx({
         now: new Date(START),
         files: {
             [join(dir, 'config', 'config.toml')]:
@@ -351,8 +385,17 @@ test('tick: a detector switched off globally or per app does not run', async () 
                 '[detectors]\n"hygiene/no-readme" = true\n',
         },
     })
-    const report = await runTick(env(ctx))
-    expect(report.status === 'ran' && report.phases[0]?.did).toEqual([
+    const report = await runTick(env(off))
+    expect(report.status === 'ran' && report.phases[0]?.did).toEqual([])
+    const perApp = fakeCtx({
+        now: new Date(START),
+        files: {
+            '/seed/a/.maintain.toml':
+                '[detectors]\n"hygiene/no-readme" = false\n',
+        },
+    })
+    const second = await runTick(env(perApp))
+    expect(second.status === 'ran' && second.phases[0]?.did).toEqual([
         'b: hygiene 1 run',
     ])
     expect(listApps(db)).toHaveLength(2)

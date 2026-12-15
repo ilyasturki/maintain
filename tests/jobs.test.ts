@@ -503,8 +503,10 @@ test.skipIf(!hasBwrap)(
 )
 
 test('a check with a fix goes through the normal fix pipeline and merges alone only when listed in autoMerge', async () => {
-    const config = `${VERIFY}[policy]\nmode = "auto"\nautoMerge = ["job/version-sync"]\n`
-    const w = await setup({ config })
+    const w = await setup({
+        config: VERIFY,
+        globalConfig: '[policy]\nautoMerge = ["job/version-sync"]\n',
+    })
     writeJob(
         w,
         'version-sync',
@@ -528,7 +530,8 @@ exit 1
 
 test('a fix command can name a script beside the job file with {dir}', async () => {
     const w = await setup({
-        config: `${VERIFY}[policy]\nmode = "auto"\nautoMerge = ["job/version-sync"]\n`,
+        config: VERIFY,
+        globalConfig: '[policy]\nautoMerge = ["job/version-sync"]\n',
     })
     writeJob(
         w,
@@ -573,7 +576,8 @@ exit 1
 
 test('a fix whose check still fails is not merged', async () => {
     const w = await setup({
-        config: `${VERIFY}[policy]\nmode = "auto"\nautoMerge = ["job/version-sync"]\n`,
+        config: VERIFY,
+        globalConfig: '[policy]\nautoMerge = ["job/version-sync"]\n',
     })
     writeJob(
         w,

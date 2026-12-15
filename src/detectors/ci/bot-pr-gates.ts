@@ -1,11 +1,6 @@
 import { join } from 'node:path'
 import type { Ctx } from '../../core/ctx.ts'
-import {
-    DEFAULT_POLICY,
-    loadConfigs,
-    resolvePolicy,
-} from '../../core/policy.ts'
-import { tierDefaults } from '../../core/policy-defaults.ts'
+import { resolvePolicy } from '../../core/policy.ts'
 import type { App } from '../../core/registry.ts'
 import type { BotPrs, Policy } from '../../core/types.ts'
 import {
@@ -98,23 +93,15 @@ export async function botSettings(
     app: App,
     configDir: string | undefined = ctx.configDir,
 ): Promise<BotSettings> {
-    const policy =
-        configDir ?
-            (await resolvePolicy(ctx, app, configDir, tierDefaults)).policy
-        :   await withoutGlobal(ctx, app)
+    const { policy } = await resolvePolicy(
+        ctx,
+        app,
+        configDir ?? join(app.path, '.no-global'),
+    )
     return {
         authors: [...TRUSTED_BOTS, ...policy.botAuthors],
         minAgeHours: policy.botPrMinAgeHours,
         allowed: allowedBy(policy),
-    }
-}
-
-async function withoutGlobal(ctx: Ctx, app: App): Promise<Policy> {
-    const { repo } = await loadConfigs(ctx, app, join(app.path, '.no-global'))
-    return {
-        ...DEFAULT_POLICY,
-        ...app.policy,
-        ...repo.policy,
     }
 }
 

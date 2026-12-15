@@ -121,6 +121,32 @@ maxChangedLines = 400       # also maxFiles, dailyBudgetUsd, dailyAttempts, back
 
 Top-level keys such as `tier` go before the tables.
 
+### What a repository may set
+
+Nothing acts on an app before you chose its mode, and a repository cannot give itself more than you gave it. The mode you stored with `maintain mode` (or in your `config.toml`) is the ceiling: a repo's `.maintain.toml` can lower it (`auto`, then `propose`, then `report`), and an app with no chosen mode stays untouched whatever its file says. The same holds for every key that widens what merges alone, what runs on your machine, where the tool sends requests or what it spends. A repo that asks for more is ignored on those keys, and the app gets one `low` finding, "this repo's settings ask for more than you allowed", that names them.
+
+| Key in a repo's `.maintain.toml`                                                              | What a repo may do                                                             |
+| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `[policy] mode`, `botPrs`                                                                     | lower only                                                                     |
+| `[policy] autoMerge`                                                                          | keep or drop kinds you already allow, never add one                            |
+| `[policy] agentAutoMerge`                                                                     | switch off only                                                                |
+| `[policy] maxFixesPerDay`, `maxAttempts`, `budgetUsdPerFix`                                   | lower only                                                                     |
+| `[policy] botPrMinAgeHours`                                                                   | raise only                                                                     |
+| `[policy] botAuthors`                                                                         | keep names you already trust, never add one                                    |
+| `[fix] maxChangedLines`, `maxFiles`, `dailyBudgetUsd`, `dailyAttempts`, `proofTimeoutMinutes` | lower only                                                                     |
+| `[fix] backoffMinutes`                                                                        | raise only                                                                     |
+| `[deps] minReleaseAgeDays`                                                                    | raise only                                                                     |
+| `[deps] flakeMaxAgeDays`                                                                      | free: it only moves a threshold for a finding                                  |
+| `[schedule]`                                                                                  | slower than yours only                                                         |
+| `[watchers]`, `[detectors]`                                                                   | switch off only, never back on what you switched off                           |
+| `[prod]` (the urls probed)                                                                    | nothing: only your `config.toml` and `maintain prod add` say where requests go |
+| `tier`                                                                                        | free: it ranks and quiets findings, it grants no action                        |
+| `[security]`, `[release]`                                                                     | free: they hide findings or say where version files are, they act on nothing   |
+| `[verify] command`                                                                            | free: it runs in the sandbox on a clone, like the repo's own test script       |
+| Jobs in `.maintain/jobs`                                                                      | idle until you run `maintain jobs trust`, and again when the file changes      |
+
+Only your own `config.toml` (or a command) sets: the mode, `[notify]`, `[web]`, `[daemon]`, `[review]`, the `[prod]` urls, the fix sandbox switch, and the global defaults every row above is measured against.
+
 An unknown key or table in the global file is an error that names it (`maintain doctor` reports it too). An invalid `.maintain.toml` only takes that app out of the tick: `status`, `apps` and `/api/status` list the app with the error, and a `hygiene/config-invalid` finding names the key.
 
 ## Your own jobs
@@ -192,7 +218,7 @@ The unit's `PATH` holds only the folders where `doctor` found each tool (`git`, 
 A missed slot (machine off) runs once on return. A failed run backs off: the interval doubles per consecutive failure, capped at one day. Archived apps run only security. `maintain due` shows the schedule and the reason for each row.
 
 ```toml
-# config.toml, and the same tables in a repo's .maintain.toml (the repo wins)
+# config.toml, and the same tables in a repo's .maintain.toml (a repo can only slow a watcher or switch things off)
 [schedule]
 deps = "12h"             # 15m, 6h, 30d
 [watchers]
@@ -208,7 +234,7 @@ review = false           # switch a watcher off
 The `prod` watcher looks at an app's public urls from outside: plain GET and HEAD requests, no SSH, no model call. An app with no table is not watched in production, and `maintain status` says `unwatched` on a `prod` app.
 
 ```toml
-# config.toml, or the same keys under [prod] in a repo's .maintain.toml
+# config.toml only: a [prod] table in a repo's .maintain.toml is ignored
 [prod]
 versionLagHours = 24
 networkProbe = "https://www.cloudflare.com/cdn-cgi/trace"

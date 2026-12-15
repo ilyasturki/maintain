@@ -86,6 +86,7 @@ export const EVIDENCE_LABELS: Record<string, Record<string, string>> = {
         files: 'Files',
     },
     'hygiene/stale': { suggestedTier: 'Suggested tier', tier: 'Tier' },
+    'hygiene/config-overreach': { keys: 'Settings ignored' },
     'hygiene/large-file': { path: 'File', bytes: 'Size in bytes' },
     'hygiene/no-gitignore': { template: 'Template' },
     'hygiene/no-license': { repo: 'Repository', private: 'Private' },
