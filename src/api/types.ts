@@ -1,0 +1,141 @@
+import type {
+    Actor,
+    FindingState,
+    Fix,
+    How,
+    Intent,
+    Json,
+    Outcome,
+    Policy,
+    Severity,
+    Stack,
+    Tier,
+    Watcher,
+} from '../core/types.ts'
+
+export type {
+    Actor,
+    FindingState,
+    Fix,
+    How,
+    Intent,
+    Json,
+    Outcome,
+    Policy,
+    Severity,
+    Stack,
+    Tier,
+    Watcher,
+}
+
+export type Recipe = { commands: string[][]; allowedPaths: string[] }
+
+export type SeverityCounts = Record<Severity, number>
+
+export type AppSummary = {
+    id: string
+    name: string
+    path: string
+    remote: string | null
+    defaultBranch: string
+    stacks: Stack[]
+    tier: Tier
+    paused: boolean
+    addedAt: string
+    openFindings: SeverityCounts
+    lastScan: string | null
+}
+
+export type AppDetail = AppSummary & { policy: Policy }
+
+export type FindingSummary = {
+    id: string
+    appId: string
+    watcher: Watcher
+    detector: string
+    kind: string
+    subject: string
+    severity: Severity
+    title: string
+    detail: string
+    evidence: Json
+    fix: Fix
+    recipe: Recipe | null
+    state: FindingState
+    intent: Intent | null
+    firstSeen: string
+    lastSeen: string
+    resolvedAt: string | null
+    attempts: number
+    branch: string | null
+    prUrl: string | null
+    mergedSha: string | null
+}
+
+export type EventRecord = {
+    id: number
+    ts: string
+    appId: string | null
+    findingId: string | null
+    actor: Actor
+    action: string
+    detail: Json
+}
+
+export type Proof = {
+    name: string
+    ok: boolean
+    detail: string
+    durationMs: number
+}
+
+export type DiffSummary = {
+    files: { path: string; added: number; removed: number }[]
+    total: { added: number; removed: number }
+}
+
+export type AttemptRecord = {
+    id: number
+    findingId: string
+    n: number
+    startedAt: string
+    finishedAt: string | null
+    outcome: Outcome | null
+    how: How
+    baseSha: string | null
+    headSha: string | null
+    branch: string | null
+    prUrl: string | null
+    costUsd: number | null
+    agentSession: string | null
+    proofs: Proof[]
+    diff: DiffSummary | null
+    error: string | null
+}
+
+export type FindingDetail = FindingSummary & {
+    events: EventRecord[]
+    attemptLog: AttemptRecord[]
+}
+
+export type StatusResponse = {
+    version: string
+    paused: boolean
+    apps: AppSummary[]
+    openFindings: SeverityCounts
+}
+
+export type AppsResponse = { apps: AppSummary[] }
+export type AppResponse = { app: AppDetail }
+export type FindingsResponse = { findings: FindingSummary[] }
+export type FindingResponse = { finding: FindingDetail }
+export type EventsResponse = { events: EventRecord[] }
+export type PauseResponse = { paused: boolean }
+export type ErrorResponse = { error: string }
+
+export type FindingFilters = {
+    app?: string
+    state?: FindingState | 'active' | 'all'
+    watcher?: Watcher
+    severity?: Severity
+}
