@@ -15,7 +15,19 @@ const SETTLE_MS = 2 * 3_600_000
 type Release = {
     tag_name: string
     draft: boolean
-    assets: unknown[]
+    assets: { name: string }[]
+}
+
+const PICTURES = /\.(png|jpe?g|gif|webp|svg|avif|mp4|webm)$/i
+
+const stem = (name: string): string =>
+    name.replace(/v?\d+\.\d+(?:\.\d+)?/g, 'N')
+
+function missingFiles(current: Release, before: Release): string[] {
+    const have = new Set(current.assets.map((a) => stem(a.name)))
+    return before.assets
+        .filter((a) => !PICTURES.test(a.name) && !have.has(stem(a.name)))
+        .map((a) => a.name)
 }
 
 export const releaseUnpublished: Detector = {
@@ -52,12 +64,13 @@ export const releaseUnpublished: Detector = {
                 )
         }
         if (current && !current.draft && before && !before.draft) {
-            evidence.assets = current.assets.length
-            evidence.previousAssets = before.assets.length
-            if (current.assets.length < before.assets.length)
+            const lacking = missingFiles(current, before)
+            if (lacking.length > 0) {
+                evidence.missing = lacking
                 reasons.push(
-                    `${latest.name} has ${current.assets.length} file${current.assets.length === 1 ? '' : 's'} attached, ${previous?.name} had ${before.assets.length}`,
+                    `${latest.name} lacks ${lacking.join(', ')}, which ${previous?.name} had`,
                 )
+            }
         }
         let red: string[] = []
         try {

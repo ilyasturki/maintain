@@ -231,6 +231,25 @@ test('release/tag-behind is info below 30 days, silent without a tag or visible 
     expect(found?.evidence).toMatchObject({ tag: 'v2.0.0-rc.1', count: 1 })
 })
 
+test('release/tag-behind skips build-only scopes and counts from a release branch that ships past the tag', async () => {
+    const r = repo()
+    commitAt(r, daysAgo(60), 'feat: one')
+    tagAt(r, daysAgo(60), 'v1.0.0')
+    commitAt(r, daysAgo(50), 'fix(deps): bump a library')
+    commitAt(r, daysAgo(49), 'fix(ci): pin the runner')
+    commitAt(r, daysAgo(48), 'fix(lint): satisfy the new rule')
+    expect(await releaseTagBehind.run(appOf(r), ctx())).toEqual([])
+    commitAt(r, daysAgo(40), 'feat(ui): add dark mode')
+    commitAt(r, daysAgo(39), 'fix(ci)!: change the runner contract')
+    const [before] = await releaseTagBehind.run(appOf(r), ctx())
+    expect(before?.evidence).toMatchObject({ count: 2 })
+    r.git('branch', 'release')
+    commitAt(r, daysAgo(1), 'fix: wrong total')
+    const [after] = await releaseTagBehind.run(appOf(r), ctx())
+    expect(after?.evidence).toMatchObject({ count: 1, types: { fix: 1 } })
+    expect(after?.severity).toBe('info')
+})
+
 test('release/tag-behind limits a monorepo path to its own commits and its own tags', async () => {
     const r = repo({
         files: { '.maintain.toml': '[release]\npaths = ["web"]\n' },
@@ -273,7 +292,9 @@ function releases(entries: { tag: string; assets: number; draft?: boolean }[]) {
     return entries.map((e) => ({
         tag_name: e.tag,
         draft: e.draft ?? false,
-        assets: Array.from({ length: e.assets }, (_, i) => ({ id: i })),
+        assets: Array.from({ length: e.assets }, (_, i) => ({
+            name: `shop-${e.tag}-linux${i}.tar.gz`,
+        })),
     }))
 }
 
@@ -346,7 +367,7 @@ test('release/unpublished names a tag without a release, a red workflow on the t
         ),
     )
     expect(fewer[0]?.detail).toContain(
-        'v1.1.0 has 2 files attached, v1.0.0 had 3',
+        'v1.1.0 lacks shop-v1.0.0-linux2.tar.gz, which v1.0.0 had',
     )
 
     const red = await releaseUnpublished.run(
@@ -383,6 +404,14 @@ test('release/unpublished is quiet when everything is published, for fresh tags,
     ])
     expect(await releaseUnpublished.run(appOf(r), releaseCtx(full))).toEqual([])
     expect(await releaseUnpublished.run(appOf(r), releaseCtx([]))).toEqual([])
+    const screenshots = releases([
+        { tag: 'v1.0.0', assets: 1 },
+        { tag: 'v1.1.0', assets: 1 },
+    ])
+    screenshots[0]?.assets.push({ name: 'tour.webp' })
+    expect(
+        await releaseUnpublished.run(appOf(r), releaseCtx(screenshots)),
+    ).toEqual([])
 
     const fresh = repo()
     githubRepoFixture(fresh)
