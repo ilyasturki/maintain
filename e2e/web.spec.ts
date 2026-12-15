@@ -1070,7 +1070,7 @@ test.describe('token gate', () => {
             await page.getByLabel('Token').fill('sekret-token-123')
             await page.getByRole('button', { name: 'Log in' }).click()
             await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-                '7 waiting for you',
+                '10 waiting for you',
             )
             const cookie = (await page.context().cookies(url))[0]
             expect(cookie?.value).not.toContain('sekret')
