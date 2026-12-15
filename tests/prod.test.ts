@@ -709,3 +709,36 @@ test('the repo side reads the remote tip, not a stale local origin/main', async 
         green: true,
     })
 })
+
+test('a routine tick is one request per path, the daily pass runs once a day', async () => {
+    db = openDb(join(dir, `light-${Math.random()}.db`))
+    seedDb(db, { apps: [{ id: 'shop', tier: 'prod' }] })
+    routes = {
+        '/': {
+            body: '<html><head><script src="/a.js"></script></head><body>hi</body></html>',
+        },
+        '/pricing': { body: '<html><body>pricing</body></html>' },
+        '/a.js': { type: 'text/javascript', body: 'x' },
+        '*': { status: 404 },
+    }
+    const ctx = scheduled(setup(WATCH('paths = ["/", "/pricing"]\n')))
+    const options = { detectors: PROD_DETECTORS, watchers: ['prod' as const] }
+    const tick = async (advance: number): Promise<number> => {
+        ctx.advance(advance)
+        hits = []
+        await scan(db, ctx, [app()], options)
+        return hits.length
+    }
+    const first = await tick(TICK)
+    const routine = await tick(TICK)
+    const again = await tick(TICK)
+    const daily = await tick(DAY_MS)
+    console.log(
+        `requests: first pass ${first}, 10-minute tick ${routine}, next tick ${again}, daily pass ${daily}`,
+    )
+    expect(routine).toBe(2)
+    expect(again).toBe(2)
+    expect(first).toBeGreaterThan(routine)
+    expect(daily).toBeGreaterThan(routine)
+    db.close()
+})
