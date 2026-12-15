@@ -101,6 +101,7 @@ export async function repoSide(
             green: await ciGreen(ctx, app, tip.sha),
         }
     }
+    if (!/^[0-9a-f]{7,40}$/i.test(deployed)) return null
     const first = await git(ctx, app, [
         'log',
         '--reverse',
@@ -123,5 +124,8 @@ export function sameVersion(
 ): boolean {
     if (compare === 'package')
         return deployed.replace(/^v/, '') === repo.replace(/^v/, '')
-    return repo.startsWith(deployed) || deployed.startsWith(repo)
+    return (
+        deployed.length >= 7
+        && (repo.startsWith(deployed) || deployed.startsWith(repo))
+    )
 }

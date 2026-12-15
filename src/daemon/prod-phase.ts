@@ -56,6 +56,7 @@ export const prodPhase: Phase = {
                 const enabled = detectors.filter(
                     (d) =>
                         d.watcher === 'prod'
+                        && d.id !== 'prod/down'
                         && detectorEnabled(plan.settings!, d),
                 )
                 await scan(db, withoutNix(ctx), [app], {
@@ -78,7 +79,7 @@ export const prodPhase: Phase = {
                     const open =
                         db
                             .query<{ n: number }, string[]>(
-                                `SELECT COUNT(*) AS n FROM findings WHERE app_id = ? AND watcher = 'prod' AND state IN (${marks})`,
+                                `SELECT COUNT(*) AS n FROM findings WHERE app_id = ? AND detector IN ('prod/down', 'prod/content', 'prod/assets') AND state IN (${marks})`,
                             )
                             .get(app.id, ...ACTIVE_STATES)?.n ?? 0
                     if (open === 0) {

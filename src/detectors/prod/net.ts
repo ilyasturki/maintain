@@ -113,6 +113,8 @@ function classify(error: unknown): Failure {
     }
 }
 
+const REACHABLE = new Set([401, 403, 429])
+
 export function describeStatus(status: number): Failure {
     const cloudflare = CLOUDFLARE[status]
     if (cloudflare)
@@ -227,7 +229,10 @@ export async function request(
             if (method === 'GET' && options.body !== false)
                 reply.bytes = await readCapped(response)
             else await response.body?.cancel().catch(() => undefined)
-            if (response.status >= 400 || response.status < 200)
+            if (
+                (response.status >= 400 && !REACHABLE.has(response.status))
+                || response.status < 200
+            )
                 reply.failure = describeStatus(response.status)
             break
         }

@@ -554,3 +554,48 @@ test('assets decodes html entities in urls', async () => {
     const ctx = setup(WATCH())
     expect(await detect(ctx, 'prod/assets')).toEqual([])
 })
+
+test('a 403 from bot protection is not an outage', async () => {
+    routes = { '*': { status: 403, body: 'challenge' } }
+    const ctx = setup(WATCH())
+    for (let i = 0; i < 4; i++) {
+        expect(await detect(ctx, 'prod/down')).toEqual([])
+        ctx.advance(60_000)
+    }
+})
+
+test('removing the table resolves the open prod findings', async () => {
+    db = openDb(join(dir, `inactive-${Math.random()}.db`))
+    seedDb(db, { apps: [{ id: 'shop', tier: 'prod' }] })
+    routes = { '*': { status: 500 } }
+    const ctx = setup(WATCH())
+    const options = { detectors: PROD_DETECTORS, watchers: ['prod' as const] }
+    for (let i = 0; i < 3; i++) {
+        ctx.advance(60_000)
+        await scan(db, ctx, [app()], options)
+    }
+    const open = () =>
+        db
+            .query("SELECT COUNT(*) AS n FROM findings WHERE state = 'open'")
+            .get() as { n: number }
+    expect(open().n).toBe(1)
+    ctx.files[CONFIG_FILE] = ''
+    ctx.advance(60_000)
+    await scan(db, ctx, [app()], options)
+    expect(open().n).toBe(0)
+    db.close()
+})
+
+test('a version that is not a commit hash gives no sha comparison', async () => {
+    const { repo, a, exec } = await versionRig({ v: '--output=/x' }, true)
+    const ctx = setup(VERSIONED().replace('"package"', '"sha"'), { exec })
+    ctx.setNow(new Date(Date.now() + 3 * DAY_MS))
+    expect(await detect(ctx, 'prod/version', a)).toEqual([])
+    expect(
+        ctx.calls.some(
+            (c) =>
+                c.kind === 'exec' && c.args.some((x) => x.includes('--output')),
+        ),
+    ).toBe(false)
+    repo.cleanup()
+})

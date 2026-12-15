@@ -75,8 +75,14 @@ export function realCtx(
                     socket.once('error', reject)
                     socket.once('secureConnect', () => {
                         const cert = socket.getPeerCertificate()
+                        const validTo = new Date(cert.valid_to)
+                        if (Number.isNaN(validTo.getTime())) {
+                            socket.destroy()
+                            reject(new Error('no certificate dates'))
+                            return
+                        }
                         const result: TlsPeer = {
-                            validTo: new Date(cert.valid_to).toISOString(),
+                            validTo: validTo.toISOString(),
                             hostnameOk:
                                 checkServerIdentity(host, cert) === undefined,
                             authorized: socket.authorized,

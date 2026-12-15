@@ -38,16 +38,19 @@ async function take(ctx: Ctx, config: ProdConfig): Promise<Snapshot> {
     const pages: Page[] = []
     for (const origin of config.urls) {
         const host = new URL(origin).hostname
-        for (const path of config.paths)
-            pages.push({
-                origin,
-                host,
-                path,
-                reply: await request(ctx, `${origin}${path}`, {
-                    version: pkg.version,
-                    configuredHost: host,
-                }),
-            })
+        pages.push(
+            ...(await Promise.all(
+                config.paths.map(async (path) => ({
+                    origin,
+                    host,
+                    path,
+                    reply: await request(ctx, `${origin}${path}`, {
+                        version: pkg.version,
+                        configuredHost: host,
+                    }),
+                })),
+            )),
+        )
     }
     let version: Snapshot['version'] = null
     if (config.version) {

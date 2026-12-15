@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { embeddedUiDir, startServer } from '../api/server.ts'
 import { loadToken } from '../api/token.ts'
 import {
@@ -970,10 +971,22 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                                 app.id,
                                 null,
                             )
-                        print({ app: app.id, removed: had }, () =>
-                            had ?
-                                `${app.id} is no longer watched in production`
-                            :   `${app.id} was not watched in production`,
+                        const inRepo = /^\s*\[prod\]/m.test(
+                            (await io.ctx.readFile(
+                                join(app.path, '.maintain.toml'),
+                            )) ?? '',
+                        )
+                        print({ app: app.id, removed: had, inRepo }, () =>
+                            [
+                                had ?
+                                    `${app.id} is no longer watched in production`
+                                :   `${app.id} was not in the global config`,
+                                inRepo ?
+                                    `its .maintain.toml still has a [prod] table: delete it to stop the probes`
+                                :   '',
+                            ]
+                                .filter(Boolean)
+                                .join('\n'),
                         )
                         return 0
                     }

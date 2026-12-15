@@ -67,7 +67,10 @@ export async function scan(
             )
                 continue
             if (!detector.applies(app)) continue
-            if (detector.active && !(await detector.active(app, ctx))) continue
+            if (detector.active && !(await detector.active(app, ctx))) {
+                resolveMissing(db, app.id, detector.id, new Set(), ctx.now())
+                continue
+            }
             summaries.push(
                 await runDetector(
                     db,

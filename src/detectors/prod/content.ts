@@ -28,7 +28,8 @@ export async function checkContent(input: Input) {
     )
     for (const page of snap.pages) {
         const reply = page.reply
-        if (reply.failure || reply.status === null) continue
+        if (reply.failure || reply.status === null || reply.status >= 300)
+            continue
         const body = text(reply)
         const href = keyOf(page.origin, page.path)
         const name = label(page.origin, page.path)

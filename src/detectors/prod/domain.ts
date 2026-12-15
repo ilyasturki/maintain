@@ -5,8 +5,12 @@ import { TIMEOUT_MS } from './net.ts'
 
 const SECOND_LEVEL = new Set(['co', 'com', 'org', 'net', 'gov', 'ac', 'edu'])
 
+const HOSTED =
+    /\.(?:vercel\.app|pages\.dev|github\.io|netlify\.app|workers\.dev|herokuapp\.com|onrender\.com|fly\.dev|web\.app|firebaseapp\.com)$/i
+
 export function registrable(host: string): string | null {
     if (/^[\d.]+$/.test(host) || host.includes(':')) return null
+    if (HOSTED.test(host)) return null
     const labels = host.toLowerCase().split('.')
     if (labels.length < 2) return null
     const tld = labels.at(-1) as string
@@ -43,7 +47,10 @@ async function lookup(ctx: Ctx, domain: string): Promise<Rdap> {
                 expires: date && !Number.isNaN(Date.parse(date)) ? date : null,
                 known: Boolean(date),
             }
-        } else await response.body?.cancel().catch(() => undefined)
+        } else {
+            await response.body?.cancel().catch(() => undefined)
+            return result
+        }
     } catch {
         return result
     }
