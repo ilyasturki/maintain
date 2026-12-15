@@ -4,6 +4,7 @@ import type { Ctx } from '../../core/ctx.ts'
 import type { Detector } from '../../core/detector.ts'
 import type { RawFinding } from '../../core/finding.ts'
 import type { Recipe } from '../../core/recipe.ts'
+import { compareVersions } from '../../core/semver.ts'
 import type { App } from '../../core/registry.ts'
 import type { Json, Severity } from '../../core/types.ts'
 import { dirOf, inRepo } from '../deps/files.ts'
@@ -109,19 +110,6 @@ type PackageRow = {
 }
 
 const ORDER = ['critical', 'high', 'medium', 'low', 'info']
-
-function numbers(version: string): number[] {
-    return (version.match(/\d+/g) ?? []).map(Number)
-}
-
-export function compareVersions(a: string, b: string): number {
-    const [x, y] = [numbers(a), numbers(b)]
-    for (let i = 0; i < Math.max(x.length, y.length); i++) {
-        const diff = (x[i] ?? 0) - (y[i] ?? 0)
-        if (diff !== 0) return diff
-    }
-    return 0
-}
 
 function fixedVersion(vuln: OsvVuln, name: string, installed: string) {
     const fixes = (vuln.affected ?? [])
@@ -239,7 +227,7 @@ function plural(count: number, word: string): string {
 }
 
 function sameMajor(a: string, b: string): boolean {
-    return numbers(a)[0] === numbers(b)[0]
+    return a.match(/\d+/)?.[0] === b.match(/\d+/)?.[0]
 }
 
 type Bump = { name: string; to: string; installed: string }

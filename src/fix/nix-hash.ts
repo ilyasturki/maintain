@@ -20,14 +20,19 @@ export async function refreshNixHashes(
         const path = join(dir, file)
         let text = await readFile(path, 'utf8')
         const global = new RegExp(DEPS_HASH.source, 'g')
+        let shift = 0
         for (const match of text.matchAll(global)) {
             const [whole, key, old] = match as unknown as [
                 string,
                 string,
                 string,
             ]
-            const faked = whole.replace(old, FAKE_HASH)
-            await writeFile(path, text.replace(whole, faked))
+            const start = (match.index as number) + shift
+            const swap = (hash: string): string => {
+                const next = whole.replace(old, hash)
+                return `${text.slice(0, start)}${next}${text.slice(start + whole.length)}`
+            }
+            await writeFile(path, swap(FAKE_HASH))
             const build = await ctx.exec(
                 'nix',
                 ['build', '--no-link', '--print-build-logs', '.#default'],
@@ -44,7 +49,9 @@ export async function refreshNixHashes(
                         :   `${file}: nix build .#default failed without a hash to take:\n${build.stderr.trim().slice(-600)}`,
                 }
             }
-            text = text.replace(whole, whole.replace(old, got))
+            const before = text
+            text = swap(got)
+            shift += text.length - before.length
             await writeFile(path, text)
             if (got !== old) refreshed++
         }

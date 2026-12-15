@@ -1,6 +1,5 @@
-import { appendFileSync, mkdirSync } from 'node:fs'
-import { join } from 'node:path'
 import type { QueryEnv } from '../api/queries.ts'
+import { writeConfigKeys } from '../core/config-write.ts'
 import { UsageError } from '../core/errors.ts'
 import { listFindings } from '../api/queries.ts'
 import { resolvePolicy } from '../core/policy.ts'
@@ -139,9 +138,15 @@ function ntfyParts(value: string): { url: string; topic: string } | null {
     }
 }
 
-function appendConfig(configDir: string, text: string): void {
-    mkdirSync(configDir, { recursive: true })
-    appendFileSync(join(configDir, 'config.toml'), text)
+function httpAddress(value: string): string | null {
+    try {
+        const url = new URL(value)
+        return url.protocol === 'http:' || url.protocol === 'https:' ?
+                url.href.replace(/\/+$/, '')
+            :   null
+    } catch {
+        return null
+    }
 }
 
 export async function runInit(
@@ -349,15 +354,14 @@ export async function runInit(
                 await ask('webhook address, or Enter to skip', '')
             ))
         const ntfy = ntfyAnswer ? ntfyParts(ntfyAnswer) : null
+        const hook = webhook ? httpAddress(webhook) : null
         if (ntfyAnswer && !ntfy) say('  that is not a topic address: skipped')
-        else if (ntfy || webhook) {
-            const section =
-                ntfy ?
-                    `\n[notify.ntfy]\nurl = "${ntfy.url}"\ntopic = "${ntfy.topic}"\n`
-                :   `\n[notify.webhook]\nurl = "${webhook}"\n`
+        else if (!ntfy && webhook && !hook)
+            say('  that is not a web address: skipped')
+        else if (ntfy || hook) {
             const channel = {
                 ntfy: ntfy ? { ...ntfy, tokenFile: null } : null,
-                webhook: ntfy || !webhook ? null : { url: webhook },
+                webhook: ntfy || !hook ? null : { url: hook },
                 digestHour: 9,
                 heartbeat: false,
             }
@@ -378,7 +382,15 @@ export async function runInit(
                     await ask('Test push sent. Did it arrive? y/n', 'y')
                 ).toLowerCase()
                 if (ok.startsWith('y')) {
-                    appendConfig(env.configDir, section)
+                    if (ntfy)
+                        writeConfigKeys(env.configDir, ['notify', 'ntfy'], {
+                            url: ntfy.url,
+                            topic: ntfy.topic,
+                        })
+                    else
+                        writeConfigKeys(env.configDir, ['notify', 'webhook'], {
+                            url: hook as string,
+                        })
                     say('  saved to config.toml')
                 } else say('  not saved: check the address and run init again')
             }
@@ -389,15 +401,18 @@ export async function runInit(
     else if (options.yes && !options.webUrl)
         say('  web app address: not set (maintain serve answers on port 4680)')
     else {
-        const web = (
+        const web = httpAddress(
             options.webUrl
-            ?? (await ask(
-                'Address of the web app, for links in notifications (Enter for http://127.0.0.1:4680)',
-                'http://127.0.0.1:4680',
-            ))
-        ).replace(/\/+$/, '')
-        appendConfig(env.configDir, `\n[web]\nbaseUrl = "${web}"\n`)
-        say(`  web app: ${web} (start it with \`maintain serve\`)`)
+                ?? (await ask(
+                    'Address of the web app, for links in notifications (Enter for http://127.0.0.1:4680)',
+                    'http://127.0.0.1:4680',
+                )),
+        )
+        if (!web) say('  that is not a web address: skipped')
+        else {
+            writeConfigKeys(env.configDir, ['web'], { baseUrl: web })
+            say(`  web app: ${web} (start it with \`maintain serve\`)`)
+        }
     }
 
     say()

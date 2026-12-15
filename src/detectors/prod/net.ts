@@ -45,32 +45,128 @@ export function userAgent(version: string): string {
     return `maintain/${version}`
 }
 
+function numberPart(part: string): number | null {
+    if (/^0x[0-9a-f]*$/i.test(part)) return part.length > 2 ? Number(part) : 0
+    if (/^0[0-7]*$/.test(part)) return part === '0' ? 0 : parseInt(part, 8)
+    if (/^[1-9]\d*$/.test(part)) return Number(part)
+    return null
+}
+
+function parseV4(name: string): number[] | null {
+    const parts = name.split('.')
+    if (parts.length > 4) return null
+    const values = parts.map(numberPart)
+    if (values.some((v) => v === null || !Number.isFinite(v))) return null
+    const nums = values as number[]
+    const last = nums.pop() as number
+    if (nums.some((v) => v > 255)) return null
+    const room = 5 - parts.length
+    if (last >= 256 ** room) return null
+    const bytes = [...nums]
+    for (let i = room - 1; i >= 0; i--)
+        bytes.push(Math.floor(last / 256 ** i) % 256)
+    return bytes
+}
+
+const hex = (a: number, b: number): string => ((a << 8) | b).toString(16)
+
+const groupsOf = (half: string): string[] =>
+    half === '' ? [] : half.split(':')
+
+const bytesOf = (hi: number, lo: number): number[] => [
+    hi >> 8,
+    hi & 255,
+    lo >> 8,
+    lo & 255,
+]
+
+function parseV6(name: string): number[] | null {
+    let address = name.replace(/%.*$/, '')
+    const tail = /(\d+\.\d+\.\d+\.\d+)$/.exec(address)
+    if (tail) {
+        const v4 = parseV4(tail[1] as string)
+        if (!v4) return null
+        address = `${address.slice(0, tail.index)}${hex(v4[0] as number, v4[1] as number)}:${hex(v4[2] as number, v4[3] as number)}`
+    }
+    const halves = address.split('::')
+    if (halves.length > 2) return null
+    const head = groupsOf(halves[0] as string)
+    const rest = halves.length === 2 ? groupsOf(halves[1] as string) : []
+    const missing = 8 - head.length - rest.length
+    if (halves.length === 1 ? missing !== 0 : missing < 1) return null
+    const all = [
+        ...head,
+        ...Array(halves.length === 2 ? missing : 0).fill('0'),
+        ...rest,
+    ]
+    const out = all.map((g) =>
+        /^[0-9a-f]{1,4}$/i.test(g) ? parseInt(g, 16) : NaN,
+    )
+    return out.length === 8 && out.every((g) => !Number.isNaN(g)) ? out : null
+}
+
+function privateV4([a, b, c]: number[]): boolean {
+    return (
+        a === 0
+        || a === 10
+        || a === 127
+        || a! >= 224
+        || (a === 169 && b === 254)
+        || (a === 172 && b! >= 16 && b! <= 31)
+        || (a === 192 && b === 168)
+        || (a === 192 && b === 0 && c === 0)
+        || (a === 100 && b! >= 64 && b! <= 127)
+        || (a === 198 && (b === 18 || b === 19))
+    )
+}
+
+function privateV6(g: number[]): boolean {
+    const zeros = (to: number): boolean => g.slice(0, to).every((x) => x === 0)
+    if (zeros(5) && (g[5] === 0xffff || g[5] === 0))
+        return privateV4(bytesOf(g[6] as number, g[7] as number))
+    if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0))
+        return privateV4(bytesOf(g[6] as number, g[7] as number))
+    if (g[0] === 0x2002)
+        return privateV4(bytesOf(g[1] as number, g[2] as number))
+    const first = g[0] as number
+    return (
+        (zeros(7) && g[7]! <= 1)
+        || (first & 0xfe00) === 0xfc00
+        || (first & 0xffc0) === 0xfe80
+        || (first & 0xff00) === 0xff00
+    )
+}
+
 export function isPrivateHost(host: string): boolean {
-    const name = host.toLowerCase().replace(/^\[|\]$/g, '')
+    const name = host
+        .toLowerCase()
+        .replace(/^\[|\]$/g, '')
+        .replace(/\.$/, '')
+    if (name.includes(':')) {
+        const groups = parseV6(name)
+        return groups === null || privateV6(groups)
+    }
+    if (/^[0-9a-fx.]+$/i.test(name) && /^(0x|\d)/i.test(name)) {
+        const bytes = parseV4(name)
+        if (bytes) return privateV4(bytes)
+        if (/^[\d.]+$/.test(name) || /^0x[0-9a-f.x]*$/i.test(name)) return true
+    }
     if (name === 'localhost' || name.endsWith('.localhost')) return true
     if (name.endsWith('.local') || name.endsWith('.internal')) return true
-    if (!name.includes('.') && !name.includes(':')) return true
-    const v4 = /^(?:::ffff:)?(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(name)
-    if (v4) {
-        const [a, b] = [Number(v4[1]), Number(v4[2])]
-        return (
-            a === 0
-            || a === 10
-            || a === 127
-            || (a === 169 && b === 254)
-            || (a === 172 && b >= 16 && b <= 31)
-            || (a === 192 && b === 168)
-            || (a === 100 && b >= 64 && b <= 127)
-        )
+    return !name.includes('.')
+}
+
+export async function resolvesPrivate(
+    ctx: Ctx,
+    host: string,
+): Promise<boolean> {
+    if (!ctx.resolve || /^[\d.]+$/.test(host) || host.includes(':'))
+        return false
+    try {
+        return (await ctx.resolve(host)).some(isPrivateHost)
+    } catch {
+        return false
     }
-    if (name.includes(':'))
-        return (
-            name === '::1'
-            || name === '::'
-            || /^f[cd]/.test(name)
-            || /^fe[89ab]/.test(name)
-        )
-    return false
 }
 
 const strip = (name: string): string => name.replace(/^www\./, '')
@@ -180,8 +276,19 @@ export async function request(
         reply.failure = first
         return reply
     }
+    const configuredPrivate = isPrivateHost(options.configuredHost)
     try {
         for (let hop = 0; ; hop++) {
+            if (
+                !configuredPrivate
+                && (await resolvesPrivate(ctx, current.hostname))
+            ) {
+                reply.failure = {
+                    kind: 'blocked',
+                    text: `${current.hostname} points to a private address`,
+                }
+                break
+            }
             const response = await ctx.fetch(current, {
                 method,
                 redirect: 'manual',

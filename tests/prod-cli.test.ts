@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Database } from 'bun:sqlite'
 import { SCHEMA_VERSION, migrate, openDb } from '../src/core/db.ts'
@@ -9,6 +10,7 @@ import {
     withoutProdBlock,
 } from '../src/core/prod-config.ts'
 import type { App } from '../src/core/registry.ts'
+import { writeGlobal } from '../src/cli/prod.ts'
 import {
     findVersionEndpoint,
     homepageOf,
@@ -338,5 +340,27 @@ test('prod add proposes the homepage and its version endpoint, and discover list
         expect(readFileSync(file(), 'utf8')).toContain(`[prod.${id}]`)
     } finally {
         await server.stop(true)
+    }
+})
+
+test('prod add into a config that already has a [prod] table and comments keeps one valid file', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'maintain-prodw-'))
+    try {
+        const target = join(dir, 'config.toml')
+        const before =
+            '# mine\n[prod]\nversionLagHours = 12\n\n[web]\nbaseUrl = "https://m.example.com"\n'
+        const next = writeGlobal(dir, target, before, 'shop', {
+            urls: ['https://shop.example.com'],
+        })
+        expect(Bun.TOML.parse(next)).toEqual({
+            prod: {
+                versionLagHours: 12,
+                shop: { urls: ['https://shop.example.com'] },
+            },
+            web: { baseUrl: 'https://m.example.com' },
+        })
+        expect(next).toContain('# mine')
+    } finally {
+        rmSync(dir, { recursive: true })
     }
 })

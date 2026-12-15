@@ -1,10 +1,13 @@
-import { writeFileSync } from 'node:fs'
-import { afterEach, expect, test } from 'bun:test'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, test } from 'bun:test'
 import { realCtx } from '../src/core/ctx.ts'
+import { FAKE_HASH, refreshNixHashes } from '../src/fix/nix-hash.ts'
 import { flakeInputStale } from '../src/detectors/deps/flake-input-stale.ts'
 import { nixHashStale } from '../src/detectors/deps/nix-hash-stale.ts'
 import { appOf } from './gh-kit.ts'
-import { type Repo, makeRepo } from './kit.ts'
+import { type Repo, fakeCtx, makeRepo } from './kit.ts'
 
 const repos: Repo[] = []
 function repo(spec: Parameters<typeof makeRepo>[0]): Repo {
@@ -161,4 +164,55 @@ test('nix-hash-stale: a go.mod edit alone, a test lockfile, or a script for anot
     expect(found?.recipe?.commands).toEqual([
         ['@maintain/nix-hash', 'nix/package.nix'],
     ])
+})
+
+const twice = (a: string, b: string): string =>
+    `{\n  one = { npmDepsHash = "${a}"; };\n  two = { npmDepsHash = "${b}"; };\n}\n`
+
+describe('refreshNixHashes with the same hash on two lines', () => {
+    const OLD = `sha256-${'Z'.repeat(43)}=`
+    const FIRST = `sha256-${'B'.repeat(43)}=`
+    const SECOND = `sha256-${'C'.repeat(43)}=`
+
+    async function refresh(wanted: [string, string]) {
+        const dir = mkdtempSync(join(tmpdir(), 'maintain-nixhash-'))
+        try {
+            writeFileSync(join(dir, 'pkg.nix'), twice(OLD, OLD))
+            const ctx = fakeCtx({
+                exec: {
+                    'nix build --no-link --print-build-logs .#default': (
+                        _args,
+                        opts,
+                    ) => {
+                        const lines = readFileSync(
+                            join(opts?.cwd as string, 'pkg.nix'),
+                            'utf8',
+                        ).split('\n')
+                        const at = lines.findIndex((l) => l.includes(FAKE_HASH))
+                        if (at < 0) return { code: 1, stderr: 'no placeholder' }
+                        return {
+                            code: 1,
+                            stderr: `got:    ${wanted[at - 1] as string}`,
+                        }
+                    },
+                },
+            })
+            const result = await refreshNixHashes(ctx, dir, ['pkg.nix'], 1000)
+            return { result, text: readFileSync(join(dir, 'pkg.nix'), 'utf8') }
+        } finally {
+            rmSync(dir, { recursive: true })
+        }
+    }
+
+    test('both lines are refreshed, each to the hash nix reports for it', async () => {
+        const { result, text } = await refresh([FIRST, SECOND])
+        expect(result.ok).toBe(true)
+        expect(text).toBe(twice(FIRST, SECOND))
+    })
+
+    test('a first line that was already right does not stop the second from being refreshed', async () => {
+        const { result, text } = await refresh([OLD, SECOND])
+        expect(result.ok).toBe(true)
+        expect(text).toBe(twice(OLD, SECOND))
+    })
 })

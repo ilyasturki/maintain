@@ -1,4 +1,5 @@
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { lookup } from 'node:dns/promises'
 import { connect, checkServerIdentity } from 'node:tls'
 import { availableParallelism, loadavg } from 'node:os'
 import { join } from 'node:path'
@@ -46,6 +47,7 @@ export type Ctx = {
         opts?: ExecOptions,
     ): Promise<ExecResult>
     fetch(input: string | URL, init?: RequestInit): Promise<Response>
+    resolve?(host: string): Promise<string[]>
     now(): Date
     load(): { load1: number; cpus: number }
     readFile(path: string): Promise<string | null>
@@ -104,6 +106,10 @@ export function realCtx(
                         resolve(result)
                     })
                 }),
+        },
+        async resolve(host) {
+            const found = await lookup(host, { all: true })
+            return found.map((entry) => entry.address)
         },
         cache: {
             async read(key) {

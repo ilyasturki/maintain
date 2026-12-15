@@ -665,6 +665,31 @@ test('removing the table resolves the open prod findings', async () => {
     db.close()
 })
 
+test('a prod config that cannot be read keeps the open prod findings', async () => {
+    db = openDb(join(dir, `broken-${Math.random()}.db`))
+    seedDb(db, { apps: [{ id: 'shop', tier: 'prod' }] })
+    routes = { '*': { status: 500 } }
+    const ctx = scheduled(setup(WATCH()))
+    const options = { detectors: PROD_DETECTORS, watchers: ['prod' as const] }
+    for (let i = 0; i < 3; i++) {
+        ctx.advance(TICK)
+        await scan(db, ctx, [app()], options)
+    }
+    const open = () =>
+        db
+            .query("SELECT COUNT(*) AS n FROM findings WHERE state = 'open'")
+            .get() as { n: number }
+    expect(open().n).toBe(1)
+    ctx.files[CONFIG_FILE] = '[prod.shop]\nurls = "not a list"\n'
+    ctx.advance(60_000)
+    const runs = await scan(db, ctx, [app()], options)
+    expect(open().n).toBe(1)
+    expect(
+        runs.every((r) => !r.ok && r.error?.includes('prod.shop.urls')),
+    ).toBe(true)
+    db.close()
+})
+
 test('a version that is not a commit hash gives no sha comparison', async () => {
     const { repo, a, exec } = await versionRig({ v: '--output=/x' }, true)
     const ctx = setup(VERSIONED().replace('"package"', '"sha"'), { exec })

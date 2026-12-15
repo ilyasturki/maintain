@@ -11,7 +11,8 @@ import {
     secretFile,
     sensitiveKind,
 } from '../src/detectors/security/secret-file.ts'
-import { compareVersions, vuln } from '../src/detectors/security/vuln.ts'
+import { compareVersions } from '../src/core/semver.ts'
+import { vuln } from '../src/detectors/security/vuln.ts'
 import { workflowRisk } from '../src/detectors/security/workflow-risk.ts'
 import { makeRepo } from './kit.ts'
 

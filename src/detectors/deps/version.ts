@@ -1,3 +1,5 @@
+import { compareVersions } from '../../core/semver.ts'
+
 export type UpdateClass = 'patch' | 'minor' | 'major'
 
 export function parseVersion(text: string): number[] | null {
@@ -8,15 +10,7 @@ export function parseVersion(text: string): number[] | null {
     return parts
 }
 
-export function compareVersions(a: string, b: string): number {
-    const left = parseVersion(a) ?? []
-    const right = parseVersion(b) ?? []
-    for (let i = 0; i < Math.max(left.length, right.length); i++) {
-        const diff = (left[i] ?? 0) - (right[i] ?? 0)
-        if (diff !== 0) return diff < 0 ? -1 : 1
-    }
-    return 0
-}
+export { compareVersions } from '../../core/semver.ts'
 
 export function updateClass(current: string, target: string): UpdateClass {
     const from = parseVersion(current) ?? [0, 0, 0]

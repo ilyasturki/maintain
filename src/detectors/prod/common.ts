@@ -54,8 +54,9 @@ export async function inputFor(app: App, ctx: Ctx): Promise<Input | null> {
 export async function isWatched(app: App, ctx: Ctx): Promise<boolean> {
     try {
         return (await loadProdConfig(ctx, app, ctx.configDir)) !== null
-    } catch {
-        return false
+    } catch (error) {
+        if (error instanceof ConfigError) return true
+        throw error
     }
 }
 

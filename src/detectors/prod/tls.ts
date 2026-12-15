@@ -1,5 +1,6 @@
 import { DAY_MS } from '../../core/settings.ts'
 import { type Input, finding, plural, prodDetector } from './common.ts'
+import { isPrivateHost, resolvesPrivate } from './net.ts'
 
 export async function checkTls(input: Input) {
     const { ctx } = input
@@ -10,6 +11,11 @@ export async function checkTls(input: Input) {
         if (url.protocol !== 'https:' || seen.has(url.host)) continue
         seen.add(url.host)
         const port = Number(url.port || 443)
+        if (
+            !isPrivateHost(url.hostname)
+            && (await resolvesPrivate(ctx, url.hostname))
+        )
+            continue
         let peer
         try {
             peer = await ctx.tls.peer(url.hostname, port)

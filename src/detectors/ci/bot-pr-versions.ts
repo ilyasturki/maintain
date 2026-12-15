@@ -1,3 +1,5 @@
+import { compareVersions } from '../../core/semver.ts'
+
 export type UpdateClass = 'patch' | 'minor' | 'major'
 
 export type PackageChange = {
@@ -70,18 +72,7 @@ function parts(version: string): [number, number, number] | null {
     return [Number(match[1]), Number(match[2]), Number(match[3] ?? 0)]
 }
 
-export function compare(a: string, b: string): number {
-    const left = parts(a) ?? [0, 0, 0]
-    const right = parts(b) ?? [0, 0, 0]
-    for (let i = 0; i < 3; i++)
-        if (left[i] !== right[i])
-            return (left[i] as number) - (right[i] as number)
-    return (
-        a === b ? 0
-        : a < b ? -1
-        : 1
-    )
-}
+export const compare = compareVersions
 
 export function classify(from: string | null, to: string | null): UpdateClass {
     if (from === null || to === null) return 'major'

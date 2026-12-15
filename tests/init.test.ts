@@ -1,9 +1,11 @@
 import {
     existsSync,
+    mkdirSync,
     mkdtempSync,
     readFileSync,
     rmSync,
     symlinkSync,
+    writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -226,6 +228,45 @@ test('init saves a notification channel only after the test push went through', 
         expect(again.stdout).toContain('already set')
     } finally {
         await server.stop(true)
+        world.cleanup()
+    }
+})
+
+const configFile = (home: Home): string =>
+    join(home.env.XDG_CONFIG_HOME as string, 'maintain/config.toml')
+
+test('init puts the web address inside the [web] table that already exists and refuses an address that is not one', () => {
+    const world = fleet()
+    try {
+        mkdirSync(join(world.home.env.XDG_CONFIG_HOME as string, 'maintain'), {
+            recursive: true,
+        })
+        writeFileSync(configFile(world.home), '[web]\ntoken = "/run/t"\n')
+        const bad = cli(world.home, [
+            'init',
+            world.dir,
+            '--yes',
+            '--web-url',
+            'javascript:alert(1)',
+        ])
+        expect(bad.stdout).toContain('not a web address')
+        expect(readFileSync(configFile(world.home), 'utf8')).toBe(
+            '[web]\ntoken = "/run/t"\n',
+        )
+        const ok = cli(world.home, [
+            'init',
+            world.dir,
+            '--yes',
+            '--web-url',
+            'https://m.example.com/',
+        ])
+        expect(ok.code).toBe(0)
+        const text = readFileSync(configFile(world.home), 'utf8')
+        expect(text.match(/^\[web\]/gm)).toHaveLength(1)
+        expect(Bun.TOML.parse(text)).toEqual({
+            web: { token: '/run/t', baseUrl: 'https://m.example.com' },
+        })
+    } finally {
         world.cleanup()
     }
 })
