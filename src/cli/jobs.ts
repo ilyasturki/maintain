@@ -112,7 +112,7 @@ function rowOf(
     if (loaded.trust === 'untrusted')
         result = `waits for you: maintain jobs trust ${loaded.appIds[0]} ${job.name}`
     else if (loaded.trust === 'changed')
-        result = `changed since you trusted it: maintain jobs trust ${loaded.appIds[0]} ${job.name}`
+        result = `file changed: maintain jobs trust ${loaded.appIds[0]} ${job.name}`
     else if (disabled) result = `switched off: maintain jobs retry ${job.name}`
     else if (broken)
         result = `job ${job.name} is broken: ${broken.lastReason ?? 'unknown'}`
