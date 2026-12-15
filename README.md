@@ -188,6 +188,53 @@ history = false                 # true turns on security/history-secret
 
 What it never does: it never reads the content of `.env` files (`secret-file` looks at names from `git ls-files`, and gitleaks is told to skip them), never scans untracked or ignored paths, and never stores or prints a secret: a secret finding holds the rule, the file, the lines and `[redacted]`.
 
+### The CI watcher
+
+Reads GitHub only through `gh` (`gh api` read calls) and skips an app whose `origin` is not on github.com. A `gh` that is missing or logged out makes the run fail with `gh is not installed` or `gh is not logged in: run \`gh auth login\``.
+
+| Detector                | Reports                                                                                                                            | Fix                                                                 |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `ci/red`                | the latest completed run of a workflow on the default branch failed for at least 30 minutes; `high` on a `prod` app, else `medium` | by failure class, below                                             |
+| `ci/flaky`              | red then green on the same commit at least twice in a workflow's last 20 runs; `low`                                               | none                                                                |
+| `ci/missing`            | tests or a flake with `checks` and no workflow; `medium`                                                                           | deterministic: copies a template from `src/detectors/ci/templates/` |
+| `ci/not-running`        | workflows but no remote, or no run in 60 days while commits exist                                                                  | manual                                                              |
+| `ci/silent`             | workflows, commits in the last 7 days, no run created in 7 days (billing, disabled Actions); `high`                                | manual                                                              |
+| `ci/stale-pr`           | open pull request untouched for 14 days; a bot pull request with green checks is named mergeable                                   | none                                                                |
+| `ci/bot-pr`             | bot pull request, green and older than a day (mergeable), or red for more than 3 days (names the failing check)                    | none                                                                |
+| `ci/deprecated-runtime` | a Node or action deprecation annotation on the latest run, even when green; `low`                                                  | agent                                                               |
+
+`ci/red` classifies the failed log with the table in `src/detectors/ci/classes.ts`; the class is in the finding's title and `evidence.class`. The log tail in the evidence is the last 60 lines of `gh run view --log-failed`, with secrets redacted (`redact.ts`).
+
+| Class               | Match                                                        | Fix                                                                                            |
+| ------------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| `nix-hash-mismatch` | `hash mismatch` with `specified:` and `got:`                 | deterministic: `sed` replaces the specified hash in the file `git grep` finds; agent when none |
+| `lint-format`       | prettier, oxlint, eslint, biome, gofmt, ruff output          | deterministic when `package.json` has `lint:fix`, `fix` or `format:write`; else agent          |
+| `oom`, `infra`      | exit 137, `Killed`; runner lost, rate limit, network timeout | none: rerun                                                                                    |
+| `e2e-timeout`       | Playwright timeouts                                          | none (`flaky`) when a rerun of the same commit passed, else agent                              |
+| `permissions`       | `Resource not accessible by integration`                     | manual, with the `gh api` call in `evidence.ghCall`                                            |
+| `unknown`           | anything else                                                | agent                                                                                          |
+
+### The hygiene watcher
+
+Local `git` only, except `no-license`, which asks `gh` whether the repo is public.
+
+| Detector               | Reports                                                                   | Severity | Fix                                       |
+| ---------------------- | ------------------------------------------------------------------------- | -------- | ----------------------------------------- |
+| `hygiene/no-readme`    | no README at the root                                                     | low      | none                                      |
+| `hygiene/no-remote`    | no `origin`: nothing backs the repo up                                    | medium   | none                                      |
+| `hygiene/unpushed`     | commits on the default branch missing from origin for more than 3 days    | low      | none                                      |
+| `hygiene/dirty`        | uncommitted files whose mtime is more than 7 days old                     | info     | none                                      |
+| `hygiene/no-license`   | public GitHub repo without a LICENSE                                      | info     | none                                      |
+| `hygiene/no-gitignore` | no `.gitignore`                                                           | low      | deterministic: copies a template by stack |
+| `hygiene/large-file`   | a tracked file over 10 MiB                                                | low      | none                                      |
+| `hygiene/stale`        | no commit for 90 days on a `prod` or `side` app; suggests tier `archived` | low      | none                                      |
+
+### The tier guess
+
+`guessTier()` in `src/core/tier.ts` proposes a tier from signals: a deploy config (`railway.json`, `fly.toml`, `vercel.json`, …), a Dockerfile, a release or deploy workflow, a homepage in `package.json` or on the GitHub repo. Any of them gives `prod`; otherwise `side`. `maintain add` stores the guess as the app's tier and in the `app_added` event; `maintain apps` shows the reasons. A `tier` in `.maintain.toml` always wins.
+
+Try it on a repo without touching it: `MAINTAIN_HOME=$(mktemp -d) maintain add . && maintain scan --watcher ci && maintain findings`.
+
 ### Checks
 
 `bun run check` runs lint (oxlint), typecheck (tsc and svelte-check), the format check, `bun test` and the UI build. `bun run e2e` builds the UI and runs the Playwright specs in chromium at 1280×800 and 390×844; off CI it enters `nix develop .#e2e` for the browsers.
