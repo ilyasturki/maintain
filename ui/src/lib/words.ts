@@ -118,7 +118,7 @@ const DOING = {
     approve: 'merging',
     reject: 'settling',
     undo: 'reverting',
-    fix: 'starting the fix',
+    fix: 'starting',
 } as const
 
 export function pendingLine(
@@ -129,7 +129,10 @@ export function pendingLine(
     const key = intent as keyof typeof LEAD
     if (!(key in LEAD)) return ''
     const doing = key === 'approve' && idea ? 'building' : DOING[key]
-    if (!daemon?.running) return `${doing[0]?.toUpperCase()}${doing.slice(1)}…`
+    if (!daemon?.running)
+        return key === 'fix' ? 'Fixing…' : (
+                `${doing[0]?.toUpperCase()}${doing.slice(1)}…`
+            )
     return `${LEAD[key]}, ${doing} on the next pass, ${inAbout(daemon.nextPassSeconds)}`
 }
 
