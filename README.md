@@ -453,7 +453,7 @@ minReleaseAgeDays = 5
 
 ### The API
 
-`maintain serve` answers JSON under `/api`: `GET /status`, `/apps`, `/apps/:id`, `/findings` (filters `app`, `state`, `watcher`, `severity`), `/findings/:id`, `/events`; `POST /findings/:id/{dismiss,reopen,approve,reject,undo,fix}`, `/apps/:id/{pause,resume}`, `/pause`, `/resume`.
+`maintain serve` answers JSON under `/api`: `GET /status`, `/apps`, `/apps/:id`, `/findings` (filters `app`, `state`, `watcher`, `severity`), `/findings/:id`, `/events`; `POST /findings/:id/{dismiss,reopen,approve,reject,undo,fix}`, `/apps/:id/{pause,resume,mode,tier}`, `/pause`, `/resume`; `GET /findings/:id/diff` serves the real unified diff of a proposed fix per file. Approve, reject, undo and fix run at once when no daemon is running and queue for the next pass when one is; the answer is `{finding, outcome}`.
 A POST needs the header `x-maintain: 1` and an `Origin` that matches the host, so another site open in the browser cannot trigger one.
 A request whose `Host` is not loopback is refused while the server is bound to loopback, which stops DNS rebinding.
 Errors are `{ "error": "..." }` with 400, 403, 404 or 409.
