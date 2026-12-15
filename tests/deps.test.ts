@@ -213,11 +213,11 @@ test('outdated groups npm packages per update class with cooldown and explicit-t
             },
         ],
         waiting: [
-            { name: '@t/d', version: '2.0.1' },
+            { name: '@t/d', version: '2.0.1', released: ago(1).slice(0, 10) },
             {
                 name: 'b',
                 version: '1.2.2',
-                note: 'waiting, released 4 days ago',
+                released: ago(4, 23).slice(0, 10),
             },
         ].toSorted((x, y) => (x.name < y.name ? -1 : 1)),
     })
@@ -642,4 +642,11 @@ test('a major npm update has a recipe, so it is not handed to an agent', async (
     )
     expect(major).toMatchObject({ fix: 'deterministic' })
     expect(major?.recipe?.commands[0]?.slice(0, 2)).toEqual(['bun', 'add'])
+})
+
+test('outdated evidence carries no age text, so it does not change from one day to the next', async () => {
+    const findings = await outdated.run(app(['bun']), npmWorld())
+    expect(JSON.stringify(findings.map((f) => f.evidence))).not.toMatch(
+        /days? ago|waiting,/,
+    )
 })

@@ -4,6 +4,23 @@ import { DAY_MS } from '../ci/gh.ts'
 import { git } from './git.ts'
 
 export const DIRTY_DAYS = 7
+export const DIRTY_CONFIRM_MS = 3_600_000
+const CLEAN = 'clean'
+
+async function settled(ctx: Ctx, key: string): Promise<boolean> {
+    const seen = await ctx.cache.read(key)
+    const since = seen ? Date.parse(seen.text) : Number.NaN
+    if (Number.isNaN(since)) {
+        await ctx.cache.write(key, ctx.now().toISOString())
+        return false
+    }
+    return ctx.now().getTime() - since >= DIRTY_CONFIRM_MS
+}
+
+async function markClean(ctx: Ctx, key: string): Promise<void> {
+    if ((await ctx.cache.read(key))?.text !== CLEAN)
+        await ctx.cache.write(key, CLEAN)
+}
 
 async function mtimes(
     ctx: Ctx,
@@ -39,20 +56,32 @@ export const dirty: Detector = {
             '-z',
             '--untracked-files=all',
         ])
-        if (!status) return []
+        const key = `dirty-${app.id}`
+        if (!status) {
+            await markClean(ctx, key)
+            return []
+        }
         const entries = status.split('\0').filter((e) => e.length > 3)
         const files: string[] = []
         for (const entry of entries)
             if (!entry.startsWith(' D') && !entry.startsWith('D '))
                 files.push(entry.slice(3))
-        if (files.length === 0) return []
+        if (files.length === 0) {
+            await markClean(ctx, key)
+            return []
+        }
+        const confirmed = await settled(ctx, key)
         const times = await mtimes(ctx, app.path, files)
         const dated = files
             .filter((file) => times.has(file))
             .map((file) => ({ file, at: times.get(file) as number }))
             .toSorted((a, b) => a.at - b.at || a.file.localeCompare(b.file))
         const oldest = dated[0]
-        if (!oldest || ctx.now().getTime() - oldest.at < DIRTY_DAYS * DAY_MS)
+        if (
+            !confirmed
+            || !oldest
+            || ctx.now().getTime() - oldest.at < DIRTY_DAYS * DAY_MS
+        )
             return []
         return [
             {

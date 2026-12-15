@@ -422,7 +422,7 @@ No global clock, no `process.env` reads in detectors, no network or real `gh`, `
 | `deps/runtime-eol`       | a runtime pin (`.nvmrc`, `engines.node`, `.python-version`, `requires-python`, `go` directive, `rust-toolchain`) past end of life                              | medium, high past 6 months | agent                                                                  |
 
 An `outdated` finding has `evidence.class` and one entry per package with `current`, `wanted` (highest in-range release), `latest`, `target` and its release date. Versions come from the npm registry, crates.io, PyPI and `go list -m -u`; `0.x` minor bumps count as `major`.
-**Cooldown:** a release younger than `minReleaseAgeDays` (5) is never the target; it is listed under `evidence.waiting` as "waiting, released N days ago". `isCooledDown()` in `src/detectors/deps/cooldown.ts` is the helper the security fixes skip.
+**Cooldown:** a release younger than `minReleaseAgeDays` (5) is never the target; it is listed under `evidence.waiting` with its release date (the age is logged, never stored, so the evidence does not change from one day to the next). `isCooledDown()` in `src/detectors/deps/cooldown.ts` is the helper the security fixes skip.
 **Recipes:** a deterministic finding carries `recipe` (`{ commands, allowedPaths }`), plain data the fix runner executes; recipes pin the exact cooled target (`bun add pkg@1.2.3`, `go get mod@v1.2.3`), so a fresh release is never pulled in. Nothing here runs them.
 `src/detectors/deps/eol.json` is the end-of-life table from endoflife.date with the date it was taken; a test fails once it is 180 days old.
 

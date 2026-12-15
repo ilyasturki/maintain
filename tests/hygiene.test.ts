@@ -70,17 +70,56 @@ test('unpushed waits more than 3 days before reporting commits missing from orig
     expect(await unpushed.run(app, ghCtx(inDays(10)))).toEqual([])
 })
 
-test('dirty reports uncommitted work whose files are older than 7 days by mtime', async () => {
+test('dirty reports uncommitted work only after two scans an hour apart, and only for files older than 7 days', async () => {
     const r = repo()
     r.write('wip.txt', 'x')
     const app = appOf(r, { remote: null })
-    expect(await dirty.run(app, ghCtx(inDays(6)))).toEqual([])
-    const [f] = await dirty.run(app, ghCtx(inDays(8)))
+    const cache = new Map<string, { text: string; at: Date }>()
+    const at = (when: string) => ({
+        ...ghCtx(when),
+        cache: {
+            read: async (key: string) => cache.get(key) ?? null,
+            write: async (key: string, text: string) => {
+                cache.set(key, { text, at: new Date(when) })
+            },
+        },
+    })
+    expect(await dirty.run(app, at(inDays(8)))).toEqual([])
+    expect(
+        await dirty.run(
+            app,
+            at(new Date(Date.parse(inDays(8)) + 1_800_000).toISOString()),
+        ),
+    ).toEqual([])
+    const [f] = await dirty.run(
+        app,
+        at(new Date(Date.parse(inDays(8)) + 3_700_000).toISOString()),
+    )
     expect(f).toMatchObject({ kind: 'dirty', severity: 'info', fix: 'none' })
     expect(f?.evidence).toMatchObject({ count: 1, oldestFile: 'wip.txt' })
     r.git('add', '-A')
     r.git('commit', '-q', '-m', 'wip')
-    expect(await dirty.run(app, ghCtx(inDays(30)))).toEqual([])
+    expect(await dirty.run(app, at(inDays(30)))).toEqual([])
+    r.write('later.txt', 'y')
+    expect(await dirty.run(app, at(inDays(40)))).toEqual([])
+})
+
+test('dirty stays quiet while the files are younger than 7 days, even when confirmed', async () => {
+    const r = repo()
+    r.write('wip.txt', 'x')
+    const app = appOf(r, { remote: null })
+    const cache = new Map<string, { text: string; at: Date }>()
+    const at = (when: string) => ({
+        ...ghCtx(when),
+        cache: {
+            read: async (key: string) => cache.get(key) ?? null,
+            write: async (key: string, text: string) => {
+                cache.set(key, { text, at: new Date(when) })
+            },
+        },
+    })
+    await dirty.run(app, at(inDays(2)))
+    expect(await dirty.run(app, at(inDays(3)))).toEqual([])
 })
 
 test('no-license reports GitHub repos without a license file, private ones at info and public ones at low', async () => {

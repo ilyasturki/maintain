@@ -35,7 +35,7 @@ type Classified = {
     >
     waiting: Record<
         UpdateClass,
-        { name: string; version: string; released: string; note: string }[]
+        { name: string; version: string; released: string }[]
     >
 }
 
@@ -113,7 +113,6 @@ export function classify(
                 name: pkg.name,
                 version: release.version,
                 released: release.releasedAt.slice(0, 10),
-                note: waitingNote(release.releasedAt, now),
             })
         }
     }
@@ -148,7 +147,7 @@ export async function outdatedFindings(
             for (const item of waiting)
                 ctx.log(
                     'info',
-                    `${manifest.path}: ${item.name} ${item.version} ${item.note}`,
+                    `${manifest.path}: ${item.name} ${item.version} ${waitingNote(item.released, now)}`,
                 )
             if (entries.length === 0) continue
             const covered = all.length - entries.length
