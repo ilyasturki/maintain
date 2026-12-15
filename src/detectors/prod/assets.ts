@@ -11,10 +11,19 @@ type Asset = { url: URL; tag: Tag }
 const TAG = /<(script|link|img)\b([^>]*)>/gi
 const ATTR = /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g
 
+function decode(value: string): string {
+    return value
+        .replaceAll('&amp;', '&')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#39;', "'")
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+}
+
 function attrs(raw: string): Record<string, string> {
     const out: Record<string, string> = {}
     for (const m of raw.matchAll(ATTR))
-        out[(m[1] as string).toLowerCase()] = m[2] ?? m[3] ?? m[4] ?? ''
+        out[(m[1] as string).toLowerCase()] = decode(m[2] ?? m[3] ?? m[4] ?? '')
     return out
 }
 

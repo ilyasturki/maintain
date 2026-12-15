@@ -544,3 +544,13 @@ test('production health since a time: down, content and the merged sha', async (
         ).watched,
     ).toBe(false)
 })
+
+test('assets decodes html entities in urls', async () => {
+    routes = {
+        '/': { body: '<html><img src="/_ipx/q_82&amp;s_280/x.webp"></html>' },
+        '/_ipx/q_82&s_280/x.webp': { type: 'image/webp', body: 'x' },
+        '*': { status: 404 },
+    }
+    const ctx = setup(WATCH())
+    expect(await detect(ctx, 'prod/assets')).toEqual([])
+})
