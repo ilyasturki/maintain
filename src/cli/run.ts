@@ -560,10 +560,18 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                         claudeBin: io.env.MAINTAIN_CLAUDE_BIN,
                     }
                     if (command === 'fix' && parsed.flags.has('pending')) {
-                        if (parsed.flags.has('dry-run'))
-                            throw new UsageError(
-                                '--dry-run applies to one finding, not to --pending',
+                        if (parsed.flags.has('dry-run')) {
+                            const plans: Awaited<ReturnType<typeof planFix>>[] =
+                                []
+                            for (const id of nextCandidates(db))
+                                plans.push(await planFix(fixEnv, id, false))
+                            print({ plans }, () =>
+                                plans.length === 0 ?
+                                    'nothing to do'
+                                :   plans.map(planText).join('\n\n'),
                             )
+                            return 0
+                        }
                         const result = await processQueue(io.ctx, fixEnv)
                         print(result, () => queueText(result))
                         return 0
