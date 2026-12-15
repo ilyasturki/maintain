@@ -5,6 +5,7 @@ import {
     type RawFinding,
     fingerprint,
     resolveMissing,
+    resolveSuperseded,
     upsertDetected,
 } from './finding.ts'
 import type { App } from './registry.ts'
@@ -136,6 +137,16 @@ async function runDetector(
                     raw,
                     now,
                 )
+                if (raw.replaces)
+                    resolveSuperseded(
+                        db,
+                        app.id,
+                        detector.id,
+                        raw.replaces,
+                        id,
+                        raw.title,
+                        now,
+                    )
             }
             resolveMissing(db, app.id, detector.id, seen, now)
             summary.found = seen.size

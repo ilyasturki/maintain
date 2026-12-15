@@ -66,7 +66,7 @@ test('scan --watcher security on a temp repo, then show prints advisories and th
                 r.found,
             ]),
         ).toEqual([
-            ['security/vuln', true, 2],
+            ['security/vuln', true, 1],
             ['security/secret', true, 2],
             ['security/secret-file', true, 1],
             ['security/history-secret', true, 0],
@@ -76,18 +76,19 @@ test('scan --watcher security on a temp repo, then show prints advisories and th
         const findings = JSON.parse(
             cli(home, ['findings', '--watcher', 'security', '--json']).stdout,
         ).findings as { id: string; kind: string; subject: string }[]
-        const lodash = findings.find((f) => f.subject.startsWith('npm:lodash'))
+        const lodash = findings.find((f) => f.subject === 'package-lock.json')
         const shown = cli(home, [
             'show',
             (lodash as { id: string }).id.slice(0, 8),
         ])
         expect(shown.stdout).toContain('severity    critical')
-        expect(shown.stdout).toContain('highest CVSS 8.1: high')
+        expect(shown.stdout).toContain('cvss: highest CVSS 7.2: high')
         expect(shown.stdout).toContain(
-            'EPSS 0.1 or more (CVE-2021-23337): raised one step to critical',
+            'epss: EPSS 0.1 or more (CVE-2021-23337): raised one step to critical',
         )
         expect(shown.stdout).toContain('GHSA-r5fr-rjxr-66jc (CVE-2026-4800')
         expect(shown.stdout).toContain('fixed in 4.17.21')
+        expect(shown.stdout).toContain('lodash 4.17.20')
         expect(shown.stdout + scan.stdout).not.toContain('ghp_')
     } finally {
         home.cleanup()

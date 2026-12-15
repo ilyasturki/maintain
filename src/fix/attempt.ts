@@ -1,4 +1,8 @@
+import { mkdir, writeFile } from 'node:fs/promises'
+import { dirname, resolve } from 'node:path'
 import { runAgent } from '../agent/run.ts'
+import { NIX_HASH_STEP } from '../detectors/deps/nix-hash.ts'
+import { refreshNixHashes } from './nix-hash.ts'
 import { fixPrompt } from '../agent/prompt.ts'
 import { FIX_SCHEMA, type FixVerdict } from '../agent/schema.ts'
 import {
@@ -499,7 +503,35 @@ async function runLocked(
         }
 
         if (how === 'recipe') {
+            for (const { path, content } of finding.recipe?.writes ?? []) {
+                const target = resolve(dir, path)
+                if (!target.startsWith(`${resolve(dir)}/`))
+                    throw new FixError(
+                        `the recipe writes outside the repo: ${path}`,
+                    )
+                await mkdir(dirname(target), { recursive: true })
+                await writeFile(target, content)
+            }
             for (const argv of finding.recipe?.commands ?? []) {
+                if (argv[0] === NIX_HASH_STEP) {
+                    const step = await refreshNixHashes(
+                        ctx,
+                        dir,
+                        argv.slice(1),
+                        timeout,
+                        CI_ENV,
+                    )
+                    add({
+                        name: 'apply',
+                        ok: step.ok,
+                        detail: step.detail,
+                        durationMs: 0,
+                    })
+                    if (step.ok) continue
+                    return await conclude('failed_gate', 'open', {
+                        reason: 'the nix hash could not be refreshed',
+                    })
+                }
                 const run = await ctx.exec(argv[0] as string, argv.slice(1), {
                     cwd: dir,
                     env: CI_ENV,
@@ -521,7 +553,7 @@ async function runLocked(
             add({
                 name: 'apply',
                 ok: true,
-                detail: `the recipe ran ${finding.recipe?.commands.length ?? 0} commands`,
+                detail: `the recipe wrote ${finding.recipe?.writes?.length ?? 0} files and ran ${finding.recipe?.commands.length ?? 0} commands`,
                 durationMs: 0,
             })
         } else {

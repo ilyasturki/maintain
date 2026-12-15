@@ -23,6 +23,7 @@ export type RawFinding = {
     evidence: Json
     fix: Fix
     recipe?: Recipe
+    replaces?: { kind: string; subjectSuffix: string }
 }
 
 export type Finding = {
@@ -369,6 +370,16 @@ export function upsertDetected(
         recipe: raw.recipe ? JSON.stringify(raw.recipe) : null,
         ts,
     })
+    const change = memberChange(existing.evidence, raw.evidence)
+    if (change)
+        recordEvent(db, {
+            ts,
+            appId,
+            findingId: id,
+            actor: 'watcher',
+            action: 'members_changed',
+            detail: change,
+        })
     const lapsed =
         existing.state === 'dismissed'
         && existing.dismissUntil !== null
@@ -382,6 +393,55 @@ export function upsertDetected(
         return { id, outcome: 'reappeared' }
     }
     return { id, outcome: 'touched' }
+}
+
+function members(evidence: Json): string[] | null {
+    const list = (evidence as { members?: unknown } | null)?.members
+    return Array.isArray(list) ? list.map(String) : null
+}
+
+function memberChange(before: Json, after: Json): Json | null {
+    const [old, now] = [members(before), members(after)]
+    if (!old || !now) return null
+    const entered = now.filter((m) => !old.includes(m)).toSorted()
+    const left = old.filter((m) => !now.includes(m)).toSorted()
+    if (entered.length === 0 && left.length === 0) return null
+    const parts = [
+        entered.length > 0 ? `now also lists ${entered.join(', ')}` : null,
+        left.length > 0 ? `no longer lists ${left.join(', ')}` : null,
+    ].filter((part) => part !== null)
+    return { text: parts.join('; '), entered, left }
+}
+
+export function resolveSuperseded(
+    db: Db,
+    appId: string,
+    detector: string,
+    rule: { kind: string; subjectSuffix: string },
+    groupId: string,
+    groupTitle: string,
+    now: Date,
+): number {
+    const rows = db
+        .query<{ id: string; subject: string }, [string, string, string]>(
+            `SELECT id, subject FROM findings
+             WHERE app_id = ? AND detector = ? AND kind = ?
+               AND state NOT IN ('dismissed', 'resolved', 'fixing')
+             ORDER BY id`,
+        )
+        .all(appId, detector, rule.kind)
+        .filter((row) => row.subject.endsWith(rule.subjectSuffix))
+    for (const { id } of rows)
+        transition(db, id, 'resolved', {
+            actor: 'watcher',
+            now,
+            action: 'grouped',
+            detail: {
+                groupedInto: groupId,
+                reason: `now part of the group finding "${groupTitle}"`,
+            },
+        })
+    return rows.length
 }
 
 export function resolveMissing(

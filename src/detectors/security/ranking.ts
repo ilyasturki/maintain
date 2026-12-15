@@ -83,40 +83,150 @@ function shift(severity: Severity, by: number): Severity {
     return ORDER[Math.min(Math.max(index, 0), ORDER.length - 1)] as Severity
 }
 
-export type Ranking = { severity: Severity; rules: string[] }
+const cap = (severity: Severity, top: Severity): Severity =>
+    ORDER.indexOf(severity) > ORDER.indexOf(top) ? top : severity
 
-export function rank(input: {
+export type RuleId =
+    | 'cvss'
+    | 'notice'
+    | 'kev'
+    | 'epss'
+    | 'other-platform'
+    | 'build-tool-dos'
+    | 'dev-only'
+
+export type AdvisoryFacts = {
     scores: (number | null)[]
     cves: readonly string[]
+    summary: string
+    notice: boolean
+    platform: string | null
     dev: boolean
     feeds: Feeds
-}): Ranking {
-    const known = input.scores.filter((s): s is number => s !== null)
-    const top = known.length > 0 ? Math.max(...known) : null
-    let severity = cvssSeverity(top)
-    const rules = [
-        top === null ?
-            'no CVSS score published: medium'
-        :   `highest CVSS ${top}: ${severity}`,
-    ]
-    const kev = input.cves.filter((cve) => input.feeds.kev?.has(cve))
-    if (kev.length > 0) {
-        severity = 'critical'
-        rules.push(`in CISA KEV (${kev.join(', ')}): critical`)
-    }
-    const likely = input.cves.filter(
-        (cve) => (input.feeds.epss?.get(cve) ?? 0) >= EPSS_RAISE_AT,
-    )
-    if (likely.length > 0) {
-        severity = shift(severity, 1)
-        rules.push(
-            `EPSS ${EPSS_RAISE_AT} or more (${likely.join(', ')}): raised one step to ${severity}`,
-        )
-    }
-    if (input.dev) {
-        severity = shift(severity, -1)
-        rules.push(`dev-only dependency: lowered one step to ${severity}`)
+}
+
+export type Ranking = {
+    severity: Severity
+    rules: string[]
+    decidedBy: RuleId
+}
+
+type Step = { severity: Severity; note: string } | null
+type Rule = {
+    id: RuleId
+    apply(input: AdvisoryFacts, severity: Severity): Step
+}
+
+const DENIAL_OF_SERVICE =
+    /denial.of.service|\bredos\b|resource exhaustion|infinite loop|excessive (memory|cpu)/i
+
+export const RULES: Rule[] = [
+    {
+        id: 'cvss',
+        apply(input) {
+            const known = input.scores.filter((s): s is number => s !== null)
+            const top = known.length > 0 ? Math.max(...known) : null
+            const severity = cvssSeverity(top)
+            return {
+                severity,
+                note:
+                    top === null ?
+                        'no CVSS score published: medium'
+                    :   `highest CVSS ${top}: ${severity}`,
+            }
+        },
+    },
+    {
+        id: 'notice',
+        apply: (input) =>
+            input.notice ?
+                {
+                    severity: 'info',
+                    note: 'an informational notice (unmaintained or unsound), not a vulnerability: info',
+                }
+            :   null,
+    },
+    {
+        id: 'kev',
+        apply(input, severity) {
+            const kev = input.cves.filter((cve) => input.feeds.kev?.has(cve))
+            if (input.notice || kev.length === 0) return null
+            return {
+                severity: severity === 'critical' ? severity : 'critical',
+                note: `in CISA KEV (${kev.join(', ')}): critical`,
+            }
+        },
+    },
+    {
+        id: 'epss',
+        apply(input, severity) {
+            const likely = input.cves.filter(
+                (cve) => (input.feeds.epss?.get(cve) ?? 0) >= EPSS_RAISE_AT,
+            )
+            if (input.notice || likely.length === 0) return null
+            const raised = shift(severity, 1)
+            return {
+                severity: raised,
+                note: `EPSS ${EPSS_RAISE_AT} or more (${likely.join(', ')}): raised one step to ${raised}`,
+            }
+        },
+    },
+    {
+        id: 'other-platform',
+        apply(input, severity) {
+            if (input.notice || !input.platform) return null
+            const lowered = shift(severity, -2)
+            return {
+                severity: lowered,
+                note: `only affects ${input.platform}: lowered two steps to ${lowered}`,
+            }
+        },
+    },
+    {
+        id: 'build-tool-dos',
+        apply(input, severity) {
+            if (
+                input.notice
+                || !input.dev
+                || !DENIAL_OF_SERVICE.test(input.summary)
+            )
+                return null
+            const lowered = shift(severity, -1)
+            return {
+                severity: lowered,
+                note: `a denial of service in a build-time tool: lowered one step to ${lowered}`,
+            }
+        },
+    },
+    {
+        id: 'dev-only',
+        apply(input, severity) {
+            if (input.notice || !input.dev) return null
+            const lowered = cap(shift(severity, -1), 'medium')
+            return {
+                severity: lowered,
+                note: `development-only dependency: lowered one step, never above medium: ${lowered}`,
+            }
+        },
+    },
+]
+
+export function rankAdvisory(input: AdvisoryFacts): Ranking {
+    let severity: Severity = 'medium'
+    let decidedBy: RuleId = 'cvss'
+    const rules: string[] = []
+    for (const rule of RULES) {
+        const step = rule.apply(input, severity)
+        if (!step) continue
+        if (step.severity !== severity || rule.id === 'cvss')
+            decidedBy = rule.id
+        severity = step.severity
+        rules.push(`${rule.id}: ${step.note}`)
     }
     rules.push(...input.feeds.notes)
-    return { severity, rules }
+    return { severity, rules, decidedBy }
 }
+
+export const worst = (severities: Severity[]): Severity =>
+    severities.toSorted((a, b) => ORDER.indexOf(b) - ORDER.indexOf(a))[0]
+    ?? 'info'

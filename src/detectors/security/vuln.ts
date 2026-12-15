@@ -1,6 +1,13 @@
+import { join } from 'node:path'
+import type { Ctx } from '../../core/ctx.ts'
 import type { Detector } from '../../core/detector.ts'
 import type { RawFinding } from '../../core/finding.ts'
-import type { Json, Fix } from '../../core/types.ts'
+import type { Recipe } from '../../core/recipe.ts'
+import type { App } from '../../core/registry.ts'
+import type { Json, Severity } from '../../core/types.ts'
+import { dirOf, inRepo } from '../deps/files.ts'
+import { nixHashFiles, withNixHash } from '../deps/nix-hash.ts'
+import { updateClass, type UpdateClass } from '../deps/version.ts'
 import {
     basename,
     isAllowed,
@@ -8,7 +15,22 @@ import {
     securityConfig,
     trackedFiles,
 } from './common.ts'
-import { loadFeeds, rank } from './ranking.ts'
+import {
+    allows,
+    cargoManifests,
+    parseBun,
+    parseCargoLock,
+    parseGoMod,
+    parseNpmLock,
+    parsePnpmLock,
+    parseRequirements,
+    parseUvLock,
+    reachability,
+    type Graph,
+    type Manager,
+    type Reach,
+} from './graph.ts'
+import { loadFeeds, rankAdvisory, worst, type Feeds } from './ranking.ts'
 
 const LOCKFILES = new Set([
     'bun.lock',
@@ -24,10 +46,16 @@ type OsvVuln = {
     id: string
     aliases?: string[]
     summary?: string
+    details?: string
+    database_specific?: { informational?: string }
     severity?: { type: string; score: string }[]
     affected?: {
         package?: { name?: string }
         ranges?: { events?: { fixed?: string }[] }[]
+        ecosystem_specific?: {
+            os?: string[]
+            affects?: { os?: string[] }
+        }
     }[]
 }
 
@@ -48,9 +76,33 @@ type Advisory = {
     summary: string
     cvss: number | null
     vector: string | null
-    installed: string
     fixed: string | null
+    notice: boolean
+    platform: string | null
+    severity: Severity
+    rules: string[]
+    decidedBy: string
 }
+
+type PackageRow = {
+    name: string
+    ecosystem: string
+    installed: string
+    direct: boolean | null
+    via: string | null
+    path: string[]
+    scope: 'production' | 'development' | 'unknown'
+    severity: Severity
+    severityRule: string
+    rules: string[]
+    advisories: Advisory[]
+    notice: boolean
+    update: { to: string; class: UpdateClass } | null
+    notFixableByUpdate: Advisory[]
+    why: string | null
+}
+
+const ORDER = ['critical', 'high', 'medium', 'low', 'info']
 
 function numbers(version: string): number[] {
     return (version.match(/\d+/g) ?? []).map(Number)
@@ -78,15 +130,32 @@ function fixedVersion(vuln: OsvVuln, name: string, installed: string) {
     return fixes.toSorted(compareVersions)[0] ?? null
 }
 
-function fixKind(advisories: Advisory[]): Fix {
-    const fixes = advisories
-        .map((a) => [a.installed, a.fixed] as const)
-        .filter((pair): pair is readonly [string, string] => pair[1] !== null)
-    if (fixes.length === 0) return 'manual'
-    const sameMajor = fixes.every(
-        ([installed, fixed]) => numbers(installed)[0] === numbers(fixed)[0],
+const WINDOWS_ONLY =
+    /\bon windows\b|\bwindows[- ]only\b|\bwindows (systems?|platforms?|hosts?)\b|\bwin32\b/i
+const OTHER_PLATFORMS = /\b(linux|unix|posix|macos|darwin|all platforms)\b/i
+
+export function limitedPlatform(vuln: OsvVuln): string | null {
+    const listed = (vuln.affected ?? []).flatMap((a) => [
+        ...(a.ecosystem_specific?.os ?? []),
+        ...(a.ecosystem_specific?.affects?.os ?? []),
+    ])
+    if (listed.length > 0 && !listed.some((os) => /linux|unix/i.test(os)))
+        return [...new Set(listed.map((os) => os.toLowerCase()))]
+            .toSorted()
+            .join(' and ')
+    const text = `${vuln.summary ?? ''}\n${(vuln.details ?? '').slice(0, 400)}`
+    if (WINDOWS_ONLY.test(vuln.summary ?? '') && !OTHER_PLATFORMS.test(text))
+        return 'windows'
+    return null
+}
+
+export function isNotice(vuln: OsvVuln, cvss: number | null): boolean {
+    if (vuln.database_specific?.informational) return true
+    return (
+        vuln.id.startsWith('RUSTSEC')
+        && cvss === null
+        && /\bunmaintained\b/i.test(vuln.summary ?? '')
     )
-    return sameMajor ? 'deterministic' : 'agent'
 }
 
 export function parseOsv(
@@ -114,6 +183,483 @@ export function parseOsv(
     return byLockfile
 }
 
+async function readGraph(
+    ctx: Ctx,
+    app: App,
+    lockfile: string,
+    tracked: string[],
+): Promise<Graph | null> {
+    const text = await ctx.readFile(join(app.path, lockfile))
+    if (text === null) return null
+    try {
+        switch (basename(lockfile)) {
+            case 'bun.lock':
+                return parseBun(text)
+            case 'package-lock.json':
+                return parseNpmLock(text)
+            case 'pnpm-lock.yaml':
+                return parsePnpmLock(text)
+            case 'uv.lock':
+                return parseUvLock(text)
+            case 'go.mod':
+                return parseGoMod(text)
+            case 'requirements.txt':
+                return parseRequirements(text)
+            case 'Cargo.lock': {
+                const dir = dirOf(lockfile)
+                const texts: string[] = []
+                for (const file of tracked)
+                    if (
+                        basename(file) === 'Cargo.toml'
+                        && (dir === '' || file.startsWith(`${dir}/`))
+                    )
+                        texts.push(
+                            (await ctx.readFile(join(app.path, file))) ?? '',
+                        )
+                return parseCargoLock(text, cargoManifests(texts))
+            }
+            default:
+                return null
+        }
+    } catch (error) {
+        ctx.log('warn', `${lockfile}: ${(error as Error).message}`)
+        return null
+    }
+}
+
+function plural(count: number, word: string): string {
+    return `${count} ${word}${count === 1 ? '' : 's'}`
+}
+
+function sameMajor(a: string, b: string): boolean {
+    return numbers(a)[0] === numbers(b)[0]
+}
+
+function updateCommand(
+    manager: Manager,
+    lockfile: string,
+    direct: { name: string; to: string; installed: string }[],
+    indirect: { name: string; to: string; installed: string }[],
+): string[][] {
+    const dir = dirOf(lockfile)
+    const all = [...direct, ...indirect]
+    if (all.length === 0) return []
+    switch (manager) {
+        case 'bun': {
+            const specs = [
+                ...direct.map((p) => `${p.name}@${p.to}`),
+                ...indirect.map((p) => p.name),
+            ]
+            return [['bun', 'update', ...(dir ? ['--cwd', dir] : []), ...specs]]
+        }
+        case 'npm': {
+            const prefix = dir ? ['--prefix', dir] : []
+            return [
+                ...(direct.length > 0 ?
+                    [
+                        [
+                            'npm',
+                            'install',
+                            ...prefix,
+                            ...direct.map((p) => `${p.name}@${p.to}`),
+                        ],
+                    ]
+                :   []),
+                ...(indirect.length > 0 ?
+                    [
+                        [
+                            'npm',
+                            'update',
+                            ...prefix,
+                            ...indirect.map((p) => p.name),
+                        ],
+                    ]
+                :   []),
+            ]
+        }
+        case 'pnpm': {
+            const prefix = dir ? ['--dir', dir] : []
+            return [
+                ...(direct.length > 0 ?
+                    [
+                        [
+                            'pnpm',
+                            ...prefix,
+                            'update',
+                            ...direct.map((p) => `${p.name}@${p.to}`),
+                        ],
+                    ]
+                :   []),
+                ...(indirect.length > 0 ?
+                    [
+                        [
+                            'pnpm',
+                            ...prefix,
+                            'update',
+                            '--depth',
+                            'Infinity',
+                            ...indirect.map((p) => p.name),
+                        ],
+                    ]
+                :   []),
+            ]
+        }
+        case 'cargo':
+            return all.map((p) => [
+                'cargo',
+                'update',
+                '--manifest-path',
+                inRepo(dir, 'Cargo.toml'),
+                '-p',
+                `${p.name}@${p.installed}`,
+                '--precise',
+                p.to,
+            ])
+        case 'go':
+            return all.map((p) => [
+                'go',
+                ...(dir ? ['-C', dir] : []),
+                'get',
+                `${p.name}@v${p.to}`,
+            ])
+        case 'uv':
+            return all.map((p) => [
+                'uv',
+                ...(dir ? ['--directory', dir] : []),
+                'lock',
+                '--upgrade-package',
+                `${p.name}==${p.to}`,
+            ])
+        case 'pip':
+            return []
+    }
+}
+
+function allowedPaths(manager: Manager, lockfile: string): string[] {
+    const dir = dirOf(lockfile)
+    switch (manager) {
+        case 'bun':
+        case 'npm':
+        case 'pnpm':
+            return [
+                lockfile,
+                inRepo(dir, '**/package.json'),
+                inRepo(dir, 'package.json'),
+            ]
+        case 'go':
+            return [lockfile, inRepo(dir, 'go.sum')]
+        default:
+            return [lockfile]
+    }
+}
+
+const pick = (list: PackageRow[]) =>
+    list.map((row) => ({
+        name: row.name,
+        to: (row.update as { to: string }).to,
+        installed: row.installed,
+    }))
+
+export function recipeFor(
+    manager: Manager,
+    lockfile: string,
+    rows: PackageRow[],
+    nixFiles: string[],
+): { recipe: Recipe; class: UpdateClass } | null {
+    const fixable = rows.filter((row) => row.update)
+    if (fixable.length === 0) return null
+    const commands = updateCommand(
+        manager,
+        lockfile,
+        pick(fixable.filter((row) => row.direct)),
+        pick(fixable.filter((row) => !row.direct)),
+    )
+    if (commands.length === 0) return null
+    const classes: UpdateClass[] = fixable.map(
+        (row) => (row.update as { class: UpdateClass }).class,
+    )
+    return {
+        recipe: withNixHash(
+            { commands, allowedPaths: allowedPaths(manager, lockfile) },
+            nixFiles,
+        ),
+        class: classes.includes('minor') ? 'minor' : 'patch',
+    }
+}
+
+function buildRow(
+    pkg: OsvPackage[],
+    reach: Reach,
+    feeds: Feeds,
+    graph: Graph | null,
+): PackageRow {
+    const first = pkg[0] as OsvPackage
+    const { name, ecosystem, version } = first.package
+    const groupsDev = pkg.every((p) =>
+        (p.dependency_groups ?? []).includes('dev'),
+    )
+    const dev = graph ? !reach.runtime : groupsDev
+    const advisories: Advisory[] = []
+    const seen = new Set<string>()
+    for (const entry of pkg) {
+        const scores = new Map<string, number>()
+        for (const group of entry.groups ?? [])
+            for (const id of group.ids)
+                if (group.max_severity)
+                    scores.set(id, Number(group.max_severity))
+        for (const v of entry.vulnerabilities ?? []) {
+            if (seen.has(v.id)) continue
+            seen.add(v.id)
+            const cvss = scores.get(v.id) ?? null
+            const aliases = [...(v.aliases ?? [])].toSorted()
+            const notice = isNotice(v, cvss)
+            const platform = limitedPlatform(v)
+            const ranking = rankAdvisory({
+                scores: [cvss],
+                cves: [v.id, ...aliases].filter((id) => id.startsWith('CVE-')),
+                summary: v.summary ?? '',
+                notice,
+                platform,
+                dev,
+                feeds,
+            })
+            advisories.push({
+                id: v.id,
+                aliases,
+                summary: v.summary ?? '',
+                cvss,
+                vector:
+                    v.severity?.find((s) => s.type.startsWith('CVSS'))?.score
+                    ?? null,
+                fixed: fixedVersion(v, name, version),
+                notice,
+                platform,
+                severity: ranking.severity,
+                rules: ranking.rules,
+                decidedBy: ranking.decidedBy,
+            })
+        }
+    }
+    advisories.sort((a, b) => a.id.localeCompare(b.id))
+    const top = advisories.toSorted(
+        (a, b) => ORDER.indexOf(a.severity) - ORDER.indexOf(b.severity),
+    )[0] as Advisory
+    const real = advisories.filter((a) => !a.notice)
+    return {
+        name,
+        ecosystem,
+        installed: version,
+        direct: reach.known ? reach.direct : null,
+        via: reach.via,
+        path: reach.path,
+        scope:
+            !graph && !groupsDev ? 'unknown'
+            : dev ? 'development'
+            : 'production',
+        severity: worst(advisories.map((a) => a.severity)),
+        severityRule: top.decidedBy,
+        rules: top.rules,
+        advisories,
+        notice: real.length === 0,
+        update: null,
+        notFixableByUpdate: [],
+        why: null,
+    }
+}
+
+function planUpdate(
+    row: PackageRow,
+    manager: Manager,
+    reach: Reach,
+): PackageRow {
+    const real = row.advisories.filter((a) => !a.notice)
+    const fixable = real.filter(
+        (a) => a.fixed !== null && sameMajor(row.installed, a.fixed),
+    )
+    const target = fixable
+        .map((a) => a.fixed as string)
+        .toSorted(compareVersions)
+        .pop()
+    if (!target || manager === 'pip')
+        return {
+            ...row,
+            notFixableByUpdate: real,
+            why:
+                manager === 'pip' ? 'requirements.txt is edited by hand'
+                : real.some((a) => a.fixed !== null) ?
+                    'the fix is in another major version'
+                :   'no release fixes it yet',
+        }
+    if (
+        reach.direct === false
+        && reach.ranges.some(
+            (range) => !allows(manager, range, row.installed, target),
+        )
+    )
+        return {
+            ...row,
+            notFixableByUpdate: real,
+            why: `what depends on it${reach.via ? ` (through ${reach.via})` : ''} does not allow ${target}: needs a newer ${reach.via ?? 'parent'} or an override`,
+        }
+    const left = real.filter(
+        (a) => a.fixed === null || compareVersions(a.fixed, target) > 0,
+    )
+    return {
+        ...row,
+        update: { to: target, class: updateClass(row.installed, target) },
+        notFixableByUpdate: left,
+        why:
+            left.length > 0 ?
+                `${plural(left.length, 'advisory')} stay open after the update`
+            :   null,
+    }
+}
+
+const SCOPE_WORD = {
+    production: 'used in production',
+    development: 'development only',
+    unknown: 'use unknown',
+}
+
+function titleFor(rows: PackageRow[]): string {
+    const vulnerable = rows.filter((row) => !row.notice)
+    if (vulnerable.length === 0) {
+        const names = rows.map((row) => row.name)
+        return `${plural(rows.length, 'unmaintained package')}: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`
+    }
+    if (vulnerable.length === 1)
+        return `1 vulnerable package: ${(vulnerable[0] as PackageRow).name}`
+    const production = vulnerable.filter(
+        (row) => row.scope !== 'development',
+    ).length
+    const used =
+        production === 0 ? 'none used in production'
+        : production === vulnerable.length ? 'all used in production'
+        : `${production} of them used in production`
+    return `${vulnerable.length} vulnerable packages, ${used}`
+}
+
+function packagesJson(rows: PackageRow[]): Json {
+    return rows.map((row) => ({
+        name: row.name,
+        installed: row.installed,
+        severity: row.severity,
+        rule: row.severityRule,
+        rules: row.rules,
+        direct: row.direct,
+        via: row.via,
+        path: row.path,
+        scope: row.scope,
+        notice: row.notice,
+        fixedIn: row.update?.to ?? null,
+        notFixableByUpdate: row.notFixableByUpdate.map((a) => a.id),
+        why: row.why,
+        advisories: row.advisories.map((a) => ({
+            id: a.id,
+            aliases: a.aliases,
+            summary: a.summary,
+            cvss: a.cvss,
+            vector: a.vector,
+            fixed: a.fixed,
+            severity: a.severity,
+            rule: a.decidedBy,
+            notice: a.notice,
+            platform: a.platform,
+        })),
+    })) as unknown as Json
+}
+
+function sortRows(rows: PackageRow[]): PackageRow[] {
+    return rows.toSorted(
+        (a, b) =>
+            ORDER.indexOf(a.severity) - ORDER.indexOf(b.severity)
+            || Number(a.scope === 'development')
+                - Number(b.scope === 'development')
+            || Number(b.direct === true) - Number(a.direct === true)
+            || a.name.localeCompare(b.name)
+            || a.installed.localeCompare(b.installed),
+    )
+}
+
+const memberOf = (row: PackageRow): string => `${row.name} ${row.installed}`
+
+export function groupFindings(
+    lockfile: string,
+    manager: Manager,
+    rows: PackageRow[],
+    nixFiles: string[],
+    feeds: Feeds,
+): RawFinding[] {
+    const sorted = sortRows(rows)
+    const vulnerable = sorted.filter((row) => !row.notice)
+    const severity = worst(sorted.map((row) => row.severity))
+    const deciding = sorted[0] as PackageRow
+    const built = recipeFor(manager, lockfile, sorted, nixFiles)
+    const production = vulnerable.filter((row) => row.scope !== 'development')
+    const worstRow = vulnerable[0] ?? deciding
+    const detail =
+        vulnerable.length === 0 ?
+            `${lockfile} locks packages their authors no longer maintain. Nothing is exploitable today.`
+        :   `${lockfile} locks ${plural(vulnerable.length, 'package')} with known security problems, ${production.length} of them reachable in production. The worst is ${worstRow.name} ${worstRow.installed}${worstRow.update ? `, fixed in ${worstRow.update.to}` : ''}.`
+    const group: RawFinding = {
+        kind: 'vuln',
+        subject: lockfile,
+        severity,
+        title: titleFor(sorted),
+        detail,
+        evidence: {
+            lockfile,
+            packageManager: manager,
+            severityRule: deciding.severityRule,
+            severityRules: deciding.rules,
+            ...(feeds.notes.length > 0 ? { notes: feeds.notes } : {}),
+            ...(built ? { class: built.class } : {}),
+            members: sorted.map(memberOf),
+            packages: packagesJson(sorted),
+            scopes: Object.fromEntries(
+                Object.entries(SCOPE_WORD).map(([key, word]) => [
+                    word,
+                    sorted.filter((row) => row.scope === key).length,
+                ]),
+            ),
+        } as unknown as Json,
+        fix: built ? 'deterministic' : 'manual',
+        ...(built ? { recipe: built.recipe } : {}),
+        replaces: { kind: 'vuln', subjectSuffix: `@${lockfile}` },
+    }
+    const stuck = sorted.filter(
+        (row) =>
+            !row.notice && row.notFixableByUpdate.some((a) => a.fixed !== null),
+    )
+    if (stuck.length === 0) return [group]
+    const stuckSeverity = worst(
+        stuck.map((row) =>
+            worst(row.notFixableByUpdate.map((a) => a.severity)),
+        ),
+    )
+    return [
+        group,
+        {
+            kind: 'vuln-major',
+            subject: lockfile,
+            severity: stuckSeverity,
+            title:
+                stuck.length === 1 ?
+                    `1 vulnerable package needs more than an update: ${(stuck[0] as PackageRow).name}`
+                :   `${stuck.length} vulnerable packages need more than an update`,
+            detail: `${lockfile}: a release fixes ${stuck.map((row) => row.name).join(', ')}, but only through a major version bump or an override, which an update cannot do alone.`,
+            evidence: {
+                lockfile,
+                packageManager: manager,
+                reason: 'not fixable by an update',
+                members: stuck.map(memberOf),
+                packages: packagesJson(stuck),
+            } as unknown as Json,
+            fix: 'agent',
+        },
+    ]
+}
+
 export const vuln: Detector = {
     id: 'security/vuln',
     watcher: 'security',
@@ -121,7 +667,8 @@ export const vuln: Detector = {
     applies: () => true,
     async run(app, ctx) {
         const config = await securityConfig(ctx, app)
-        const lockfiles = (await trackedFiles(ctx, app)).filter(
+        const tracked = await trackedFiles(ctx, app)
+        const lockfiles = tracked.filter(
             (path) =>
                 LOCKFILES.has(basename(path))
                 && !path.split('/').includes('node_modules')
@@ -142,9 +689,7 @@ export const vuln: Detector = {
             app.path,
         )
         if (scanned.code !== 0 && scanned.code !== 1)
-            throw new Error(
-                `osv-scanner failed (exit ${scanned.code}): ${scanned.stderr.trim().slice(-300)}`,
-            )
+            throw new Error(osvFailure(scanned.code ?? -1, scanned.stderr))
         const byLockfile = parseOsv(scanned.stdout, app.path)
 
         const cves = [...byLockfile.values()]
@@ -153,77 +698,67 @@ export const vuln: Detector = {
             .flatMap((v) => [v.id, ...(v.aliases ?? [])])
             .filter((id) => id.startsWith('CVE-'))
         const feeds = await loadFeeds(ctx, cves)
+        const nixFiles = await nixHashFiles(ctx, app, tracked)
 
         const findings: RawFinding[] = []
         for (const [lockfile, packages] of byLockfile) {
-            const grouped = new Map<string, OsvPackage[]>()
+            const graph = await readGraph(ctx, app, lockfile, tracked)
+            const reach = reachability(graph)
+            const manager = graph?.manager ?? managerOf(lockfile)
+            const entries = new Map<string, OsvPackage[]>()
             for (const pkg of packages) {
                 if ((pkg.vulnerabilities ?? []).length === 0) continue
-                const key = `${pkg.package.ecosystem}|${pkg.package.name}`
-                grouped.set(key, [...(grouped.get(key) ?? []), pkg])
+                const key = `${pkg.package.ecosystem}|${pkg.package.name}|${pkg.package.version}`
+                entries.set(key, [...(entries.get(key) ?? []), pkg])
             }
-            for (const entries of grouped.values()) {
-                const { name, ecosystem } = (entries[0] as OsvPackage).package
-                const advisories: Advisory[] = []
-                for (const pkg of entries) {
-                    const scores = new Map<string, number>()
-                    for (const group of pkg.groups ?? [])
-                        for (const id of group.ids)
-                            if (group.max_severity)
-                                scores.set(id, Number(group.max_severity))
-                    for (const v of pkg.vulnerabilities ?? []) {
-                        const vector =
-                            v.severity?.find((s) => s.type.startsWith('CVSS'))
-                                ?.score ?? null
-                        advisories.push({
-                            id: v.id,
-                            aliases: [...(v.aliases ?? [])].toSorted(),
-                            summary: v.summary ?? '',
-                            cvss: scores.get(v.id) ?? null,
-                            vector,
-                            installed: pkg.package.version,
-                            fixed: fixedVersion(v, name, pkg.package.version),
-                        })
-                    }
-                }
-                advisories.sort(
-                    (a, b) =>
-                        a.id.localeCompare(b.id)
-                        || a.installed.localeCompare(b.installed),
+            if (entries.size === 0) continue
+            const rows = [...entries.values()].map((entry) => {
+                const { name, version } = (entry[0] as OsvPackage).package
+                const where = reach(name, version)
+                return planUpdate(
+                    buildRow(entry, where, feeds, graph),
+                    manager,
+                    where,
                 )
-                const ranking = rank({
-                    scores: advisories.map((a) => a.cvss),
-                    cves: advisories.flatMap((a) =>
-                        [a.id, ...a.aliases].filter((id) =>
-                            id.startsWith('CVE-'),
-                        ),
-                    ),
-                    dev: entries.every((p) =>
-                        (p.dependency_groups ?? []).includes('dev'),
-                    ),
-                    feeds,
-                })
-                const versions = [
-                    ...new Set(entries.map((p) => p.package.version)),
-                ].toSorted()
-                findings.push({
-                    kind: 'vuln',
-                    subject: `${ecosystem}:${name}@${lockfile}`,
-                    severity: ranking.severity,
-                    title: `${name} ${versions.join(', ')} has ${advisories.length} known ${advisories.length === 1 ? 'vulnerability' : 'vulnerabilities'}`,
-                    detail: `${lockfile} locks ${name} at ${versions.join(', ')}; ${advisories.map((a) => a.id).join(', ')}.`,
-                    evidence: {
-                        lockfile,
-                        ecosystem,
-                        package: name,
-                        installed: versions,
-                        severityRules: ranking.rules,
-                        advisories,
-                    } as unknown as Json,
-                    fix: fixKind(advisories),
-                })
-            }
+            })
+            findings.push(
+                ...groupFindings(lockfile, manager, rows, nixFiles, feeds),
+            )
         }
         return findings
     },
+}
+
+function managerOf(lockfile: string): Manager {
+    switch (basename(lockfile)) {
+        case 'bun.lock':
+            return 'bun'
+        case 'package-lock.json':
+            return 'npm'
+        case 'pnpm-lock.yaml':
+            return 'pnpm'
+        case 'Cargo.lock':
+            return 'cargo'
+        case 'go.mod':
+            return 'go'
+        case 'uv.lock':
+            return 'uv'
+        default:
+            return 'pip'
+    }
+}
+
+const CAUSE =
+    /(cannot|could not|couldn't|unable|failed|refused|timeout|no such|error|dial|lookup|not reach)[^\n]*/i
+
+export function osvFailure(code: number, stderr: string): string {
+    const lines = stderr
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+    const cause =
+        lines.findLast((line) => CAUSE.test(line))
+        ?? lines.at(-1)
+        ?? 'it printed nothing'
+    return `${cause.slice(0, 300)} (osv-scanner exit ${code})`
 }

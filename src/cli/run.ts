@@ -215,13 +215,42 @@ const BOOLEAN_FLAGS = new Set([
 function evidenceLines(evidence: Json): string[] {
     if (typeof evidence !== 'object' || evidence === null) return []
     if (Array.isArray(evidence)) return []
-    const { severityRules, advisories, ...rest } = evidence
+    const { severityRules, advisories, allowLine, packages, members, ...rest } =
+        evidence
+    void members
     const lines = ['', 'evidence:']
     for (const [key, value] of Object.entries(rest))
         lines.push(`  ${key}: ${JSON.stringify(value)}`)
+    if (typeof allowLine === 'string')
+        lines.push(
+            '',
+            `not a secret? add this line under [security] in .maintain.toml: ${allowLine}`,
+        )
     if (Array.isArray(severityRules)) {
         lines.push('', 'severity rules:')
         for (const rule of severityRules) lines.push(`  ${String(rule)}`)
+    }
+    if (Array.isArray(packages)) {
+        lines.push('', 'packages:')
+        for (const item of packages) {
+            const p = item as Record<string, Json>
+            const how =
+                p.direct === true ? 'direct'
+                : p.direct === false ?
+                    `brought in by ${(p.path as string[]).join(' > ')}`
+                :   'path unknown'
+            lines.push(
+                `  ${String(p.name)} ${String(p.installed)}: ${String(p.severity)} (${String(p.rule)}), ${String(p.scope)}, ${how}`,
+                `    ${p.fixedIn ? `fixed by updating to ${String(p.fixedIn)}` : 'not fixable by an update'}${p.why ? `: ${String(p.why)}` : ''}`,
+            )
+            for (const advisory of p.advisories as Record<string, Json>[]) {
+                const aliases = (advisory.aliases as string[]).join(', ')
+                lines.push(
+                    `    ${String(advisory.id)}${aliases ? ` (${aliases})` : ''}: ${String(advisory.summary)}`,
+                    `      CVSS ${advisory.cvss ?? 'unknown'}, fixed in ${advisory.fixed ?? 'no release'}, ${String(advisory.severity)} by ${String(advisory.rule)}`,
+                )
+            }
+        }
     }
     if (Array.isArray(advisories)) {
         lines.push('', 'advisories:')
@@ -1019,6 +1048,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                                         'REMOTE',
                                         'LAST COMMIT',
                                         'TIER',
+                                        'WHY',
                                     ],
                                     ...found.candidates.map((c) => [
                                         c.name,
@@ -1028,6 +1058,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                                             ago(c.lastCommit, now())
                                         :   'never',
                                         c.tier,
+                                        c.tierReasons.join('; '),
                                     ]),
                                 ]),
                             )
