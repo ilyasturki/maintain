@@ -126,27 +126,23 @@
     }
     @media (min-width: 900px) {
         .row {
-            grid-template-columns: 150px minmax(0, 1fr) auto;
+            grid-template-columns: minmax(0, 1fr) auto;
             gap: 0 24px;
             align-items: center;
             padding: 10px 0;
             min-height: 56px;
         }
         .open {
-            display: contents;
+            display: grid;
+            grid-template-columns: 150px minmax(0, 1fr);
+            gap: 0 24px;
         }
         .app {
-            grid-column: 1;
-            align-self: start;
             padding-top: 2px;
-        }
-        .body {
-            grid-column: 2;
         }
         .btns {
             display: flex;
             gap: 8px;
-            grid-column: 3;
         }
     }
 </style>

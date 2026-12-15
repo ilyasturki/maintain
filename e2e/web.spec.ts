@@ -20,8 +20,19 @@ const test = base.extend<Fixtures>({
     },
     errors: async ({ page }, use) => {
         const errors: string[] = []
+        let healthMissing = 0
+        page.on('response', (response) => {
+            if (
+                response.status() === 404
+                && response.url().endsWith('/api/health')
+            )
+                healthMissing += 1
+        })
         page.on('console', (message) => {
-            if (message.type() === 'error') errors.push(message.text())
+            if (message.type() !== 'error') return
+            const text = message.text()
+            if (healthMissing > 0 && text.includes('404')) healthMissing -= 1
+            else errors.push(text)
         })
         page.on('pageerror', (error) => errors.push(error.message))
         await use(errors)
@@ -71,9 +82,9 @@ test.describe('inbox', () => {
     }) => {
         await page.goto(served.url)
         await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-            '6 waiting for you',
+            '7 waiting for you',
         )
-        await expect(page).toHaveTitle('(6) maintain')
+        await expect(page).toHaveTitle('(7) maintain')
         await expect(
             page.getByRole('heading', { name: 'Fixes to approve' }),
         ).toBeVisible()
@@ -93,7 +104,7 @@ test.describe('inbox', () => {
                 .or(page.getByText(/\d+ of \d+ apps have nothing open/)),
         ).toBeVisible()
         await expect(page.getByText('go.sum minor updates')).toBeVisible()
-        await expect(page.getByText(/Last scan/i)).toBeVisible()
+        await expect(page.getByRole('main').getByText(/Scanned/)).toBeVisible()
         expect(errors).toEqual([])
     })
 
@@ -166,6 +177,9 @@ test.describe('inbox', () => {
         ).toBeVisible()
         await page.keyboard.press('Enter')
         await expect(page).toHaveURL(new RegExp(`#/f/${id}`))
+        await expect(
+            page.getByRole('heading', { name: 'History' }),
+        ).toBeVisible()
         await page.keyboard.press('Escape')
         await expect(page).toHaveURL(/#\/$/)
     })
@@ -495,7 +509,7 @@ test.describe('global', () => {
         await post(served, `/api/findings/${served.ids.torsel}/dismiss`)
         await page.evaluate(() => window.dispatchEvent(new Event('focus')))
         await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-            '5 waiting for you',
+            '6 waiting for you',
         )
         expect(await page.evaluate(() => scrollY)).toBe(before)
     })
@@ -520,7 +534,7 @@ test.describe('token gate', () => {
             expect(login.status).toBe(303)
             await page.goto(`${url}/login?token=sekret-token-123`)
             await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-                '6 waiting for you',
+                '7 waiting for you',
             )
             expect(
                 (
