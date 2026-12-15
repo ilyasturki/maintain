@@ -6,6 +6,7 @@ export const confirmation = $state<{
 }>({ open: false, title: '', lines: [], yes: '' })
 
 let settle: ((value: boolean) => void) | null = null
+let opener: HTMLElement | null = null
 
 export function ask(options: {
     title: string
@@ -13,6 +14,8 @@ export function ask(options: {
     yes: string
 }): Promise<boolean> {
     settle?.(false)
+    if (document.activeElement instanceof HTMLElement)
+        opener = document.activeElement
     confirmation.title = options.title
     confirmation.lines = options.lines
     confirmation.yes = options.yes
@@ -24,6 +27,8 @@ export function ask(options: {
 
 export function answer(value: boolean): void {
     confirmation.open = false
+    if (opener?.isConnected) opener.focus()
+    opener = null
     const resolve = settle
     settle = null
     resolve?.(value)

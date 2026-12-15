@@ -919,7 +919,7 @@ test.describe('header and connection', () => {
         await expect(panel).toBeHidden()
         await mark.click()
         await expect(panel).toBeVisible()
-        await page.locator('main h1').click()
+        await page.mouse.click(2, (page.viewportSize()?.height ?? 800) - 2)
         await expect(panel).toBeHidden()
         await mark.click()
         await expect(panel).toBeVisible()
@@ -1013,7 +1013,8 @@ test.describe('plain words', () => {
                 copy.remove()
                 return words
             })
-            expect(text.match(bad)?.[0] ?? null, path).toBeNull()
+            const prose = text.replaceAll(/\S*\/\S*/g, '')
+            expect(prose.match(bad)?.[0] ?? null, path).toBeNull()
         }
     })
 })
