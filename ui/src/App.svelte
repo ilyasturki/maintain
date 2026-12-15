@@ -1,50 +1,58 @@
 <script lang="ts">
-    import type { AppSummary, FindingSummary } from '../../src/api/types.ts'
-    import { loadApps, loadFindings } from './api.ts'
-    import './app.css'
+    import './tokens.css'
+    import Header from './lib/components/Header.svelte'
+    import Toast from './lib/components/Toast.svelte'
+    import { router } from './lib/router.svelte.ts'
+    import { startRefreshing, store } from './lib/store.svelte.ts'
+    import Activity from './routes/Activity.svelte'
+    import AppPage from './routes/AppPage.svelte'
+    import Apps from './routes/Apps.svelte'
+    import Finding from './routes/Finding.svelte'
+    import Inbox from './routes/Inbox.svelte'
 
-    let apps = $state<AppSummary[]>([])
-    let findings = $state<FindingSummary[]>([])
-    let error = $state<string | null>(null)
-    let loaded = $state(false)
+    $effect(startRefreshing)
 
-    async function refresh() {
-        try {
-            const [a, f] = await Promise.all([loadApps(), loadFindings()])
-            apps = a.apps
-            findings = f.findings
-            error = null
-        } catch (e) {
-            error = e instanceof Error ? e.message : String(e)
-        }
-        loaded = true
+    const route = $derived(router.route)
+    const count = $derived(store.inbox?.count ?? 0)
+
+    $effect(() => {
+        document.title = count > 0 ? `(${count}) maintain` : 'maintain'
+    })
+
+    $effect(() => {
+        void router.path
+        scrollTo(0, 0)
+    })
+
+    function onkeydown(event: KeyboardEvent) {
+        if (
+            event.key !== 'Escape'
+            || route.name === 'inbox'
+            || route.name === 'finding'
+        )
+            return
+        if ((event.target as HTMLElement).closest('input, textarea, select'))
+            return
+        location.hash = route.name === 'app' ? '#/apps' : '#/'
     }
-
-    refresh()
 </script>
 
-<h1>maintain</h1>
-{#if error}
-    <p role="alert">{error}</p>
-{:else if !loaded}
-    <p>Loading…</p>
-{:else if apps.length === 0}
-    <p>No apps yet: run <code>maintain add &lt;path&gt;</code>.</p>
-{:else}
-    {#each apps as app (app.id)}
-        <section data-app={app.id}>
-            <h2>{app.name}</h2>
-            <ul>
-                {#each findings.filter((f) => f.appId === app.id) as finding (finding.id)}
-                    <li data-finding={finding.id}>
-                        <strong>{finding.severity}</strong>
-                        {finding.title}
-                        <small>({finding.state})</small>
-                    </li>
-                {:else}
-                    <li>No open findings.</li>
-                {/each}
-            </ul>
-        </section>
-    {/each}
-{/if}
+<svelte:window {onkeydown} />
+
+<div class="wrap">
+    <Header />
+    <main>
+        {#if route.name === 'finding'}
+            {#key route.id}<Finding id={route.id} />{/key}
+        {:else if route.name === 'apps'}
+            <Apps />
+        {:else if route.name === 'app'}
+            {#key route.id}<AppPage id={route.id} />{/key}
+        {:else if route.name === 'activity'}
+            <Activity />
+        {:else}
+            <Inbox />
+        {/if}
+    </main>
+</div>
+<Toast />

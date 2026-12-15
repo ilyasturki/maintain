@@ -1,0 +1,434 @@
+<script lang="ts">
+    import type { FindingDetail } from '../../../src/api/types.ts'
+    import { perform } from '../lib/actions.ts'
+    import { loadFinding } from '../lib/api.ts'
+    import Button from '../lib/components/Button.svelte'
+    import Evidence from '../lib/components/Evidence.svelte'
+    import Footer from '../lib/components/Footer.svelte'
+    import Receipt from '../lib/components/Receipt.svelte'
+    import ReasonField from '../lib/components/ReasonField.svelte'
+    import Tag from '../lib/components/Tag.svelte'
+    import { live } from '../lib/live.svelte.ts'
+    import { go } from '../lib/router.svelte.ts'
+    import {
+        INTENT_PENDING,
+        STATE_NAMES,
+        WATCHER_NAMES,
+        ago,
+        describeEvent,
+        usd,
+        whenOf,
+    } from '../lib/words.ts'
+
+    let { id }: { id: string } = $props()
+
+    const found = live(
+        () => loadFinding(id),
+        () => id,
+    )
+    const finding = $derived<FindingDetail | null>(found.data?.finding ?? null)
+    let asking = $state<'reject' | 'undo' | 'dismiss' | null>(null)
+    let busy = $state(false)
+
+    const attempts = $derived(finding?.attemptLog ?? [])
+    const latestDiff = $derived(
+        [...attempts].reverse().find((a) => a.diff)?.diff ?? null,
+    )
+    const cost = $derived(
+        attempts.some((a) => a.costUsd !== null) ?
+            attempts.reduce((sum, a) => sum + (a.costUsd ?? 0), 0)
+        :   null,
+    )
+    const agent = $derived(
+        finding?.fix === 'agent' || attempts.some((a) => a.how === 'agent'),
+    )
+    const closeDismiss = $derived(
+        finding
+            && ['queued', 'fixing', 'gave_up', 'reverted'].includes(
+                finding.state,
+            ),
+    )
+    const tone = $derived(
+        finding?.state === 'merged' ? 'pass'
+        : finding?.state === 'gave_up' ? 'bad'
+        : 'wait',
+    )
+
+    $effect(() => {
+        void id
+        asking = null
+    })
+
+    async function run(
+        action:
+            | 'approve'
+            | 'reject'
+            | 'undo'
+            | 'fix'
+            | 'dismiss'
+            | 'reopen'
+            | 'cancel-intent',
+        reason?: string,
+    ) {
+        if (!finding || busy) return
+        busy = true
+        asking = null
+        await perform(finding, action, {
+            reason,
+            after: () => found.reload(),
+        })
+        busy = false
+    }
+
+    function onkeydown(event: KeyboardEvent) {
+        if ((event.target as HTMLElement).closest('input, textarea, select'))
+            return
+        if (event.metaKey || event.ctrlKey || event.altKey) return
+        if (event.key === 'Escape') go('#/')
+        else if (
+            event.key === 'a'
+            && finding?.state === 'proposed'
+            && !finding.intent
+        )
+            void run('approve')
+    }
+
+    const history = $derived((finding?.events ?? []).toReversed())
+</script>
+
+<svelte:window {onkeydown} />
+
+<a class="back" href="#/">Inbox</a>
+
+{#if finding}
+    <div class="cols">
+        <div>
+            <div class="head">
+                <p class="mono app">
+                    <a href="#/apps/{finding.appId}">{finding.appId}</a>
+                    <Tag {tone}>
+                        {STATE_NAMES[finding.state] ?? finding.state}
+                    </Tag>
+                </p>
+                <h1>{finding.title}</h1>
+                <p class="faint meta">
+                    {WATCHER_NAMES[finding.watcher] ?? finding.watcher}, {finding.severity},
+                    first seen {ago(finding.firstSeen)}
+                </p>
+            </div>
+
+            <section class="blk">
+                <h3>What was found</h3>
+                {#if finding.detail}<p>{finding.detail}</p>{/if}
+                <Evidence {finding} />
+                {#if finding.dismissReason}
+                    <p class="reason muted">
+                        Dismissed: {finding.dismissReason}
+                    </p>
+                {/if}
+            </section>
+
+            <section class="blk">
+                <h3>Fix</h3>
+                {#if finding.recipe}
+                    <ul class="cmds mono">
+                        {#each finding.recipe.commands as command (command.join(' '))}
+                            <li>{command.join(' ')}</li>
+                        {/each}
+                    </ul>
+                {:else if agent}
+                    <p>Fixed by an agent on a branch.</p>
+                {:else}
+                    <p class="muted">
+                        No fix to propose: only you can settle this.
+                    </p>
+                {/if}
+                {#if latestDiff}
+                    <ul class="diff mono">
+                        {#each latestDiff.files as file (file.path)}
+                            <li>
+                                <span class="p">{file.path}</span>
+                                <span class="add">+{file.added}</span>
+                                <span class="rem">-{file.removed}</span>
+                            </li>
+                        {/each}
+                    </ul>
+                {/if}
+                {#if finding.branch || finding.prUrl}
+                    <p class="links">
+                        {#if finding.branch}<span class="mono">
+                                {finding.branch}
+                            </span>{/if}
+                        {#if finding.prUrl}
+                            <a
+                                href={finding.prUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                            >
+                                Pull request
+                            </a>
+                        {/if}
+                    </p>
+                {/if}
+                {#if cost !== null}
+                    <p class="faint">Agent spend: {usd(cost)}</p>
+                {/if}
+            </section>
+
+            {#each attempts as attempt (attempt.id)}
+                <section class="blk">
+                    <h3>
+                        Attempt {attempt.n}, {attempt.how === 'agent' ?
+                            'agent'
+                        :   'recipe'}{attempt.outcome ?
+                            `, ${attempt.outcome.replaceAll('_', ' ')}`
+                        :   ', running'}
+                    </h3>
+                    {#if attempt.proofs.length}
+                        <Receipt proofs={attempt.proofs} />
+                    {:else}
+                        <p class="muted">No proofs recorded.</p>
+                    {/if}
+                    {#if attempt.error}<p class="err mono">
+                            {attempt.error}
+                        </p>{/if}
+                </section>
+            {/each}
+
+            <section class="blk">
+                <h3>History</h3>
+                <ul class="hist">
+                    {#each history as event (event.id)}
+                        <li>
+                            <span class="when num faint">
+                                {whenOf(event.ts)}
+                            </span>
+                            <span>{describeEvent(event, false)}</span>
+                        </li>
+                    {/each}
+                </ul>
+            </section>
+        </div>
+
+        <aside>
+            <div class="sticky">
+                <div class="actions">
+                    {#if finding.intent}
+                        <p class="pending">{INTENT_PENDING[finding.intent]}</p>
+                        <Button onclick={() => run('cancel-intent')}>
+                            Cancel
+                        </Button>
+                    {:else if asking}
+                        <ReasonField
+                            label={asking === 'reject' ?
+                                'Why reject? (optional)'
+                            : asking === 'undo' ? 'Why undo? (optional)'
+                            : 'Why dismiss? (optional)'}
+                            confirm={asking === 'reject' ? 'Reject'
+                            : asking === 'undo' ? 'Undo merge'
+                            : 'Dismiss'}
+                            {busy}
+                            onsubmit={(reason) =>
+                                run(
+                                    asking as 'reject' | 'undo' | 'dismiss',
+                                    reason,
+                                )}
+                            oncancel={() => (asking = null)}
+                        />
+                    {:else if finding.state === 'proposed'}
+                        <Button variant="main" onclick={() => run('approve')}>
+                            Approve and merge <kbd>A</kbd>
+                        </Button>
+                        <Button onclick={() => (asking = 'reject')}>
+                            Reject
+                        </Button>
+                    {:else if finding.state === 'merged'}
+                        <Button onclick={() => (asking = 'undo')}>
+                            Undo merge
+                        </Button>
+                    {:else if finding.state === 'open' || finding.state === 'needs_you'}
+                        <Button variant="main" onclick={() => run('fix')}>
+                            Fix now
+                        </Button>
+                        <Button onclick={() => (asking = 'dismiss')}>
+                            Dismiss
+                        </Button>
+                    {:else if finding.state === 'dismissed'}
+                        <Button variant="main" onclick={() => run('reopen')}>
+                            Reopen
+                        </Button>
+                    {:else if closeDismiss}
+                        <Button onclick={() => (asking = 'dismiss')}>
+                            Dismiss
+                        </Button>
+                    {:else}
+                        <p class="faint">Nothing to do here.</p>
+                    {/if}
+                </div>
+            </div>
+        </aside>
+    </div>
+    <Footer />
+{:else if found.error}
+    <p class="gone" role="alert">{found.error}</p>
+    <p><a class="muted" href="#/">Back to the inbox</a></p>
+{/if}
+
+<style>
+    .back {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        color: var(--ink2);
+    }
+    .head {
+        padding: 8px 0 0;
+    }
+    .app {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 8px;
+        color: var(--ink2);
+    }
+    .meta {
+        margin-top: 8px;
+    }
+    .blk {
+        padding: 20px 0;
+        border-bottom: 1px solid var(--rule);
+    }
+    .blk:first-of-type {
+        margin-top: 20px;
+        border-top: 1px solid var(--ink);
+    }
+    h3 {
+        font-size: 0.8125rem;
+        font-weight: 600;
+        color: var(--ink2);
+        margin-bottom: 6px;
+    }
+    .blk p {
+        max-width: 62ch;
+    }
+    .reason {
+        margin-top: 8px;
+    }
+    .cmds,
+    .diff,
+    .hist {
+        list-style: none;
+        padding: 0;
+    }
+    .cmds li {
+        padding: 2px 0;
+        overflow-wrap: anywhere;
+    }
+    .diff {
+        margin-top: 10px;
+    }
+    .diff li {
+        display: flex;
+        gap: 12px;
+        padding: 3px 0;
+    }
+    .diff .p {
+        flex: 1;
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+    .add {
+        color: var(--pass);
+    }
+    .rem {
+        color: var(--bad);
+    }
+    .links {
+        display: flex;
+        gap: 16px;
+        margin-top: 10px;
+        flex-wrap: wrap;
+    }
+    .links a {
+        text-decoration: underline;
+        text-underline-offset: 3px;
+        min-height: 24px;
+    }
+    .err {
+        color: var(--bad);
+        margin-top: 8px;
+        overflow-wrap: anywhere;
+    }
+    .hist li {
+        display: flex;
+        gap: 14px;
+        padding: 4px 0;
+    }
+    .when {
+        flex: none;
+        min-width: 7.5rem;
+    }
+    .actions {
+        display: grid;
+        gap: 10px;
+        padding: 20px 0;
+    }
+    .pending {
+        color: var(--wait);
+        font-weight: 600;
+    }
+    kbd {
+        font-family: var(--mono);
+        font-size: 0.75rem;
+        border: 1px solid currentcolor;
+        border-radius: 3px;
+        padding: 0 5px;
+        margin-left: 8px;
+        opacity: 0.8;
+        display: none;
+    }
+    .gone {
+        padding: 28px 0 8px;
+    }
+    aside {
+        display: contents;
+    }
+    .sticky {
+        position: sticky;
+        bottom: 0;
+        background: var(--ground);
+        border-top: 1px solid var(--rule);
+        margin: 0 calc(-1 * var(--gutter));
+        padding: 12px var(--gutter) calc(12px + env(safe-area-inset-bottom));
+        z-index: 5;
+    }
+    .sticky .actions {
+        padding: 0;
+    }
+    @media (min-width: 900px) {
+        .cols {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) 280px;
+            gap: 56px;
+            align-items: start;
+        }
+        aside {
+            display: block;
+            position: sticky;
+            top: 24px;
+        }
+        .sticky {
+            position: static;
+            border: 0;
+            margin: 0;
+            padding: 0;
+            background: none;
+        }
+        .sticky .actions {
+            padding: 16px 0 0;
+        }
+        kbd {
+            display: inline;
+        }
+    }
+</style>
