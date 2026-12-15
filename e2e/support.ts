@@ -83,14 +83,21 @@ export const FIXTURE_KEYS: Record<Key, { app: string; subject: string }> = {
     dismissed: { app: 'ordo', subject: 'old-note' },
 }
 
-function finding(key: Key, rest: Omit<SeedFinding, 'app' | 'subject'>): SeedFinding {
+function finding(
+    key: Key,
+    rest: Omit<SeedFinding, 'app' | 'subject'>,
+): SeedFinding {
     const { app, subject } = FIXTURE_KEYS[key]
     return { app, subject, ...rest }
 }
 
 export function fixtureSpec(): SeedSpec {
     const merged = (minutes: number) => [
-        { ts: agoIso(minutes), action: 'merged', detail: { from: 'fixing', to: 'merged' } },
+        {
+            ts: agoIso(minutes),
+            action: 'merged',
+            detail: { from: 'fixing', to: 'merged' },
+        },
     ]
     return {
         apps: [
@@ -109,7 +116,13 @@ export function fixtureSpec(): SeedSpec {
         runs: [
             { app: 'dashboard', watcher: 'deps', finishedAt: agoIso(90) },
             { app: 'dashboard', watcher: 'ci', finishedAt: agoIso(7) },
-            { app: 'kilorep', watcher: 'security', finishedAt: agoIso(200), ok: false, error: 'osv-scanner: network unreachable' },
+            {
+                app: 'kilorep',
+                watcher: 'security',
+                finishedAt: agoIso(200),
+                ok: false,
+                error: 'osv-scanner: network unreachable',
+            },
         ],
         findings: [
             finding('astro', {
@@ -122,11 +135,22 @@ export function fixtureSpec(): SeedSpec {
                 detail: 'astro 5.14.1 has 2 open advisories, one medium and one low.',
                 evidence: {
                     advisories: [
-                        { id: 'GHSA-aaaa-1111', severity: 'medium', fixed: '5.14.6' },
-                        { id: 'GHSA-bbbb-2222', severity: 'low', fixed: '5.14.4' },
+                        {
+                            id: 'GHSA-aaaa-1111',
+                            severity: 'medium',
+                            fixed: '5.14.6',
+                        },
+                        {
+                            id: 'GHSA-bbbb-2222',
+                            severity: 'low',
+                            fixed: '5.14.4',
+                        },
                     ],
                 },
-                recipe: { commands: [['bun', 'update', 'astro']], allowedPaths: ['package.json', 'bun.lock'] },
+                recipe: {
+                    commands: [['bun', 'update', 'astro']],
+                    allowedPaths: ['package.json', 'bun.lock'],
+                },
                 branch: 'maintain/astro-5-14-6',
                 prUrl: 'https://example.invalid/pr/1',
                 attempts: [
@@ -137,7 +161,12 @@ export function fixtureSpec(): SeedSpec {
                             proof('Tests before', '49 passed', true, 8200),
                             proof('Tests after', '49 passed', true, 8400),
                             proof('Advisory scan after', 'clean', true, 2100),
-                            proof('Diff limited to package.json, bun.lock', 'pass', true, 40),
+                            proof(
+                                'Diff limited to package.json, bun.lock',
+                                'pass',
+                                true,
+                                40,
+                            ),
                         ],
                         diff: {
                             files: [
@@ -163,11 +192,31 @@ export function fixtureSpec(): SeedSpec {
                         how: 'recipe',
                         outcome: 'proposed',
                         proofs: [
-                            proof('nix flake check before', 'green', true, 31000),
-                            proof('nix flake check after', 'green', true, 33000),
-                            proof('Diff limited to flake.lock', 'pass', true, 30),
+                            proof(
+                                'nix flake check before',
+                                'green',
+                                true,
+                                31000,
+                            ),
+                            proof(
+                                'nix flake check after',
+                                'green',
+                                true,
+                                33000,
+                            ),
+                            proof(
+                                'Diff limited to flake.lock',
+                                'pass',
+                                true,
+                                30,
+                            ),
                         ],
-                        diff: { files: [{ path: 'flake.lock', added: 9, removed: 9 }], total: { added: 9, removed: 9 } },
+                        diff: {
+                            files: [
+                                { path: 'flake.lock', added: 9, removed: 9 },
+                            ],
+                            total: { added: 9, removed: 9 },
+                        },
                     },
                 ],
             }),
@@ -182,7 +231,11 @@ export function fixtureSpec(): SeedSpec {
                 evidence: {
                     class: 'test-failure',
                     failedStep: 'nix flake check',
-                    log: Array.from({ length: 60 }, (_, i) => `line ${i + 1}: building`).join('\n') + '\nerror: builder failed',
+                    log:
+                        Array.from(
+                            { length: 60 },
+                            (_, i) => `line ${i + 1}: building`,
+                        ).join('\n') + '\nerror: builder failed',
                 },
                 attempts: [
                     {
@@ -190,12 +243,21 @@ export function fixtureSpec(): SeedSpec {
                         outcome: 'proposed',
                         costUsd: 0.42,
                         proofs: [
-                            proof('Workflow on the branch', 'green', true, 190000),
+                            proof(
+                                'Workflow on the branch',
+                                'green',
+                                true,
+                                190000,
+                            ),
                             proof('Diff', '2 files, 14 lines', true, 20),
                         ],
                         diff: {
                             files: [
-                                { path: '.github/workflows/check.yml', added: 4, removed: 1 },
+                                {
+                                    path: '.github/workflows/check.yml',
+                                    added: 4,
+                                    removed: 1,
+                                },
                                 { path: 'flake.nix', added: 6, removed: 3 },
                             ],
                             total: { added: 10, removed: 4 },
@@ -245,7 +307,13 @@ export function fixtureSpec(): SeedSpec {
                 fix: 'deterministic',
                 title: 'go.sum minor updates (4 modules) merged, tests 261 passed',
                 events: merged(60 * 20),
-                attempts: [{ how: 'recipe', outcome: 'merged', proofs: [proof('Tests after', '261 passed')] }],
+                attempts: [
+                    {
+                        how: 'recipe',
+                        outcome: 'merged',
+                        proofs: [proof('Tests after', '261 passed')],
+                    },
+                ],
             }),
             finding('aplorio', {
                 watcher: 'deps',
@@ -254,7 +322,13 @@ export function fixtureSpec(): SeedSpec {
                 fix: 'deterministic',
                 title: 'flake.lock updated, merged after CI green',
                 events: merged(60 * 30),
-                attempts: [{ how: 'recipe', outcome: 'merged', proofs: [proof('CI', 'green')] }],
+                attempts: [
+                    {
+                        how: 'recipe',
+                        outcome: 'merged',
+                        proofs: [proof('CI', 'green')],
+                    },
+                ],
             }),
             finding('prayer', {
                 watcher: 'deps',
@@ -274,7 +348,8 @@ export function fixtureSpec(): SeedSpec {
                 dismissReason: 'scratch notes, on purpose',
                 events: Array.from({ length: 64 }, (_, i) => ({
                     ts: agoIso(60 * 5 + i * 17),
-                    actor: i % 4 === 0 ? ('user' as const) : ('watcher' as const),
+                    actor:
+                        i % 4 === 0 ? ('user' as const) : ('watcher' as const),
                     action: 'detected',
                 })),
             }),
@@ -294,9 +369,13 @@ export async function serveFixture(
         headers: options.token ? {} : {},
     }).catch(() => null)
     if (response?.ok) {
-        const body = (await response.json()) as { findings: { id: string; appId: string; subject: string }[] }
+        const body = (await response.json()) as {
+            findings: { id: string; appId: string; subject: string }[]
+        }
         for (const [key, value] of Object.entries(FIXTURE_KEYS)) {
-            const match = body.findings.find((f) => f.appId === value.app && f.subject === value.subject)
+            const match = body.findings.find(
+                (f) => f.appId === value.app && f.subject === value.subject,
+            )
             if (match) ids[key] = match.id
         }
     }

@@ -20,12 +20,36 @@ export default defineConfig({
     use: { trace: 'on-first-retry' },
     projects: [
         {
-            name: 'chromium-desktop',
-            use: { ...devices['Desktop Chrome'], viewport: desktop },
+            name: 'desktop-light',
+            use: {
+                ...devices['Desktop Chrome'],
+                viewport: desktop,
+                colorScheme: 'light',
+            },
         },
         {
-            name: 'chromium-phone',
-            use: { ...devices['Pixel 7'], viewport: phone },
+            name: 'desktop-dark',
+            use: {
+                ...devices['Desktop Chrome'],
+                viewport: desktop,
+                colorScheme: 'dark',
+            },
+        },
+        {
+            name: 'phone-light',
+            use: {
+                ...devices['Pixel 7'],
+                viewport: phone,
+                colorScheme: 'light',
+            },
+        },
+        {
+            name: 'phone-dark',
+            use: {
+                ...devices['Pixel 7'],
+                viewport: phone,
+                colorScheme: 'dark',
+            },
         },
     ],
 })
