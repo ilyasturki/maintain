@@ -756,9 +756,9 @@ test('detectors read GitHub JSON recorded from a real repository', async () => {
 
     const failing = structuredClone(world)
     failing.runs[0] = { ...runs[0], conclusion: 'failure' }
-    const [red] = await ciRed.run(appOf(r), ghCtx(now, failing))
-    expect(red?.subject).toBe(runs[0].path)
-    expect(red?.evidence).toMatchObject({
+    const [failed] = await ciRed.run(appOf(r), ghCtx(now, failing))
+    expect(failed?.subject).toBe(runs[0].path)
+    expect(failed?.evidence).toMatchObject({
         runId: runs[0].id,
         url: runs[0].html_url,
     })

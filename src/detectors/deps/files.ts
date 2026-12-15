@@ -61,6 +61,7 @@ export async function readJson(
     } catch (error) {
         throw new Error(
             `${file} is not valid JSON: ${(error as Error).message}`,
+            { cause: error },
         )
     }
 }

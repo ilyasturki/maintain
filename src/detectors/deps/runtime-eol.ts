@@ -153,9 +153,7 @@ export const runtimeEol: Detector = {
                                 && Date.parse(c.eol) > now),
                     )
                     if (supported.some((c) => pin.matches(c.cycle))) continue
-                    const hit = cycles
-                        .filter((c) => pin.matches(c.cycle))
-                        .at(-1)
+                    const hit = cycles.findLast((c) => pin.matches(c.cycle))
                     if (!hit) continue
                     const dated = typeof hit.eol === 'string' ? hit.eol : null
                     const old =

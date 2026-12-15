@@ -6,7 +6,7 @@ import { declaredRequirements } from './ecosystems/python.ts'
 import { dirOf, filesNamed, inRepo, nearestFile, repoFiles } from './files.ts'
 import { manifestSpecs, NPM_LOCKFILES, readNpmLock } from './npm-lock.ts'
 
-const MANAGES = ['bun', 'node', 'rust', 'python']
+const MANAGES = new Set(['bun', 'node', 'rust', 'python'])
 
 type Table = Record<string, unknown>
 const isTable = (value: unknown): value is Table =>
@@ -27,7 +27,7 @@ export const lockfileMissing: Detector = {
     id: 'deps/lockfile-missing',
     watcher: 'deps',
     title: 'Manifests have a lockfile',
-    applies: (app) => app.stacks.some((stack) => MANAGES.includes(stack)),
+    applies: (app) => app.stacks.some((stack) => MANAGES.has(stack)),
     async run(app, ctx) {
         const files = await repoFiles(ctx, app)
         const set = new Set(files)

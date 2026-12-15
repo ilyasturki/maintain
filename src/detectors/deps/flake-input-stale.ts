@@ -74,6 +74,7 @@ export const flakeInputStale: Detector = {
             } catch (error) {
                 throw new Error(
                     `${lockfile} is not valid JSON: ${(error as Error).message}`,
+                    { cause: error },
                 )
             }
             const nodes = lock.nodes ?? {}

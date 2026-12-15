@@ -272,7 +272,7 @@ function flag(parsed: Parsed, name: string): string | undefined {
     return typeof value === 'string' ? value : undefined
 }
 
-function reason(parsed: Parsed): string | undefined {
+function reasonFlag(parsed: Parsed): string | undefined {
     const value = flag(parsed, 'reason')?.trim()
     if (value && value.length > 500)
         throw new UsageError('--reason is 500 characters at most')
@@ -622,6 +622,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                             now: now(),
                             reason: reason(parsed),
                             ...(lapse ? { until: lapse } : {}),
+                            reason: reasonFlag(parsed),
                         },
                     )
                     print(

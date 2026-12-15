@@ -60,6 +60,7 @@ export const collectNpm: Collector = async (app, ctx, files) => {
         } catch (error) {
             throw new Error(
                 `${path} is not valid JSON: ${(error as Error).message}`,
+                { cause: error },
             )
         }
         const lock = await readNpmLock(ctx, app, fileSet, path)

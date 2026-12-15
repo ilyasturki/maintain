@@ -88,6 +88,7 @@ export const collectPython: Collector = async (app, ctx, files) => {
         } catch (error) {
             throw new Error(
                 `${path} is not valid TOML: ${(error as Error).message}`,
+                { cause: error },
             )
         }
         const lockPath = nearestFile(fileSet, dirOf(path), ['uv.lock'])

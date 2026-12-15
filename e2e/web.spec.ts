@@ -74,6 +74,15 @@ const noSideways = (page: Page) =>
 const isPhone = (page: Page) => (page.viewportSize()?.width ?? 1280) < 600
 const shots = process.env.MAINTAIN_SHOTS
 
+const healthCheck = (id: string, ok: boolean) => ({
+    id,
+    label: id,
+    ok,
+    required: true,
+    detail: ok ? '' : 'not logged in',
+    fix: ok ? null : 'Run gh auth login',
+})
+
 test.describe('inbox', () => {
     test('shows each section with its counts', async ({
         page,
@@ -495,15 +504,7 @@ test.describe('global', () => {
         page,
         served,
     }) => {
-        const check = (id: string, ok: boolean) => ({
-            id,
-            label: id,
-            ok,
-            required: true,
-            detail: ok ? '' : 'not logged in',
-            fix: ok ? null : 'Run gh auth login',
-        })
-        let checks = [check('git', true)]
+        let checks = [healthCheck('git', true)]
         await page.route('**/api/health', (route) =>
             route.fulfill({ json: { ok: true, checks } }),
         )
@@ -512,7 +513,7 @@ test.describe('global', () => {
         await expect(page.getByRole('button', { name: /failing/ })).toHaveCount(
             0,
         )
-        checks = [check('gh', false), check('git', true)]
+        checks = [healthCheck('gh', false), healthCheck('git', true)]
         await page.reload()
         await page.getByRole('button', { name: /1 check failing/ }).click()
         await expect(page.getByText('Run gh auth login')).toBeVisible()

@@ -142,6 +142,7 @@ export async function readNpmLock(
     } catch (error) {
         throw new Error(
             `${file} could not be parsed: ${(error as Error).message}`,
+            { cause: error },
         )
     }
 }

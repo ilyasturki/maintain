@@ -1,28 +1,19 @@
 # maintain
 
-Maintenance des apps.
+Keeps your git repositories maintained: it finds problems (a stale dependency, a known vulnerability, a red CI, a leaked secret), proves a fix in its own clone, and proposes it or merges it for you.
 
-Nouveau projet qui permet d'automatiquement maintenir ses apps vibecodées avec l'IA. Ça fait la maintenance.
+- It watches in plain code, so the same repository gives the same findings, with no model call.
+- It fixes in its own clone, never in your checkout, and only merges alone what a safe recipe changed and your own checks proved.
+- Every finding has a stable id and a life: found, fixed, merged, dismissed or handed to you.
+- Everything it does to a repository is written to an append-only log.
+- A CLI and a local web app sit on one SQLite database.
 
-Je pense qu'on devrait lancer quelque chose d'encore plus loin, pour avoir toujours des agents connectés en background sessions qui effectuent des tâches spécifiques. Par exemple ça peut faire la cybersécurité et ce genre de choses. En fait c'est du always-on pour offload le travail qu'on n'a pas envie qu'un humain fasse, surtout à notre époque où on peut faire un nombre illimité d'apps avec l'IA.
-
-Mais il faut au maximum avoir une partie très déterministe aussi : c'est ce qui fait toute la différence entre un wrapper GPT et une vraie app.
-
----
-
-## What it is
-
-`maintain` keeps a solo developer's git repositories maintained.
-Watchers are plain code made of detectors; the same repo gives the same findings, with no model call.
-A finding has a stable id and moves through a state machine until it is fixed, merged, dismissed or handed to the owner.
-Everything the tool does to a repo is written to an append-only audit log.
-A web app and a CLI sit on top of one SQLite database.
-
-## Install and commands
+## First run
 
 ```sh
-nix build .#default      # ./result/bin/maintain, one executable with the web app embedded
-bun install && bun run dev   # or run from source: bun src/cli.ts <command>
+nix build .#default                  # ./result/bin/maintain, one executable with the web app inside
+# or from source: bun install && bun run build  (then ./dist/maintain)
+maintain init ~/Projects
 ```
 
 | Command                                             | What it does                                                           |
@@ -52,9 +43,74 @@ bun install && bun run dev   # or run from source: bun src/cli.ts <command>
 | `maintain watchers [app]`                           | every watcher and detector with its state and last run                 |
 | `maintain digest [--print]`                         | build the digest now; `--print` shows it without sending               |
 | `maintain doctor`                                   | health checks with a fix per failure, exit 1 if a required one fails   |
+`maintain init` walks you through six steps and is safe to run twice:
 
-Every read command takes `--json`; the output is the same shape as the matching API response (`src/api/types.ts`): `add` gives `{added}`, `apps` `{apps}`, `scan` `{runs}`, `status` the status response, `findings` `{findings}`, `show` `{finding}`, `log` `{events}`.
-Exit codes: 0 fine, 1 error, 2 usage. Colour only on a TTY.
+1. Checks the tools it needs (`git`, and optionally `gh`, `nix`, `osv-scanner`, `gitleaks`, `claude`) and says how to get each missing one.
+2. Finds git repositories under the folders you give (the current folder by default), guesses each one's tier and says why, and asks which to watch.
+3. Scans them once and shows what it would do, changing nothing: for example "in auto, 6 fixes would merge alone today (4 lockfile updates, 2 flake updates), 9 would wait for you, 41 findings are only reported".
+4. Asks for a mode per tier or per app (see below).
+5. Sets up notifications (ntfy or a webhook, with a test push you confirm) and the web address used in links.
+6. Offers to keep it running (`maintain install --systemd`, or the home-manager module) and prints how to pause, stop and remove it.
+
+Every prompt has a default and `--yes` takes them all; flags answer the questions without a terminal: `--select`, `--mode`, `--tier-mode side=auto,prod=propose`, `--ntfy`, `--webhook`, `--web-url`, `--systemd`. `maintain init --help` lists them.
+
+**What it will do to your repositories.** Nothing, until you choose a mode. A fix is built in a clone under `$MAINTAIN_HOME/work/<app>` on a branch named `maintain/…`; your working tree and index are never touched. It never merges a fix that has no passing test, never merges on a red CI, never deletes or skips a test to make a fix pass, and never acts while paused.
+
+**Modes.** Each app has one, stored by the tool (never in your repositories), and `maintain apps`, `maintain status` and the web app show it next to the tier and the reason the tier was guessed.
+
+| Mode       | The tool                                                                                         |
+| ---------- | ------------------------------------------------------------------------------------------------ |
+| not chosen | what every new app starts with: scans and reports, fixes nothing, and says so once per tick      |
+| `report`   | the same, chosen on purpose                                                                      |
+| `propose`  | prepares a fix and opens a branch or pull request, and waits for `maintain approve`              |
+| `auto`     | merges alone what a safe recipe changed, with a strong proof and green checks; proposes the rest |
+
+Change it with `maintain mode [<app>… | --all | --tier <tier>] <report|propose|auto>`, or on the app's page in the web app. Tiers: `prod` (something people use: nothing merges without you unless you say so), `side` (a project of yours: `auto` is the recommended mode) and `archived` (only security is watched).
+
+## Stop, pause, uninstall
+
+```sh
+maintain pause                       # nothing runs until `maintain resume`; `maintain pause <app>` for one app
+systemctl --user disable --now maintain   # stop the service (NixOS: disable the home-manager module)
+maintain uninstall                   # remove the unit; add --data to delete the tool's own database and cache
+```
+
+Your repositories are never touched by any of these. A second `maintain daemon` refuses to start and names the process that holds the lock.
+
+## Commands
+
+| Command                                             | What it does                                                         |
+| --------------------------------------------------- | -------------------------------------------------------------------- |
+| `maintain init [<dir>...]`                          | guided first run, see above                                          |
+| `maintain mode [<app>… \| --all \| --tier t] <m>`   | `report`, `propose` or `auto`                                        |
+| `maintain version` / `maintain <command> --help`    | version / the command's options and their valid values               |
+| `maintain uninstall [--data]`                       | remove the unit (and the data)                                       |
+| `maintain add <path>...`                            | register git repositories (twice is a no-op)                         |
+| `maintain apps` / `remove <app>`                    | list or unregister apps                                              |
+| `maintain scan [app...] [--watcher w]`              | run the detectors now                                                |
+| `maintain status`                                   | open findings per severity, last scan, paused                        |
+| `maintain findings [app] [--state s] [--watcher w]` | list findings; `--state` is a state, `active` (default) or `all`     |
+| `maintain show <finding>`                           | one finding with events and attempts; an id prefix works             |
+| `maintain dismiss` / `reopen <finding>`             | ignore a finding / bring it back                                     |
+| `maintain approve` / `reject` / `undo <finding>`    | merge a proposed fix, close it, or revert a merged one               |
+| `maintain fix [<finding> \| --next \| --pending]`   | prove and propose a fix now; `--dry-run` prints the plan only        |
+| `maintain attempts <finding>`                       | every attempt with its proofs                                        |
+| `maintain pause` / `resume [app]`                   | no app means everything                                              |
+| `maintain log [app] [--limit n]`                    | the audit log, oldest first                                          |
+| `maintain serve [--port n] [--host h]`              | web app and JSON API, `127.0.0.1:4680` by default                    |
+| `maintain run`                                      | one tick: scan what is due, then notify                              |
+| `maintain due`                                      | per app and watcher: last run, next run, why                         |
+| `maintain daemon [--interval s]`                    | tick every minute until SIGTERM or SIGINT                            |
+| `maintain install --systemd [--dir d]`              | write the user unit and print the commands to enable it              |
+| `maintain discover <dir>... [--depth 2] [--yes]`    | find git repos and add them after confirmation                       |
+| `maintain tier <app> <tier>`                        | `prod`, `side` or `archived`                                         |
+| `maintain prod add\|list\|remove\|check`            | watch an app in production, public urls only, see Production         |
+| `maintain watchers [app]`                           | every watcher and detector with its state and last run               |
+| `maintain digest [--print]`                         | build the digest now; `--print` shows it without sending             |
+| `maintain doctor`                                   | health checks with a fix per failure, exit 1 if a required one fails |
+
+Every read command takes `--json`: the output is complete before the process exits (pipes are safe), an error is `{ "error": "…" }` on stdout with exit 1, and the shape is the same as as the matching API response (`src/api/types.ts`): `add` gives `{added}`, `apps` `{apps}`, `scan` `{runs}`, `status` the status response, `findings` `{findings}`, `show` `{finding}`, `log` `{events}`.
+Exit codes: 0 fine, 1 error, 2 usage; a bare `maintain` prints help and exits 0. Colour only on a TTY, tables fit 80 columns, app ids match in any case, and `scan` prints one line per app (`--verbose` for the table).
 
 Data lives in `$MAINTAIN_HOME` (default `$XDG_STATE_HOME/maintain`, file `maintain.db`).
 An optional `$XDG_CONFIG_HOME/maintain/config.toml` sets the default policy and an optional `.maintain.toml` at a repo root overrides the policy and tier of that app:
@@ -62,8 +118,7 @@ An optional `$XDG_CONFIG_HOME/maintain/config.toml` sets the default policy and 
 ```toml
 tier = "prod"            # prod | side | archived
 [policy]
-mode = "propose"         # report | propose | auto
-autoMerge = ["deps/patch"]
+autoMerge = ["deps/patch"]        # the mode is stored by the tool: set it with `maintain mode`
 maxFixesPerDay = 5
 maxAttempts = 2
 budgetUsdPerFix = 2
@@ -77,7 +132,7 @@ maxChangedLines = 400       # also maxFiles, dailyBudgetUsd, dailyAttempts, back
 
 Top-level keys such as `tier` go before the tables.
 
-An invalid global file is an error that names the key. An invalid `.maintain.toml` only takes that app out of the tick: `status`, `apps` and `/api/status` list the app with the error, and a `hygiene/config-invalid` finding names the key.
+An unknown key or table in the global file is an error that names it (`maintain doctor` reports it too). An invalid `.maintain.toml` only takes that app out of the tick: `status`, `apps` and `/api/status` list the app with the error, and a `hygiene/config-invalid` finding names the key.
 
 ## Running it always on
 
@@ -92,19 +147,22 @@ systemctl --user daemon-reload
 systemctl --user enable --now maintain.service
 ```
 
-**home-manager.** The flake exports `homeManagerModules.default`; `settings` is written to `config.toml`:
+The unit's `PATH` holds only the folders where `doctor` found each tool (`git`, `gh`, `nix`, `osv-scanner`, `gitleaks`, `claude`, `sh` and the toolchains `bun`, `node`, `npm`, `pnpm`, `cargo`, `go`, `uv`, `python3`), not your whole shell `PATH`. It carries `MAINTAIN_HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `GH_CONFIG_DIR` and `CLAUDE_CONFIG_DIR` when they are set, and points at the executable by its name on `PATH` when that is the same file, so a rebuild or a new nix store path keeps working.
+
+**home-manager.** The flake exports `homeManagerModules.default`; `settings` is written to `config.toml` and `extraPackages` makes up the service's `PATH` (default: git, gh, nix, coreutils, bash):
 
 ```nix
 {
   imports = [ inputs.maintain.homeManagerModules.default ];
   services.maintain = {
     enable = true;
+    extraPackages = with pkgs; [ git gh nix claude-code bun nodejs ];
     settings.notify.digestHour = 8;
   };
 }
 ```
 
-`maintain doctor` (and `GET /api/health`) checks git, gh, nix, osv-scanner, gitleaks, claude (and whether `ANTHROPIC_API_KEY` would override your subscription), the database, the age of the last tick, the lock and the disk under `$MAINTAIN_HOME`.
+`maintain doctor` (and `GET /api/health`) checks git (required), gh, nix, osv-scanner, gitleaks and claude (optional: a missing one is marked optional, not failed), says which gh config dir and which claude login it read, whether `ANTHROPIC_API_KEY` would override your subscription, `config.toml`, the database, the age of the last tick, the lock and the disk under `$MAINTAIN_HOME`.
 
 ## Schedules
 
@@ -168,7 +226,11 @@ A change of the deployed version writes "deploy of <app> detected: 0.6.9 → 0.7
 
 ## Notifications
 
-At most one digest a day, at `digestHour` local time (default 9), built by code from the events since the last digest, in this order: needs you (proposed, needs_you), merged alone, failed, new findings high or above, then one counts line. Nothing changed means nothing sent. Immediate pushes exist only for a new critical, a revert, and a needs_you on a `prod` app; a finding is pushed once per reason. A failed send is retried on the next tick and recorded. `heartbeat = true` sends a short alive line when a week passes with nothing sent.
+The first scan of an app is a baseline: it sends nothing at once, and the first digest has at most one line per app plus the three most worthwhile things. After that:
+
+- **Digest:** at most one a day, at `digestHour` local time (default 9), built by code from the events since the last one, ranked by severity then tier, in plain words. Sections: needs you, merged alone, failed, new findings. Each section is capped at 5 lines, then "and 12 more" with a link to the web app. A check that could not run is one line ("3 checks could not run on 12 apps: gh is not logged in"). Nothing changed means nothing sent.
+- **Immediate pushes:** only for a new critical, a revert, and a needs_you on a `prod` app; grouped per app in each tick, and a finding is pushed once per reason.
+- A failed send is retried on the next tick and recorded. `heartbeat = true` sends a short alive line when a week passes with nothing sent; the first tick's heartbeat does not use up that day's digest.
 
 ```toml
 [web]
@@ -212,7 +274,7 @@ The steps, each one an audit event, each gate a row of the attempt's proofs:
 Then it proposes or merges, failing closed:
 
 - With a GitHub remote it pushes the branch and opens a pull request whose body lists what was found, the fix, the proofs, the diff stat and how to undo it. Without one it pushes the branch to your repo as a ref only.
-- It merges alone only when the policy mode is `auto`, the kind is in `autoMerge`, the proof is `strong`, every gate is green, and the pull request checks are green (or the repo has no workflow). Default modes: `prod` and `side` auto, `archived` report. Default `autoMerge`: patch and minor dependency updates, stale flake inputs, lockfile drift, vulnerabilities with a deterministic fix. Your config overrides all of it.
+- It merges alone only when the policy mode is `auto`, the kind is in `autoMerge`, the proof is `strong`, every gate is green, and the pull request checks are green (or the repo has no workflow). An app has no mode until you choose one. Default `autoMerge`: patch and minor dependency updates, stale flake inputs, lockfile drift, vulnerabilities with a deterministic fix. Your config overrides all of it.
 - Without a remote it merges by pushing to the default branch only when that branch is not checked out in your repo, or by `git merge --ff-only` only when your checkout is clean. Otherwise the finding goes to `needs_you` with the command to run.
 - `approve` merges a proposed fix through the same checks minus the policy mode. `reject [--reason]` closes it and the finding is not retried without a `fix`. `undo [--reason]` reverts the merge. The reason is stored, shown by `maintain show`, and given to the next agent attempt as data.
 - After a merge it did alone, the tool reads the default branch CI for the merged commit. A red run within 24 hours, with no human commit since, reverts it by itself, holds the finding and flags it `needs_you`. A green run closes the watch. An app with no CI has no watch, and the pull request says so.
@@ -437,3 +499,17 @@ Try it on a repo without touching it: `MAINTAIN_HOME=$(mktemp -d) maintain add .
 ### Checks
 
 `bun run check` runs lint (oxlint), typecheck (tsc and svelte-check), the format check, `bun test` and the UI build. `bun run e2e` builds the UI and runs the Playwright specs in chromium at 1280×800 and 390×844; off CI it enters `nix develop .#e2e` for the browsers.
+
+## Where it comes from
+
+The idea, in the owner's words (in French):
+
+> Maintenance des apps.
+>
+> Nouveau projet qui permet d'automatiquement maintenir ses apps vibecodées avec l'IA. Ça fait la maintenance.
+>
+> Je pense qu'on devrait lancer quelque chose d'encore plus loin, pour avoir toujours des agents connectés en background sessions qui effectuent des tâches spécifiques. Par exemple ça peut faire la cybersécurité et ce genre de choses. En fait c'est du always-on pour offload le travail qu'on n'a pas envie qu'un humain fasse, surtout à notre époque où on peut faire un nombre illimité d'apps avec l'IA.
+>
+> Mais il faut au maximum avoir une partie très déterministe aussi : c'est ce qui fait toute la différence entre un wrapper GPT et une vraie app.
+>
+> ---
