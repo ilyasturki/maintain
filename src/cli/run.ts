@@ -243,6 +243,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                                     a.stacks.join(',') || '-',
                                     a.remote ?? '-',
                                     a.path,
+                                    a.tierReasons.join('; '),
                                 ]),
                             ),
                     )

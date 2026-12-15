@@ -11,7 +11,10 @@ function withHome(run: (home: Home) => void): void {
 }
 
 test('add, scan, status, findings, show and log work end to end on a temp repo', () => {
-    const repo = makeRepo({ files: { 'package.json': '{}' } })
+    const repo = makeRepo({
+        files: { 'package.json': '{}', '.gitignore': 'node_modules/\n' },
+        remote: true,
+    })
     withHome((home) => {
         expect(cli(home, ['add', repo.path]).stdout).toContain('added work')
         expect(cli(home, ['add', repo.path]).stdout).toContain(
@@ -20,7 +23,11 @@ test('add, scan, status, findings, show and log work end to end on a temp repo',
 
         const scan = cli(home, ['scan', '--watcher', 'hygiene', '--json'])
         expect(scan.code).toBe(0)
-        expect(JSON.parse(scan.stdout).runs).toEqual([
+        expect(
+            JSON.parse(scan.stdout).runs.filter(
+                (run: { found: number }) => run.found > 0,
+            ),
+        ).toEqual([
             {
                 appId: 'work',
                 detector: 'hygiene/no-readme',

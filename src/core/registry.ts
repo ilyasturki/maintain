@@ -5,6 +5,7 @@ import type { Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { recordEvent } from './events.ts'
 import { resolvePolicy } from './policy.ts'
+import { collectTierSignals, guessTier } from './tier.ts'
 import {
     type Json,
     type Policy,
@@ -114,6 +115,20 @@ async function defaultBranch(ctx: Ctx, root: string): Promise<string> {
     return head ?? 'main'
 }
 
+async function remoteHomepage(ctx: Ctx, repo: string): Promise<string | null> {
+    try {
+        const result = await ctx.exec(
+            'gh',
+            ['api', `repos/${repo}`, '--jq', '.homepage'],
+            { timeoutMs: 10_000 },
+        )
+        const homepage = result.stdout.trim()
+        return result.code === 0 && homepage ? homepage : null
+    } catch {
+        return null
+    }
+}
+
 function slugify(name: string): string {
     const slug = name
         .toLowerCase()
@@ -146,14 +161,24 @@ export async function addApp(
     let id = base
     for (let n = 2; db.query('SELECT 1 FROM apps WHERE id = ?').get(id); n++)
         id = `${base}-${n}`
+    const parsedRemote = remoteUrl ? parseRemote(remoteUrl) : null
+    const guess = guessTier(
+        await collectTierSignals(
+            ctx,
+            root,
+            parsedRemote && /github\.com/.test(remoteUrl ?? '') ?
+                await remoteHomepage(ctx, parsedRemote)
+            :   null,
+        ),
+    )
     const app: App = {
         id,
         name,
         path: root,
-        remote: remoteUrl ? parseRemote(remoteUrl) : null,
+        remote: parsedRemote,
         defaultBranch: await defaultBranch(ctx, root),
         stacks: await detectStacks(ctx, root),
-        tier: 'side',
+        tier: guess.tier,
         policy: {},
         paused: false,
         addedAt: ctx.now().toISOString(),
@@ -179,7 +204,11 @@ export async function addApp(
             findingId: null,
             actor: 'user',
             action: 'app_added',
-            detail: { path: app.path, stacks: app.stacks } as Json,
+            detail: {
+                path: app.path,
+                stacks: app.stacks,
+                tierGuess: guess,
+            } as Json,
         })
     })()
     return { app, created: true }

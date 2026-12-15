@@ -40,6 +40,7 @@ export type AppSummary = {
     defaultBranch: string
     stacks: Stack[]
     tier: Tier
+    tierReasons: string[]
     paused: boolean
     addedAt: string
     openFindings: SeverityCounts

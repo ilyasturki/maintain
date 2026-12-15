@@ -50,6 +50,20 @@ export async function appSummary(env: QueryEnv, app: App): Promise<AppSummary> {
             'SELECT MAX(finished_at) AS at FROM runs WHERE app_id = ? AND ok = 1',
         )
         .get(app.id)
+    const added = env.db
+        .query<{ detail: string }, [string]>(
+            `SELECT detail FROM events WHERE app_id = ? AND action = 'app_added' ORDER BY id LIMIT 1`,
+        )
+        .get(app.id)
+    const guess = (
+        JSON.parse(added?.detail ?? 'null') as {
+            tierGuess?: { tier: string; reasons: string[] }
+        } | null
+    )?.tierGuess
+    const tierReasons =
+        guess && guess.tier === tier ? guess.reasons
+        : tier === app.tier ? []
+        : ['set in .maintain.toml']
     return {
         id: app.id,
         name: app.name,
@@ -58,6 +72,7 @@ export async function appSummary(env: QueryEnv, app: App): Promise<AppSummary> {
         defaultBranch: app.defaultBranch,
         stacks: app.stacks,
         tier,
+        tierReasons,
         paused: app.paused,
         addedAt: app.addedAt,
         openFindings: countsFor(env.db, app.id),
