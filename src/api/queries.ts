@@ -526,8 +526,7 @@ export async function getInbox(env: QueryEnv): Promise<InboxResponse> {
                     && ['deterministic', 'agent'].includes(finding.fix)
                     && finding.state === 'open'
                     && !finding.hold
-                )
-                && !needsYou.some((item) => item.id === finding.id),
+                ) && !needsYou.some((item) => item.id === finding.id),
         )
     const attention = attentionRows(serious, settings)
 
