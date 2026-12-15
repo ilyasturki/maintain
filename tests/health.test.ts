@@ -2,7 +2,8 @@ import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { realCtx } from '../src/core/ctx.ts'
+import { execKey, realCtx } from '../src/core/ctx.ts'
+import { sandboxProbeArgv } from '../src/fix/sandbox.ts'
 import { type Db, openDb } from '../src/core/db.ts'
 import { setMeta } from '../src/core/meta.ts'
 import { addApp } from '../src/core/registry.ts'
@@ -26,6 +27,7 @@ afterEach(() => {
 })
 
 const NOW = new Date('2026-03-02T12:00:00.000Z')
+const PROBE = execKey('bwrap', sandboxProbeArgv())
 
 const TOOLS: Record<string, FakeExecHandler> = {
     'git --version': { stdout: 'git version 2.50.0\n' },
@@ -34,8 +36,7 @@ const TOOLS: Record<string, FakeExecHandler> = {
     'nix --version': { stdout: 'nix (Nix) 2.30\n' },
     'osv-scanner --version': { stdout: 'osv-scanner 2.0\n' },
     'gitleaks version': { stdout: '8.28\n' },
-    'bwrap --unshare-pid --unshare-ipc --unshare-net --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp /bin/sh -c true':
-        {},
+    [PROBE]: {},
     'gitleaks --version': { stdout: '8.28\n' },
     'claude --version': { stdout: '2.1.0 (Claude Code)\n' },
     'claude auth status': {
@@ -65,11 +66,7 @@ test('doctor says whether the sandbox is active', async () => {
     const on = await doctor(TOOLS)
     expect(row(on, 'sandbox').ok).toBe(true)
     expect(row(on, 'sandbox').detail).toContain('active')
-    const {
-        'bwrap --unshare-pid --unshare-ipc --unshare-net --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp /bin/sh -c true':
-            _,
-        ...without
-    } = TOOLS
+    const { [PROBE]: _, ...without } = TOOLS
     const off = await doctor(without)
     expect(row(off, 'sandbox').ok).toBe(false)
     expect(row(off, 'sandbox').detail).toContain('inactive')

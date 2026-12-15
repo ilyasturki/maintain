@@ -15,7 +15,12 @@ import { FixError } from '../src/fix/env.ts'
 import { syncClone } from '../src/fix/clone.ts'
 import { attemptFix } from '../src/fix/index.ts'
 import { git, gitOut } from '../src/fix/git.ts'
-import { NEEDS_SANDBOX, cloneCtx } from '../src/fix/sandbox.ts'
+import {
+    NEEDS_SANDBOX,
+    cloneCtx,
+    sandboxAvailable,
+} from '../src/fix/sandbox.ts'
+import { realCtx } from '../src/core/ctx.ts'
 import { getFinding } from '../src/core/finding.ts'
 import {
     type World,
@@ -27,24 +32,7 @@ import {
     staleVersion,
 } from './fixkit.ts'
 
-const bwrapWorks =
-    Bun.which('bwrap') !== null
-    && Bun.spawnSync([
-        'bwrap',
-        '--unshare-pid',
-        '--unshare-ipc',
-        '--unshare-net',
-        '--ro-bind',
-        '/',
-        '/',
-        '--dev',
-        '/dev',
-        '--proc',
-        '/proc',
-        '--tmpfs',
-        '/tmp',
-        'true',
-    ]).exitCode === 0
+const bwrapWorks = await sandboxAvailable(realCtx({ quiet: true }))
 const sandboxed = test.skipIf(!bwrapWorks)
 
 let world: World | null = null

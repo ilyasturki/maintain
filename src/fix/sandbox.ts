@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Ctx, ExecOptions } from '../core/ctx.ts'
 import { allowsUnsandboxed } from '../core/policy.ts'
@@ -69,31 +70,30 @@ export function commandEnv(
     return out
 }
 
-const PROBE_ARGV = [
-    '--unshare-pid',
-    '--unshare-ipc',
-    '--unshare-net',
-    '--ro-bind',
-    '/',
-    '/',
-    '--dev',
-    '/dev',
-    '--proc',
-    '/proc',
-    '--tmpfs',
-    '/tmp',
-    '/bin/sh',
-    '-c',
-    'true',
-]
+export function sandboxProbeArgv(): string[] {
+    const dir = join(tmpdir(), 'maintain-sandbox-probe')
+    const cwd = join(dir, 'cwd')
+    const scratch = join(dir, 'scratch')
+    mkdirSync(cwd, { recursive: true })
+    mkdirSync(scratch, { recursive: true })
+    return bwrapArgv('/bin/sh', ['-c', 'true'], {
+        cwd,
+        scratch,
+        network: false,
+        realHome: process.env.HOME,
+        path: process.env.PATH,
+    })
+}
 
 const probed = new WeakMap<Ctx, Promise<boolean>>()
 
 export function sandboxAvailable(ctx: Ctx): Promise<boolean> {
     let result = probed.get(ctx)
     if (!result) {
-        result = ctx
-            .exec('bwrap', PROBE_ARGV, { timeoutMs: 10_000 })
+        result = Promise.resolve()
+            .then(() =>
+                ctx.exec('bwrap', sandboxProbeArgv(), { timeoutMs: 10_000 }),
+            )
             .then((r) => r.code === 0)
             .catch(() => false)
         probed.set(ctx, result)
