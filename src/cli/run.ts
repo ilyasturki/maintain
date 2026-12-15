@@ -526,9 +526,9 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                                 runs.map((r) => [
                                     label(r.appId),
                                     r.detector,
-                                    r.ok ?
-                                        `${r.found} found`
-                                    :   paint(
+                                    r.skipped ? `skipped: ${r.skipped}`
+                                    : r.ok ? `${r.found} found`
+                                    : paint(
                                             style,
                                             'red',
                                             `failed: ${plainReason(r.error)}`,
@@ -538,7 +538,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                             )
                         return scanSummary(runs)
                     })
-                    return runs.some((r) => !r.ok) ? 1 : 0
+                    return runs.length > 0 && runs.every((r) => !r.ok) ? 1 : 0
                 }
                 case 'status': {
                     const status = await getStatus(env)
@@ -1584,10 +1584,15 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
             io.err(`maintain: ${error.message}\n`)
             return 2
         }
+        if (known) {
+            io.err(`maintain: ${(error as Error).message}\n`)
+            return 1
+        }
+        const message = error instanceof Error ? error.message : String(error)
         io.err(
-            known ?
-                `maintain: ${(error as Error).message}\n`
-            :   `maintain: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`,
+            io.env.MAINTAIN_DEBUG === '1' ?
+                `maintain: ${error instanceof Error ? (error.stack ?? message) : message}\n`
+            :   `maintain: ${message.split('\n')[0]}\nThis was not expected. Run it again with MAINTAIN_DEBUG=1 to see where it happened.\n`,
         )
         return 1
     }
@@ -1634,7 +1639,7 @@ function scanSummary(runs: RunSummary[]): string {
     const perApp = new Map<string, { checks: number; found: number }>()
     for (const run of runs) {
         const row = perApp.get(run.appId) ?? { checks: 0, found: 0 }
-        if (run.ok) {
+        if (run.ok && !run.skipped) {
             row.checks++
             row.found += run.found
         }
@@ -1645,6 +1650,11 @@ function scanSummary(runs: RunSummary[]): string {
             `${id}: ${row.found} finding${row.found === 1 ? '' : 's'} from ${row.checks} check${row.checks === 1 ? '' : 's'}`,
     )
     lines.push(...couldNotRunLines(runs).map((l) => wrap(l)))
+    const checks = [...perApp.values()].reduce((n, r) => n + r.checks, 0)
+    const found = [...perApp.values()].reduce((n, r) => n + r.found, 0)
+    lines.push(
+        `${plural(found, 'finding')} from ${plural(checks, 'check')} on ${plural(perApp.size, 'app')}`,
+    )
     return lines.join('\n')
 }
 

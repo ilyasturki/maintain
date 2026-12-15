@@ -249,7 +249,7 @@ export async function runInit(
         },
     }
     const runs = await scan(db, quiet, apps, { detectors: DETECTORS })
-    const failed = runs.filter((r) => !r.ok).length
+    const failed = runs.filter((r) => !r.ok || r.skipped).length
     const total = runs.reduce((sum, r) => sum + r.found, 0)
     say(`  ${plural(total, 'finding')} on ${plural(apps.length, 'app')}`)
     if (failed > 0)

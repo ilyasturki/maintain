@@ -24,6 +24,16 @@ export type RunSummary = {
     ok: boolean
     found: number
     error: string | null
+    skipped: string | null
+}
+
+export function missingTool(error: string): string | null {
+    const line = error.split('\n')[0] ?? ''
+    return (
+        /Executable not found in \$PATH: "([^"]+)"/.exec(line)?.[1]
+        ?? /^([\w.-]+) is not installed/.exec(line)?.[1]
+        ?? null
+    )
 }
 
 const DEFAULT_TIMEOUT_MS = 120_000
@@ -109,6 +119,7 @@ async function runDetector(
         ok: false,
         found: 0,
         error: null,
+        skipped: null,
     }
     try {
         const reported = await withTimeout(
@@ -153,8 +164,16 @@ async function runDetector(
         })()
         summary.ok = true
     } catch (error) {
-        summary.error = error instanceof Error ? error.message : String(error)
-        ctx.log('warn', `${detector.id} on ${app.id}: ${summary.error}`)
+        const message = error instanceof Error ? error.message : String(error)
+        const tool = missingTool(message)
+        if (tool) {
+            summary.ok = true
+            summary.skipped = `${tool} is not installed`
+            summary.error = summary.skipped
+        } else {
+            summary.error = message
+            ctx.log('warn', `${detector.id} on ${app.id}: ${summary.error}`)
+        }
     }
     db.query(
         'UPDATE runs SET finished_at = ?, ok = ?, error = ?, found = ? WHERE id = ?',
@@ -162,7 +181,7 @@ async function runDetector(
         ctx.now().toISOString(),
         summary.ok ? 1 : 0,
         summary.error,
-        summary.ok ? summary.found : null,
+        summary.ok && !summary.skipped ? summary.found : null,
         runId,
     )
     return summary

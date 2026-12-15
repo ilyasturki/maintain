@@ -38,6 +38,7 @@ test('add, scan, status, findings, show and log work end to end on a temp repo',
                 ok: true,
                 found: 1,
                 error: null,
+                skipped: null,
             },
         ])
 

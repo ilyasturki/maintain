@@ -196,13 +196,23 @@ export function couldNotRunLines(
     runs: {
         ok: boolean
         error?: string | null
+        skipped?: string | null
         detector: string
+        watcher?: string
         appId: string
     }[],
 ): string[] {
     const out: string[] = []
     const causes = new Map<string, { checks: Set<string>; apps: Set<string> }>()
+    const skips = new Map<string, Set<string>>()
     for (const run of runs) {
+        if (run.skipped) {
+            const key = `${run.watcher ?? 'some'} checks skipped|${run.skipped}`
+            const apps = skips.get(key) ?? new Set<string>()
+            apps.add(run.appId)
+            skips.set(key, apps)
+            continue
+        }
         if (run.ok) continue
         const reason = plainReason(run.error ?? null)
         const cause = causes.get(reason) ?? {
@@ -215,7 +225,11 @@ export function couldNotRunLines(
     }
     for (const [reason, cause] of causes)
         out.push(
-            `${cause.checks.size} check${cause.checks.size === 1 ? '' : 's'} could not run on ${cause.apps.size} app${cause.apps.size === 1 ? '' : 's'}: ${reason}`,
+            `${plural(cause.checks.size, 'check')} could not run on ${plural(cause.apps.size, 'app')}: ${reason}`,
         )
+    for (const [key, apps] of skips) {
+        const [what, why] = key.split('|')
+        out.push(`${what} on ${plural(apps.size, 'app')}: ${why}`)
+    }
     return out
 }

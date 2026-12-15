@@ -1,5 +1,6 @@
 import type { Db } from '../core/db.ts'
 import { listAttempts } from '../core/attempts.ts'
+import { missingTool } from '../core/scan.ts'
 import type { Finding } from '../core/finding.ts'
 
 export function findingLink(
@@ -45,7 +46,7 @@ export function plainReason(error: string | null): string {
     const line = (error ?? 'unknown error').split('\n')[0] ?? ''
     if (/not logged in|gh auth login|Bad credentials|HTTP 401/i.test(line))
         return 'gh is not logged in'
-    const missing = /Executable not found in \$PATH: "([^"]+)"/.exec(line)
-    if (missing) return `${missing[1]} is not installed`
+    const tool = missingTool(line)
+    if (tool) return `${tool} is not installed`
     return line.replace(/^[\w/.-]+ on [\w./-]+: /, '').slice(0, 100)
 }
