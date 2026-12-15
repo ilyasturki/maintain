@@ -31,7 +31,7 @@ import {
 import { type App, listApps } from '../core/registry.ts'
 import type { FindingState, Outcome, Policy, Tier } from '../core/types.ts'
 import { commitMessage, prBody } from './body.ts'
-import { branchFor, discardBranch, prepareClone } from './clone.ts'
+import { branchFor, discardBranch, prepareClone, targetApp } from './clone.ts'
 import { checkEligibility, isPaused, tierDefaults } from './eligibility.ts'
 import { CI_ENV, FixError, type FixEnv } from './env.ts'
 import { cloneCtx, sandboxActive } from './sandbox.ts'
@@ -164,7 +164,7 @@ export async function attemptFix(
         reason,
         attempt: null,
     })
-    const app = appById(env, finding.appId)
+    const app = targetApp(appById(env, finding.appId), finding)
     const { policy, tier, modeChosen } = await resolvePolicy(
         ctx,
         app,
@@ -351,7 +351,7 @@ async function runLocked(
             dir,
             repo.verify,
             app.stacks,
-            proofFocus(finding.kind),
+            proofFocus(finding),
         )
         const verifyText = displayCommand(command.argv)
         const timeout = limits.proofTimeoutMinutes * 60_000

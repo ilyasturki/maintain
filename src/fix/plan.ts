@@ -6,6 +6,7 @@ import { tierDefaults } from '../core/policy-defaults.ts'
 import { loadGlobalSettings } from '../daemon/global.ts'
 import { buildLimits } from '../review/build.ts'
 import { appById, parkedUntil } from './attempt.ts'
+import { targetApp } from './clone.ts'
 import { branchFor } from './clone.ts'
 import { checkEligibility } from './eligibility.ts'
 import { FixError, type FixEnv } from './env.ts'
@@ -39,7 +40,7 @@ export async function planFix(
 ): Promise<Plan> {
     const finding = getFinding(env.db, findingId)
     if (!finding) throw new FixError(`no finding ${findingId}`)
-    const app = appById(env, finding.appId)
+    const app = targetApp(appById(env, finding.appId), finding)
     const resolved = await resolvePolicy(
         env.ctx,
         app,
@@ -77,7 +78,7 @@ export async function planFix(
         app.path,
         repo.verify,
         app.stacks,
-        proofFocus(finding.kind),
+        proofFocus(finding),
     )
     const how = finding.fix === 'agent' || !finding.recipe ? 'agent' : 'recipe'
     const parked = how === 'agent' ? parkedUntil(env) : null

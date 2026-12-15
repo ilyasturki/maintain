@@ -6,7 +6,7 @@ import { isPaused } from './eligibility.ts'
 import type { FixEnv } from './env.ts'
 import { git, gitOut } from './git.ts'
 import { acquireLock } from './lock.ts'
-import { prepareClone, syncClone } from './clone.ts'
+import { prepareClone, syncClone, targetApp } from './clone.ts'
 import { approveBotPr } from './merge-pr.ts'
 import { reprove } from './reprove.ts'
 import {
@@ -463,7 +463,7 @@ export async function processIntent(
             status: 'skipped',
             reason: 'no intent',
         }
-    const app = appById(env, finding.appId)
+    const app = targetApp(appById(env, finding.appId), finding)
     switch (finding.intent) {
         case 'approve':
             if (finding.fix === 'feature' && finding.state !== 'proposed')

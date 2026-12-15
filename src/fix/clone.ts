@@ -1,8 +1,17 @@
 import { existsSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import type { Finding } from '../core/finding.ts'
 import type { App } from '../core/registry.ts'
 import { FixError, type FixEnv } from './env.ts'
 import { git, gitOut, readOwnerOut } from './git.ts'
+
+export function targetApp(app: App, finding: Finding): App {
+    if (finding.detector !== 'ci/update-branch-red') return app
+    const branch = (finding.evidence as { branch?: unknown } | null)?.branch
+    return typeof branch === 'string' && branch ?
+            { ...app, defaultBranch: branch }
+        :   app
+}
 
 export type Prepared = { dir: string; base: string; baseRef: string }
 

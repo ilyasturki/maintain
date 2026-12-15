@@ -6,7 +6,7 @@ import {
 } from '../core/finding.ts'
 import { type App, listApps } from '../core/registry.ts'
 import { note } from './attempt.ts'
-import { syncClone } from './clone.ts'
+import { syncClone, targetApp } from './clone.ts'
 import { isPaused } from './eligibility.ts'
 import type { FixEnv } from './env.ts'
 import { git } from './git.ts'
@@ -227,8 +227,9 @@ export async function watchMerged(env: FixEnv): Promise<WatchResult[]> {
     for (const row of rows) {
         const current = getFinding(env.db, row.id)
         if (!current?.mergedSha) continue
-        const app = apps.find((a) => a.id === current.appId)
-        if (!app?.remote) continue
+        const owner = apps.find((a) => a.id === current.appId)
+        if (!owner?.remote) continue
+        const app = targetApp(owner, current)
         const lock = acquireLock(
             `${env.home}/work/${app.id}.lock`,
             env.ctx.now(),

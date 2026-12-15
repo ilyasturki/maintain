@@ -57,7 +57,7 @@ export async function reprove(
             dir,
             repo.verify,
             app.stacks,
-            proofFocus(finding.kind),
+            proofFocus(finding),
         )
         await installDependencies(installCtx, dir, timeout)
         let baseline: ProofRun | null = null

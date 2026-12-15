@@ -13,7 +13,11 @@ type Table = Record<string, unknown>
 const isTable = (value: unknown): value is Table =>
     typeof value === 'object' && value !== null && !Array.isArray(value)
 
-function npmInstallRecipe(pm: string, dir: string, lock: string): Recipe {
+export function npmInstallRecipe(
+    pm: string,
+    dir: string,
+    lock: string,
+): Recipe {
     const command =
         pm === 'npm' ? ['npm', 'install', '--package-lock-only']
         : pm === 'pnpm' ? ['pnpm', 'install', '--lockfile-only']

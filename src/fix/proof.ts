@@ -2,13 +2,24 @@ import { join } from 'node:path'
 import type { Ctx } from '../core/ctx.ts'
 import { CI_ENV } from './env.ts'
 
-export const proofFocus = (kind: string): 'nix' | undefined =>
-    kind === 'flake-input-stale' || kind === 'nix-hash-stale' ?
+export const proofFocus = (finding: {
+    kind: string
+    evidence: unknown
+}): 'nix' | undefined =>
+    (
+        finding.kind === 'flake-input-stale'
+        || finding.kind === 'nix-hash-stale'
+        || (finding.kind === 'update-branch-red'
+            && (finding.evidence as { cause?: unknown } | null)?.cause
+                === 'nix-hash')
+    ) ?
         'nix'
     :   undefined
 
 export const failsBefore = (detector: string): boolean =>
-    detector === 'ci/red' || detector === 'deps/nix-hash-stale'
+    detector === 'ci/red'
+    || detector === 'ci/update-branch-red'
+    || detector === 'deps/nix-hash-stale'
 
 export type Strength = 'strong' | 'weak' | 'none'
 

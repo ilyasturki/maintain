@@ -153,7 +153,7 @@ export type World = {
     detectors: Detector[]
     withRemote(): void
     scanAll(): Promise<void>
-    findingId(): string
+    findingId(detector?: string): string
     owner(): string
     cleanup(): void
 }
@@ -257,12 +257,12 @@ cat "$d/$mode.json"
         async scanAll() {
             await scan(db, ctx, [world.app], { detectors })
         },
-        findingId() {
+        findingId(detector = 'deps/outdated') {
             const row = db
-                .query<{ id: string }, []>(
-                    "SELECT id FROM findings WHERE detector = 'deps/outdated' LIMIT 1",
+                .query<{ id: string }, [string]>(
+                    'SELECT id FROM findings WHERE detector = ? LIMIT 1',
                 )
-                .get()
+                .get(detector)
             if (!row) throw new Error('no finding')
             return row.id
         },

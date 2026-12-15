@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { listAttempts } from '../src/core/attempts.ts'
 import { getFinding, setIntent } from '../src/core/finding.ts'
 import { setGlobalPause } from '../src/core/meta.ts'
+import type { Detector } from '../src/core/detector.ts'
 import type { Recipe } from '../src/core/recipe.ts'
 import {
     attemptFix,
@@ -611,4 +612,44 @@ test('the queue consumes intents first, then fixes open findings', async () => {
     expect(getFinding(w.db, id)?.state).toBe('merged')
     const again = await processQueue(w.ctx, w.env)
     expect(again.attempts).toEqual([])
+})
+
+test('a fix for an update branch is built on that branch and approve merges it there, not into main', async () => {
+    const onBranch: Detector = {
+        id: 'ci/update-branch-red',
+        watcher: 'ci',
+        title: 'Update branches do not keep failing',
+        applies: () => true,
+        async run() {
+            return [
+                {
+                    kind: 'update-branch-red',
+                    subject: 'update/packages',
+                    severity: 'low',
+                    title: 'Update branch update/packages has failed',
+                    detail: 'its lockfile is stale',
+                    evidence: { branch: 'update/packages', cause: 'lockfile' },
+                    fix: 'deterministic',
+                    recipe: VERSION_RECIPE,
+                },
+            ]
+        },
+    }
+    const w = await setup({
+        config: `${VERIFY}[policy]\nmode = "propose"\n`,
+        detectors: [onBranch],
+    })
+    w.repo.git('checkout', '-q', '-b', 'update/packages', 'main')
+    w.repo.commit('chore: bump', { 'latest.txt': '2.0.0\n' })
+    w.repo.git('push', '-q', 'origin', 'update/packages')
+    w.repo.git('checkout', '-q', 'wip')
+    const id = w.findingId('ci/update-branch-red')
+    const result = await attemptFix(w.env, id)
+    expect(result.status).toBe('proposed')
+    const base = getFinding(w.db, id)?.branch as string
+    expect(w.repo.git('show', `${base}:VERSION`).trim()).toBe('2.0.0')
+    setIntent(w.db, id, 'approve', { actor: 'user', now: w.ctx.now() })
+    expect((await processIntent(w.env, id)).status).toBe('done')
+    expect(w.repo.git('show', 'update/packages:VERSION').trim()).toBe('2.0.0')
+    expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.0')
 })
