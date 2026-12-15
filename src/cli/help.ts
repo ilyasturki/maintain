@@ -1,3 +1,5 @@
+import { COMPARES } from '../core/prod-config.ts'
+import { REVIEW_KINDS } from '../review/types.ts'
 import { MODES, SEVERITIES, STATES, TIERS, WATCHERS } from '../core/types.ts'
 
 const list = (values: readonly string[]): string => values.join(', ')
@@ -81,9 +83,9 @@ MAINTAIN_TOKEN or a [web] token in config.toml.`,
 
 One tick now: scan what is due, check production, fix what is allowed, run a
 review when one is due, then notify.`,
-    due: `maintain due
+    due: `maintain due [<app>] [--json]
 
-What runs when: last run, next run and why.`,
+What runs when: last run, next run and why, one line per app and watcher.`,
     daemon: `maintain daemon [--interval seconds]
 
 Run a tick every minute (or every --interval seconds) until stopped. Only one
@@ -148,6 +150,28 @@ Send the digest now, or only print it.`,
 
 Check the tools and the state the tool needs. Optional tools are marked
 optional and never fail the check.`,
+    prod: `maintain prod add <app> [<url>] [--path p]... [--expect text]
+                         [--version-path p] [--version-key k] [--compare c] [--yes]
+maintain prod list | remove <app> | check <app>
+
+Watch an app that is live: the tool probes its address and compares the
+running version with the repository. Without a url, add offers the homepage
+from package.json and needs --yes to accept it.
+  add     start watching (a plain http address is refused)
+  list    every watched app
+  remove  stop watching
+  check   probe now, one line per probe
+  --compare   one of: ${list(COMPARES)} (default package)`,
+    review: `maintain review <app> [--kind k] [--dry-run]
+
+Ask an agent to read the app and propose findings, once, now. --dry-run
+prints what would be sent, from the registered path, and changes nothing:
+no network, no clone, no cost.
+  --kind   one of: ${list(REVIEW_KINDS)} (default: all three)`,
+    reviews: `maintain reviews [<app>] [--json]
+
+Past reviews, newest first, with what each kept, dropped and cost, and the
+month's spend against the budget.`,
     version: `maintain version
 
 Print the version.`,

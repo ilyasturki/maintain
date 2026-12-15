@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { runAgent } from '../agent/run.ts'
+import { UserError } from '../core/errors.ts'
 import { recordEvent } from '../core/events.ts'
 import { getFinding, transition, upsertDetected } from '../core/finding.ts'
 import { getMeta, setMeta } from '../core/meta.ts'
@@ -181,23 +182,32 @@ export async function runReview(
                 `the monthly review budget of ${settings.budgetUsdPerMonth} $ is spent (${spent.toFixed(2)} $ this month)`,
             )
     }
-    const lock = acquireLock(`${reviewDir(env, app)}.lock`, ctx.now())
-    if (!lock) return refused('another review is running on this app')
+    const lock =
+        dry ? null : acquireLock(`${reviewDir(env, app)}.lock`, ctx.now())
+    if (!dry && !lock) return refused('another review is running on this app')
     try {
-        const dir = reviewDir(env, app)
+        const dir = dry ? app.path : reviewDir(env, app)
         const file = PROMPTS[kind]
         let head: string
         let dossier: Dossier
         try {
-            const { baseRef } = await syncClone(env, app, dir)
-            head = await gitOut(env, dir, [
-                'rev-parse',
-                '--verify',
-                `${baseRef}^{commit}`,
-            ])
-            await git(env, dir, ['reset', '--hard', '-q'])
-            await git(env, dir, ['clean', '-fdxq'])
-            await gitOut(env, dir, ['checkout', '-q', '--detach', head])
+            if (dry) {
+                head = await gitOut(env, dir, [
+                    'rev-parse',
+                    '--verify',
+                    'HEAD^{commit}',
+                ])
+            } else {
+                const { baseRef } = await syncClone(env, app, dir)
+                head = await gitOut(env, dir, [
+                    'rev-parse',
+                    '--verify',
+                    `${baseRef}^{commit}`,
+                ])
+                await git(env, dir, ['reset', '--hard', '-q'])
+                await git(env, dir, ['clean', '-fdxq'])
+                await gitOut(env, dir, ['checkout', '-q', '--detach', head])
+            }
             dossier = await buildDossier(ctx, db, {
                 appId: app.id,
                 dir,
@@ -205,7 +215,10 @@ export async function runReview(
                 now: ctx.now(),
             })
         } catch (error) {
-            if (dry) throw error
+            if (dry)
+                throw new UserError(
+                    `cannot read ${app.path} to show what would be sent: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`,
+                )
             const message =
                 error instanceof Error ? error.message : String(error)
             const at = ctx.now()
@@ -437,6 +450,6 @@ export async function runReview(
             return close('ok', { kept, drops })
         }
     } finally {
-        lock.release()
+        lock?.release()
     }
 }
