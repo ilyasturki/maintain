@@ -31,15 +31,27 @@ export async function nixHashScript(
     ctx: Ctx,
     app: App,
     files: string[],
+    targets: string[] = [],
 ): Promise<string[] | null> {
-    const shell = files
+    const candidates = files
         .filter(
             (file) =>
                 /\.(?:sh|bash)$/.test(file)
                 && SCRIPT_DIRS.test(file)
                 && HASH_SCRIPT.test(basename(file)),
         )
-        .toSorted()[0]
+        .toSorted()
+    let shell: string | undefined
+    for (const file of candidates) {
+        const text = (await ctx.readFile(join(app.path, file))) ?? ''
+        if (
+            targets.length === 0
+            || targets.some((target) => text.includes(basename(target)))
+        ) {
+            shell = file
+            break
+        }
+    }
     if (shell) return ['bash', shell]
     const manifest = await ctx.readFile(join(app.path, 'package.json'))
     if (manifest) {
@@ -101,7 +113,9 @@ export async function refreshingNixHash(
     if (!findings.some((finding) => finding.recipe)) return findings
     const nixFiles = await nixHashFiles(ctx, app, files)
     const script =
-        nixFiles.length > 0 ? await nixHashScript(ctx, app, files) : null
+        nixFiles.length > 0 ?
+            await nixHashScript(ctx, app, files, nixFiles)
+        :   null
     return findings.map((finding) =>
         finding.recipe ?
             {

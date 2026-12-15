@@ -641,7 +641,8 @@ test('workflow risks are one finding per app, and old per-file findings are reso
         .all()
     expect(rows.map((r) => [r.state, r.title])).toEqual([
         ['resolved', '.github/workflows/ci.yml: mutable-action-tag'],
-        ['open', '2 risky patterns in 2 workflows'],
+        ['open', '1 risky pattern in .github/workflows/deploy.yml'],
+        ['open', '1 third-party action used by a tag or branch, not a commit'],
     ])
     expect(
         db

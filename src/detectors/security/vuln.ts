@@ -720,7 +720,9 @@ export const vuln: Detector = {
         const feeds = await loadFeeds(ctx, cves)
         const nixFiles = await nixHashFiles(ctx, app, tracked)
         const script =
-            nixFiles.length > 0 ? await nixHashScript(ctx, app, tracked) : null
+            nixFiles.length > 0 ?
+                await nixHashScript(ctx, app, tracked, nixFiles)
+            :   null
 
         const findings: RawFinding[] = []
         for (const [lockfile, packages] of byLockfile) {

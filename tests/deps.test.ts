@@ -594,7 +594,11 @@ test("a repo's own hash refresh script runs before the placeholder build, found 
         ),
     }
     const named = world(
-        { ...files, 'nix/refresh-deps-hash.sh': '#!/usr/bin/env bash\n' },
+        {
+            ...files,
+            'nix/refresh-deps-hash.sh':
+                '#!/usr/bin/env bash\nsed -i s/x/y/ nix/package.nix\n',
+        },
         { fetch },
     )
     const [patch] = await outdated.run(app(['bun']), named)

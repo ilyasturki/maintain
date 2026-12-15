@@ -69,7 +69,8 @@ test("nix-hash-stale: the repo's own refresh script comes first in the recipe", 
         files: {
             'nix/package.nix': PACKAGE,
             'bun.lock': LOCK(1),
-            'nix/refresh-deps-hash.sh': '#!/usr/bin/env bash\n',
+            'nix/refresh-deps-hash.sh':
+                '#!/usr/bin/env bash\nsed -i s/x/y/ nix/package.nix\n',
         },
     })
     r.commit('chore: bump deps', { 'bun.lock': LOCK(2) })
@@ -127,4 +128,37 @@ test('nix-hash-stale: a hash file already being rewritten in the tree is not rep
     expect(await nixHashStale.run(nixApp(r), realCtx({ quiet: true }))).toEqual(
         [],
     )
+})
+
+test('nix-hash-stale: a go.mod edit alone, a test lockfile, or a script for another file is not a reason', async () => {
+    const goHash = `{ vendorHash = "${HASH}"; }\n`
+    const go = repo({
+        files: { 'flake.nix': goHash, 'go.sum': 'a\n', 'go.mod': 'module x\n' },
+    })
+    go.commit('chore: go directive', { 'go.mod': 'module x\ngo 1.24\n' })
+    expect(
+        await nixHashStale.run(nixApp(go), realCtx({ quiet: true })),
+    ).toEqual([])
+    const e2e = repo({
+        files: { 'nix/package.nix': PACKAGE, 'bun.lock': LOCK(1) },
+    })
+    e2e.commit('test: e2e deps', { 'tests/e2e/bun.lock': LOCK(2) })
+    expect(
+        await nixHashStale.run(nixApp(e2e), realCtx({ quiet: true })),
+    ).toEqual([])
+    const other = repo({
+        files: {
+            'nix/package.nix': PACKAGE,
+            'bun.lock': LOCK(1),
+            'nix/refresh-web-deps-hash.sh': 'echo nix/web-deps-hashes.nix\n',
+        },
+    })
+    other.commit('chore: bump deps', { 'bun.lock': LOCK(2) })
+    const [found] = await nixHashStale.run(
+        nixApp(other),
+        realCtx({ quiet: true }),
+    )
+    expect(found?.recipe?.commands).toEqual([
+        ['@maintain/nix-hash', 'nix/package.nix'],
+    ])
 })

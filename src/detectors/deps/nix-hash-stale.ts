@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import type { Ctx } from '../../core/ctx.ts'
 import type { Detector } from '../../core/detector.ts'
 import type { App } from '../../core/registry.ts'
+import { isTestPath } from '../security/secret-rules.ts'
 import { repoFiles } from './files.ts'
 import {
     DEPS_HASH,
@@ -14,7 +15,7 @@ import {
 const NODE_LOCKS =
     /(?:^|\/)(?:bun\.lockb?|package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$/
 const CARGO_LOCK = /(?:^|\/)Cargo\.lock$/
-const GO_LOCK = /(?:^|\/)go\.(?:sum|mod)$/
+const GO_LOCK = /(?:^|\/)go\.sum$/
 
 const LOCKS_OF: Record<string, RegExp[]> = {
     npmDepsHash: [NODE_LOCKS],
@@ -91,8 +92,10 @@ export const nixHashStale: Detector = {
             ]
             const hashed = await lastCommit(ctx, app, hashFile)
             if (!hashed || (await changedInTree(ctx, app, hashFile))) continue
-            const locks = files.filter((file) =>
-                patterns.some((pattern) => pattern.test(file)),
+            const locks = files.filter(
+                (file) =>
+                    !isTestPath(file)
+                    && patterns.some((pattern) => pattern.test(file)),
             )
             for (const lockfile of locks) {
                 const locked = await lastCommit(ctx, app, lockfile)
@@ -110,7 +113,7 @@ export const nixHashStale: Detector = {
         }
         if (stale.length === 0) return []
         const names = [...new Set(stale.map((entry) => entry.hashFile))]
-        const script = await nixHashScript(ctx, app, files)
+        const script = await nixHashScript(ctx, app, files, names)
         const recipe = withHashScript(
             {
                 commands: [[NIX_HASH_STEP, ...names]],
