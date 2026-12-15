@@ -1,4 +1,5 @@
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { connect, checkServerIdentity } from 'node:tls'
 import { join } from 'node:path'
 
 export type ExecOptions = {
@@ -22,7 +23,16 @@ export type LogLevel = 'debug' | 'info' | 'warn' | 'error'
 
 export type CacheEntry = { text: string; at: Date }
 
+export type TlsPeer = {
+    validTo: string
+    hostnameOk: boolean
+    authorized: boolean
+    authError: string | null
+}
+
 export type Ctx = {
+    configDir?: string
+    tls: { peer(host: string, port: number): Promise<TlsPeer> }
     cache: {
         read(key: string): Promise<CacheEntry | null>
         write(key: string, text: string): Promise<void>
@@ -42,11 +52,44 @@ export type Ctx = {
 const DEFAULT_TIMEOUT_MS = 60_000
 
 export function realCtx(
-    options: { quiet?: boolean; cacheDir?: string } = {},
+    options: { quiet?: boolean; cacheDir?: string; configDir?: string } = {},
 ): Ctx {
     const cacheFile = (key: string): string =>
         join(options.cacheDir ?? '', key.replace(/[^\w.-]/g, '_'))
     return {
+        configDir: options.configDir,
+        tls: {
+            peer: (host, port) =>
+                new Promise<TlsPeer>((resolve, reject) => {
+                    const socket = connect({
+                        host,
+                        port,
+                        servername: host,
+                        rejectUnauthorized: false,
+                        timeout: 10_000,
+                    })
+                    socket.once('timeout', () => {
+                        socket.destroy()
+                        reject(new Error('timed out'))
+                    })
+                    socket.once('error', reject)
+                    socket.once('secureConnect', () => {
+                        const cert = socket.getPeerCertificate()
+                        const result: TlsPeer = {
+                            validTo: new Date(cert.valid_to).toISOString(),
+                            hostnameOk:
+                                checkServerIdentity(host, cert) === undefined,
+                            authorized: socket.authorized,
+                            authError:
+                                socket.authorizationError ?
+                                    String(socket.authorizationError)
+                                :   null,
+                        }
+                        socket.end()
+                        resolve(result)
+                    })
+                }),
+        },
         cache: {
             async read(key) {
                 if (!options.cacheDir) return null
@@ -144,6 +187,7 @@ export function realCtx(
 export type FakeCall =
     | { kind: 'exec'; cmd: string; args: readonly string[]; opts?: ExecOptions }
     | { kind: 'fetch'; url: string; init?: RequestInit }
+    | { kind: 'tls'; host: string; port: number }
     | { kind: 'readFile'; path: string }
     | { kind: 'glob'; pattern: string; cwd: string }
     | { kind: 'log'; level: LogLevel; message: string }
@@ -157,8 +201,9 @@ export type FakeExecHandler =
 
 export type FakeFetchFixture = {
     status?: number
-    body?: string
+    body?: string | Uint8Array
     json?: unknown
+    headers?: Record<string, string>
 }
 
 export type FakeCtxOptions = {
@@ -166,6 +211,8 @@ export type FakeCtxOptions = {
     files?: Record<string, string>
     exec?: Record<string, FakeExecHandler>
     fetch?: Record<string, FakeFetchFixture>
+    configDir?: string
+    tls?: Record<string, TlsPeer | Error>
 }
 
 export type FakeCtx = Ctx & {
@@ -185,6 +232,17 @@ export function fakeCtx(options: FakeCtxOptions = {}): FakeCtx {
     const calls: FakeCall[] = []
     const cached = new Map<string, CacheEntry>()
     return {
+        configDir: options.configDir,
+        tls: {
+            async peer(host, port) {
+                calls.push({ kind: 'tls', host, port })
+                const fixture = options.tls?.[host]
+                if (!fixture)
+                    throw new Error(`fake ctx: no tls fixture for ${host}`)
+                if (fixture instanceof Error) throw fixture
+                return fixture
+            },
+        },
         cache: {
             async read(key) {
                 return cached.get(key) ?? null
@@ -218,17 +276,17 @@ export function fakeCtx(options: FakeCtxOptions = {}): FakeCtx {
                 ...result,
             }
         },
-        async fetch(input) {
+        async fetch(input, init) {
             const url = String(input)
-            calls.push({ kind: 'fetch', url })
+            calls.push({ kind: 'fetch', url, init })
             const fixture = options.fetch?.[url]
             if (!fixture)
                 throw new Error(`fake ctx: no fetch fixture for ${url}`)
             return new Response(
                 fixture.json === undefined ?
-                    (fixture.body ?? '')
+                    ((fixture.body ?? '') as BodyInit)
                 :   JSON.stringify(fixture.json),
-                { status: fixture.status ?? 200 },
+                { status: fixture.status ?? 200, headers: fixture.headers },
             )
         },
         now: () => new Date(current),

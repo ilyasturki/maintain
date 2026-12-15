@@ -141,6 +141,43 @@ const MIGRATIONS: string[] = [
     `
     ALTER TABLE findings ADD COLUMN dismiss_reason TEXT;
     `,
+    `
+    CREATE TABLE findings_new (
+        id TEXT PRIMARY KEY,
+        app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+        watcher TEXT NOT NULL CHECK (watcher IN ('security', 'deps', 'ci', 'hygiene', 'review', 'prod')),
+        detector TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        severity TEXT NOT NULL CHECK (severity IN ('critical', 'high', 'medium', 'low', 'info')),
+        title TEXT NOT NULL,
+        detail TEXT NOT NULL DEFAULT '',
+        evidence TEXT NOT NULL DEFAULT 'null',
+        fix TEXT NOT NULL CHECK (fix IN ('deterministic', 'agent', 'manual', 'none')),
+        state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'queued', 'fixing', 'proposed', 'merged', 'needs_you', 'gave_up', 'reverted', 'dismissed', 'resolved')),
+        intent TEXT CHECK (intent IN ('approve', 'reject', 'undo', 'fix')),
+        recipe TEXT,
+        first_seen TEXT NOT NULL,
+        last_seen TEXT NOT NULL,
+        resolved_at TEXT,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        branch TEXT,
+        pr_url TEXT,
+        merged_sha TEXT,
+        hold INTEGER NOT NULL DEFAULT 0,
+        intent_reason TEXT,
+        merged_at TEXT,
+        merged_alone INTEGER NOT NULL DEFAULT 0,
+        watch TEXT CHECK (watch IN ('open', 'green', 'red', 'none')),
+        dismiss_reason TEXT
+    );
+    INSERT INTO findings_new (id, app_id, watcher, detector, kind, subject, severity, title, detail, evidence, fix, state, intent, recipe, first_seen, last_seen, resolved_at, attempts, branch, pr_url, merged_sha, hold, intent_reason, merged_at, merged_alone, watch, dismiss_reason)
+        SELECT id, app_id, watcher, detector, kind, subject, severity, title, detail, evidence, fix, state, intent, recipe, first_seen, last_seen, resolved_at, attempts, branch, pr_url, merged_sha, hold, intent_reason, merged_at, merged_alone, watch, dismiss_reason FROM findings;
+    DROP TABLE findings;
+    ALTER TABLE findings_new RENAME TO findings;
+    CREATE INDEX findings_app_state ON findings (app_id, state);
+    CREATE INDEX findings_detector ON findings (app_id, detector);
+    `,
 ]
 
 export const SCHEMA_VERSION = MIGRATIONS.length
@@ -163,12 +200,18 @@ function migrate(db: Db): void {
     const current =
         db.query<{ user_version: number }, []>('PRAGMA user_version').get()
             ?.user_version ?? 0
-    for (let version = current; version < MIGRATIONS.length; version++) {
-        const sql = MIGRATIONS[version] as string
-        db.transaction(() => {
-            db.exec(sql)
-            db.exec(`PRAGMA user_version = ${version + 1}`)
-        })()
+    if (current >= MIGRATIONS.length) return
+    db.exec('PRAGMA foreign_keys = OFF')
+    try {
+        for (let version = current; version < MIGRATIONS.length; version++) {
+            const sql = MIGRATIONS[version] as string
+            db.transaction(() => {
+                db.exec(sql)
+                db.exec(`PRAGMA user_version = ${version + 1}`)
+            })()
+        }
+    } finally {
+        db.exec('PRAGMA foreign_keys = ON')
     }
 }
 

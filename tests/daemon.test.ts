@@ -232,7 +232,7 @@ test('tick: global and per-app pause stop the work', async () => {
     const paused = await runTick(env(ctx))
     expect(
         paused.status === 'ran' && paused.phases.map((p) => p.skipped),
-    ).toEqual(['paused', 'paused', 'paused'])
+    ).toEqual(['paused', 'paused', 'paused', 'paused'])
 })
 
 test('tick: a busy machine waits, and stop() ends the pass between apps', async () => {

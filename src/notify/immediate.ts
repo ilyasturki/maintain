@@ -40,6 +40,57 @@ function immediateMessage(
     }
 }
 
+const PROD_ACTIONS = new Set(['detected', 'reappeared', 'resolved'])
+
+function sinceOf(finding: Finding): string | null {
+    const since = (finding.evidence as { since?: unknown } | null)?.since
+    return typeof since === 'string' ? since : null
+}
+
+function prodMessage(
+    db: Db,
+    event: EventRow,
+    finding: Finding,
+    baseUrl: string | null,
+): { message: Message; reason: string } | null {
+    const since = sinceOf(finding)
+    if (!since) return null
+    const link = findingLink(baseUrl, finding.id)
+    if (event.action !== 'resolved')
+        return {
+            reason: `down:${since}`,
+            message: {
+                kind: 'immediate',
+                title: `${finding.appId} is down`,
+                body: `${finding.title}\n${finding.detail}`,
+                link,
+                priority: 'high',
+                sections: {},
+            },
+        }
+    const pushed = db
+        .query(
+            'SELECT 1 FROM notifications WHERE finding_id = ? AND reason = ?',
+        )
+        .get(finding.id, `down:${since}`)
+    if (!pushed) return null
+    const minutes = Math.max(
+        1,
+        Math.round((Date.parse(event.ts) - Date.parse(since)) / 60_000),
+    )
+    return {
+        reason: `up:${since}`,
+        message: {
+            kind: 'immediate',
+            title: `${finding.appId} is back, down ${minutes} minute${minutes === 1 ? '' : 's'}`,
+            body: 'It answers again.',
+            link,
+            priority: 'high',
+            sections: {},
+        },
+    }
+}
+
 export function queueImmediate(
     db: Db,
     options: {
@@ -59,6 +110,22 @@ export function queueImmediate(
     for (const event of events) {
         if (options.now.getTime() - Date.parse(event.ts) > FRESH_MS) continue
         const detail = JSON.parse(event.detail) as Json
+        if (event.findingId && PROD_ACTIONS.has(event.action)) {
+            const subject = getFinding(db, event.findingId)
+            if (subject?.detector === 'prod/down') {
+                if (options.tierOf(subject.appId) !== 'prod') continue
+                const prod = prodMessage(db, event, subject, options.baseUrl)
+                if (
+                    prod
+                    && enqueue(db, prod.message, options.now, {
+                        findingId: subject.id,
+                        reason: prod.reason,
+                    }) !== null
+                )
+                    queued++
+                continue
+            }
+        }
         const reason = immediateReason(event.action, detail)
         if (!reason || !event.findingId) continue
         const finding = getFinding(db, event.findingId)

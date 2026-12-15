@@ -115,7 +115,10 @@ async function defaultBranch(ctx: Ctx, root: string): Promise<string> {
     return head ?? 'main'
 }
 
-async function remoteHomepage(ctx: Ctx, repo: string): Promise<string | null> {
+export async function remoteHomepage(
+    ctx: Ctx,
+    repo: string,
+): Promise<string | null> {
     try {
         const result = await ctx.exec(
             'gh',

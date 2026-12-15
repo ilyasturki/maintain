@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import type { Ctx } from './ctx.ts'
 import { ConfigError } from './errors.ts'
 import type { App } from './registry.ts'
+import { validateProd } from './prod-config.ts'
 import { type Table, fail, isTable, parseToml, rejectUnknown } from './toml.ts'
 import { WATCHERS, type Watcher } from './types.ts'
 
@@ -15,6 +16,7 @@ export const DEFAULT_INTERVAL_MS: Record<Watcher, number> = {
     deps: DAY_MS,
     hygiene: DAY_MS,
     review: 30 * DAY_MS,
+    prod: 10 * MINUTE_MS,
 }
 
 export const GLOBAL_SECTIONS = [
@@ -24,8 +26,14 @@ export const GLOBAL_SECTIONS = [
     'notify',
     'web',
     'daemon',
+    'prod',
 ] as const
-export const REPO_SECTIONS = ['schedule', 'watchers', 'detectors'] as const
+export const REPO_SECTIONS = [
+    'schedule',
+    'watchers',
+    'detectors',
+    'prod',
+] as const
 
 export type Sections = {
     schedule: Partial<Record<Watcher, number>>
@@ -174,6 +182,7 @@ export function parseSections(
     const detectorsTable = section(file, table, 'detectors')
     const detectors =
         detectorsTable ? booleans(file, detectorsTable, 'detectors.') : {}
+    validateProd(file, table, scope)
     const out: ReturnType<typeof parseSections> = {
         schedule,
         watchers,

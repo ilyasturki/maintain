@@ -67,6 +67,7 @@ export async function scan(
             )
                 continue
             if (!detector.applies(app)) continue
+            if (detector.active && !(await detector.active(app, ctx))) continue
             summaries.push(
                 await runDetector(
                     db,

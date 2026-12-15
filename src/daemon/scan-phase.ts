@@ -88,6 +88,20 @@ export function dueAppFor(
     }
 }
 
+async function liveDetectors(
+    ctx: Ctx,
+    app: App,
+    configDir: string,
+    detectors: Detector[],
+): Promise<Detector[]> {
+    const withDir = { ...ctx, configDir }
+    const live: Detector[] = []
+    for (const detector of detectors)
+        if (!detector.active || (await detector.active(app, withDir)))
+            live.push(detector)
+    return live
+}
+
 export async function planApp(
     ctx: Ctx,
     app: App,
@@ -101,7 +115,13 @@ export async function planApp(
         return {
             app,
             settings,
-            due: dueAppFor(app, tier, settings, null, detectors),
+            due: dueAppFor(
+                app,
+                tier,
+                settings,
+                null,
+                await liveDetectors(ctx, app, configDir, detectors),
+            ),
         }
     } catch (error) {
         if (!(error instanceof ConfigError)) throw error
@@ -141,7 +161,7 @@ export const scanPhase: Phase = {
     async run({ db, ctx, configDir, detectors, stop }) {
         const global = await loadGlobalSettings(ctx, configDir)
         const did: string[] = []
-        const guarded = withoutNix(ctx)
+        const guarded = withoutNix({ ...ctx, configDir })
         for (const app of listApps(db)) {
             if (stop()) break
             const plan = await planApp(ctx, app, configDir, global, detectors)

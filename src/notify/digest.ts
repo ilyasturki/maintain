@@ -52,7 +52,7 @@ function alreadyPushed(db: Db, findingId: string, reason: string): boolean {
     return (
         db
             .query(
-                'SELECT 1 FROM notifications WHERE finding_id = ? AND reason = ?',
+                `SELECT 1 FROM notifications WHERE finding_id = ? AND (reason = ? OR reason LIKE 'down:%')`,
             )
             .get(findingId, reason) !== null
     )
@@ -118,9 +118,22 @@ export function buildDigest(
         })
     }
 
+    let deployed = 0
     for (const event of events) {
         if (event.action === 'detected') counts.fresh++
         if (event.action === 'merged') counts.merged++
+        if (event.action === 'deploy_verified' && event.appId) {
+            const version = (JSON.parse(event.detail) as { version?: string })
+                .version
+            sections.merged?.push({
+                appId: event.appId,
+                findingId: null,
+                text: `${event.appId} ${version ?? 'a new version'} is live and healthy`,
+                link: null,
+            })
+            deployed++
+            continue
+        }
         if (!event.findingId) continue
         const finding = getFinding(db, event.findingId)
         if (!finding) continue
@@ -172,6 +185,7 @@ export function buildDigest(
     const needs = sections.needsYou?.length ?? 0
     if (needs > 0) parts.push(`${needs} need${needs === 1 ? 's' : ''} you`)
     if (counts.merged > 0) parts.push(`${counts.merged} merged`)
+    if (deployed > 0) parts.push(`${deployed} deployed`)
     if (counts.failed > 0) parts.push(`${counts.failed} failed`)
     const high = sections.newHigh?.length ?? 0
     if (parts.length === 0 && high > 0)

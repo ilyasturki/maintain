@@ -1,3 +1,4 @@
+import { loadProdConfig } from '../core/prod-config.ts'
 import { listAttempts } from '../core/attempts.ts'
 import type { Ctx } from '../core/ctx.ts'
 import type { Db } from '../core/db.ts'
@@ -103,6 +104,15 @@ async function appConfig(
     }
 }
 
+async function prodWatched(env: QueryEnv, app: App): Promise<boolean> {
+    try {
+        return (await loadProdConfig(env.ctx, app, env.configDir)) !== null
+    } catch (error) {
+        if (error instanceof ConfigError) return false
+        throw error
+    }
+}
+
 export async function appSummary(env: QueryEnv, app: App): Promise<AppSummary> {
     const { tier, configError, disabled } = await appConfig(env, app)
     const last = env.db
@@ -139,6 +149,7 @@ export async function appSummary(env: QueryEnv, app: App): Promise<AppSummary> {
         lastScan: last?.at ?? null,
         configError,
         disabled,
+        prodWatched: await prodWatched(env, app),
     }
 }
 

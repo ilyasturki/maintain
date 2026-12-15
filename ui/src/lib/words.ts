@@ -99,6 +99,7 @@ export const WATCHER_NAMES: Record<string, string> = {
     deps: 'Dependency watcher',
     ci: 'CI watcher',
     hygiene: 'Hygiene watcher',
+    prod: 'Production watcher',
     review: 'Monthly review',
 }
 

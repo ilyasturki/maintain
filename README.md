@@ -46,6 +46,7 @@ bun install && bun run dev   # or run from source: bun src/cli.ts <command>
 | `maintain install --systemd [--dir d]`              | write the user unit and print the commands to enable it              |
 | `maintain discover <dir>... [--depth 2] [--yes]`    | find git repos and add them after confirmation                       |
 | `maintain tier <app> <tier>`                        | `prod`, `side` or `archived`                                         |
+| `maintain prod add\|list\|remove\|check`            | watch an app in production, public urls only, see Production         |
 | `maintain watchers [app]`                           | every watcher and detector with its state and last run               |
 | `maintain digest [--print]`                         | build the digest now; `--print` shows it without sending             |
 | `maintain doctor`                                   | health checks with a fix per failure, exit 1 if a required one fails |
@@ -111,6 +112,7 @@ systemctl --user enable --now maintain.service
 | security | 6h    |
 | deps     | 24h   |
 | hygiene  | 24h   |
+| prod     | 10m   |
 | review   | 30d   |
 
 A missed slot (machine off) runs once on return. A failed run backs off: the interval doubles per consecutive failure, capped at one day. Archived apps run only security. `maintain due` shows the schedule and the reason for each row.
@@ -126,6 +128,41 @@ review = false           # switch a watcher off
 ```
 
 `maintain watchers` lists every watcher and detector with its state; `maintain status` shows what is switched off.
+
+## Production
+
+The `prod` watcher looks at an app's public urls from outside: plain GET and HEAD requests, no SSH, no model call. An app with no table is not watched in production, and `maintain status` says `unwatched` on a `prod` app.
+
+```toml
+# config.toml, or the same keys under [prod] in a repo's .maintain.toml
+[prod]
+versionLagHours = 24
+
+[prod.aplorio]
+urls = ["https://aplorio.fr"]
+paths = ["/", "/pricing"]
+expect = "Aplorio"
+version = { path = "/version.json", key = "version", compare = "package" }
+```
+
+`maintain prod add <app> <url> [--path /p]... [--expect text] [--version-path p --version-key k --compare package|sha]` writes that table. With no url it proposes the homepage from `package.json` or the GitHub remote and asks to confirm (`--yes` skips the question). `maintain prod check <app>` runs every probe now and prints each result and how many requests it made.
+
+| Detector       | Reports                                                                                                                          | Severity                 |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| `prod/down`    | status, timeout, DNS, a redirect off the domain, a Cloudflare 52x; only after 3 failed probes in a row                           | `critical` on a prod app |
+| `prod/assets`  | same-origin scripts, styles, images and fonts of each path (60 at most) that do not answer 200 with a fitting content type       | high, medium for images  |
+| `prod/content` | the expected text is missing, or an error page is served with a 200                                                              | high                     |
+| `prod/tls`     | certificate under 21 days, under 7 days or expired, or for another name                                                          | medium, high             |
+| `prod/domain`  | registration under 30 days left, from RDAP (cached 24 h; unknown registries are skipped)                                         | medium                   |
+| `prod/version` | production runs a version older than the default branch for over `versionLagHours`, and only when that commit's CI is green      | medium                   |
+| `prod/headers` | no HSTS on https, a server version in a header                                                                                   | low                      |
+| `prod/exposed` | `/.env`, `/.git/config`, `/.DS_Store`, or a source map of the main bundle holding a secret, judged by content, not by the status | high                     |
+
+Requests carry `maintain/<version>` as user agent, time out after 10 s, follow at most 3 redirects and never go to a private address unless the configured host is one. Urls must be `https:` (or `http://localhost`). Probes run every 10 minutes; TLS, domain, headers, exposed files and assets run at most once per 24 h.
+
+A change of the deployed version writes "deploy of <app> detected: 0.6.9 → 0.7.0", reruns every check 3 times 30 seconds apart, then writes "deploy of <app> verified" and the digest says "<app> 0.7.0 is live and healthy". Only `prod/down` on a prod app pushes at once, and once more when it is back ("aplorio is back, down 14 minutes").
+
+`productionHealthySince(ctx, app, {since, mergedSha})` in `src/detectors/prod/health.ts` answers "is production healthy since this time" for the fix pipeline's post-merge watch; it is exported and not wired yet.
 
 ## Notifications
 

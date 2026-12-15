@@ -38,6 +38,16 @@ import {
 } from '../core/types.ts'
 import { DETECTORS } from '../detectors/index.ts'
 import { availableParallelism, loadavg } from 'node:os'
+import {
+    type ProdFlags,
+    checkProd,
+    configFromFlags,
+    homepageOf,
+    listProd,
+    reportText,
+    writeGlobal,
+} from './prod.ts'
+import { loadProdGlobal } from '../core/prod-config.ts'
 import { runDoctor } from '../daemon/doctor.ts'
 import { abortableSleep, runDaemon } from '../daemon/daemon.ts'
 import { discover } from '../daemon/discover.ts'
@@ -101,6 +111,11 @@ Commands:
   discover <dir>... [--depth n] [--yes]
                                 find git repositories and add them
   tier <app> <tier>             set an app's tier: prod, side or archived
+  prod add <app> [url] [--path /p]... [--expect text] [--yes]
+       [--version-path p --version-key k [--compare package|sha]]
+                                watch an app in production (public urls only)
+  prod list | remove <app> | check <app>
+                                list, stop or run the production probes now
   watchers [app]                every watcher and detector: state, interval, last run
   digest [--print]              send the digest now, or only print it
   doctor                        check the tools and the state the tool needs
@@ -117,6 +132,7 @@ Environment: MAINTAIN_HOME holds the database (default $XDG_STATE_HOME/maintain)
 type Parsed = {
     args: string[]
     flags: Map<string, string | true>
+    paths: string[]
 }
 
 const VALUE_FLAGS = new Set([
@@ -129,6 +145,11 @@ const VALUE_FLAGS = new Set([
     'dir',
     'interval',
     'reason',
+    'path',
+    'expect',
+    'version-path',
+    'version-key',
+    'compare',
 ])
 const BOOLEAN_FLAGS = new Set([
     'json',
@@ -172,6 +193,7 @@ function evidenceLines(evidence: Json): string[] {
 function parse(argv: string[]): Parsed {
     const args: string[] = []
     const flags = new Map<string, string | true>()
+    const paths: string[] = []
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i] as string
         if (arg === '-h') flags.set('help', true)
@@ -188,11 +210,12 @@ function parse(argv: string[]): Parsed {
                 const value = inline ?? argv[++i]
                 if (value === undefined || value.startsWith('--'))
                     throw new UsageError(`--${name} needs a value`)
-                flags.set(name, value)
+                if (name === 'path') paths.push(value)
+                else flags.set(name, value)
             } else throw new UsageError(`unknown option --${name}`)
         } else args.push(arg)
     }
-    return { args, flags }
+    return { args, flags, paths }
 }
 
 function flag(parsed: Parsed, name: string): string | undefined {
@@ -405,6 +428,12 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                                         [
                                             a.paused ? 'paused' : '',
                                             a.configError ? 'config error' : '',
+                                            (
+                                                a.tier === 'prod'
+                                                && !a.prodWatched
+                                            ) ?
+                                                'unwatched'
+                                            :   '',
                                             ...offNotes(a.disabled),
                                         ]
                                             .filter(Boolean)
@@ -661,7 +690,14 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                                     e.appId ?? '-',
                                     e.actor,
                                     e.action,
-                                    e.findingId?.slice(0, 8) ?? '',
+                                    e.findingId?.slice(0, 8)
+                                        ?? ((
+                                            typeof e.detail === 'object'
+                                            && e.detail !== null
+                                            && 'text' in e.detail
+                                        ) ?
+                                            String(e.detail.text)
+                                        :   ''),
                                 ]),
                             ),
                     )
@@ -874,6 +910,108 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                     )
                     return 0
                 }
+                case 'prod': {
+                    const [sub, name, url] = need(
+                        parsed,
+                        'add, list, remove or check',
+                    )
+                    const flags: ProdFlags = {
+                        paths: parsed.paths,
+                        expect: flag(parsed, 'expect'),
+                        versionPath: flag(parsed, 'version-path'),
+                        versionKey: flag(parsed, 'version-key'),
+                        compare: flag(parsed, 'compare'),
+                        yes: parsed.flags.has('yes'),
+                    }
+                    const loaded = await loadProdGlobal(io.ctx, configDirectory)
+                    if (sub === 'list') {
+                        const apps = await listProd(io.ctx, configDirectory)
+                        print({ apps }, () =>
+                            apps.length === 0 ?
+                                'no app is watched in production: `maintain prod add <app> <url>`'
+                            :   table(
+                                    apps.map((a) => [
+                                        a.app,
+                                        (a.urls ?? []).join(' '),
+                                        (a.paths ?? ['/']).join(' '),
+                                        a.version ?
+                                            `${a.version.key} (${a.version.compare})`
+                                        :   '',
+                                    ]),
+                                ),
+                        )
+                        return 0
+                    }
+                    if (!['add', 'remove', 'check'].includes(sub as string))
+                        throw new UsageError(
+                            `unknown prod command "${sub}": add, list, remove, check`,
+                        )
+                    if (name === undefined)
+                        throw new UsageError('missing an app')
+                    const app = requireApp(db, name)
+                    if (sub === 'check') {
+                        const report = await checkProd(
+                            io.ctx,
+                            app,
+                            configDirectory,
+                        )
+                        print(report, () => reportText(report))
+                        return report.checks.some((c) => !c.ok && !c.skipped) ?
+                                1
+                            :   0
+                    }
+                    if (sub === 'remove') {
+                        const had = loaded.prod?.apps[app.id] !== undefined
+                        if (had)
+                            writeGlobal(
+                                configDirectory,
+                                loaded.file,
+                                loaded.text,
+                                app.id,
+                                null,
+                            )
+                        print({ app: app.id, removed: had }, () =>
+                            had ?
+                                `${app.id} is no longer watched in production`
+                            :   `${app.id} was not watched in production`,
+                        )
+                        return 0
+                    }
+                    let target = url
+                    if (!target) {
+                        const found = await homepageOf(io.ctx, app)
+                        if (!found)
+                            throw new UsageError(
+                                `no url given and no homepage found for ${app.id}: \`maintain prod add ${app.id} <url>\``,
+                            )
+                        const yes =
+                            flags.yes
+                            || (!json
+                                && io.confirm !== undefined
+                                && (await io.confirm(
+                                    `Watch ${app.id} at ${found}?`,
+                                )))
+                        if (!yes)
+                            throw new UsageError(
+                                `${found} is the homepage of ${app.id}: confirm with --yes or give the url`,
+                            )
+                        target = found
+                    }
+                    const config = configFromFlags([target], flags)
+                    writeGlobal(
+                        configDirectory,
+                        loaded.file,
+                        loaded.text,
+                        app.id,
+                        config,
+                    )
+                    print(
+                        { app: app.id, config },
+                        () =>
+                            `${app.id} is now watched at ${target}: \`maintain prod check ${app.id}\``,
+                    )
+                    return 0
+                }
                 case 'watchers': {
                     const only =
                         parsed.args[0] ?
@@ -1031,6 +1169,7 @@ const COMMANDS = new Set([
     'install',
     'discover',
     'tier',
+    'prod',
     'watchers',
     'digest',
     'doctor',

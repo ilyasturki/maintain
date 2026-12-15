@@ -8,5 +8,6 @@ export type Detector = {
     watcher: Watcher
     title: string
     applies(app: App): boolean
+    active?(app: App, ctx: Ctx): Promise<boolean>
     run(app: App, ctx: Ctx): Promise<RawFinding[]>
 }

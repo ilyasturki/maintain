@@ -49,6 +49,7 @@ export type AppSummary = {
     lastScan: string | null
     configError: string | null
     disabled: Disabled
+    prodWatched: boolean
 }
 
 export type HealthCheck = {

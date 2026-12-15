@@ -1,7 +1,14 @@
 export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'] as const
 export type Severity = (typeof SEVERITIES)[number]
 
-export const WATCHERS = ['security', 'deps', 'ci', 'hygiene', 'review'] as const
+export const WATCHERS = [
+    'security',
+    'deps',
+    'ci',
+    'hygiene',
+    'review',
+    'prod',
+] as const
 export type Watcher = (typeof WATCHERS)[number]
 
 export const FIXES = ['deterministic', 'agent', 'manual', 'none'] as const
