@@ -1,0 +1,269 @@
+import { join } from 'node:path'
+import type { Ctx } from './ctx.ts'
+import { ConfigError } from './errors.ts'
+import type { App } from './registry.ts'
+import { type Table, fail, isTable, parseToml, rejectUnknown } from './toml.ts'
+import { WATCHERS, type Watcher } from './types.ts'
+
+export const MINUTE_MS = 60_000
+export const HOUR_MS = 60 * MINUTE_MS
+export const DAY_MS = 24 * HOUR_MS
+
+export const DEFAULT_INTERVAL_MS: Record<Watcher, number> = {
+    ci: 15 * MINUTE_MS,
+    security: 6 * HOUR_MS,
+    deps: DAY_MS,
+    hygiene: DAY_MS,
+    review: 30 * DAY_MS,
+}
+
+export const GLOBAL_SECTIONS = [
+    'schedule',
+    'watchers',
+    'detectors',
+    'notify',
+    'web',
+    'daemon',
+] as const
+export const REPO_SECTIONS = ['schedule', 'watchers', 'detectors'] as const
+
+export type Sections = {
+    schedule: Partial<Record<Watcher, number>>
+    watchers: Partial<Record<Watcher, boolean>>
+    detectors: Record<string, boolean>
+}
+
+export type NotifySettings = {
+    digestHour: number
+    heartbeat: boolean
+    ntfy: { url: string; topic: string; tokenFile: string | null } | null
+    webhook: { url: string } | null
+}
+
+export type GlobalSettings = Sections & {
+    notify: NotifySettings
+    baseUrl: string | null
+    retentionDays: number
+}
+
+const UNIT_MS = { s: 1000, m: MINUTE_MS, h: HOUR_MS, d: DAY_MS } as const
+
+export function parseDuration(
+    file: string,
+    key: string,
+    value: unknown,
+): number {
+    const match = typeof value === 'string' && /^(\d+)([mhd])$/.exec(value)
+    if (!match || Number(match[1]) < 1)
+        return fail(file, key, 'a duration like "15m", "6h" or "30d"')
+    return Number(match[1]) * UNIT_MS[match[2] as keyof typeof UNIT_MS]
+}
+
+function booleans(
+    file: string,
+    table: Table,
+    prefix: string,
+    known?: readonly string[],
+): Record<string, boolean> {
+    if (known) rejectUnknown(file, table, prefix, known)
+    const out: Record<string, boolean> = {}
+    for (const [key, value] of Object.entries(table)) {
+        if (typeof value !== 'boolean')
+            fail(file, `${prefix}${key}`, 'true or false')
+        out[key] = value
+    }
+    return out
+}
+
+function section(file: string, table: Table, key: string): Table | undefined {
+    const value = table[key]
+    if (value === undefined) return undefined
+    if (!isTable(value)) return fail(file, key, 'a table')
+    return value
+}
+
+function string(file: string, key: string, value: unknown): string {
+    if (typeof value !== 'string' || value === '')
+        return fail(file, key, 'a non-empty string')
+    return value
+}
+
+function url(file: string, key: string, value: unknown): string {
+    const text = string(file, key, value)
+    try {
+        const parsed = new URL(text)
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:')
+            return text.replace(/\/+$/, '')
+    } catch {
+        // fall through to the failure below
+    }
+    return fail(file, key, 'an http or https URL')
+}
+
+function parseNotify(file: string, value: Table): NotifySettings {
+    rejectUnknown(file, value, 'notify.', [
+        'digestHour',
+        'heartbeat',
+        'ntfy',
+        'webhook',
+    ])
+    const out: NotifySettings = {
+        digestHour: 9,
+        heartbeat: false,
+        ntfy: null,
+        webhook: null,
+    }
+    if (value.digestHour !== undefined) {
+        const hour = value.digestHour
+        if (
+            typeof hour !== 'number'
+            || !Number.isInteger(hour)
+            || hour < 0
+            || hour > 23
+        )
+            fail(file, 'notify.digestHour', 'a whole hour, 0 to 23')
+        out.digestHour = hour as number
+    }
+    if (value.heartbeat !== undefined) {
+        if (typeof value.heartbeat !== 'boolean')
+            fail(file, 'notify.heartbeat', 'true or false')
+        out.heartbeat = value.heartbeat as boolean
+    }
+    const ntfy = section(file, value, 'ntfy')
+    if (ntfy) {
+        rejectUnknown(file, ntfy, 'notify.ntfy.', ['url', 'topic', 'tokenFile'])
+        out.ntfy = {
+            url: url(file, 'notify.ntfy.url', ntfy.url),
+            topic: string(file, 'notify.ntfy.topic', ntfy.topic),
+            tokenFile:
+                ntfy.tokenFile === undefined ?
+                    null
+                :   string(file, 'notify.ntfy.tokenFile', ntfy.tokenFile),
+        }
+    }
+    const webhook = section(file, value, 'webhook')
+    if (webhook) {
+        rejectUnknown(file, webhook, 'notify.webhook.', ['url'])
+        out.webhook = { url: url(file, 'notify.webhook.url', webhook.url) }
+    }
+    return out
+}
+
+export function parseSections(
+    file: string,
+    table: Table,
+    scope: 'global' | 'repo',
+): Sections & Partial<Omit<GlobalSettings, keyof Sections>> {
+    const schedule: Sections['schedule'] = {}
+    const scheduleTable = section(file, table, 'schedule')
+    if (scheduleTable) {
+        rejectUnknown(file, scheduleTable, 'schedule.', WATCHERS)
+        for (const watcher of WATCHERS)
+            if (scheduleTable[watcher] !== undefined)
+                schedule[watcher] = parseDuration(
+                    file,
+                    `schedule.${watcher}`,
+                    scheduleTable[watcher],
+                )
+    }
+    const watchersTable = section(file, table, 'watchers')
+    const watchers = (
+        watchersTable ?
+            booleans(file, watchersTable, 'watchers.', WATCHERS)
+        :   {}) as Sections['watchers']
+    const detectorsTable = section(file, table, 'detectors')
+    const detectors =
+        detectorsTable ? booleans(file, detectorsTable, 'detectors.') : {}
+    const out: ReturnType<typeof parseSections> = {
+        schedule,
+        watchers,
+        detectors,
+    }
+    if (scope === 'repo') return out
+    const notify = section(file, table, 'notify')
+    if (notify) out.notify = parseNotify(file, notify)
+    const web = section(file, table, 'web')
+    if (web) {
+        rejectUnknown(file, web, 'web.', ['baseUrl', 'token'])
+        if (web.baseUrl !== undefined)
+            out.baseUrl = url(file, 'web.baseUrl', web.baseUrl)
+    }
+    const daemon = section(file, table, 'daemon')
+    if (daemon) {
+        rejectUnknown(file, daemon, 'daemon.', ['retentionDays'])
+        const days = daemon.retentionDays
+        if (days !== undefined) {
+            if (typeof days !== 'number' || !Number.isInteger(days) || days < 1)
+                fail(
+                    file,
+                    'daemon.retentionDays',
+                    'a whole number of days, 1 or more',
+                )
+            out.retentionDays = days as number
+        }
+    }
+    return out
+}
+
+export const DEFAULT_SETTINGS: GlobalSettings = {
+    schedule: {},
+    watchers: {},
+    detectors: {},
+    notify: { digestHour: 9, heartbeat: false, ntfy: null, webhook: null },
+    baseUrl: null,
+    retentionDays: 30,
+}
+
+export type Effective = {
+    intervalMs: Record<Watcher, number>
+    watcherOn: Record<Watcher, boolean>
+    detectorOff: Set<string>
+    detectorOn: Set<string>
+}
+
+export function effective(global: Sections, repo?: Sections): Effective {
+    const intervalMs = { ...DEFAULT_INTERVAL_MS }
+    const watcherOn = Object.fromEntries(
+        WATCHERS.map((w) => [w, true]),
+    ) as Record<Watcher, boolean>
+    const detectorOff = new Set<string>()
+    const detectorOn = new Set<string>()
+    for (const layer of repo ? [global, repo] : [global]) {
+        for (const watcher of WATCHERS) {
+            const interval = layer.schedule[watcher]
+            if (interval !== undefined) intervalMs[watcher] = interval
+            const on = layer.watchers[watcher]
+            if (on !== undefined) watcherOn[watcher] = on
+        }
+        for (const [id, on] of Object.entries(layer.detectors)) {
+            detectorOff.delete(id)
+            detectorOn.delete(id)
+            if (on) detectorOn.add(id)
+            else detectorOff.add(id)
+        }
+    }
+    return { intervalMs, watcherOn, detectorOff, detectorOn }
+}
+
+export function detectorEnabled(
+    settings: Effective,
+    detector: { id: string; watcher: Watcher },
+): boolean {
+    if (settings.detectorOff.has(detector.id)) return false
+    return settings.watcherOn[detector.watcher]
+}
+
+export async function loadAppSettings(
+    ctx: Ctx,
+    app: App,
+    global: GlobalSettings,
+): Promise<Effective> {
+    const file = join(app.path, '.maintain.toml')
+    const text = await ctx.readFile(file)
+    if (text === null) return effective(global)
+    return effective(global, parseSections(file, parseToml(file, text), 'repo'))
+}
+
+export function configErrorOf(error: unknown): string | null {
+    return error instanceof ConfigError ? error.message : null
+}

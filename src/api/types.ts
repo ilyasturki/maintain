@@ -30,6 +30,8 @@ export type {
 
 export type Recipe = { commands: string[][]; allowedPaths: string[] }
 
+export type Disabled = { watchers: Watcher[]; detectors: string[] }
+
 export type SeverityCounts = Record<Severity, number>
 
 export type AppSummary = {
@@ -45,7 +47,20 @@ export type AppSummary = {
     addedAt: string
     openFindings: SeverityCounts
     lastScan: string | null
+    configError: string | null
+    disabled: Disabled
 }
+
+export type HealthCheck = {
+    id: string
+    label: string
+    ok: boolean
+    required: boolean
+    detail: string
+    fix: string | null
+}
+
+export type HealthResponse = { ok: boolean; checks: HealthCheck[] }
 
 export type AppDetail = AppSummary & { policy: Policy }
 
@@ -124,6 +139,7 @@ export type StatusResponse = {
     paused: boolean
     apps: AppSummary[]
     openFindings: SeverityCounts
+    disabled: Disabled
 }
 
 export type AppsResponse = { apps: AppSummary[] }

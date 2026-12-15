@@ -1,0 +1,49 @@
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+export const UNIT_NAME = 'maintain.service'
+
+export function unitText(options: { execStart: string; path: string }): string {
+    return `[Unit]
+Description=maintain: keeps your apps maintained
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=${options.execStart}
+Environment=PATH=${options.path}
+Restart=on-failure
+RestartSec=30
+Nice=10
+IOSchedulingClass=idle
+CPUWeight=20
+MemoryMax=2G
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=default.target
+`
+}
+
+export function installUnit(options: {
+    dir: string
+    execStart: string
+    path: string
+}): { file: string; commands: string[] } {
+    mkdirSync(options.dir, { recursive: true })
+    const file = join(options.dir, UNIT_NAME)
+    writeFileSync(file, unitText(options))
+    return {
+        file,
+        commands: [
+            'systemctl --user daemon-reload',
+            `systemctl --user enable --now ${UNIT_NAME}`,
+        ],
+    }
+}

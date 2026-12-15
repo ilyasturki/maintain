@@ -49,6 +49,7 @@ beforeEach(() => {
             ctx: fakeCtx(),
             configDir: '/nonexistent',
             version: '9.9.9',
+            home: '/nonexistent',
         },
         port: 0,
         host: '127.0.0.1',

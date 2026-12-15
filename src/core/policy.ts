@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import type { Ctx } from './ctx.ts'
-import { ConfigError } from './errors.ts'
+import { GLOBAL_SECTIONS, REPO_SECTIONS, parseSections } from './settings.ts'
+import { fail, isTable, parseToml, rejectUnknown } from './toml.ts'
 import type { App } from './registry.ts'
 import { MODES, type Mode, type Policy, TIERS, type Tier } from './types.ts'
 
@@ -26,37 +27,6 @@ export type RepoConfig = {
     policy: Partial<Policy>
     security: SecurityConfig
     deps: Partial<DepsConfig>
-}
-
-type Table = Record<string, unknown>
-
-function isTable(value: unknown): value is Table {
-    return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function fail(file: string, key: string, expected: string): never {
-    throw new ConfigError(`${file}: ${key} must be ${expected}`)
-}
-
-function parseToml(file: string, text: string): Table {
-    try {
-        return Bun.TOML.parse(text) as Table
-    } catch (error) {
-        throw new ConfigError(
-            `${file}: not valid TOML (${(error as Error).message})`,
-        )
-    }
-}
-
-function rejectUnknown(
-    file: string,
-    table: Table,
-    prefix: string,
-    known: string[],
-): void {
-    for (const key of Object.keys(table))
-        if (!known.includes(key))
-            throw new ConfigError(`${file}: unknown key ${prefix}${key}`)
 }
 
 export function parsePolicyTable(
@@ -134,7 +104,14 @@ export function parseDepsTable(
 
 export function parseRepoConfig(file: string, text: string): RepoConfig {
     const table = parseToml(file, text)
-    rejectUnknown(file, table, '', ['tier', 'policy', 'security', 'deps'])
+    rejectUnknown(file, table, '', [
+        'tier',
+        'policy',
+        'security',
+        'deps',
+        ...REPO_SECTIONS,
+    ])
+    parseSections(file, table, 'repo')
     const config: RepoConfig = {
         policy: {},
         security: { allow: [], history: false },
@@ -155,7 +132,8 @@ export function parseRepoConfig(file: string, text: string): RepoConfig {
 
 export function parseGlobalConfig(file: string, text: string): Partial<Policy> {
     const table = parseToml(file, text)
-    rejectUnknown(file, table, '', ['policy'])
+    rejectUnknown(file, table, '', ['policy', ...GLOBAL_SECTIONS])
+    parseSections(file, table, 'global')
     return table.policy === undefined ?
             {}
         :   parsePolicyTable(file, table.policy)

@@ -2,7 +2,7 @@ import { realpath } from 'node:fs/promises'
 import { basename, resolve } from 'node:path'
 import type { Ctx } from './ctx.ts'
 import type { Db } from './db.ts'
-import { UserError } from './errors.ts'
+import { ConfigError, UserError } from './errors.ts'
 import { recordEvent } from './events.ts'
 import { resolvePolicy } from './policy.ts'
 import { collectTierSignals, guessTier } from './tier.ts'
@@ -253,8 +253,28 @@ export async function scannableApps(
     const out: App[] = []
     for (const app of listApps(db)) {
         if (app.paused) continue
-        const { tier } = await resolvePolicy(ctx, app, configDirectory)
-        if (tier !== 'archived') out.push(app)
+        try {
+            const { tier } = await resolvePolicy(ctx, app, configDirectory)
+            if (tier !== 'archived') out.push(app)
+        } catch (error) {
+            if (!(error instanceof ConfigError)) throw error
+            ctx.log('warn', `skipping ${app.id}: ${error.message}`)
+        }
     }
     return out
+}
+
+export function setTier(db: Db, ctx: Ctx, app: App, tier: Tier): App {
+    db.transaction(() => {
+        db.query('UPDATE apps SET tier = ? WHERE id = ?').run(tier, app.id)
+        recordEvent(db, {
+            ts: ctx.now().toISOString(),
+            appId: app.id,
+            findingId: null,
+            actor: 'user',
+            action: 'tier_changed',
+            detail: { from: app.tier, to: tier },
+        })
+    })()
+    return { ...app, tier }
 }

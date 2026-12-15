@@ -1,6 +1,7 @@
 import { existsSync, statSync } from 'node:fs'
 import { extname, join, normalize, sep } from 'node:path'
 import { UsageError, UserError } from '../core/errors.ts'
+import { runDoctor } from '../daemon/doctor.ts'
 import {
     TransitionError,
     resolveFindingId,
@@ -99,6 +100,15 @@ async function api(
                     resolveFindingId(db, parts[1] as string).id,
                 ),
             })
+        if (parts[0] === 'health' && parts.length === 1)
+            return json(
+                await runDoctor({
+                    db,
+                    ctx,
+                    home: env.home,
+                    env: process.env,
+                }),
+            )
         if (parts[0] === 'events' && parts.length === 1)
             return json({
                 events: listEvents(db, {

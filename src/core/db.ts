@@ -111,7 +111,29 @@ const MIGRATIONS: string[] = [
     );
     CREATE INDEX runs_app ON runs (app_id, id);
     `,
+    `
+    CREATE TABLE notifications (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL CHECK (kind IN ('immediate', 'digest', 'heartbeat')),
+        finding_id TEXT,
+        reason TEXT,
+        title TEXT NOT NULL,
+        body TEXT NOT NULL,
+        link TEXT,
+        priority TEXT NOT NULL DEFAULT 'default',
+        payload TEXT NOT NULL DEFAULT 'null',
+        created_at TEXT NOT NULL,
+        sent_at TEXT,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT,
+        channels_done TEXT NOT NULL DEFAULT '[]'
+    );
+    CREATE UNIQUE INDEX notifications_once ON notifications (finding_id, reason) WHERE finding_id IS NOT NULL;
+    CREATE INDEX notifications_pending ON notifications (sent_at) WHERE sent_at IS NULL;
+    `,
 ]
+
+export const SCHEMA_VERSION = MIGRATIONS.length
 
 export function openDb(path: string): Db {
     if (path !== ':memory:') mkdirSync(join(path, '..'), { recursive: true })

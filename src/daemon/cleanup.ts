@@ -1,0 +1,25 @@
+import { existsSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { DAY_MS } from '../core/settings.ts'
+
+export const RETAINED_DIRS = ['clones', 'logs']
+
+export function cleanOld(
+    home: string,
+    retentionDays: number,
+    now: Date,
+): number {
+    let removed = 0
+    const cutoff = now.getTime() - retentionDays * DAY_MS
+    for (const name of RETAINED_DIRS) {
+        const dir = join(home, name)
+        if (!existsSync(dir)) continue
+        for (const entry of readdirSync(dir)) {
+            const path = join(dir, entry)
+            if (statSync(path).mtimeMs >= cutoff) continue
+            rmSync(path, { recursive: true, force: true })
+            removed++
+        }
+    }
+    return removed
+}

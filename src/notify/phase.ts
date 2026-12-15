@@ -1,0 +1,157 @@
+import type { Ctx } from '../core/ctx.ts'
+import type { Db } from '../core/db.ts'
+import { getMeta, setMeta } from '../core/meta.ts'
+import { resolvePolicy } from '../core/policy.ts'
+import { listApps } from '../core/registry.ts'
+import {
+    DAY_MS,
+    type GlobalSettings,
+    type NotifySettings,
+} from '../core/settings.ts'
+import { loadGlobalSettings } from '../daemon/global.ts'
+import type { Phase } from '../daemon/types.ts'
+import type { Tier } from '../core/types.ts'
+import { deliver, channelNames } from './channels.ts'
+import { type Digest, buildDigest } from './digest.ts'
+import { queueImmediate } from './immediate.ts'
+import { drop, enqueue, pending, recordAttempt } from './outbox.ts'
+import type { Message } from './types.ts'
+
+const GIVE_UP_AFTER_MS = 2 * DAY_MS
+const HEARTBEAT_EVERY_MS = 7 * DAY_MS
+
+const pad = (n: number): string => String(n).padStart(2, '0')
+
+export function localDay(now: Date): string {
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+}
+
+export function digestFromState(
+    db: Db,
+    settings: GlobalSettings,
+): Digest | null {
+    return buildDigest(db, {
+        cursor: Number(getMeta(db, 'digest_cursor') ?? 0),
+        sinceIso: getMeta(db, 'digest_at'),
+        baseUrl: settings.baseUrl,
+    })
+}
+
+export function queueDigest(
+    db: Db,
+    settings: GlobalSettings,
+    now: Date,
+): 'digest' | 'heartbeat' | 'nothing' {
+    const digest = digestFromState(db, settings)
+    const maxEvent =
+        db
+            .query<{ id: number | null }, []>(
+                'SELECT MAX(id) AS id FROM events',
+            )
+            .get()?.id ?? 0
+    setMeta(db, 'digest_cursor', String(digest?.lastEventId ?? maxEvent))
+    setMeta(db, 'digest_at', now.toISOString())
+    setMeta(db, 'digest_day', localDay(now))
+    if (digest) {
+        enqueue(db, digest.message, now)
+        setMeta(db, 'last_push_at', now.toISOString())
+        return 'digest'
+    }
+    const lastPush = getMeta(db, 'last_push_at')
+    if (
+        settings.notify.heartbeat
+        && (!lastPush
+            || now.getTime() - Date.parse(lastPush) >= HEARTBEAT_EVERY_MS)
+    ) {
+        const apps = listApps(db).length
+        const message: Message = {
+            kind: 'heartbeat',
+            title: 'maintain is alive',
+            body: `Watching ${apps} app${apps === 1 ? '' : 's'}. Nothing needs you.`,
+            link: settings.baseUrl ? `${settings.baseUrl}/` : null,
+            priority: 'min',
+            sections: {},
+        }
+        enqueue(db, message, now)
+        setMeta(db, 'last_push_at', now.toISOString())
+        return 'heartbeat'
+    }
+    return 'nothing'
+}
+
+async function tiers(
+    db: Db,
+    ctx: Ctx,
+    configDir: string,
+): Promise<Map<string, Tier>> {
+    const out = new Map<string, Tier>()
+    for (const app of listApps(db)) {
+        try {
+            out.set(app.id, (await resolvePolicy(ctx, app, configDir)).tier)
+        } catch {
+            out.set(app.id, app.tier)
+        }
+    }
+    return out
+}
+
+export async function flushOutbox(
+    db: Db,
+    ctx: Ctx,
+    notify: NotifySettings,
+): Promise<string[]> {
+    const did: string[] = []
+    const now = ctx.now()
+    for (const item of pending(db)) {
+        if (now.getTime() - Date.parse(item.createdAt) > GIVE_UP_AFTER_MS) {
+            drop(db, item, now)
+            did.push(`dropped "${item.message.title}"`)
+            continue
+        }
+        const result = await deliver(
+            ctx,
+            notify,
+            item.message,
+            item.channelsDone,
+        )
+        const outcome = recordAttempt(db, item, result, ctx.now())
+        did.push(
+            `${outcome === 'sent' ? 'sent' : 'failed to send'} "${item.message.title}"`,
+        )
+    }
+    return did
+}
+
+export const notifyPhase: Phase = {
+    name: 'notify',
+    async run({ db, ctx, configDir }) {
+        const settings = await loadGlobalSettings(ctx, configDir)
+        if (channelNames(settings.notify).length === 0) return { did: [] }
+        const now = ctx.now()
+        const did: string[] = []
+        const tierMap = await tiers(db, ctx, configDir)
+
+        const immediate = queueImmediate(db, {
+            cursor: Number(getMeta(db, 'immediate_cursor') ?? 0),
+            now,
+            baseUrl: settings.baseUrl,
+            tierOf: (appId) => tierMap.get(appId) ?? 'side',
+        })
+        setMeta(db, 'immediate_cursor', String(immediate.lastEventId))
+        if (immediate.queued > 0) {
+            setMeta(db, 'last_push_at', now.toISOString())
+            did.push(`queued ${immediate.queued} immediate`)
+        }
+
+        if (
+            now.getHours() >= settings.notify.digestHour
+            && getMeta(db, 'digest_day') !== localDay(now)
+        ) {
+            const queued = queueDigest(db, settings, now)
+            if (queued !== 'nothing') did.push(`queued a ${queued}`)
+        }
+
+        did.push(...(await flushOutbox(db, ctx, settings.notify)))
+        return { did }
+    },
+}

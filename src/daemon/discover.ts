@@ -1,0 +1,131 @@
+import { readFileSync, readdirSync, realpathSync, statSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import type { Ctx } from '../core/ctx.ts'
+import type { Db } from '../core/db.ts'
+import { UserError } from '../core/errors.ts'
+import { detectStacks, findApp, parseRemote } from '../core/registry.ts'
+import { DAY_MS } from '../core/settings.ts'
+import type { Stack, Tier } from '../core/types.ts'
+
+export type Candidate = {
+    name: string
+    path: string
+    stacks: Stack[]
+    remote: string | null
+    lastCommit: string | null
+    tier: Tier
+}
+
+export type Discovery = {
+    candidates: Candidate[]
+    alreadyAdded: string[]
+    skipped: { path: string; why: string }[]
+}
+
+const SKIP_DIRS = new Set(['node_modules', '.git', '.direnv', 'target', 'dist'])
+
+export function guessTier(lastCommit: string | null, now: Date): Tier {
+    if (!lastCommit) return 'archived'
+    return now.getTime() - Date.parse(lastCommit) > 90 * DAY_MS ?
+            'archived'
+        :   'side'
+}
+
+function gitKind(path: string): 'repo' | 'worktree' | 'submodule' | null {
+    const dotGit = join(path, '.git')
+    let stat
+    try {
+        stat = statSync(dotGit)
+    } catch {
+        return null
+    }
+    if (stat.isDirectory()) return 'repo'
+    const pointer = readFileSync(dotGit, 'utf8')
+    if (pointer.includes('/worktrees/')) return 'worktree'
+    if (pointer.includes('/modules/')) return 'submodule'
+    return 'repo'
+}
+
+function walk(
+    root: string,
+    depth: number,
+    found: string[],
+    skipped: Discovery['skipped'],
+): void {
+    const kind = gitKind(root)
+    if (kind === 'repo') {
+        found.push(root)
+        return
+    }
+    if (kind) {
+        skipped.push({ path: root, why: kind })
+        return
+    }
+    if (depth === 0) return
+    let entries
+    try {
+        entries = readdirSync(root, { withFileTypes: true })
+    } catch {
+        return
+    }
+    for (const entry of entries.toSorted((a, b) =>
+        a.name.localeCompare(b.name),
+    )) {
+        if (!entry.isDirectory() || SKIP_DIRS.has(entry.name)) continue
+        walk(join(root, entry.name), depth - 1, found, skipped)
+    }
+}
+
+async function git(
+    ctx: Ctx,
+    cwd: string,
+    args: string[],
+): Promise<string | null> {
+    try {
+        const result = await ctx.exec('git', args, { cwd, timeoutMs: 15_000 })
+        return result.code === 0 ? result.stdout.trim() : null
+    } catch {
+        return null
+    }
+}
+
+export async function discover(
+    db: Db,
+    ctx: Ctx,
+    dirs: string[],
+    depth: number,
+): Promise<Discovery> {
+    const found: string[] = []
+    const skipped: Discovery['skipped'] = []
+    for (const dir of dirs) {
+        let real: string
+        try {
+            real = realpathSync(resolve(dir))
+        } catch {
+            throw new UserError(`${dir} does not exist`)
+        }
+        walk(real, depth, found, skipped)
+    }
+    const out: Discovery = { candidates: [], alreadyAdded: [], skipped }
+    const seen = new Set<string>()
+    for (const path of found) {
+        if (seen.has(path)) continue
+        seen.add(path)
+        if (findApp(db, path)) {
+            out.alreadyAdded.push(path)
+            continue
+        }
+        const remoteUrl = await git(ctx, path, ['remote', 'get-url', 'origin'])
+        const last =
+            (await git(ctx, path, ['log', '-1', '--format=%cI'])) || null
+        out.candidates.push({
+            name: path.split('/').at(-1) as string,
+            path,
+            stacks: await detectStacks(ctx, path),
+            remote: remoteUrl ? parseRemote(remoteUrl) : null,
+            lastCommit: last,
+            tier: guessTier(last, ctx.now()),
+        })
+    }
+    return out
+}

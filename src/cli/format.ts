@@ -51,3 +51,12 @@ export function ago(iso: string | null, now: Date): string {
     if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`
     return `${Math.floor(seconds / 86400)}d ago`
 }
+
+export function until(iso: string | null, now: Date): string {
+    if (!iso) return '-'
+    const seconds = Math.round((Date.parse(iso) - now.getTime()) / 1000)
+    if (seconds <= 0) return 'now'
+    if (seconds < 3600) return `in ${Math.ceil(seconds / 60)}m`
+    if (seconds < 86400) return `in ${Math.floor(seconds / 3600)}h`
+    return `in ${Math.floor(seconds / 86400)}d`
+}

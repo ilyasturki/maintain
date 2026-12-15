@@ -1,12 +1,12 @@
 import { expect, test } from 'bun:test'
-import { openDb, schemaVersion } from '../src/core/db.ts'
+import { SCHEMA_VERSION, openDb, schemaVersion } from '../src/core/db.ts'
 import { recordEvent } from '../src/core/events.ts'
 
 const open = () => openDb(':memory:')
 
 test('migrations apply once and the schema version sticks', () => {
     const db = open()
-    expect(schemaVersion(db)).toBe(1)
+    expect(schemaVersion(db)).toBe(SCHEMA_VERSION)
     const tables = db
         .query<{ name: string }, []>(
             "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
@@ -20,6 +20,7 @@ test('migrations apply once and the schema version sticks', () => {
             'events',
             'findings',
             'meta',
+            'notifications',
             'runs',
         ]),
     )

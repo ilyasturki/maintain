@@ -1,0 +1,274 @@
+import { statfsSync } from 'node:fs'
+import { SCHEMA_VERSION, type Db, schemaVersion } from '../core/db.ts'
+import type { Ctx } from '../core/ctx.ts'
+import { getMeta } from '../core/meta.ts'
+import type { HealthCheck, HealthResponse } from '../api/types.ts'
+import { readLock, lockPath } from './lock.ts'
+
+const MIN_FREE_BYTES = 1024 ** 3
+const TICK_STALE_MS = 10 * 60_000
+
+export type DoctorEnv = {
+    db: Db
+    ctx: Ctx
+    home: string
+    env: Record<string, string | undefined>
+    diskFreeBytes?: () => number
+}
+
+type Probe = { present: boolean; code: number | null; stdout: string }
+
+async function probe(ctx: Ctx, cmd: string, args: string[]): Promise<Probe> {
+    try {
+        const result = await ctx.exec(cmd, args, { timeoutMs: 15_000 })
+        return { present: true, code: result.code, stdout: result.stdout }
+    } catch {
+        return { present: false, code: null, stdout: '' }
+    }
+}
+
+function missing(
+    id: string,
+    label: string,
+    required: boolean,
+    fix: string,
+): HealthCheck {
+    return { id, label, ok: false, required, detail: 'not found on PATH', fix }
+}
+
+function tool(
+    id: string,
+    label: string,
+    required: boolean,
+    probeResult: Probe,
+    fix: string,
+): HealthCheck {
+    if (!probeResult.present || probeResult.code !== 0)
+        return missing(id, label, required, fix)
+    return {
+        id,
+        label,
+        ok: true,
+        required,
+        detail: probeResult.stdout.trim().split('\n')[0] ?? 'found',
+        fix: null,
+    }
+}
+
+async function claudeCheck(env: DoctorEnv): Promise<HealthCheck> {
+    const base = { id: 'claude', label: 'claude', required: false }
+    const version = await probe(env.ctx, 'claude', ['--version'])
+    if (!version.present || version.code !== 0)
+        return {
+            ...base,
+            ok: false,
+            detail: 'not found on PATH',
+            fix: 'install Claude Code and run `claude` once to log in',
+        }
+    const auth = await probe(env.ctx, 'claude', ['auth', 'status'])
+    let loggedIn = auth.code === 0
+    let method = 'subscription login'
+    try {
+        const parsed = JSON.parse(auth.stdout) as {
+            loggedIn?: boolean
+            authMethod?: string
+        }
+        loggedIn = parsed.loggedIn === true
+        if (parsed.authMethod) method = parsed.authMethod
+    } catch {
+        // an older claude prints text: the exit code is the answer
+    }
+    const apiKey = Boolean(env.env.ANTHROPIC_API_KEY)
+    if (apiKey && loggedIn)
+        return {
+            ...base,
+            ok: false,
+            detail: 'ANTHROPIC_API_KEY is set: fixes would be billed to that key, not to your subscription login',
+            fix: 'unset ANTHROPIC_API_KEY in the daemon environment to bill the subscription',
+        }
+    if (apiKey)
+        return {
+            ...base,
+            ok: true,
+            detail: 'billing: ANTHROPIC_API_KEY (no subscription login)',
+            fix: null,
+        }
+    if (!loggedIn)
+        return {
+            ...base,
+            ok: false,
+            detail: 'not logged in',
+            fix: 'run `claude auth login`',
+        }
+    return {
+        ...base,
+        ok: true,
+        detail: `logged in (${method}), billing: subscription`,
+        fix: null,
+    }
+}
+
+function databaseCheck(db: Db): HealthCheck {
+    const base = { id: 'database', label: 'database', required: true }
+    try {
+        const rows = db
+            .query<{ integrity_check: string }, []>('PRAGMA integrity_check')
+            .all()
+        const result = rows.map((r) => r.integrity_check).join(', ')
+        const version = schemaVersion(db)
+        if (result !== 'ok')
+            return {
+                ...base,
+                ok: false,
+                detail: `integrity check failed: ${result}`,
+                fix: 'restore maintain.db from a backup, or move it away to start fresh',
+            }
+        if (version !== SCHEMA_VERSION)
+            return {
+                ...base,
+                ok: false,
+                detail: `schema version ${version}, this build expects ${SCHEMA_VERSION}`,
+                fix: 'run any maintain command with the newer build to migrate',
+            }
+        return {
+            ...base,
+            ok: true,
+            detail: `integrity ok, schema version ${version}`,
+            fix: null,
+        }
+    } catch (error) {
+        return {
+            ...base,
+            ok: false,
+            detail: String(error),
+            fix: 'check that $MAINTAIN_HOME is readable and writable',
+        }
+    }
+}
+
+function tickCheck(env: DoctorEnv): HealthCheck {
+    const base = { id: 'tick', label: 'last tick', required: false }
+    const last = getMeta(env.db, 'last_tick')
+    const fix =
+        'start the daemon: `maintain install --systemd`, or run `maintain run` by hand'
+    if (!last) return { ...base, ok: false, detail: 'no tick has run yet', fix }
+    const age = env.ctx.now().getTime() - Date.parse(last)
+    const minutes = Math.round(age / 60_000)
+    if (age > TICK_STALE_MS)
+        return {
+            ...base,
+            ok: false,
+            detail: `last tick ${minutes} min ago: the daemon looks stopped`,
+            fix: 'check `systemctl --user status maintain` and `journalctl --user -u maintain`',
+        }
+    return { ...base, ok: true, detail: `${minutes} min ago`, fix: null }
+}
+
+function lockCheck(env: DoctorEnv): HealthCheck {
+    const base = { id: 'lock', label: 'tick lock', required: false }
+    const state = readLock(lockPath(env.home))
+    if (state.state === 'free')
+        return { ...base, ok: true, detail: 'free', fix: null }
+    if (state.state === 'held')
+        return {
+            ...base,
+            ok: true,
+            detail: `held by pid ${state.info.pid} since ${state.info.startedAt}`,
+            fix: null,
+        }
+    return {
+        ...base,
+        ok: false,
+        detail: `stale: left by ${state.info ? `pid ${state.info.pid}` : 'an unreadable file'}, which is gone`,
+        fix: `the next tick clears it, or delete ${lockPath(env.home)}`,
+    }
+}
+
+function diskCheck(env: DoctorEnv): HealthCheck {
+    const base = { id: 'disk', label: 'disk space', required: false }
+    let free: number
+    try {
+        free =
+            env.diskFreeBytes ?
+                env.diskFreeBytes()
+            :   (() => {
+                    const stat = statfsSync(env.home)
+                    return stat.bavail * stat.bsize
+                })()
+    } catch (error) {
+        return { ...base, ok: false, detail: String(error), fix: null }
+    }
+    const gb = (free / 1024 ** 3).toFixed(1)
+    return free < MIN_FREE_BYTES ?
+            {
+                ...base,
+                ok: false,
+                detail: `${gb} GB free under ${env.home}`,
+                fix: 'free some space: old clones and logs are removed after the retention',
+            }
+        :   { ...base, ok: true, detail: `${gb} GB free`, fix: null }
+}
+
+export async function runDoctor(env: DoctorEnv): Promise<HealthResponse> {
+    const { ctx } = env
+    const gh = await probe(ctx, 'gh', ['--version'])
+    const ghAuth = gh.present ? await probe(ctx, 'gh', ['auth', 'status']) : gh
+    const checks: HealthCheck[] = [
+        tool(
+            'git',
+            'git',
+            true,
+            await probe(ctx, 'git', ['--version']),
+            'install git',
+        ),
+        !gh.present || gh.code !== 0 ?
+            missing('gh', 'gh', false, 'install the GitHub CLI (`gh`)')
+        : ghAuth.code !== 0 ?
+            {
+                id: 'gh',
+                label: 'gh',
+                ok: false,
+                required: false,
+                detail: 'installed but not logged in',
+                fix: 'run `gh auth login`',
+            }
+        :   {
+                id: 'gh',
+                label: 'gh',
+                ok: true,
+                required: false,
+                detail: `${gh.stdout.split('\n')[0]}, logged in`,
+                fix: null,
+            },
+        tool(
+            'nix',
+            'nix',
+            false,
+            await probe(ctx, 'nix', ['--version']),
+            'install nix (only needed for nix flake apps)',
+        ),
+        tool(
+            'osv-scanner',
+            'osv-scanner',
+            false,
+            await probe(ctx, 'osv-scanner', ['--version']),
+            'install osv-scanner (the nix package or the dev shell has it)',
+        ),
+        tool(
+            'gitleaks',
+            'gitleaks',
+            false,
+            await probe(ctx, 'gitleaks', ['version']),
+            'install gitleaks (the nix package or the dev shell has it)',
+        ),
+        await claudeCheck(env),
+        databaseCheck(env.db),
+        tickCheck(env),
+        lockCheck(env),
+        diskCheck(env),
+    ]
+    return {
+        ok: checks.every((c) => c.ok || !c.required),
+        checks,
+    }
+}

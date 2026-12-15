@@ -4,7 +4,10 @@ import type { Db } from '../core/db.ts'
 import { UsageError, UserError } from '../core/errors.ts'
 import { type Finding, getFinding } from '../core/finding.ts'
 import { isGloballyPaused } from '../core/meta.ts'
-import { resolvePolicy } from '../core/policy.ts'
+import { ConfigError } from '../core/errors.ts'
+import { DEFAULT_POLICY, resolvePolicy } from '../core/policy.ts'
+import { type Effective, effective, loadAppSettings } from '../core/settings.ts'
+import { loadGlobalSettings } from '../daemon/global.ts'
 import { type App, listApps, requireApp } from '../core/registry.ts'
 import {
     ACTIVE_STATES,
@@ -12,9 +15,11 @@ import {
     STATES,
     WATCHERS,
     type Json,
+    type Policy,
 } from '../core/types.ts'
 import type {
     AppDetail,
+    Disabled,
     AppSummary,
     EventRecord,
     FindingDetail,
@@ -24,7 +29,13 @@ import type {
     StatusResponse,
 } from './types.ts'
 
-export type QueryEnv = { db: Db; ctx: Ctx; configDir: string; version: string }
+export type QueryEnv = {
+    db: Db
+    ctx: Ctx
+    configDir: string
+    version: string
+    home: string
+}
 
 export function emptyCounts(): SeverityCounts {
     return { critical: 0, high: 0, medium: 0, low: 0, info: 0 }
@@ -43,8 +54,49 @@ function countsFor(db: Db, appId?: string): SeverityCounts {
     return counts
 }
 
+function disabledOf(settings: Effective): Disabled {
+    return {
+        watchers: WATCHERS.filter((w) => !settings.watcherOn[w]),
+        detectors: [...settings.detectorOff].toSorted(),
+    }
+}
+
+async function appConfig(
+    env: QueryEnv,
+    app: App,
+): Promise<{
+    tier: App['tier']
+    policy: Policy
+    configError: string | null
+    disabled: Disabled
+}> {
+    try {
+        const { tier, policy } = await resolvePolicy(
+            env.ctx,
+            app,
+            env.configDir,
+        )
+        const global = await loadGlobalSettings(env.ctx, env.configDir)
+        const settings = await loadAppSettings(env.ctx, app, global)
+        return {
+            tier,
+            policy,
+            configError: null,
+            disabled: disabledOf(settings),
+        }
+    } catch (error) {
+        if (!(error instanceof ConfigError)) throw error
+        return {
+            tier: app.tier,
+            policy: { ...DEFAULT_POLICY, ...app.policy },
+            configError: error.message,
+            disabled: { watchers: [], detectors: [] },
+        }
+    }
+}
+
 export async function appSummary(env: QueryEnv, app: App): Promise<AppSummary> {
-    const { tier } = await resolvePolicy(env.ctx, app, env.configDir)
+    const { tier, configError, disabled } = await appConfig(env, app)
     const last = env.db
         .query<{ at: string | null }, [string]>(
             'SELECT MAX(finished_at) AS at FROM runs WHERE app_id = ? AND ok = 1',
@@ -77,6 +129,8 @@ export async function appSummary(env: QueryEnv, app: App): Promise<AppSummary> {
         addedAt: app.addedAt,
         openFindings: countsFor(env.db, app.id),
         lastScan: last?.at ?? null,
+        configError,
+        disabled,
     }
 }
 
@@ -89,12 +143,14 @@ export async function getAppDetail(
     idOrPath: string,
 ): Promise<AppDetail> {
     const app = requireApp(env.db, idOrPath)
-    const { policy } = await resolvePolicy(env.ctx, app, env.configDir)
+    const { policy } = await appConfig(env, app)
     return { ...(await appSummary(env, app)), policy }
 }
 
 export async function getStatus(env: QueryEnv): Promise<StatusResponse> {
+    const global = await loadGlobalSettings(env.ctx, env.configDir)
     return {
+        disabled: disabledOf(effective(global)),
         version: env.version,
         paused: isGloballyPaused(env.db),
         apps: await listAppSummaries(env),

@@ -1,0 +1,179 @@
+import type { Ctx } from '../core/ctx.ts'
+import type { Db } from '../core/db.ts'
+import type { Detector } from '../core/detector.ts'
+import { ConfigError } from '../core/errors.ts'
+import { resolvePolicy } from '../core/policy.ts'
+import { type App, listApps } from '../core/registry.ts'
+import { scan } from '../core/scan.ts'
+import {
+    type Effective,
+    type GlobalSettings,
+    detectorEnabled,
+    loadAppSettings,
+} from '../core/settings.ts'
+import { WATCHERS, type Watcher } from '../core/types.ts'
+import { recordConfigState } from './config-check.ts'
+import { loadGlobalSettings } from './global.ts'
+import { type DueApp, type DueRow, type RunRow, computeDue } from './due.ts'
+import type { Phase } from './types.ts'
+
+export function withoutNix(ctx: Ctx): Ctx {
+    return {
+        ...ctx,
+        exec(cmd, args, opts) {
+            if (cmd === 'nix' || cmd.endsWith('/nix'))
+                return Promise.reject(
+                    new Error('nix is too heavy to run in the scan phase'),
+                )
+            return ctx.exec(cmd, args, opts)
+        },
+    }
+}
+
+export function recentRuns(db: Db, appId: string): RunRow[] {
+    return db
+        .query<
+            {
+                id: number
+                appId: string
+                watcher: Watcher
+                detector: string
+                startedAt: string
+                ok: number | null
+            },
+            [string]
+        >(
+            `SELECT id, app_id AS appId, watcher, detector, started_at AS startedAt, ok
+             FROM runs WHERE app_id = ? ORDER BY id DESC LIMIT 500`,
+        )
+        .all(appId)
+        .toReversed()
+        .map((row) => ({ ...row, ok: row.ok === 1 }))
+}
+
+export type AppPlan = { app: App; due: DueApp; settings: Effective | null }
+
+// A watcher whose every detector is switched off counts as off.
+export function dueAppFor(
+    app: App,
+    tier: App['tier'],
+    settings: Effective | null,
+    configError: string | null,
+    detectors: Detector[],
+): DueApp {
+    const applicable = detectors.filter((d) => d.applies(app))
+    const watchers = WATCHERS.filter((w) =>
+        applicable.some((d) => d.watcher === w),
+    )
+    let effectiveSettings = settings
+    if (settings) {
+        effectiveSettings = {
+            ...settings,
+            watcherOn: { ...settings.watcherOn },
+        }
+        for (const watcher of watchers) {
+            const any = applicable.some(
+                (d) => d.watcher === watcher && detectorEnabled(settings, d),
+            )
+            if (!any) effectiveSettings.watcherOn[watcher] = false
+        }
+    }
+    return {
+        id: app.id,
+        tier,
+        paused: app.paused,
+        configError,
+        settings: effectiveSettings,
+        watchers,
+    }
+}
+
+export async function planApp(
+    ctx: Ctx,
+    app: App,
+    configDir: string,
+    global: GlobalSettings,
+    detectors: Detector[],
+): Promise<AppPlan> {
+    try {
+        const { tier } = await resolvePolicy(ctx, app, configDir)
+        const settings = await loadAppSettings(ctx, app, global)
+        return {
+            app,
+            settings,
+            due: dueAppFor(app, tier, settings, null, detectors),
+        }
+    } catch (error) {
+        if (!(error instanceof ConfigError)) throw error
+        return {
+            app,
+            settings: null,
+            due: dueAppFor(app, app.tier, null, error.message, detectors),
+        }
+    }
+}
+
+export async function dueRows(
+    db: Db,
+    ctx: Ctx,
+    configDir: string,
+    detectors: Detector[],
+): Promise<{ plans: AppPlan[]; rows: DueRow[] }> {
+    const global = await loadGlobalSettings(ctx, configDir)
+    const plans: AppPlan[] = []
+    const rows: DueRow[] = []
+    for (const app of listApps(db)) {
+        const plan = await planApp(ctx, app, configDir, global, detectors)
+        plans.push(plan)
+        rows.push(
+            ...computeDue({
+                apps: [plan.due],
+                runs: recentRuns(db, app.id),
+                now: ctx.now(),
+            }),
+        )
+    }
+    return { plans, rows }
+}
+
+export const scanPhase: Phase = {
+    name: 'scan',
+    async run({ db, ctx, configDir, detectors, stop }) {
+        const global = await loadGlobalSettings(ctx, configDir)
+        const did: string[] = []
+        const guarded = withoutNix(ctx)
+        for (const app of listApps(db)) {
+            if (stop()) break
+            const plan = await planApp(ctx, app, configDir, global, detectors)
+            await recordConfigState(db, ctx, app, plan.due.configError)
+            if (plan.due.configError) {
+                did.push(`${app.id}: skipped, ${plan.due.configError}`)
+                continue
+            }
+            const dueNow = computeDue({
+                apps: [plan.due],
+                runs: recentRuns(db, app.id),
+                now: ctx.now(),
+            }).filter((row) => row.due)
+            for (const row of dueNow) {
+                if (stop()) break
+                const enabled = detectors.filter(
+                    (d) =>
+                        d.watcher === row.watcher
+                        && plan.settings
+                        && detectorEnabled(plan.settings, d),
+                )
+                const runs = await scan(db, guarded, [app], {
+                    detectors: enabled,
+                    watchers: [row.watcher],
+                })
+                const failed = runs.filter((r) => !r.ok).length
+                did.push(
+                    `${app.id}: ${row.watcher} ${runs.length} run${runs.length === 1 ? '' : 's'}`
+                        + (failed > 0 ? `, ${failed} failed` : ''),
+                )
+            }
+        }
+        return { did }
+    },
+}

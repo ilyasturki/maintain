@@ -106,17 +106,19 @@ test('exit codes: 0 fine, 1 error, 2 usage', () => {
     })
 })
 
-test('an invalid .maintain.toml is an error naming the key', () => {
+test('an invalid .maintain.toml is listed with its error and does not stop the other apps', () => {
     const repo = makeRepo({
         files: { '.maintain.toml': '[policy]\nmode = "yolo"\n' },
     })
     withHome((home) => {
         expect(cli(home, ['add', repo.path]).code).toBe(0)
         const status = cli(home, ['status'])
-        expect(status.code).toBe(1)
-        expect(status.stderr).toContain(
+        expect(status.code).toBe(0)
+        expect(status.stdout).toContain('config error')
+        expect(status.stdout).toContain(
             'policy.mode must be one of report, propose, auto',
         )
+        expect(cli(home, ['apps']).code).toBe(0)
     })
     repo.cleanup()
 })

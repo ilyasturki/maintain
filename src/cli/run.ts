@@ -7,7 +7,7 @@ import {
     listEvents,
     listFindings,
 } from '../api/queries.ts'
-import type { FindingFilters, FindingSummary } from '../api/types.ts'
+import type { Disabled, FindingFilters, FindingSummary } from '../api/types.ts'
 import type { Ctx } from '../core/ctx.ts'
 import { configDir as configDirOf, homeDir, openHome } from '../core/db.ts'
 import { ConfigError, UsageError, UserError } from '../core/errors.ts'
@@ -28,7 +28,22 @@ import {
     type Watcher,
 } from '../core/types.ts'
 import { DETECTORS } from '../detectors/index.ts'
-import { type Style, ago, paint, stripAnsi, table } from './format.ts'
+import { availableParallelism, loadavg } from 'node:os'
+import { runDoctor } from '../daemon/doctor.ts'
+import { abortableSleep, runDaemon } from '../daemon/daemon.ts'
+import { discover } from '../daemon/discover.ts'
+import { loadGlobalSettings } from '../daemon/global.ts'
+import { lowerPriority } from '../daemon/priority.ts'
+import { dueRows } from '../daemon/scan-phase.ts'
+import { installUnit } from '../daemon/systemd.ts'
+import { describeTick, runTick } from '../daemon/tick.ts'
+import type { TickEnv } from '../daemon/types.ts'
+import { listWatchers } from '../daemon/watchers.ts'
+import { channelNames } from '../notify/channels.ts'
+import { flushOutbox, digestFromState, queueDigest } from '../notify/phase.ts'
+import { TIERS, type Tier } from '../core/types.ts'
+import { setTier } from '../core/registry.ts'
+import { type Style, ago, paint, stripAnsi, table, until } from './format.ts'
 
 export type CliIo = {
     env: Record<string, string | undefined>
@@ -38,6 +53,8 @@ export type CliIo = {
     color: boolean
     version: string
     sourceDir: string
+    execPath?: string
+    confirm?: (question: string) => Promise<boolean>
 }
 
 const HELP = `maintain: keeps your apps maintained, with a deterministic findings engine
@@ -63,6 +80,16 @@ Commands:
   resume [app]                  lift a pause
   log [app] [--limit n]         the audit log, oldest first
   serve [--port n] [--host h]   web app and JSON API (default 127.0.0.1:4680)
+  run                           one tick now: scan what is due, then notify
+  due                           what runs when: last run, next run and why
+  daemon [--interval s]         run a tick every minute until stopped
+  install --systemd [--dir d]   write a user service unit (enables nothing)
+  discover <dir>... [--depth n] [--yes]
+                                find git repositories and add them
+  tier <app> <tier>             set an app's tier: prod, side or archived
+  watchers [app]                every watcher and detector: state, interval, last run
+  digest [--print]              send the digest now, or only print it
+  doctor                        check the tools and the state the tool needs
 
 Options:
   --json       machine-readable output on every read command
@@ -78,8 +105,24 @@ type Parsed = {
     flags: Map<string, string | true>
 }
 
-const VALUE_FLAGS = new Set(['state', 'watcher', 'port', 'host', 'limit'])
-const BOOLEAN_FLAGS = new Set(['json', 'help', 'version'])
+const VALUE_FLAGS = new Set([
+    'state',
+    'watcher',
+    'port',
+    'host',
+    'limit',
+    'depth',
+    'dir',
+    'interval',
+])
+const BOOLEAN_FLAGS = new Set([
+    'json',
+    'help',
+    'version',
+    'yes',
+    'print',
+    'systemd',
+])
 
 function evidenceLines(evidence: Json): string[] {
     if (typeof evidence !== 'object' || evidence === null) return []
@@ -151,6 +194,13 @@ function severityPaint(style: Style, severity: string, text: string): string {
     return paint(style, 'dim', text)
 }
 
+function offNotes(disabled: Disabled): string[] {
+    return [
+        ...disabled.watchers.map((w) => `${w} off`),
+        ...disabled.detectors.map((d) => `${d} off`),
+    ]
+}
+
 function findingRows(style: Style, findings: FindingSummary[]): string {
     if (findings.length === 0) return 'no findings'
     return table(
@@ -200,6 +250,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
             ctx: io.ctx,
             configDir: configDirectory,
             version: io.version,
+            home,
         }
         const now = (): Date => io.ctx.now()
         try {
@@ -326,10 +377,30 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                                         String(a.openFindings.low),
                                         String(a.openFindings.info),
                                         ago(a.lastScan, now()),
-                                        a.paused ? 'paused' : '',
+                                        [
+                                            a.paused ? 'paused' : '',
+                                            a.configError ? 'config error' : '',
+                                            ...offNotes(a.disabled),
+                                        ]
+                                            .filter(Boolean)
+                                            .join(', '),
                                     ]),
                                 ]),
                         )
+                        const globalOff = offNotes(status.disabled)
+                        if (globalOff.length > 0)
+                            lines.push(
+                                `switched off for every app: ${globalOff.join(', ')}`,
+                            )
+                        for (const a of status.apps)
+                            if (a.configError)
+                                lines.push(
+                                    paint(
+                                        style,
+                                        'red',
+                                        `${a.id}: ${a.configError}`,
+                                    ),
+                                )
                         return lines.join('\n')
                     })
                     return 0
@@ -492,6 +563,305 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                     )
                     return 0
                 }
+                case 'run':
+                case 'daemon': {
+                    const controller = new AbortController()
+                    const tickEnv: TickEnv = {
+                        db,
+                        ctx: io.ctx,
+                        home,
+                        configDir: configDirectory,
+                        detectors: DETECTORS,
+                        stop: () => controller.signal.aborted,
+                        load: () => ({
+                            load1: loadavg()[0] ?? 0,
+                            cpus: availableParallelism(),
+                        }),
+                    }
+                    await lowerPriority(io.ctx)
+                    if (command === 'run') {
+                        const report = await runTick(tickEnv)
+                        const lines = describeTick(report)
+                        print({ report }, () =>
+                            lines.length > 0 ?
+                                lines.join('\n')
+                            :   'nothing to do',
+                        )
+                        return (
+                                report.status === 'ran'
+                                    && report.phases.some((p) => p.error)
+                            ) ?
+                                1
+                            :   0
+                    }
+                    const interval = Number(flag(parsed, 'interval') ?? 60)
+                    if (!Number.isFinite(interval) || interval <= 0)
+                        throw new UsageError(
+                            '--interval must be seconds, above 0',
+                        )
+                    const stop = (): void => controller.abort()
+                    process.on('SIGTERM', stop)
+                    process.on('SIGINT', stop)
+                    const journal = Boolean(io.env.JOURNAL_STREAM)
+                    const priority = { info: 6, warn: 4, error: 3 }
+                    try {
+                        return await runDaemon({
+                            tick: () => runTick(tickEnv),
+                            describe: describeTick,
+                            intervalMs: interval * 1000,
+                            signal: controller.signal,
+                            sleep: abortableSleep,
+                            log: (level, line) =>
+                                io.out(
+                                    `${journal ? `<${priority[level]}>` : `${now().toISOString()} ${level} `}maintain: ${line}\n`,
+                                ),
+                        })
+                    } finally {
+                        process.off('SIGTERM', stop)
+                        process.off('SIGINT', stop)
+                        db.close()
+                    }
+                }
+                case 'due': {
+                    const { rows } = await dueRows(
+                        db,
+                        io.ctx,
+                        configDirectory,
+                        DETECTORS,
+                    )
+                    print({ due: rows }, () =>
+                        rows.length === 0 ?
+                            'nothing to schedule: `maintain add <path>`'
+                        :   table([
+                                [
+                                    'APP',
+                                    'WATCHER',
+                                    'LAST RUN',
+                                    'NEXT RUN',
+                                    'WHY',
+                                ],
+                                ...rows.map((r) => [
+                                    r.appId,
+                                    r.watcher,
+                                    ago(r.lastRun, now()),
+                                    r.due ? 'now' : until(r.nextRun, now()),
+                                    `${r.reason}: ${r.detail}`,
+                                ]),
+                            ]),
+                    )
+                    return 0
+                }
+                case 'install': {
+                    if (!parsed.flags.has('systemd'))
+                        throw new UsageError('install needs --systemd')
+                    const dir =
+                        flag(parsed, 'dir')
+                        ?? `${io.env.XDG_CONFIG_HOME || `${io.env.HOME ?? ''}/.config`}/systemd/user`
+                    const bundled = io.sourceDir.startsWith('/$bunfs')
+                    const exec = io.execPath ?? process.execPath
+                    const execStart =
+                        bundled ?
+                            `${exec} daemon`
+                        :   `${exec} ${io.sourceDir}/cli.ts daemon`
+                    const { file, commands } = installUnit({
+                        dir,
+                        execStart,
+                        path: io.env.PATH ?? '/usr/bin:/bin',
+                    })
+                    print({ file, commands }, () =>
+                        [
+                            `wrote ${file}`,
+                            'to start it now and at every login, run:',
+                            ...commands.map((c) => `  ${c}`),
+                        ].join('\n'),
+                    )
+                    return 0
+                }
+                case 'discover': {
+                    const dirs = need(parsed, 'a directory')
+                    const depth = Number(flag(parsed, 'depth') ?? 2)
+                    if (!Number.isInteger(depth) || depth < 0)
+                        throw new UsageError('--depth must be a whole number')
+                    const found = await discover(db, io.ctx, dirs, depth)
+                    const text = (): string => {
+                        const lines: string[] = []
+                        if (found.candidates.length === 0)
+                            lines.push('no new repositories found')
+                        else
+                            lines.push(
+                                table([
+                                    [
+                                        'NAME',
+                                        'STACKS',
+                                        'REMOTE',
+                                        'LAST COMMIT',
+                                        'TIER',
+                                    ],
+                                    ...found.candidates.map((c) => [
+                                        c.name,
+                                        c.stacks.join(',') || '-',
+                                        c.remote ?? '-',
+                                        c.lastCommit ?
+                                            ago(c.lastCommit, now())
+                                        :   'never',
+                                        c.tier,
+                                    ]),
+                                ]),
+                            )
+                        if (found.alreadyAdded.length > 0)
+                            lines.push(
+                                `${found.alreadyAdded.length} already added`,
+                            )
+                        if (found.skipped.length > 0)
+                            lines.push(
+                                `skipped ${found.skipped.length} (${[...new Set(found.skipped.map((s) => s.why))].join(', ')})`,
+                            )
+                        return lines.join('\n')
+                    }
+                    if (found.candidates.length === 0) {
+                        print({ ...found, added: [] }, text)
+                        return 0
+                    }
+                    const yes =
+                        parsed.flags.has('yes')
+                        || (!json
+                            && io.confirm !== undefined
+                            && (io.out(`${text()}\n`),
+                            await io.confirm(
+                                `Add ${found.candidates.length} repositories?`,
+                            )))
+                    if (!yes) {
+                        if (!io.confirm || json)
+                            print(
+                                { ...found, added: [] },
+                                () =>
+                                    `${text()}\nnothing added: run again with --yes to add them`,
+                            )
+                        return 0
+                    }
+                    const added: string[] = []
+                    for (const candidate of found.candidates) {
+                        const { app } = await addApp(db, io.ctx, candidate.path)
+                        if (candidate.tier !== app.tier)
+                            setTier(db, io.ctx, app, candidate.tier)
+                        added.push(app.id)
+                    }
+                    print(
+                        { ...found, added },
+                        () => `added ${added.length}: ${added.join(', ')}`,
+                    )
+                    return 0
+                }
+                case 'tier': {
+                    const [name, tier] = need(parsed, 'an app and a tier', 2)
+                    if (!TIERS.includes(tier as Tier))
+                        throw new UsageError(
+                            `unknown tier "${tier}" (${TIERS.join(', ')})`,
+                        )
+                    const app = setTier(
+                        db,
+                        io.ctx,
+                        requireApp(db, name as string),
+                        tier as Tier,
+                    )
+                    print(
+                        { app: app.id, tier },
+                        () => `${app.id} is now ${tier}`,
+                    )
+                    return 0
+                }
+                case 'watchers': {
+                    const only =
+                        parsed.args[0] ?
+                            requireApp(db, parsed.args[0])
+                        :   undefined
+                    const listing = await listWatchers(
+                        db,
+                        io.ctx,
+                        configDirectory,
+                        DETECTORS,
+                        only,
+                    )
+                    print(listing, () =>
+                        [
+                            table([
+                                [
+                                    'WATCHER',
+                                    'STATE',
+                                    'EVERY',
+                                    'LAST RUN',
+                                    'OPEN',
+                                ],
+                                ...listing.watchers.map((w) => [
+                                    w.watcher,
+                                    w.state,
+                                    `${w.everyMinutes}m`,
+                                    ago(w.lastRun, now()),
+                                    String(w.open),
+                                ]),
+                            ]),
+                            '',
+                            table([
+                                ['DETECTOR', 'STATE', 'LAST RUN', 'OPEN'],
+                                ...listing.detectors.map((d) => [
+                                    d.id,
+                                    d.state,
+                                    ago(d.lastRun, now()),
+                                    String(d.open),
+                                ]),
+                            ]),
+                        ].join('\n'),
+                    )
+                    return 0
+                }
+                case 'digest': {
+                    const settings = await loadGlobalSettings(
+                        io.ctx,
+                        configDirectory,
+                    )
+                    if (parsed.flags.has('print')) {
+                        const digest = digestFromState(db, settings)
+                        print({ digest: digest?.message ?? null }, () =>
+                            digest ?
+                                `${digest.message.title}\n\n${digest.message.body}`
+                            :   'nothing to report',
+                        )
+                        return 0
+                    }
+                    if (channelNames(settings.notify).length === 0)
+                        throw new UserError(
+                            'no channel configured: add [notify.ntfy] or [notify.webhook] to config.toml, or use --print',
+                        )
+                    const queued = queueDigest(db, settings, now())
+                    const did = await flushOutbox(db, io.ctx, settings.notify)
+                    print({ queued, did }, () =>
+                        queued === 'nothing' ? 'nothing to report' : (
+                            did.join('\n')
+                        ),
+                    )
+                    return 0
+                }
+                case 'doctor': {
+                    const health = await runDoctor({
+                        db,
+                        ctx: io.ctx,
+                        home,
+                        env: io.env,
+                    })
+                    print(health, () =>
+                        health.checks
+                            .map((c) =>
+                                [
+                                    `${c.ok ? paint(style, 'green', 'ok  ') : paint(style, c.required ? 'red' : 'yellow', 'FAIL')} ${c.label}: ${c.detail}`,
+                                    c.ok || !c.fix ?
+                                        ''
+                                    :   `\n     fix: ${c.fix}`,
+                                ].join(''),
+                            )
+                            .join('\n'),
+                    )
+                    return health.ok ? 0 : 1
+                }
                 case 'serve': {
                     const port = Number(flag(parsed, 'port') ?? 4680)
                     if (!Number.isInteger(port) || port < 0 || port > 65535)
@@ -512,7 +882,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
             }
             return 0
         } finally {
-            if (command !== 'serve') db.close()
+            if (command !== 'serve' && command !== 'daemon') db.close()
         }
     } catch (error) {
         if (error instanceof UsageError) {
@@ -548,4 +918,13 @@ const COMMANDS = new Set([
     'resume',
     'log',
     'serve',
+    'run',
+    'due',
+    'daemon',
+    'install',
+    'discover',
+    'tier',
+    'watchers',
+    'digest',
+    'doctor',
 ])
