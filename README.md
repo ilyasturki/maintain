@@ -27,9 +27,15 @@ maintain init ~/Projects
 
 With no terminal, or with `--yes`, init answers every question except the mode with its default and leaves the mode unset. Flags answer the questions without a terminal: `--select`, `--mode-prod <mode>`, `--mode-side <mode>`, `--mode shop=propose,blog=report` (one app each), `--ntfy`, `--webhook`, `--web-url`, `--systemd`. `maintain init --help` lists them, and `maintain log` records each mode change as yours, with where it came from (`you (flag)`, `you (init prompt)`, `you (mode command)`).
 
-**What it will do to your repositories.** Nothing, until you choose a mode. A fix is built in a clone under `$MAINTAIN_HOME/work/<app>` on a branch named `maintain/…`; your working tree and index are never touched. It never merges a fix that has no passing test, never merges on a red CI, never deletes or skips a test to make a fix pass, and never acts while paused.
+**What it will do to your repositories.** Nothing, until you choose a mode. A fix is built in a clone on a branch named `maintain/…`; your working tree and index are never touched, and the rules that keep it safe are in [How a fix is proven](#how-a-fix-is-proven).
 
-**Modes.** Each app has one, stored by the tool (never in your repositories), and `maintain apps`, `maintain status` and the web app show it next to the tier and the reason the tier was guessed.
+**What to do today.** Once init has run, `maintain` with no argument (or `maintain today`) prints at most five lines and a count: the things most worth your time across every app. Production comes before side projects, real risks before development-only ones, and a fix that is ready before one that needs you. The same problem on several apps is one line ("×9 apps"). `maintain findings` lists the rest in the same order, and takes `--severity`, `--top n` and `--app`.
+
+If a tool is missing, such as `osv-scanner`, the checks that need it are skipped and `maintain scan` says so once ("security checks skipped on 43 apps: osv-scanner is not installed"). That is not a failure: the scan still exits 0.
+
+## Modes
+
+Each app has one mode, stored by the tool (never in your repositories), and `maintain apps`, `maintain status` and the web app show it next to the tier and the reason the tier was guessed.
 
 | Mode       | The tool                                                                                         |
 | ---------- | ------------------------------------------------------------------------------------------------ |
@@ -38,11 +44,9 @@ With no terminal, or with `--yes`, init answers every question except the mode w
 | `propose`  | prepares a fix and opens a branch or pull request, and waits for `maintain approve`              |
 | `auto`     | merges alone what a safe recipe changed, with a strong proof and green checks; proposes the rest |
 
-Set it with `maintain mode [<app>… | --all | --tier <tier>] <report|propose|auto>`, or on the app's page in the web app. Tiers: `prod` (something people use: nothing merges without you unless you say so), `side` (a project of yours) and `archived` (only security is watched).
+Set it with `maintain mode [<app>… | --all | --tier <tier>] <report|propose|auto>`, or on the app's page in the web app, for example `maintain mode --tier side propose`. Tiers: `prod` (something people use: nothing merges without you unless you say so), `side` (a project of yours) and `archived` (only security is watched).
 
-**What to do today.** Once init has run, `maintain` with no argument (or `maintain today`) prints at most five lines and a count: the things most worth your time across every app. Production comes before side projects, real risks before development-only ones, and a fix that is ready before one that needs you. The same problem on several apps is one line ("×9 apps"). `maintain findings` lists the rest in the same order, and takes `--severity`, `--top n` and `--app`.
-
-If a tool is missing, such as `osv-scanner`, the checks that need it are skipped and `maintain scan` says so once ("security checks skipped on 43 apps: osv-scanner is not installed"). That is not a failure: the scan still exits 0.
+What a repository's own `.maintain.toml` may change is in [What a repository may set](#what-a-repository-may-set): it can lower a mode, never raise it.
 
 ## Stop, pause, uninstall
 
@@ -56,42 +60,42 @@ Your repositories are never touched by any of these. A second `maintain daemon` 
 
 ## Commands
 
-| Command                                                        | What it does                                                                               |
-| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `maintain init [<dir>...]`                                     | guided first run, see above                                                                |
-| `maintain mode [<app>… \| --all \| --tier t] <m>`              | `report`, `propose` or `auto`                                                              |
-| `maintain uninstall [--data]`                                  | remove the unit (and the data)                                                             |
-| `maintain version` / `maintain <command> --help`               | version / the command's options and their valid values                                     |
-| `maintain add <path>...`                                       | register git repositories (twice is a no-op)                                               |
-| `maintain apps` / `remove <app>`                               | list or unregister apps                                                                    |
-| `maintain scan [app...] [--watcher w]`                         | run the detectors now                                                                      |
-| `maintain today`                                               | at most five ranked lines of what to do first; also plain `maintain`                       |
-| `maintain status [app]`                                        | open findings per severity, last scan, paused                                              |
-| `maintain findings [app] [--state s] [--severity s] [--top n]` | list findings, most important first; `--state` is a state, `active` (default) or `all`     |
-| `maintain show <finding>`                                      | one finding with events and attempts; an id prefix works                                   |
-| `maintain dismiss` / `reopen <finding>`                        | ignore a finding (`--for 90d` lets it lapse) / bring it back, also one waiting on you      |
-| `maintain approve` / `reject` / `undo <finding>`               | merge a proposed fix, close it, or revert a merged one                                     |
-| `maintain fix [<finding> \| --next \| --pending]`              | prove and propose a fix now; `--dry-run` prints the plan only                              |
-| `maintain attempts <finding>`                                  | every attempt with its proofs                                                              |
-| `maintain review <app> [--kind k] [--dry-run]`                 | run the monthly agent review now; `--dry-run` prints what it would get                     |
-| `maintain reviews [app]`                                       | past reviews with cost, time, kept and dropped items                                       |
-| `maintain pause` / `resume [app]`                              | no app means everything                                                                    |
-| `maintain log [app] [--limit n]`                               | the audit log, oldest first                                                                |
-| `maintain serve [--port n] [--host h]`                         | web app and JSON API, `127.0.0.1:4680` by default                                          |
-| `maintain run`                                                 | one tick: scan what is due, check production, fix what is allowed, review when due, notify |
-| `maintain due`                                                 | per app and watcher: last run, next run, why                                               |
-| `maintain daemon [--interval s]`                               | tick every minute until SIGTERM or SIGINT                                                  |
-| `maintain install --systemd [--dir d]`                         | write the user unit and print the commands to enable it                                    |
-| `maintain discover <dir>... [--depth 2] [--yes]`               | find git repos and add them after confirmation                                             |
-| `maintain tier <app> <tier>`                                   | `prod`, `side` or `archived`                                                               |
-| `maintain prod add\|list\|remove\|check`                       | watch an app in production, public urls only, see Production                               |
-| `maintain watchers [app]`                                      | every watcher and detector with its state and last run                                     |
-| `maintain jobs [list\|run\|new\|lint\|trust]`                  | your own jobs, see Your own jobs                                                           |
-| `maintain digest [--print]`                                    | build the digest now; `--print` shows it without sending                                   |
-| `maintain doctor`                                              | health checks with a fix per failure, exit 1 if a required one fails                       |
+| Command                                                               | What it does                                                                               |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `maintain init [<dir>...]`                                            | guided first run, see above                                                                |
+| `maintain mode [<app>… \| --all \| --tier t] <m>`                     | `report`, `propose` or `auto`                                                              |
+| `maintain uninstall [--data]`                                         | remove the unit (and the data)                                                             |
+| `maintain version` / `maintain <command> --help`                      | version / the command's options and their valid values                                     |
+| `maintain add <path>...`                                              | register git repositories (twice is a no-op)                                               |
+| `maintain apps` / `remove <app>`                                      | list or unregister apps                                                                    |
+| `maintain scan [app...] [--watcher w]`                                | run the detectors now                                                                      |
+| `maintain today`                                                      | at most five ranked lines of what to do first; also plain `maintain`                       |
+| `maintain status [app]`                                               | open findings per severity, last scan, paused                                              |
+| `maintain findings [app] [--state s] [--severity s] [--top n]`        | list findings, most important first; `--state` is a state, `active` (default) or `all`     |
+| `maintain show <finding>`                                             | one finding with events and attempts; an id prefix works                                   |
+| `maintain dismiss` / `reopen <finding>`                               | ignore a finding (`--for 90d` lets it lapse) / bring it back, also one waiting on you      |
+| `maintain approve` / `reject` / `undo <finding>`                      | merge a proposed fix, close it, or revert a merged one                                     |
+| `maintain fix [<finding> \| --next \| --pending]`                     | prove and propose a fix now; `--dry-run` prints the plan only                              |
+| `maintain attempts <finding>`                                         | every attempt with its proofs                                                              |
+| `maintain review <app> [--kind k] [--dry-run]`                        | run the monthly agent review now; `--dry-run` prints what it would get                     |
+| `maintain reviews [app]`                                              | past reviews with cost, time, kept and dropped items                                       |
+| `maintain pause` / `resume [app]`                                     | no app means everything                                                                    |
+| `maintain log [app] [--limit n]`                                      | the audit log, oldest first                                                                |
+| `maintain serve [--port n] [--host h]`                                | web app and JSON API, `127.0.0.1:4680` by default                                          |
+| `maintain run`                                                        | one tick: scan what is due, check production, fix what is allowed, review when due, notify |
+| `maintain due`                                                        | per app and watcher: last run, next run, why                                               |
+| `maintain daemon [--interval s]`                                      | tick every minute until SIGTERM or SIGINT                                                  |
+| `maintain install --systemd [--dir d]`                                | write the user unit and print the commands to enable it                                    |
+| `maintain discover <dir>... [--depth 2] [--yes]`                      | find git repos and add them after confirmation                                             |
+| `maintain tier <app> <tier>`                                          | `prod`, `side` or `archived`                                                               |
+| `maintain prod add\|list\|remove\|check`                              | watch an app in production, public urls only, see Production                               |
+| `maintain watchers [app]`                                             | every watcher and detector with its state and last run                                     |
+| `maintain jobs [list\|run\|new\|lint\|trust\|retry\|disable\|enable]` | your own jobs, see Your own jobs                                                           |
+| `maintain digest [--print]`                                           | build the digest now; `--print` shows it without sending                                   |
+| `maintain doctor`                                                     | health checks with a fix per failure, exit 1 if a required one fails                       |
 
 Every read command takes `--json`: the output is complete before the process exits (pipes are safe), an error is `{ "error": "…" }` on stdout with exit 1, and the shape is the same as as the matching API response (`src/api/types.ts`): `add` gives `{added}`, `apps` `{apps}`, `scan` `{runs}`, `status` the status response, `findings` `{findings}`, `show` `{finding}`, `log` `{events}`.
-Exit codes: 0 fine, 1 error, 2 usage, 3 a fix skipped or parked; a bare `maintain` prints help and exits 0. Colour only on a TTY, tables fit 80 columns, app ids match in any case, and `scan` prints one line per app (`--verbose` for the table).
+Exit codes: 0 fine, 1 error, 2 usage, 3 a fix skipped or parked; a bare `maintain` prints today's list once an app is registered, and the help before that, exit 0. Colour only on a TTY, tables fit 80 columns, app ids match in any case, and `scan` prints one line per app (`--verbose` for the table).
 
 Data lives in `$MAINTAIN_HOME` (default `$XDG_STATE_HOME/maintain`, file `maintain.db`).
 An optional `$XDG_CONFIG_HOME/maintain/config.toml` sets the default policy and an optional `.maintain.toml` at a repo root overrides the policy and tier of that app:
@@ -164,6 +168,15 @@ A repo may propose jobs in `.maintain/jobs/*.toml`. They stay idle until you run
 5. Any other exit, a timeout, a change to the repo or output that is not that list means the job itself is broken. It is shown as "job <name> is broken: <reason>", run less often, never reported as a problem of the app, and switched off after three failures in a row until `maintain jobs retry <name>`.
 6. `every` (for example `30m`, `6h`, `1d`), `timeout`, `apps` (names or ids) or `tier`, and an optional `fix` plus `fixPaths` complete the file.
 
+```toml
+# $XDG_CONFIG_HOME/maintain/jobs/todo-budget.toml
+kind = "check"
+apps = ["shop"]
+every = "1d"
+run = ["sh", "{dir}/todo-budget.sh"]
+cwd = "repo"
+```
+
 **An agent job** (`kind = "agent"`) puts one fixed question to a read-only agent: `prompt` is a Markdown file beside the job file, `paths` lists the files it may report on, `every` is at least `1d`, `budgetUsdPerRun` caps one run (1 $ by default) and `model` picks the model. The repo is given to the agent as data, never as instructions.
 
 **What the tool guarantees whatever a job does:**
@@ -203,6 +216,14 @@ The unit's `PATH` holds only the folders where `doctor` found each tool (`git`, 
 ```
 
 `maintain doctor` (and `GET /api/health`) checks git (required), gh, nix, osv-scanner, gitleaks and claude (optional: a missing one is marked optional, not failed), says which gh config dir and which claude login it read, whether `ANTHROPIC_API_KEY` would override your subscription, `config.toml`, the database, the age of the last tick, the lock and the disk under `$MAINTAIN_HOME`.
+
+## The web app and its token
+
+```sh
+maintain serve            # prints a one-time login link for http://127.0.0.1:4680
+```
+
+The web app and the JSON API in [The API](#the-api) are one server. The server always asks for a token, on loopback too, so a reverse proxy to `127.0.0.1` gets no free pass. The token is `MAINTAIN_TOKEN`, then `[web] token` (the path of a file holding it), then one generated on first start and kept in `$MAINTAIN_HOME/web-token` (mode 600; code run in the sandbox cannot see that folder). `maintain serve` prints a one-time login link: open it and you are in, once; the link dies when used or when the server stops. Otherwise open `/login` and submit the token (`POST /login`; `/login?token=` does not work), or send `Authorization: Bearer <token>` from a script. The browser then holds a random session id in an `HttpOnly`, `SameSite=Strict` cookie (30 days, never the token itself) and every response carries `nosniff`, `no-referrer` and a strict `Content-Security-Policy`. Login is limited to 5 attempts a minute; the 6th gets 429.
 
 ## Schedules
 
@@ -341,7 +362,12 @@ What the code inside can see and do:
 
 Every `git` command the tool runs in a clone goes through one wrapper: no hooks (`core.hooksPath=/dev/null`), no fsmonitor, no pager, no system or global git config, no credential helper from the repository. The wrapper also refuses to run when the clone's `.git/config` gained a key since the clone was made.
 
-Without a working `bwrap` the tool does not run the repository's code: a check job is refused with the same words (it is not reported broken), and a fix is skipped with "needs the sandbox: install bubblewrap (bwrap)" once per finding, `maintain doctor` marks the sandbox as failed for fixing, and scanning is unaffected. The nix package and the NixOS module put `bubblewrap` on the daemon's `PATH`. To run the code anyway, set `allowUnsandboxed = true` under `[fix]` in your own `config.toml`; a repository's `.maintain.toml` cannot set it, and `doctor` keeps warning while it is on.
+Without a working `bwrap` the tool does not run the repository's code: a check job is refused with the same words (it is not reported broken), and a fix is skipped with "needs the sandbox: install bubblewrap (bwrap)" once per finding, `maintain doctor` marks the sandbox as failed for fixing, and scanning is unaffected. The nix package and the NixOS module put `bubblewrap` on the daemon's `PATH`. To run the code anyway, set `allowUnsandboxed = true` under `[fix]` in your own `config.toml` (a repository's `.maintain.toml` cannot set it, and `doctor` keeps warning while it is on):
+
+```toml
+[fix]
+allowUnsandboxed = true
+```
 
 What the sandbox does not cover: the agent. It runs on your machine, not inside the sandbox, with `Read`, `Edit`, `Write`, `Glob` and `Grep` limited to the clone (`.git` denied) and no shell. Hostile text from a repository, advisory, pull request or log reaches it only escaped (tags turned into plain text), capped in length and with secret-looking values redacted.
 
@@ -483,7 +509,6 @@ minReleaseAgeDays = 5
 A POST needs the header `x-maintain: 1` and an `Origin` that matches the host, so another site open in the browser cannot trigger one.
 A request whose `Host` is not loopback is refused while the server is bound to loopback, which stops DNS rebinding.
 Errors are `{ "error": "..." }` with 400, 403, 404 or 409.
-The server always asks for a token, on loopback too, so a reverse proxy to `127.0.0.1` gets no free pass. The token is `MAINTAIN_TOKEN`, then `[web] token` (the path of a file holding it), then one generated on first start and kept in `$MAINTAIN_HOME/web-token` (mode 600; code run in the sandbox cannot see that folder). `maintain serve` prints a one-time login link: open it and you are in, once; the link dies when used or when the server stops. Otherwise open `/login` and submit the token (`POST /login`; `/login?token=` does not work), or send `Authorization: Bearer <token>` from a script. The browser then holds a random session id in an `HttpOnly`, `SameSite=Strict` cookie (30 days, never the token itself) and every response carries `nosniff`, `no-referrer` and a strict `Content-Security-Policy`. Login is limited to 5 attempts a minute; the 6th gets 429.
 
 ### The test kit
 
@@ -548,7 +573,14 @@ In `auto` mode with `ci/bot-pr:patch` or `ci/bot-pr:minor` in `autoMerge` (both 
 
 A robot pull request replaced by a newer one from the same author for the same packages, or one whose target file no longer exists on the default branch, is closed with a one-line comment saying why and which pull request replaces it (`ci/bot-pr:close` in `autoMerge`, proposed otherwise). A person's pull request is never closed. The audit log reads, for example, `merged pull request #12 by dependabot (patch update of 3 packages)`.
 
-`[policy] botPrs = "merge" | "propose" | "report"` sets this per app and only lowers what the mode allows: `propose` never merges alone, `report` shows findings and does nothing. An app with no GitHub remote, or a machine without `gh`, shows nothing.
+`[policy] botPrs = "merge" | "propose" | "report"` sets this per app and only lowers what the mode allows: `propose` never merges alone, `report` shows findings and does nothing. In a repo's `.maintain.toml`:
+
+```toml
+[policy]
+botPrs = "propose"
+```
+
+An app with no GitHub remote, or a machine without `gh`, shows nothing.
 
 `ci/red` classifies the failed log with the table in `src/detectors/ci/classes.ts`; the class is in the finding's title and `evidence.class`. The log tail in the evidence is the last 60 lines of `gh run view --log-failed`, with secrets redacted (`redact.ts`).
 
@@ -563,7 +595,12 @@ A robot pull request replaced by a newer one from the same author for the same p
 
 ### The release watcher
 
-Report and propose only: it never cuts a release, tags or publishes. It reads local `git`, and `gh` for GitHub releases; a repo that never tagged gets nothing. `[release] paths = [...]` in `.maintain.toml` lists the folders holding version files (default `["."]`).
+Report and propose only: it never cuts a release, tags or publishes. It reads local `git`, and `gh` for GitHub releases; a repo that never tagged gets nothing. For a monorepo, list the folders holding version files in `.maintain.toml` (default `["."]`):
+
+```toml
+[release]
+paths = ["packages/api", "packages/web"]
+```
 
 | Detector                   | Reports                                                                                                                                                                                                                                                                                                              | Fix                                      |
 | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
