@@ -1,0 +1,125 @@
+{
+    "duration_api_ms": 6365,
+    "stop_reason": "tool_use",
+    "session_id": "7a68a32e-da1a-4fe3-8f0d-d853c3a8a95a",
+    "total_cost_usd": 0.1091612,
+    "usage": {
+        "input_tokens": 4,
+        "cache_creation_input_tokens": 24275,
+        "cache_read_input_tokens": 22832,
+        "output_tokens": 977,
+        "output_tokens_details": { "thinking_tokens": 0 },
+        "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+            "ephemeral_1h_input_tokens": 24275,
+            "ephemeral_5m_input_tokens": 0
+        },
+        "inference_geo": "global",
+        "iterations": [
+            {
+                "input_tokens": 2,
+                "output_tokens": 713,
+                "cache_read_input_tokens": 22832,
+                "cache_creation_input_tokens": 1443,
+                "cache_creation": {
+                    "ephemeral_5m_input_tokens": 0,
+                    "ephemeral_1h_input_tokens": 1443
+                },
+                "type": "message"
+            }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+    },
+    "modelUsage": {
+        "claude-sonnet-5-5": {
+            "inputTokens": 4,
+            "outputTokens": 977,
+            "cacheReadInputTokens": 22832,
+            "cacheCreationInputTokens": 24275,
+            "webSearchRequests": 0,
+            "costUSD": 0.1091612,
+            "contextWindow": 1000000,
+            "maxOutputTokens": 128000,
+            "thinkingTokens": 0,
+            "cacheCreationEphemeral5mInputTokens": 0,
+            "cacheCreationEphemeral1hInputTokens": 24275,
+            "canonicalModel": "claude-sonnet-5-5",
+            "provider": "firstParty",
+            "costBasis": "list"
+        }
+    },
+    "permission_denials": [],
+    "terminal_reason": "completed",
+    "fast_mode_state": "off",
+    "fast_mode_disabled_reason": "sdk_opt_in_required",
+    "subagent_stats": {
+        "spawned": 0,
+        "requested": { "background": 0, "foreground": 0, "unset": 0 },
+        "started_in_background": 0,
+        "max_depth": 0,
+        "spawned_by_subagents": 0,
+        "completed": 0,
+        "failed": 0,
+        "killed": { "parent": 0, "user": 0, "system": 0 },
+        "refused": { "depth_limit": 0, "concurrency_limit": 0, "budget": 0 },
+        "by_type": {}
+    },
+    "safety_stops": 0,
+    "is_error": false,
+    "num_turns": 5,
+    "subtype": "success",
+    "api_error_status": null,
+    "result": "{\"items\":[{\"kind\":\"security\",\"title\":\"The admin routes that list authors and delete all notes have no authentication or authorization check.\",\"why\":\"Anyone who can reach the server can call DELETE /admin/notes to wipe every note, or GET /admin/users to list all authors, with no token.\",\"file\":\"src/server.ts\",\"lineStart\":15,\"lineEnd\":20,\"quote\":\"    if (url.pathname === '/admin/users' && request.method === 'GET')\\n        return Response.json(authors())\\n    if (url.pathname === '/admin/notes' && request.method === 'DELETE') {\\n        clearNotes()\\n        return new Response('cleared')\\n    }\",\"severity\":\"high\",\"size\":\"small\"},{\"kind\":\"security\",\"title\":\"The API token falls back to a hardcoded default, 'letmein', when NOTES_TOKEN is not set.\",\"why\":\"If the environment variable is missing, anyone can send x-token: letmein and pass the POST check. The comparison is also not constant-time.\",\"file\":\"src/server.ts\",\"lineStart\":4,\"lineEnd\":4,\"quote\":\"const TOKEN = process.env.NOTES_TOKEN ?? 'letmein'\",\"severity\":\"medium\",\"size\":\"small\"},{\"kind\":\"security\",\"title\":\"The create handler adds notes without any token check and trusts the author field from the request body.\",\"why\":\"The `create` function is exported and calls `addNote` directly with no x-token check. If it is wired to a route, anyone can post notes and set `author` to any name to impersonate other users. The body is also not validated, so a missing `title` makes `titleCase` throw.\",\"file\":\"src/server.ts\",\"lineStart\":24,\"lineEnd\":32,\"quote\":\"export async function create(request: Request): Promise<Response> {\\n    const body = (await request.json()) as {\\n        title: string\\n        body: string\\n        author: string\\n    }\\n    return Response.json(addNote(body.title, body.body, body.author), {\\n        status: 201,\\n    })\\n}\",\"severity\":\"medium\",\"size\":\"small\"}]}",
+    "structured_output": {
+        "items": [
+            {
+                "kind": "security",
+                "title": "The admin routes that list authors and delete all notes have no authentication or authorization check.",
+                "why": "Anyone who can reach the server can call DELETE /admin/notes to wipe every note, or GET /admin/users to list all authors, with no token.",
+                "file": "src/server.ts",
+                "lineStart": 15,
+                "lineEnd": 20,
+                "quote": "    if (url.pathname === '/admin/users' && request.method === 'GET')\n        return Response.json(authors())\n    if (url.pathname === '/admin/notes' && request.method === 'DELETE') {\n        clearNotes()\n        return new Response('cleared')\n    }",
+                "severity": "high",
+                "size": "small"
+            },
+            {
+                "kind": "security",
+                "title": "The API token falls back to a hardcoded default, 'letmein', when NOTES_TOKEN is not set.",
+                "why": "If the environment variable is missing, anyone can send x-token: letmein and pass the POST check. The comparison is also not constant-time.",
+                "file": "src/server.ts",
+                "lineStart": 4,
+                "lineEnd": 4,
+                "quote": "const TOKEN = process.env.NOTES_TOKEN ?? 'letmein'",
+                "severity": "medium",
+                "size": "small"
+            },
+            {
+                "kind": "security",
+                "title": "The create handler adds notes without any token check and trusts the author field from the request body.",
+                "why": "The `create` function is exported and calls `addNote` directly with no x-token check. If it is wired to a route, anyone can post notes and set `author` to any name to impersonate other users. The body is also not validated, so a missing `title` makes `titleCase` throw.",
+                "file": "src/server.ts",
+                "lineStart": 24,
+                "lineEnd": 32,
+                "quote": "export async function create(request: Request): Promise<Response> {\n    const body = (await request.json()) as {\n        title: string\n        body: string\n        author: string\n    }\n    return Response.json(addNote(body.title, body.body, body.author), {\n        status: 201,\n    })\n}",
+                "severity": "medium",
+                "size": "small"
+            }
+        ]
+    },
+    "ttft_ms": 1190,
+    "type": "result",
+    "duration_ms": 6395,
+    "uuid": "56450dce-dd77-4c7d-9fa1-b9a1557c03a7",
+    "ttft_stream_ms": 823,
+    "time_to_request_ms": 29,
+    "first_content_frame_ms": 823,
+    "queued_turn_count": 0,
+    "result_index": 0,
+    "credential_expires_at": "2027-01-03T16:20:18.029Z"
+}

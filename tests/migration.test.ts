@@ -17,7 +17,7 @@ const indexes = (db: Database): string[] =>
         .query<{ name: string }, []>('PRAGMA index_list(findings)')
         .all()
         .map((row) => row.name)
-        .sort()
+        .toSorted()
 
 function oldDb(): Database {
     const db = new Database(':memory:', { strict: true })

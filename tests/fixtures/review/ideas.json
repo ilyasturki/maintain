@@ -1,0 +1,125 @@
+{
+    "duration_api_ms": 7852,
+    "stop_reason": "tool_use",
+    "session_id": "3f4bad81-5452-4102-a04d-4bfc812cd561",
+    "total_cost_usd": 0.0525789,
+    "usage": {
+        "input_tokens": 4,
+        "cache_creation_input_tokens": 9466,
+        "cache_read_input_tokens": 38069,
+        "output_tokens": 1090,
+        "output_tokens_details": { "thinking_tokens": 39 },
+        "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+            "ephemeral_1h_input_tokens": 9466,
+            "ephemeral_5m_input_tokens": 0
+        },
+        "inference_geo": "global",
+        "iterations": [
+            {
+                "input_tokens": 2,
+                "output_tokens": 789,
+                "cache_read_input_tokens": 23025,
+                "cache_creation_input_tokens": 1485,
+                "cache_creation": {
+                    "ephemeral_5m_input_tokens": 0,
+                    "ephemeral_1h_input_tokens": 1485
+                },
+                "type": "message"
+            }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+    },
+    "modelUsage": {
+        "claude-sonnet-5-5": {
+            "inputTokens": 4,
+            "outputTokens": 1090,
+            "cacheReadInputTokens": 38069,
+            "cacheCreationInputTokens": 9466,
+            "webSearchRequests": 0,
+            "costUSD": 0.0525789,
+            "contextWindow": 1000000,
+            "maxOutputTokens": 128000,
+            "thinkingTokens": 39,
+            "cacheCreationEphemeral5mInputTokens": 0,
+            "cacheCreationEphemeral1hInputTokens": 9466,
+            "canonicalModel": "claude-sonnet-5-5",
+            "provider": "firstParty",
+            "costBasis": "list"
+        }
+    },
+    "permission_denials": [],
+    "terminal_reason": "completed",
+    "fast_mode_state": "off",
+    "fast_mode_disabled_reason": "sdk_opt_in_required",
+    "subagent_stats": {
+        "spawned": 0,
+        "requested": { "background": 0, "foreground": 0, "unset": 0 },
+        "started_in_background": 0,
+        "max_depth": 0,
+        "spawned_by_subagents": 0,
+        "completed": 0,
+        "failed": 0,
+        "killed": { "parent": 0, "user": 0, "system": 0 },
+        "refused": { "depth_limit": 0, "concurrency_limit": 0, "budget": 0 },
+        "by_type": {}
+    },
+    "safety_stops": 0,
+    "is_error": false,
+    "num_turns": 5,
+    "subtype": "success",
+    "api_error_status": null,
+    "result": "{\"items\":[{\"kind\":\"ideas\",\"title\":\"Make POST /notes actually save the note it accepts.\",\"why\":\"Users get a note stored when they get a 201; today the response is a lie and the notes list never grows. It lives in src/server.ts: have the POST branch of `handle` await the existing `create` (after the token check), and validate title/body/author there, returning 400 on bad JSON. Small work, plus a test in tests/server.test.ts.\",\"file\":\"src/server.ts\",\"lineStart\":10,\"lineEnd\":14,\"quote\":\"    if (url.pathname === '/notes' && request.method === 'POST') {\\n        if (request.headers.get('x-token') !== TOKEN)\\n            return new Response('no', { status: 401 })\\n        return new Response('ok', { status: 201 })\\n    }\",\"severity\":\"info\",\"size\":\"small\"},{\"kind\":\"ideas\",\"title\":\"Add search of notes by a word in the title, as the README plans.\",\"why\":\"Users can find a note without scanning the whole list. It would live in src/store.ts (a `findNotes(word)` that filters titles case-insensitively) and src/server.ts (a `q` query parameter on `GET /notes`, using the existing `line` formatter), with a test and a README update. Small work.\",\"file\":\"README.md\",\"lineStart\":12,\"lineEnd\":12,\"quote\":\"Planned: finding a note by a word in its title.\",\"severity\":\"info\",\"size\":\"small\"},{\"kind\":\"ideas\",\"title\":\"Require the token on the admin routes that list authors and delete all notes.\",\"why\":\"Only the token holder could wipe every note or see who wrote notes, matching how POST /notes is already guarded. It would live in src/server.ts: pull the `x-token` check into a small helper used by the POST and both /admin branches, then add the missing admin tests in tests/server.test.ts. Small work.\",\"file\":\"src/server.ts\",\"lineStart\":15,\"lineEnd\":20,\"quote\":\"    if (url.pathname === '/admin/users' && request.method === 'GET')\\n        return Response.json(authors())\\n    if (url.pathname === '/admin/notes' && request.method === 'DELETE') {\\n        clearNotes()\\n        return new Response('cleared')\\n    }\",\"severity\":\"info\",\"size\":\"small\"}]}",
+    "structured_output": {
+        "items": [
+            {
+                "kind": "ideas",
+                "title": "Make POST /notes actually save the note it accepts.",
+                "why": "Users get a note stored when they get a 201; today the response is a lie and the notes list never grows. It lives in src/server.ts: have the POST branch of `handle` await the existing `create` (after the token check), and validate title/body/author there, returning 400 on bad JSON. Small work, plus a test in tests/server.test.ts.",
+                "file": "src/server.ts",
+                "lineStart": 10,
+                "lineEnd": 14,
+                "quote": "    if (url.pathname === '/notes' && request.method === 'POST') {\n        if (request.headers.get('x-token') !== TOKEN)\n            return new Response('no', { status: 401 })\n        return new Response('ok', { status: 201 })\n    }",
+                "severity": "info",
+                "size": "small"
+            },
+            {
+                "kind": "ideas",
+                "title": "Add search of notes by a word in the title, as the README plans.",
+                "why": "Users can find a note without scanning the whole list. It would live in src/store.ts (a `findNotes(word)` that filters titles case-insensitively) and src/server.ts (a `q` query parameter on `GET /notes`, using the existing `line` formatter), with a test and a README update. Small work.",
+                "file": "README.md",
+                "lineStart": 12,
+                "lineEnd": 12,
+                "quote": "Planned: finding a note by a word in its title.",
+                "severity": "info",
+                "size": "small"
+            },
+            {
+                "kind": "ideas",
+                "title": "Require the token on the admin routes that list authors and delete all notes.",
+                "why": "Only the token holder could wipe every note or see who wrote notes, matching how POST /notes is already guarded. It would live in src/server.ts: pull the `x-token` check into a small helper used by the POST and both /admin branches, then add the missing admin tests in tests/server.test.ts. Small work.",
+                "file": "src/server.ts",
+                "lineStart": 15,
+                "lineEnd": 20,
+                "quote": "    if (url.pathname === '/admin/users' && request.method === 'GET')\n        return Response.json(authors())\n    if (url.pathname === '/admin/notes' && request.method === 'DELETE') {\n        clearNotes()\n        return new Response('cleared')\n    }",
+                "severity": "info",
+                "size": "small"
+            }
+        ]
+    },
+    "ttft_ms": 1513,
+    "type": "result",
+    "duration_ms": 8009,
+    "uuid": "0bc26624-929f-4ce1-95ed-8e9d65a3a872",
+    "ttft_stream_ms": 1182,
+    "time_to_request_ms": 154,
+    "first_content_frame_ms": 1182,
+    "queued_turn_count": 0,
+    "result_index": 0,
+    "credential_expires_at": "2027-01-03T16:20:18.029Z"
+}

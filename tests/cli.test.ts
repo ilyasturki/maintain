@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { expect, test } from 'bun:test'
 import { type Home, cli, makeHome, makeRepo, seed } from './kit.ts'
@@ -85,6 +85,54 @@ test('add, scan, status, findings, show and log work end to end on a temp repo',
         expect(cli(home, ['apps']).stdout).toContain('no apps')
     })
     repo.cleanup()
+})
+
+test('dismiss --for expires, and review and reviews work from the command line', () => {
+    const repo = makeRepo({
+        files: { 'package.json': '{}', 'README.md': '# app\n' },
+        remote: true,
+    })
+    try {
+        withHome((home) => {
+            cli(home, ['add', repo.path])
+            cli(home, ['scan', '--watcher', 'hygiene'])
+            const id: string = JSON.parse(
+                cli(home, ['findings', '--json']).stdout,
+            ).findings[0].id
+            const lapse = cli(home, ['dismiss', id, '--for', '90d', '--json'])
+            expect(lapse.code).toBe(0)
+            expect(
+                JSON.parse(cli(home, ['show', id, '--json']).stdout).finding
+                    .dismissUntil,
+            ).toMatch(/^\d{4}-\d\d-\d\dT/)
+            expect(cli(home, ['dismiss', id, '--for', 'tomorrow']).code).toBe(2)
+
+            expect(cli(home, ['reviews']).stdout).toContain('no reviews yet')
+            const dry = cli(home, [
+                'review',
+                'work',
+                '--kind',
+                'health',
+                '--dry-run',
+            ])
+            expect(dry.code).toBe(0)
+            expect(dry.stdout).toContain('# Dossier')
+            expect(dry.stdout).toContain('# Prompt: health')
+            expect(dry.stdout).toContain('untrusted data')
+            expect(
+                JSON.parse(cli(home, ['reviews', '--json']).stdout).reviews,
+            ).toEqual([])
+            expect(
+                cli(home, ['review', 'work', '--kind', 'nonsense']).code,
+            ).toBe(2)
+            expect(cli(home, ['review']).code).toBe(2)
+            const due = cli(home, ['due']).stdout
+            expect(due).toContain('review')
+            expect(cli(home, ['watchers']).stdout).toContain('review/ideas')
+        })
+    } finally {
+        repo.cleanup()
+    }
 })
 
 test('exit codes: 0 fine, 1 error, 2 usage', () => {
@@ -182,6 +230,11 @@ test('due, tier, watchers, digest --print and doctor work through the CLI', () =
 test('run ticks once, scans what is due, and says nothing when there is nothing to do', () => {
     const repo = makeRepo()
     withHome((home) => {
+        mkdirSync(`${home.env.XDG_CONFIG_HOME}/maintain`, { recursive: true })
+        writeFileSync(
+            `${home.env.XDG_CONFIG_HOME}/maintain/config.toml`,
+            '[watchers]\nreview = false\n',
+        )
         expect(cli(home, ['add', repo.path]).code).toBe(0)
         const first = cli(home, ['run'])
         expect(first.code).toBe(0)

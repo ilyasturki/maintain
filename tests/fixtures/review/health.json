@@ -1,0 +1,136 @@
+{
+    "duration_api_ms": 9898,
+    "stop_reason": "tool_use",
+    "session_id": "29f9a352-dfcb-439b-834f-4c08af168dfc",
+    "total_cost_usd": 0.0655507,
+    "usage": {
+        "input_tokens": 6,
+        "cache_creation_input_tokens": 11213,
+        "cache_read_input_tokens": 61467,
+        "output_tokens": 1454,
+        "output_tokens_details": { "thinking_tokens": 87 },
+        "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+        },
+        "service_tier": "standard",
+        "cache_creation": {
+            "ephemeral_1h_input_tokens": 11213,
+            "ephemeral_5m_input_tokens": 0
+        },
+        "inference_geo": "global",
+        "iterations": [
+            {
+                "input_tokens": 2,
+                "output_tokens": 932,
+                "cache_read_input_tokens": 24697,
+                "cache_creation_input_tokens": 390,
+                "cache_creation": {
+                    "ephemeral_5m_input_tokens": 0,
+                    "ephemeral_1h_input_tokens": 390
+                },
+                "type": "message"
+            }
+        ],
+        "speed": "standard",
+        "fallback_credit": null
+    },
+    "modelUsage": {
+        "claude-sonnet-5-5": {
+            "inputTokens": 6,
+            "outputTokens": 1454,
+            "cacheReadInputTokens": 61467,
+            "cacheCreationInputTokens": 11213,
+            "webSearchRequests": 0,
+            "costUSD": 0.0655507,
+            "contextWindow": 1000000,
+            "maxOutputTokens": 128000,
+            "thinkingTokens": 87,
+            "cacheCreationEphemeral5mInputTokens": 0,
+            "cacheCreationEphemeral1hInputTokens": 11213,
+            "canonicalModel": "claude-sonnet-5-5",
+            "provider": "firstParty",
+            "costBasis": "list"
+        }
+    },
+    "permission_denials": [],
+    "terminal_reason": "completed",
+    "fast_mode_state": "off",
+    "fast_mode_disabled_reason": "sdk_opt_in_required",
+    "subagent_stats": {
+        "spawned": 0,
+        "requested": { "background": 0, "foreground": 0, "unset": 0 },
+        "started_in_background": 0,
+        "max_depth": 0,
+        "spawned_by_subagents": 0,
+        "completed": 0,
+        "failed": 0,
+        "killed": { "parent": 0, "user": 0, "system": 0 },
+        "refused": { "depth_limit": 0, "concurrency_limit": 0, "budget": 0 },
+        "by_type": {}
+    },
+    "safety_stops": 0,
+    "is_error": false,
+    "num_turns": 7,
+    "subtype": "success",
+    "api_error_status": null,
+    "result": "{\"items\":[{\"kind\":\"health\",\"title\":\"The POST /notes handler returns 201 without saving anything, and the `create` function that does save is never called.\",\"why\":\"POST /notes with a valid token reports success but drops the note. The working `create` (which also parses JSON with no validation) is dead code, so the write path is untested and unused.\",\"file\":\"src/server.ts\",\"lineStart\":10,\"lineEnd\":14,\"quote\":\"    if (url.pathname === '/notes' && request.method === 'POST') {\\n        if (request.headers.get('x-token') !== TOKEN)\\n            return new Response('no', { status: 401 })\\n        return new Response('ok', { status: 201 })\\n    }\",\"severity\":\"medium\",\"size\":\"small\"},{\"kind\":\"health\",\"title\":\"`titleCase` is copied identically in store.ts and format.ts.\",\"why\":\"Two copies can drift apart, and a fix to one will not reach the other. Keep one and import it in the other file.\",\"file\":\"src/store.ts\",\"lineStart\":23,\"lineEnd\":29,\"quote\":\"export function titleCase(text: string): string {\\n    return text\\n        .trim()\\n        .split(/\\\\s+/)\\n        .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())\\n        .join(' ')\\n}\",\"severity\":\"low\",\"size\":\"small\"},{\"kind\":\"health\",\"title\":\"The delete-all and list-users admin routes have no tests.\",\"why\":\"A route that wipes all data and one that exposes author names can change or break without any test failing. The tests also never cover the successful POST path or the 404 fallback.\",\"file\":\"src/server.ts\",\"lineStart\":15,\"lineEnd\":20,\"quote\":\"    if (url.pathname === '/admin/users' && request.method === 'GET')\\n        return Response.json(authors())\\n    if (url.pathname === '/admin/notes' && request.method === 'DELETE') {\\n        clearNotes()\\n        return new Response('cleared')\\n    }\",\"severity\":\"medium\",\"size\":\"small\"},{\"kind\":\"health\",\"title\":\"New note ids come from `notes.length + 1`, and `create` parses request JSON with no validation.\",\"why\":\"Ids repeat or collide after a clear and re-add cycle, and a malformed or incomplete body will throw or store undefined fields (`titleCase(undefined)` crashes).\",\"file\":\"src/store.ts\",\"lineStart\":9,\"lineEnd\":13,\"quote\":\"export function addNote(title: string, body: string, author: string): Note {\\n    const note = { id: notes.length + 1, title: titleCase(title), body, author }\\n    notes.push(note)\\n    return note\\n}\",\"severity\":\"low\",\"size\":\"small\"}]}",
+    "structured_output": {
+        "items": [
+            {
+                "kind": "health",
+                "title": "The POST /notes handler returns 201 without saving anything, and the `create` function that does save is never called.",
+                "why": "POST /notes with a valid token reports success but drops the note. The working `create` (which also parses JSON with no validation) is dead code, so the write path is untested and unused.",
+                "file": "src/server.ts",
+                "lineStart": 10,
+                "lineEnd": 14,
+                "quote": "    if (url.pathname === '/notes' && request.method === 'POST') {\n        if (request.headers.get('x-token') !== TOKEN)\n            return new Response('no', { status: 401 })\n        return new Response('ok', { status: 201 })\n    }",
+                "severity": "medium",
+                "size": "small"
+            },
+            {
+                "kind": "health",
+                "title": "`titleCase` is copied identically in store.ts and format.ts.",
+                "why": "Two copies can drift apart, and a fix to one will not reach the other. Keep one and import it in the other file.",
+                "file": "src/store.ts",
+                "lineStart": 23,
+                "lineEnd": 29,
+                "quote": "export function titleCase(text: string): string {\n    return text\n        .trim()\n        .split(/\\s+/)\n        .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())\n        .join(' ')\n}",
+                "severity": "low",
+                "size": "small"
+            },
+            {
+                "kind": "health",
+                "title": "The delete-all and list-users admin routes have no tests.",
+                "why": "A route that wipes all data and one that exposes author names can change or break without any test failing. The tests also never cover the successful POST path or the 404 fallback.",
+                "file": "src/server.ts",
+                "lineStart": 15,
+                "lineEnd": 20,
+                "quote": "    if (url.pathname === '/admin/users' && request.method === 'GET')\n        return Response.json(authors())\n    if (url.pathname === '/admin/notes' && request.method === 'DELETE') {\n        clearNotes()\n        return new Response('cleared')\n    }",
+                "severity": "medium",
+                "size": "small"
+            },
+            {
+                "kind": "health",
+                "title": "New note ids come from `notes.length + 1`, and `create` parses request JSON with no validation.",
+                "why": "Ids repeat or collide after a clear and re-add cycle, and a malformed or incomplete body will throw or store undefined fields (`titleCase(undefined)` crashes).",
+                "file": "src/store.ts",
+                "lineStart": 9,
+                "lineEnd": 13,
+                "quote": "export function addNote(title: string, body: string, author: string): Note {\n    const note = { id: notes.length + 1, title: titleCase(title), body, author }\n    notes.push(note)\n    return note\n}",
+                "severity": "low",
+                "size": "small"
+            }
+        ]
+    },
+    "ttft_ms": 1410,
+    "type": "result",
+    "duration_ms": 10174,
+    "uuid": "17bd8b34-6f7a-41bf-8076-bc4b99cb212d",
+    "ttft_stream_ms": 1060,
+    "time_to_request_ms": 265,
+    "first_content_frame_ms": 1060,
+    "queued_turn_count": 0,
+    "result_index": 0,
+    "credential_expires_at": "2027-01-03T16:20:18.029Z"
+}

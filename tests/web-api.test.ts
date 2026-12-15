@@ -55,10 +55,10 @@ function setup(token: string | null = null, host = '127.0.0.1') {
             {
                 app: 'two',
                 watcher: 'review',
-                kind: 'feature',
+                kind: 'idea',
                 title: 'idea',
                 severity: 'info',
-                fix: 'none',
+                fix: 'feature',
             },
             {
                 app: 'two',
@@ -203,6 +203,52 @@ test('dismiss keeps its reason, reject and undo log theirs, and a pending intent
                 })
             ).status,
         ).toBe(400)
+    } finally {
+        server.stop(true)
+    }
+})
+
+test('dismiss can lapse, and an idea can be approved or rejected before anything is built', async () => {
+    const { db, ids, server, base, post } = setup()
+    try {
+        const [, , manual] = ids as [string, string, string]
+        const lapsing = (await (
+            await post(`/api/findings/${manual}/dismiss`, { for: '90d' })
+        ).json()) as { finding: FindingDetail }
+        expect(lapsing.finding.dismissUntil).toBe(
+            new Date(NOW.getTime() + 90 * 86_400_000).toISOString(),
+        )
+        await post(`/api/findings/${manual}/reopen`)
+        expect(
+            (await post(`/api/findings/${manual}/dismiss`, { for: 'soon' }))
+                .status,
+        ).toBe(400)
+        const inbox = (await (
+            await fetch(`${base}/api/inbox`)
+        ).json()) as InboxResponse
+        const idea = inbox.needsYou.find((i) => i.idea)
+        expect(idea?.fix).toBe('feature')
+        expect((await post(`/api/findings/${idea?.id}/approve`)).status).toBe(
+            200,
+        )
+        expect(
+            db
+                .query('SELECT intent FROM findings WHERE id = ?')
+                .get(idea?.id as string),
+        ).toEqual({ intent: 'approve' })
+        await post(`/api/findings/${idea?.id}/cancel-intent`)
+        expect(
+            (
+                await post(`/api/findings/${idea?.id}/reject`, {
+                    reason: 'not now',
+                })
+            ).status,
+        ).toBe(200)
+        expect(
+            db
+                .query('SELECT intent_reason FROM findings WHERE id = ?')
+                .get(idea?.id as string),
+        ).toEqual({ intent_reason: 'not now' })
     } finally {
         server.stop(true)
     }
