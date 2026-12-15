@@ -415,6 +415,44 @@ test.describe('finding', () => {
         expect(buttonBox).not.toBeNull()
     })
 
+    test('labels what the fix runs and its branch, and writes history as sentences', async ({
+        page,
+        served,
+    }) => {
+        await page.goto(`${served.url}/#/f/${served.ids.store}`)
+        await expect(page.getByText('What the fix runs')).toBeVisible()
+        await expect(page.getByText('Branch', { exact: true })).toBeVisible()
+        const history = page.locator('ul.hist li')
+        await expect(history.first()).toBeVisible()
+        for (const text of await history
+            .locator('span:last-child')
+            .allTextContents())
+            expect(text).toMatch(/^[A-Z].{8,}/)
+        await expect(page.locator('ul.hist')).toContainText(
+            'First seen by the security watcher',
+        )
+    })
+
+    test('the sticky action bar never hides the last of the page on a phone', async ({
+        page,
+        served,
+    }) => {
+        test.skip(!isPhone(page), 'phone only')
+        await page.goto(`${served.url}/#/f/${served.ids.store}`)
+        await page.locator('ul.hist li').first().waitFor()
+        await page.waitForTimeout(300)
+        await page.evaluate(() => window.scrollTo(0, 1_000_000))
+        await page.waitForTimeout(300)
+        const bar = (await page.locator('.sticky').boundingBox()) as {
+            y: number
+        }
+        const last = (await page
+            .locator('section.blk')
+            .last()
+            .boundingBox()) as { y: number; height: number }
+        expect(last.y + last.height).toBeLessThanOrEqual(bar.y)
+    })
+
     test('says plainly when a change is no longer on this machine', async ({
         page,
         served,
@@ -676,6 +714,14 @@ test.describe('vulnerability page', () => {
         await expect(row).toContainText('2.1.4')
         await expect(row).toContainText(/production/i)
         await expect(row).toContainText(/direct|Your own|brought/i)
+        await page.getByRole('button', { name: 'Show 9 more' }).click()
+        for (const cell of await page.locator('main td').allTextContents())
+            expect(cell.trim()).not.toBe(':')
+        await expect(
+            page.locator(
+                'tr[data-package="tool-03"] td[data-label="Brought in by"]',
+            ),
+        ).toHaveText('not known')
     })
 })
 

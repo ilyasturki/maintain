@@ -155,7 +155,26 @@ function asDetail(value: Json): Detail {
 const word = (value: string | null) =>
     value === null ? 'not chosen' : value.replaceAll('_', ' ')
 
-export function describeEvent(event: EventRecord, withTarget = true): string {
+const BARE_STATES: Record<string, string> = {
+    'came back': 'The finding came back after it was resolved',
+    rejected: 'The fix was rejected',
+    'merged alone': 'The fix was merged without waiting for you',
+    'needs you': 'The finding now needs you',
+    'gave up': 'The agent gave up on this finding',
+    reopened: 'The finding was reopened',
+    'fix queued': 'A fix was queued',
+    'fix started': 'A fix was started',
+    'fix proposed': 'A fix was proposed for you to approve',
+    reverted: 'The change was reverted',
+    'no longer reported': 'The watcher no longer reports this finding',
+    'approval blocked': 'Your approval was blocked',
+}
+
+export function describeEvent(
+    event: EventRecord,
+    withTarget = true,
+    watcher: string | null = null,
+): string {
     const detail = asDetail(event.detail)
     const what =
         event.findingTitle ?
@@ -168,8 +187,15 @@ export function describeEvent(event: EventRecord, withTarget = true): string {
     const cleared =
         typeof detail?.clearedIntent === 'string' ? detail.clearedIntent : null
     const by = ACTOR_WORDS[event.actor] ?? event.actor
-    const line = (text: string) =>
-        withTarget && what ? `${text}: ${what}` : text
+    const line = (text: string) => {
+        if (withTarget) return what ? `${text}: ${what}` : text
+        if (text === 'found')
+            return watcher ?
+                    `First seen by the ${watcher.replace(/^[A-Z][a-z]/, (m) => m.toLowerCase())}`
+                :   'First seen by a watcher'
+        const sentence = BARE_STATES[text] ?? text
+        return sentence.charAt(0).toUpperCase() + sentence.slice(1)
+    }
 
     switch (event.action) {
         case 'detected':
@@ -286,12 +312,14 @@ export type EventLine = {
 export function groupEvents(
     events: EventRecord[],
     withTarget = true,
+    watcher: string | null = null,
 ): EventLine[] {
     const lines: (EventLine & { count: number; kind: string })[] = []
     for (const event of events) {
         const proof =
             event.action === 'proof_passed' || event.action === 'proof_failed'
-        const kind = proof ? event.action : describeEvent(event, withTarget)
+        const kind =
+            proof ? event.action : describeEvent(event, withTarget, watcher)
         const last = lines.at(-1)
         if (last && last.kind === kind && last.findingId === event.findingId) {
             last.count++
@@ -406,7 +434,7 @@ function packageView(raw: Json): PackageView {
         notice: row.notice === true,
         broughtBy:
             row.direct === true ? 'your own dependency'
-            : typeof row.via === 'string' ? row.via
+            : typeof row.via === 'string' && row.via ? row.via
             : path.length > 1 ? path.slice(0, -1).join(' > ')
             : 'not known',
         fixedIn: typeof row.fixedIn === 'string' ? row.fixedIn : null,

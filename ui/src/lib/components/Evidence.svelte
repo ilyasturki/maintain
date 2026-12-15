@@ -75,7 +75,9 @@
                             :   'production'
                         :   'development'}
                     </td>
-                    <td data-label="Brought in by">{row.broughtBy}</td>
+                    <td data-label="Brought in by" class:none={!row.broughtBy}>
+                        {row.broughtBy}
+                    </td>
                 </tr>
                 {#if row.advisories.length > 0}
                     <tr class="adv">
@@ -281,6 +283,9 @@
         .pk td {
             border: 0;
             padding: 1px 0;
+        }
+        .pk td.none {
+            display: none;
         }
         .pk td:not(.nm)::before {
             content: attr(data-label) ': ';

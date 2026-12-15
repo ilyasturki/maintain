@@ -152,15 +152,16 @@ export const VULN_EVIDENCE = {
         ...['express', 'jose', 'sharp'].map((name, i) =>
             PACKAGE(name, 'production', i === 0 ? 'critical' : 'high'),
         ),
-        ...Array.from({ length: 11 }, (_, i) =>
-            PACKAGE(
+        ...Array.from({ length: 11 }, (_, i) => ({
+            ...PACKAGE(
                 `tool-${String(i + 1).padStart(2, '0')}`,
                 'development',
                 i < 4 ? 'high'
                 : i < 8 ? 'medium'
                 : 'low',
             ),
-        ),
+            ...(i === 2 ? { via: '', path: ['tool-03'] } : {}),
+        })),
     ],
 }
 

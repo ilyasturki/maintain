@@ -25,6 +25,7 @@
     } from '../lib/words.ts'
 
     let { id }: { id: string } = $props()
+    let barHeight = $state(80)
 
     const found = live(
         () => loadFinding(id),
@@ -120,7 +121,11 @@
     }
 
     const history = $derived(
-        groupEvents((finding?.events ?? []).toReversed(), false),
+        groupEvents(
+            (finding?.events ?? []).toReversed(),
+            false,
+            finding ? (WATCHER_NAMES[finding.watcher] ?? null) : null,
+        ),
     )
 </script>
 
@@ -129,8 +134,8 @@
 <a class="back" href="#/">Inbox</a>
 
 {#if finding}
-    <div class="cols">
-        <div>
+    <div class="cols" style:--bar="{barHeight}px">
+        <div class="body">
             <div class="head">
                 <p class="mono app">
                     <a href="#/apps/{finding.appId}">{finding.appId}</a>
@@ -164,6 +169,7 @@
             <section class="blk">
                 <h3>Fix</h3>
                 {#if finding.recipe}
+                    <p class="label">What the fix runs</p>
                     <ul class="cmds mono">
                         {#each finding.recipe.commands as command (command.join(' '))}
                             <li>{command.join(' ')}</li>
@@ -184,8 +190,9 @@
                 {/if}
                 {#if finding.branch || finding.prUrl}
                     <p class="links">
-                        {#if finding.branch}<span class="mono">
-                                {finding.branch}
+                        {#if finding.branch}<span>
+                                <span class="label">Branch</span>
+                                <span class="mono">{finding.branch}</span>
                             </span>{/if}
                         {#if finding.prUrl?.startsWith('https://')}
                             <a
@@ -248,7 +255,7 @@
         </div>
 
         <aside>
-            <div class="sticky">
+            <div class="sticky" bind:offsetHeight={barHeight}>
                 <div class="actions">
                     {#if finding.intent}
                         <p class="pending">
@@ -374,6 +381,11 @@
     .reason {
         margin-top: 8px;
     }
+    .label {
+        color: var(--ink2);
+        font-size: 0.8125rem;
+        margin-right: 6px;
+    }
     .cmds,
     .hist {
         list-style: none;
@@ -453,8 +465,8 @@
     .sticky .actions :global(.main) {
         flex: 2;
     }
-    .cols {
-        padding-bottom: 96px;
+    .body {
+        padding-bottom: var(--bar, 80px);
     }
     @media (min-width: 900px) {
         .cols {
@@ -482,7 +494,7 @@
         .sticky .actions :global(.main) {
             order: -1;
         }
-        .cols {
+        .body {
             padding-bottom: 0;
         }
         kbd {
