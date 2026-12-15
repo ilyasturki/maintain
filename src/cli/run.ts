@@ -536,7 +536,9 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                                                 `  ${p.ok ? 'pass' : 'FAIL'} ${p.name}: ${p.detail.split('\n')[0]}`,
                                         ),
                                         ...(a.error ?
-                                            [`  error: ${a.error}`]
+                                            [
+                                                `  ${a.outcome === 'proposed' || a.outcome === 'merged' ? 'note' : 'error'}: ${a.error}`,
+                                            ]
                                         :   []),
                                         ...(a.prUrl ? [`  ${a.prUrl}`] : []),
                                     ].join('\n'),
