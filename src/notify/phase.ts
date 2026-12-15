@@ -12,6 +12,7 @@ import { loadGlobalSettings } from '../daemon/global.ts'
 import type { Phase } from '../daemon/types.ts'
 import type { Tier } from '../core/types.ts'
 import { deliver, channelNames } from './channels.ts'
+import { baselineOf, markBaselines, newlyWatched } from './baseline.ts'
 import { type Digest, buildDigest } from './digest.ts'
 import { queueImmediate } from './immediate.ts'
 import { drop, enqueue, pending, recordAttempt } from './outbox.ts'
@@ -29,11 +30,16 @@ export function localDay(now: Date): string {
 export function digestFromState(
     db: Db,
     settings: GlobalSettings,
+    tierOf: (appId: string) => Tier = () => 'side',
 ): Digest | null {
+    const sinceIso = getMeta(db, 'digest_at')
     return buildDigest(db, {
         cursor: Number(getMeta(db, 'digest_cursor') ?? 0),
-        sinceIso: getMeta(db, 'digest_at'),
+        sinceIso,
         baseUrl: settings.baseUrl,
+        newApps: newlyWatched(db, sinceIso),
+        baselineOf: (appId) => baselineOf(db, appId),
+        tierOf,
     })
 }
 
@@ -41,8 +47,10 @@ export function queueDigest(
     db: Db,
     settings: GlobalSettings,
     now: Date,
+    tierOf: (appId: string) => Tier = () => 'side',
 ): 'digest' | 'heartbeat' | 'nothing' {
-    const digest = digestFromState(db, settings)
+    const digest = digestFromState(db, settings, tierOf)
+    const firstPush = getMeta(db, 'last_push_at') === null
     const maxEvent =
         db
             .query<{ id: number | null }, []>(
@@ -51,8 +59,8 @@ export function queueDigest(
             .get()?.id ?? 0
     setMeta(db, 'digest_cursor', String(digest?.lastEventId ?? maxEvent))
     setMeta(db, 'digest_at', now.toISOString())
-    setMeta(db, 'digest_day', localDay(now))
     if (digest) {
+        setMeta(db, 'digest_day', localDay(now))
         enqueue(db, digest.message, now)
         setMeta(db, 'last_push_at', now.toISOString())
         return 'digest'
@@ -74,8 +82,10 @@ export function queueDigest(
         }
         enqueue(db, message, now)
         setMeta(db, 'last_push_at', now.toISOString())
+        if (!firstPush) setMeta(db, 'digest_day', localDay(now))
         return 'heartbeat'
     }
+    setMeta(db, 'digest_day', localDay(now))
     return 'nothing'
 }
 
@@ -131,11 +141,13 @@ export const notifyPhase: Phase = {
         const did: string[] = []
         const tierMap = await tiers(db, ctx, configDir)
 
+        markBaselines(db, now)
         const immediate = queueImmediate(db, {
             cursor: Number(getMeta(db, 'immediate_cursor') ?? 0),
             now,
             baseUrl: settings.baseUrl,
             tierOf: (appId) => tierMap.get(appId) ?? 'side',
+            baselineOf: (appId) => baselineOf(db, appId),
         })
         setMeta(db, 'immediate_cursor', String(immediate.lastEventId))
         if (immediate.queued > 0) {
@@ -147,7 +159,12 @@ export const notifyPhase: Phase = {
             now.getHours() >= settings.notify.digestHour
             && getMeta(db, 'digest_day') !== localDay(now)
         ) {
-            const queued = queueDigest(db, settings, now)
+            const queued = queueDigest(
+                db,
+                settings,
+                now,
+                (appId) => tierMap.get(appId) ?? 'side',
+            )
             if (queued !== 'nothing') did.push(`queued a ${queued}`)
         }
 

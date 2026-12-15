@@ -4,37 +4,67 @@ import type { Tier } from '../core/types.ts'
 import { type Json } from '../core/types.ts'
 import { immediateReason } from './digest.ts'
 import { enqueue } from './outbox.ts'
-import { findingLink, proofLine } from './text.ts'
+import { appLink, findingLink, plain, proofLine } from './text.ts'
 import type { Message } from './types.ts'
 
 const FRESH_MS = 24 * 3_600_000
+const LISTED = 5
 
 type EventRow = {
     id: number
     ts: string
+    appId: string | null
     findingId: string | null
     action: string
     detail: string
 }
 
+type Member = { finding: Finding; said: string | undefined }
+
+const WORDS: Record<string, { one: string; many: (n: number) => string }> = {
+    critical: {
+        one: 'new critical finding',
+        many: (n) => `${n} new critical findings`,
+    },
+    needs_you: {
+        one: 'needs you',
+        many: (n) => `${n} findings need you`,
+    },
+    reverted: {
+        one: 'a merged fix was reverted',
+        many: (n) => `${n} merged fixes were reverted`,
+    },
+}
+
 function immediateMessage(
     db: Db,
-    finding: Finding,
+    appId: string,
     reason: string,
-    detail: Json,
+    members: Member[],
     baseUrl: string | null,
 ): Message {
-    const said = (detail as { reason?: string } | null)?.reason
-    const signal = {
-        critical: ['new critical finding', finding.title],
-        needs_you: ['needs you', finding.title],
-        reverted: ['a merged fix was reverted', finding.title],
-    }[reason] as [string, string]
+    const words = WORDS[reason] as (typeof WORDS)[string]
+    const [first] = members as [Member]
+    const title = plain(first.finding.title)
+    if (members.length === 1)
+        return {
+            kind: 'immediate',
+            title: `${appId}: ${words.one}`,
+            body: `${title}\n${first.said ?? proofLine(db, first.finding)}`,
+            link: findingLink(baseUrl, first.finding.id),
+            priority: 'high',
+            sections: {},
+        }
+    const lines = members
+        .slice(0, LISTED)
+        .map((m) => `- ${plain(m.finding.title)}`)
+    if (members.length > LISTED)
+        lines.push(`and ${members.length - LISTED} more`)
     return {
         kind: 'immediate',
-        title: `${finding.appId}: ${signal[0]}`,
-        body: `${signal[1]}\n${said ?? proofLine(db, finding)}`,
-        link: findingLink(baseUrl, finding.id),
+        title: `${appId}: ${words.many(members.length)}, the first: ${title}`,
+        body: lines.join('\n'),
+        link: appLink(baseUrl, appId),
         priority: 'high',
         sections: {},
     }
@@ -98,16 +128,19 @@ export function queueImmediate(
         now: Date
         baseUrl: string | null
         tierOf(appId: string): Tier
+        baselineOf?(appId: string | null): number
     },
 ): { queued: number; lastEventId: number } {
+    const baselineOf = options.baselineOf ?? (() => 0)
     const events = db
         .query<EventRow, [number]>(
-            `SELECT id, ts, finding_id AS findingId, action, detail
+            `SELECT id, ts, app_id AS appId, finding_id AS findingId, action, detail
              FROM events WHERE id > ? AND finding_id IS NOT NULL ORDER BY id`,
         )
         .all(options.cursor)
-    let queued = 0
+    const groups = new Map<string, Member[]>()
     for (const event of events) {
+        if (event.id <= baselineOf(event.appId)) continue
         if (options.now.getTime() - Date.parse(event.ts) > FRESH_MS) continue
         const detail = JSON.parse(event.detail) as Json
         if (event.findingId && PROD_ACTIONS.has(event.action)) {
@@ -132,20 +165,40 @@ export function queueImmediate(
         if (!finding) continue
         if (reason === 'needs_you' && options.tierOf(finding.appId) !== 'prod')
             continue
+        const claimed = db
+            .query('SELECT 1 FROM pushed WHERE finding_id = ? AND reason = ?')
+            .get(finding.id, reason)
+        if (claimed) continue
+        const key = `${finding.appId}\u0000${reason}`
+        const members = groups.get(key) ?? []
+        if (members.some((m) => m.finding.id === finding.id)) continue
+        members.push({
+            finding,
+            said: (detail as { reason?: string } | null)?.reason,
+        })
+        groups.set(key, members)
+    }
+    let queued = 0
+    for (const [key, members] of groups) {
+        const [appId, reason] = key.split('\u0000') as [string, string]
+        const [first] = members as [Member]
         const message = immediateMessage(
             db,
-            finding,
+            appId,
             reason,
-            detail,
+            members,
             options.baseUrl,
         )
-        if (
-            enqueue(db, message, options.now, {
-                findingId: finding.id,
-                reason,
-            }) !== null
-        )
-            queued++
+        const id = enqueue(db, message, options.now, {
+            findingId: first.finding.id,
+            reason,
+        })
+        if (id === null) continue
+        for (const m of members)
+            db.query(
+                'INSERT OR IGNORE INTO pushed (finding_id, reason) VALUES (?, ?)',
+            ).run(m.finding.id, reason)
+        queued++
     }
     return { queued, lastEventId: events.at(-1)?.id ?? options.cursor }
 }

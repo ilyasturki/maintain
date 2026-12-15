@@ -10,6 +10,7 @@ import {
 } from '../src/core/finding.ts'
 import { fingerprint } from '../src/core/finding.ts'
 import { DAY_MS } from '../src/core/settings.ts'
+import { markBaselines } from '../src/notify/baseline.ts'
 import { notifyPhase } from '../src/notify/phase.ts'
 import { buildDigest } from '../src/notify/digest.ts'
 import type { TickEnv } from '../src/daemon/types.ts'
@@ -39,6 +40,7 @@ beforeEach(() => {
         },
     })
     seedDb(db, { apps: [{ id: 'shop', tier: 'prod' }, { id: 'toy' }] })
+    markBaselines(db, new Date(2026, 2, 1))
 })
 afterEach(async () => {
     await server.stop(true)
@@ -143,7 +145,7 @@ test('digest: sections in order, with links, counts and one line of totals', () 
         '4 open · 5 new · 1 merged · 1 failed',
     ])
     expect(digest.message.body).toContain(
-        `- toy: fix to approve: Finding p (Detail of p.) https://m.example/#/f/${proposed}`,
+        `- toy: fix to approve: Finding p https://m.example/#/f/${proposed}`,
     )
     expect(digest.message.body).toContain('- shop: new high: Finding h')
 })
@@ -286,4 +288,134 @@ test('heartbeat: an alive line only when there was nothing to say, once a week',
 test('no channel configured: the phase does nothing', async () => {
     const ctx = fakeCtx({ now: NOON })
     expect(await notifyPhase.run(env(ctx))).toEqual({ did: [] })
+})
+
+function unbaseline(): void {
+    db.query("DELETE FROM meta WHERE key LIKE 'baseline%'").run()
+}
+
+const titles = (): string[] =>
+    requests.filter((r) => r.url === '/').map((r) => r.body.title)
+
+test('baseline: what the first scan finds is never pushed at once, and the first digest has one line per app and three things to look at', async () => {
+    unbaseline()
+    const early = new Date(2026, 2, 2, 8, 0)
+    const ctx = ctxAt(early)
+    for (const n of [1, 2, 3, 4, 5])
+        finding('shop', `old${n}`, n === 1 ? 'critical' : 'high', early)
+    finding('toy', 'old', 'low', early)
+    await notifyPhase.run(env(ctx))
+    expect(titles()).toEqual([])
+    ctx.setNow(NOON)
+    await notifyPhase.run(env(ctx))
+    expect(titles()).toEqual(['maintain: first look at 2 apps'])
+    const body = requests.find((r) => r.url === '/')!.body.message as string
+    expect(body).toContain('Now watching')
+    expect(body).toContain('- shop: 5 open, the worst is critical')
+    expect(body).toContain('- toy: 1 open, the worst is low')
+    const worth = body.split('Worth a look first\n')[1]!.split('\n\n')[0]!
+    expect(worth.split('\n')).toHaveLength(3)
+    expect(worth.split('\n')[0]).toContain('shop: critical')
+    ctx.advance(60_000)
+    finding('shop', 'fresh', 'critical', ctx.now())
+    await notifyPhase.run(env(ctx))
+    expect(titles()).toContain('shop: new critical finding')
+})
+
+test('immediate pushes of one tick are grouped per app', async () => {
+    const ctx = ctxAt(NOON)
+    for (const n of [1, 2, 3, 4, 5, 6, 7])
+        finding('shop', `leak${n}`, 'critical', NOON)
+    finding('toy', 'lone', 'critical', NOON)
+    await notifyPhase.run(env(ctx))
+    const sent = requests.filter((r) => r.url === '/').map((r) => r.body)
+    expect(sent.map((b) => b.title).toSorted()).toEqual([
+        'shop: 7 new critical findings, the first: Finding leak1',
+        'toy: new critical finding',
+    ])
+    const group = sent.find((b) => b.title.startsWith('shop'))!
+    expect(group.message.split('\n')).toHaveLength(6)
+    expect(group.message).toContain('and 2 more')
+    expect(group.click).toBe('https://maintain.example.org/#/apps/shop')
+    const before = requests.length
+    ctx.advance(60_000)
+    await notifyPhase.run(env(ctx))
+    expect(requests.length).toBe(before)
+})
+
+test('digest: ranked by severity then tier, five lines a section, then "and N more" with the web address', () => {
+    const at = new Date('2026-03-02T08:00:00Z')
+    finding('toy', 'a', 'high', at)
+    finding('shop', 'b', 'high', at)
+    finding('toy', 'c', 'critical', at)
+    for (const n of [1, 2, 3, 4, 5, 6, 7, 8])
+        finding(n % 2 ? 'toy' : 'shop', `h${n}`, 'high', at)
+    const digest = buildDigest(db, {
+        cursor: 0,
+        sinceIso: null,
+        baseUrl: 'https://m.example',
+        tierOf: (id) => (id === 'shop' ? 'prod' : 'side'),
+    })!
+    const lines = digest.message.body.split('\n')
+    const start = lines.indexOf('New high or critical findings')
+    expect(lines[start + 1]).toContain('toy: new critical')
+    expect(lines[start + 2]).toContain('shop: new high')
+    expect(
+        lines.slice(start + 1, start + 6).every((l) => l.startsWith('- ')),
+    ).toBe(true)
+    expect(lines[start + 6]).toBe('  and 6 more: https://m.example/')
+})
+
+test('plain words: no advisory id, no "proofs passed"', () => {
+    const at = new Date('2026-03-02T08:00:00Z')
+    const raw: RawFinding = {
+        kind: 'k',
+        subject: 'adv',
+        severity: 'high',
+        title: 'lodash is vulnerable (GHSA-35jh-r3h4-6jhm)',
+        detail: 'x',
+        evidence: null,
+        fix: 'agent',
+    }
+    upsertDetected(db, 'shop', 'security', 'security/x', raw, at)
+    const digest = buildDigest(db, {
+        cursor: 0,
+        sinceIso: null,
+        baseUrl: null,
+    })!
+    expect(digest.message.body).toContain(
+        'shop: new high: lodash is vulnerable',
+    )
+    expect(digest.message.body).not.toMatch(/GHSA|proofs passed|\(\)/)
+})
+
+test('checks that could not run make one line, with the commonest reason', () => {
+    const at = '2026-03-02T08:00:00Z'
+    const run = db.query(
+        "INSERT INTO runs (app_id, watcher, detector, started_at, ok, error) VALUES (?, 'ci', ?, ?, 0, ?)",
+    )
+    run.run('shop', 'ci/red', at, 'gh is not logged in: run `gh auth login`')
+    run.run('toy', 'ci/red', at, 'gh is not logged in: run `gh auth login`')
+    run.run('toy', 'ci/stale', at, 'gh is not logged in: run `gh auth login`')
+    run.run('toy', 'deps/x', at, 'boom')
+    const digest = buildDigest(db, {
+        cursor: 0,
+        sinceIso: null,
+        baseUrl: null,
+    })!
+    expect(digest.message.body).toContain(
+        '3 checks could not run on 2 apps: gh is not logged in (and 1 other reason)',
+    )
+    expect(digest.message.title).toBe('maintain: some checks could not run')
+})
+
+test('the first heartbeat does not use up the day: a digest still goes out that day', async () => {
+    const ctx = ctxAt(NOON)
+    await notifyPhase.run(env(ctx))
+    expect(titles()).toEqual(['maintain is alive'])
+    ctx.advance(60_000)
+    const proposed = finding('toy', 'p', 'medium', ctx.now())
+    walk(proposed, ['queued', 'fixing', 'proposed'], ctx.now())
+    await notifyPhase.run(env(ctx))
+    expect(titles()).toEqual(['maintain is alive', 'maintain: 1 needs you'])
 })
