@@ -1,26 +1,20 @@
 <script lang="ts">
-    import type {
-        Ai,
-        Focus,
-        FoundApp,
-        Home,
-        Plan,
-        Setup,
-    } from '../../../src/api/product.ts'
-    import { get, post } from '../lib/api.ts'
+    import type { Ai, Home, Plan, Setup } from '../../../src/api/product.ts'
+    import { get, on, post } from '../lib/api.ts'
     import { Engines } from '../lib/engines.svelte.ts'
+    import { type Picked, forget, keep, kept } from '../lib/picked.ts'
     import { START_STEPS, go } from '../lib/router.svelte.ts'
     import { Action, loadHome } from '../lib/store.svelte.ts'
     import {
         JOBS,
         capital,
-        day,
         engineName,
         limitLine,
         planName,
         stop,
     } from '../lib/words.ts'
     import Command from '../parts/Command.svelte'
+    import ChooseApp from '../parts/ChooseApp.svelte'
     import Glass from '../parts/Glass.svelte'
 
     let { step, home }: { step: string; home: Home } = $props()
@@ -31,54 +25,12 @@
         job: 'Its job',
         plan: 'The plan',
     }
-    const KEPT = 'start'
     const PLAN_SECONDS = 120
-    type Picked = {
-        path: string
-        name: string
-        url: string
-        focus: Focus | null
-    }
-    const kept = (): Picked => {
-        try {
-            const saved = JSON.parse(
-                sessionStorage.getItem(KEPT) ?? '',
-            ) as Picked
-            if (typeof saved.path === 'string') return saved
-        } catch {}
-        return { path: '', name: '', url: '', focus: null }
-    }
     let picked = $state<Picked>(kept())
-    $effect(() => sessionStorage.setItem(KEPT, JSON.stringify(picked)))
+    $effect(() => keep(picked))
 
     let ai = $derived(home.ai)
     let engine = $derived(engineName(ai))
-
-    let found = $state.raw<FoundApp[] | null>(null)
-    let filter = $state('')
-    let folder = $state('')
-    const search = new Action()
-    const taken = (app: FoundApp): boolean =>
-        home.apps.some((a) => a.id === app.projectId && a.focus !== null)
-    let free = $derived((found ?? []).filter((app) => !taken(app)))
-    let matching = $derived(
-        free.filter((app) =>
-            app.name.toLowerCase().includes(filter.trim().toLowerCase()),
-        ),
-    )
-    const FEW = 6
-    let all = $state(false)
-    let listed = $derived(all || filter ? matching : matching.slice(0, FEW))
-    const twice = (app: FoundApp): boolean =>
-        free.filter((other) => other.name === app.name).length > 1
-    const inside = (app: FoundApp): string => app.path.split('/').at(-2) ?? ''
-
-    $effect(() => {
-        if (step !== 'app' || found) return
-        void search.run(async () => {
-            found = (await get<Setup>('/api/setup')).apps
-        })
-    })
 
     const engines = new Engines()
     $effect(() => (step === 'ai' ? engines.watch() : undefined))
@@ -96,14 +48,16 @@
     let planError = $state('')
     let slow = $state(false)
     $effect(() => {
-        const { path, focus } = picked
-        if (step !== 'plan' || !path || !focus) return
+        const { path, project, focus } = picked
+        if (step !== 'plan' || !(path || project) || !focus) return
         plan = null
         planError = ''
         slow = false
         let left = false
         const timer = setTimeout(() => (slow = true), 300)
-        const query = new URLSearchParams({ dir: path, path, focus })
+        const query = new URLSearchParams(
+            project ? { project, focus } : { dir: path, path, focus },
+        )
         const look = async (): Promise<void> => {
             try {
                 const setup = await get<Setup>(
@@ -124,45 +78,28 @@
         }
     })
 
-    const nameIn = (path: string): string =>
-        path.replace(/\/+$/, '').split('/').at(-1) ?? path
-    function useFolder(event: SubmitEvent): void {
-        event.preventDefault()
-        const path = folder.trim()
-        if (!path) return
-        void search.run(async () => {
-            const query = new URLSearchParams({ dir: path })
-            const { apps } = await get<Setup>(`/api/setup?${query}`)
-            if (!apps.some((app) => app.path === path.replace(/\/+$/, ''))) {
-                query.set('path', path)
-                await get<Setup>(`/api/setup?${query}`, PLAN_SECONDS)
-            }
-            picked = { ...picked, path, name: nameIn(path), url: '' }
-            go('#/start/job')
-        })
-    }
-
     const starting = new Action()
     const start = () =>
         starting.run(async () => {
-            const { path, focus, url } = picked
+            const { path, project: added, focus, url } = picked
             if (!focus) return
-            const project = await post<'/api/setup/start'>('/api/setup/start', {
-                path,
-                focus,
-                ...(url.trim() ? { url: url.trim() } : {}),
-            })
-            sessionStorage.removeItem(KEPT)
+            const { id } = await (added ?
+                post<'/api/projects/:id/start'>(
+                    `/api/projects/${on(added)}/start`,
+                    { focus },
+                )
+            :   post<'/api/setup/start'>('/api/setup/start', {
+                    path,
+                    focus,
+                    ...(url.trim() ? { url: url.trim() } : {}),
+                }))
+            forget()
             await loadHome()
-            go(
-                home.apps.length > 1 ?
-                    `#/apps/${encodeURIComponent(project.id)}`
-                :   '#/',
-            )
+            go(home.apps.length > 1 ? `#/apps/${on(id)}` : '#/')
         })
 
     let reach = $derived(
-        !picked.path ? 1
+        !(picked.path || picked.project) ? 1
         : !picked.focus ? 2
         : 3,
     )
@@ -250,101 +187,7 @@
                 {/if}
             {:else if shown === 'app'}
                 <h1 tabindex="-1">Which app should it look after?</h1>
-                {#if free.length > FEW}
-                    <input
-                        class="input search"
-                        type="search"
-                        aria-label="Search your apps"
-                        placeholder="Search {free.length} apps"
-                        autocomplete="off"
-                        bind:value={filter}
-                    />
-                {/if}
-                <div
-                    class="opt"
-                    role="group"
-                    aria-label="Apps found on this computer"
-                >
-                    {#each listed as app (app.path)}
-                        <button
-                            aria-pressed={picked.path === app.path}
-                            onclick={() =>
-                                (picked = {
-                                    ...picked,
-                                    path: app.path,
-                                    name: app.name,
-                                    url: '',
-                                })}
-                        >
-                            {app.name}<small>
-                                {twice(app) ? `In ${inside(app)}. ` : ''}{(
-                                    app.lastTouchedAt
-                                ) ?
-                                    `Last changed ${day(app.lastTouchedAt, Date.now())}`
-                                :   'Never changed'}
-                            </small>
-                        </button>
-                    {/each}
-                    {#if found && filter && listed.length === 0}
-                        <p class="q">
-                            No app has this name.
-                            <button class="lnk" onclick={() => (filter = '')}>
-                                Show all
-                            </button>
-                        </p>
-                    {:else if found && free.length === 0}
-                        <p class="q">
-                            No {home.apps.length > 0 ? 'other ' : ''}app was
-                            found on this computer. Give its folder below.
-                        </p>
-                    {:else if !found && search.busy}
-                        <p class="q" role="status">Looking for your apps…</p>
-                    {/if}
-                    {#if listed.length < matching.length}
-                        <button class="lnk rest" onclick={() => (all = true)}>
-                            Show all {matching.length}
-                        </button>
-                    {/if}
-                </div>
-                {#if picked.path}
-                    <label class="url">
-                        <span class="small">
-                            Its web address, if it has one
-                        </span>
-                        <input
-                            class="input"
-                            inputmode="url"
-                            autocomplete="off"
-                            autocapitalize="off"
-                            spellcheck="false"
-                            placeholder="example.com"
-                            bind:value={picked.url}
-                        />
-                    </label>
-                    <a class="btn solid" href="#/start/job">
-                        Choose {picked.name}
-                    </a>
-                {/if}
-                <form class="other" onsubmit={useFolder}>
-                    <label for="folder" class="small">
-                        Or its folder on this computer
-                    </label>
-                    <div class="field">
-                        <input
-                            id="folder"
-                            autocomplete="off"
-                            autocapitalize="off"
-                            spellcheck="false"
-                            bind:value={folder}
-                        />
-                        <button class="btn" disabled={search.busy}>
-                            Use it
-                        </button>
-                    </div>
-                    {#if search.error}
-                        <p class="wrong" role="alert">{stop(search.error)}</p>
-                    {/if}
-                </form>
+                <ChooseApp bind:picked {home} />
             {:else if shown === 'job'}
                 <h1 tabindex="-1">What is its job?</h1>
                 <div class="opt" role="group" aria-label="Its job">
@@ -454,37 +297,6 @@
     .note {
         margin-bottom: 14px;
     }
-    .opt {
-        display: grid;
-        gap: 8px;
-        margin: 20px 0;
-    }
-    .opt button:not(.lnk) {
-        padding: 14px 16px;
-        border-radius: 8px;
-        box-shadow: inset 0 0 0 1px var(--line);
-        min-height: 56px;
-        overflow-wrap: anywhere;
-    }
-    .opt small {
-        display: block;
-        font-size: 0.8125rem;
-        color: var(--ink-2);
-    }
-    .opt button[aria-pressed='true'] {
-        background: var(--field);
-        box-shadow: inset 0 0 0 2px var(--ink);
-    }
-    .rest {
-        justify-self: start;
-        min-height: 44px;
-    }
-    .search {
-        margin-top: 20px;
-    }
-    .search + .opt {
-        margin-top: 12px;
-    }
     .plan {
         margin: 20px 0;
         min-height: 15.5rem;
@@ -502,17 +314,6 @@
     .btn.solid {
         width: 100%;
     }
-    .url,
-    .other {
-        display: grid;
-        gap: 6px;
-        margin-bottom: 14px;
-    }
-    .other {
-        margin: 28px 0 0;
-        padding-top: 18px;
-        border-top: 1px solid var(--line);
-    }
     .later {
         margin-top: 18px;
         min-height: 44px;
@@ -520,9 +321,6 @@
     @media (hover: hover) {
         nav a:hover {
             color: var(--ink);
-        }
-        .opt button:not(.lnk):hover {
-            background: var(--field);
         }
     }
     @media (min-width: 1000px) {

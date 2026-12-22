@@ -41,11 +41,16 @@ type Fill<P extends string> =
 export const post = <P extends keyof PostRoutes>(
     path: Fill<P>,
     body: PostRoutes[P]['body'],
+    seconds?: number,
 ): Promise<PostRoutes[P]['answer']> =>
-    send(path, {
-        method: 'POST',
-        headers: { 'x-maintain': '1', 'content-type': 'application/json' },
-        ...(body === null ? {} : { body: JSON.stringify(body) }),
-    })
+    send(
+        path,
+        {
+            method: 'POST',
+            headers: { 'x-maintain': '1', 'content-type': 'application/json' },
+            ...(body === null ? {} : { body: JSON.stringify(body) }),
+        },
+        seconds,
+    )
 
 export const on = (id: string): string => encodeURIComponent(id)

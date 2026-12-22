@@ -5,7 +5,7 @@
         Project,
     } from '../../../src/api/product.ts'
     import { on, post } from '../lib/api.ts'
-    import { openSheet, router } from '../lib/router.svelte.ts'
+    import { closeSheet, openSheet, router } from '../lib/router.svelte.ts'
     import {
         Action,
         isIdea,
@@ -56,7 +56,9 @@
     const askAct = new Action()
     const ruleAct = new Action()
     const freeAct = new Action()
+    const addressAct = new Action()
     let wish = $state('')
+    let address = $derived(card?.url ?? '')
     let rule = $state('')
     let editing = $state<number | null>(null)
     let edited = $state('')
@@ -93,6 +95,17 @@
             )
             wish = ''
             await Promise.all([loadHome(), loadProject(id)])
+        })
+    }
+    function saveAddress(event: SubmitEvent): void {
+        event.preventDefault()
+        void addressAct.run(async () => {
+            await put(
+                post<'/api/projects/:id/url'>(`/api/projects/${on(id)}/url`, {
+                    url: address.trim() || null,
+                }),
+            )
+            closeSheet()
         })
     }
     const setRules = (rules: string[]) =>
@@ -150,16 +163,20 @@
         <Back href="#/" label="All apps" />
         <div class="head">
             <h1 tabindex="-1">{card.name}</h1>
-            {#if card.url}
-                <a
-                    class="small q"
-                    href={card.url}
-                    target="_blank"
-                    rel="noreferrer"
+            <p class="small q where">
+                {#if card.url}
+                    <a href={card.url} target="_blank" rel="noreferrer">
+                        {card.url.replace(/^https?:\/\/|\/$/g, '')}
+                    </a>
+                {/if}
+                <button
+                    class="lnk"
+                    aria-label={card.url ? 'Edit its web address' : undefined}
+                    onclick={() => openSheet('address')}
                 >
-                    {card.url.replace(/^https?:\/\/|\/$/g, '')}
-                </a>
-            {/if}
+                    {card.url ? 'Edit' : 'Add its web address'}
+                </button>
+            </p>
         </div>
         <div class="app">
             <div
@@ -410,6 +427,31 @@
                 <p class="wrong" role="alert">{stop(ruleAct.error)}</p>
             {/if}
         </Sheet>
+    {:else if open === 'address'}
+        <Sheet title="Its web address">
+            <p class="q intro">
+                Where people open {card.name}. Its picture is taken there.
+            </p>
+            <form class="field new" onsubmit={saveAddress}>
+                <input
+                    aria-label="Web address"
+                    inputmode="url"
+                    placeholder="example.com"
+                    autocomplete="off"
+                    autocapitalize="off"
+                    spellcheck="false"
+                    enterkeyhint="done"
+                    data-first
+                    bind:value={address}
+                />
+                <button class="btn solid" disabled={addressAct.busy}>
+                    Save
+                </button>
+            </form>
+            {#if addressAct.error}
+                <p class="wrong" role="alert">{stop(addressAct.error)}</p>
+            {/if}
+        </Sheet>
     {:else if open === 'free'}
         <Sheet title="Before going online">
             <div role="radiogroup" aria-labelledby="sheet-title">
@@ -449,10 +491,20 @@
     .head {
         margin: 8px 0 22px;
     }
-    .head a {
+    .where {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0 14px;
+        align-items: center;
+        margin-top: 4px;
+    }
+    .where > * {
+        font-size: inherit;
+        color: inherit;
+        min-height: 32px;
+        display: flex;
+        align-items: center;
         overflow-wrap: anywhere;
-        display: inline-block;
-        padding: 4px 0;
     }
     h1 {
         overflow-wrap: anywhere;
@@ -488,27 +540,6 @@
     .job {
         display: grid;
         gap: 10px;
-    }
-    .seg {
-        display: grid;
-        grid-template-columns: repeat(4, 1fr);
-        gap: 3px;
-        padding: 3px;
-        border-radius: 8px;
-        background: var(--line);
-    }
-    .seg button {
-        min-height: 42px;
-        text-align: center;
-        border-radius: 6px;
-        font-size: 0.8125rem;
-        font-weight: 500;
-        color: var(--ink-2);
-    }
-    .seg button[aria-pressed='true'] {
-        background: var(--field);
-        color: var(--ink);
-        box-shadow: 0 1px 3px oklch(0 0 0 / 0.18);
     }
     .after:not(:empty) {
         padding-top: 6px;
@@ -563,8 +594,7 @@
             text-decoration: underline;
             text-underline-offset: 4px;
         }
-        .seg button:hover,
-        .head a:hover {
+        .where > :hover {
             color: var(--ink);
         }
     }

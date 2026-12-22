@@ -112,6 +112,34 @@ test('the work goes to the other AI, or to a key with its daily limit', async ({
     expect((await api<Home>(served, '/api/home')).ai.engine).toBe('claude')
 })
 
+test('the web address of an app is corrected or removed', async ({
+    page,
+    start,
+}) => {
+    const served = await start(house())
+    const url = async () =>
+        (await api<Home>(served, '/api/home')).apps.find(
+            (app) => app.id === 'lunchbox',
+        )?.url
+    await page.goto(`${served.url}/#/apps/lunchbox?open=address`)
+    const field = page.getByRole('textbox', { name: 'Web address' })
+    await expect(field).toBeFocused()
+    await field.fill('not an address')
+    await field.press('Enter')
+    await expect(sheet(page)).toContainText('This is not a web address.')
+    await field.fill('lunch.example')
+    await field.press('Enter')
+    await expect(sheet(page)).toHaveCount(0)
+    expect(await url()).toContain('lunch.example')
+    await page.getByRole('button', { name: 'Edit its web address' }).click()
+    await field.fill('')
+    await field.press('Enter')
+    await expect(
+        page.getByRole('button', { name: 'Add its web address' }),
+    ).toBeVisible()
+    expect(await url()).toBeNull()
+})
+
 test('an app changes job, rules and what goes online alone', async ({
     page,
     start,
@@ -137,7 +165,7 @@ test('an app changes job, rules and what goes online alone', async ({
 
     await page.getByRole('button', { name: /^Your rules/ }).click()
     await page.getByLabel('New rule').fill('Never change the logo')
-    await page.getByRole('button', { name: 'Add' }).click()
+    await page.getByRole('button', { name: 'Add', exact: true }).click()
     await expect
         .poll(async () => (await project()).rules)
         .toEqual(['The week starts on Monday', 'Never change the logo'])

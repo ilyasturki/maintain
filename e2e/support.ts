@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn } from 'node:child_process'
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import {
     chmodSync,
@@ -47,6 +47,7 @@ export type Served = {
     state: string
     ids: Record<string, string>
     ai(state: AiState, engine?: EngineId): void
+    github(signedIn: boolean): void
     work(app: string): void
     move(id: string, move: Omit<SeedMove, 'id'>): void
     stopServer(): Promise<void>
@@ -140,6 +141,69 @@ esac`,
         )
 }
 
+const GH_LIST = (name: string, homepage: string, days: number) => ({
+    full_name: `sam/${name}`,
+    name,
+    description: null,
+    private: true,
+    pushed_at: ago(days * 24 * 60),
+    homepage,
+})
+
+// GitHub is a folder here: git finds sam's apps under it, and gh lists them.
+function stubGithub(home: Home): (signedIn: boolean) => void {
+    const bin = join(home.path, 'bin')
+    const hub = join(home.path, 'github')
+    mkdirSync(bin)
+    mkdirSync(hub)
+    const list = join(hub, 'list.json')
+    const real = execFileSync('sh', ['-c', 'command -v git'], {
+        encoding: 'utf8',
+    }).trim()
+    const program = (name: string, body: string): void =>
+        writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+    program(
+        'gh',
+        `[ -s '${list}' ] || { echo 'To get started with GitHub CLI, please run:  gh auth login' >&2; exit 4; }
+case "$2" in user/repos*) cat '${list}' ;; esac`,
+    )
+    program(
+        'git',
+        `for arg; do
+    shift
+    case "$arg" in https://github.com/sam/*) arg="${hub}/\${arg##*/}" ;; esac
+    set -- "$@" "$arg"
+done
+exec '${real}' "$@"`,
+    )
+    home.env.PATH = `${bin}:${process.env.PATH}`
+    return (signedIn) =>
+        writeFileSync(
+            list,
+            signedIn ?
+                JSON.stringify([
+                    GH_LIST('plant-diary', 'https://plants.example', 2),
+                    GH_LIST('bus-times', '', 40),
+                ])
+            :   '',
+        )
+}
+
+export function onGithub(served: Served, name: string): void {
+    const repo = makeRepo({
+        parent: served.home.path,
+        name: `${name}-made`,
+        files: { 'package.json': `{"name":"${name}"}`, 'bun.lock': '' },
+    })
+    repo.git(
+        'clone',
+        '-q',
+        '--bare',
+        '.',
+        join(served.home.path, 'github', `${name}.git`),
+    )
+}
+
 function chunk(type: string, data: Buffer): Buffer {
     const body = Buffer.concat([Buffer.from(type), data])
     const size = Buffer.alloc(4)
@@ -206,6 +270,8 @@ export async function serve(world: World = {}): Promise<Served> {
     const setAi = stubAi(home)
     setAi(ai)
     setAi(codex, 'codex')
+    const github = stubGithub(home)
+    github(false)
     const names = Object.keys(findings)
     const seeded = seed(home, {
         apps: world.apps,
@@ -236,6 +302,7 @@ export async function serve(world: World = {}): Promise<Served> {
             names.map((name, i) => [name, seeded[i] as string]),
         ),
         ai: setAi,
+        github,
         work: (app) => holdWork(state, app),
         move: (id, move) => void seed(home, { moves: [{ id, ...move }] }),
         stopServer: () => stopServe(child),
