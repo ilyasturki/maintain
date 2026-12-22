@@ -466,7 +466,10 @@ test('signed out, a look for bugs is not sent and is not counted, so it starts a
 })
 
 test('with full freedom, a change that stops at ready says why', async () => {
-    const w = await makeWorld({ ...AGENT_MERGES, ownerCheckedOut: true })
+    const w = await makeWorld({
+        ...AGENT_MERGES,
+        globalConfig: '[policy]\nagentAutoMerge = false\n',
+    })
     cleanups.push(() => w.cleanup())
     await w.scanAll()
     setFreedom(w.db, w.ctx, w.app, 'everything')
@@ -474,7 +477,7 @@ test('with full freedom, a change that stops at ready says why', async () => {
     const id = w.findingId()
     expect((await attemptFix(w.env, id)).status).toBe('proposed')
     expect(getChange(w.db, id).failure).toBe(
-        'It did not go online by itself: your copy of the app is open on this computer, and it is never moved without you.',
+        'It did not go online by itself: your settings keep what the AI wrote waiting for you.',
     )
 })
 

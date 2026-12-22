@@ -441,7 +441,15 @@ async function runLocked(
             patchChange(db, finding.id, detail.ending ?? ENDINGS.stuck)
         if (outcome !== 'question') recordState(db, finding.id, ctx.now())
         if (outcome === 'proposed' && policy.freedom === 'everything')
-            patchChange(db, finding.id, heldBack(finding, onlineRed))
+            patchChange(
+                db,
+                finding.id,
+                heldBack(
+                    finding,
+                    onlineRed,
+                    agentTouched && !policy.agentAutoMerge,
+                ),
+            )
         const status: AttemptResult['status'] =
             (
                 outcome === 'question'
@@ -1222,12 +1230,15 @@ async function runLocked(
 function heldBack(
     finding: Finding,
     onlineRed: boolean,
+    heldBySettings: boolean,
 ): { failure: string; failureNext: string } {
     const why =
         finding.fix !== 'feature' && waitsForOwner(finding) ?
             'what a review of your app found always waits for you'
         : onlineRed ? 'the checks that run online have not passed'
-        : 'it could not be proven safe enough for that'
+        : heldBySettings ?
+            'your settings keep what the AI wrote waiting for you'
+        :   'it could not be proven safe enough for that'
     return {
         failure: `It did not go online by itself: ${why}.`,
         failureNext: 'Put it online when you are ready, or say no to it.',

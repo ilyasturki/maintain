@@ -92,7 +92,7 @@ test('an accepted request reaches the remote, and undo takes it back', async () 
     expect((await decide(w, id, 'approve')).status).toBe('done')
     expect(w.online('page.html')).toBe('new')
     expect(w.owner()).toBe(before)
-    expect(change(w, id)).toMatchObject({
+    expect(await change(w, id)).toMatchObject({
         state: 'online',
         canUndo: true,
         delivery: { state: 'sent', sentence: 'Sent to your app.' },
@@ -100,7 +100,7 @@ test('an accepted request reaches the remote, and undo takes it back', async () 
     expect((await decide(w, id, 'undo')).status).toBe('done')
     expect(() => w.online('page.html')).toThrow()
     expect(w.owner()).toBe(before)
-    expect(change(w, id)).toMatchObject({
+    expect(await change(w, id)).toMatchObject({
         state: 'undone',
         delivery: { sentence: 'Undone, and sent to your app.', note: null },
     })
@@ -120,7 +120,10 @@ test("an app added by its address gets the change there, and the tool's copy fol
     expect((await decide(w, id, 'approve')).status).toBe('done')
     expect(w.online('page.html')).toBe('new')
     expect(existsSync(copied)).toBe(true)
-    expect(change(w, id).delivery).toMatchObject({ state: 'sent', note: null })
+    expect((await change(w, id)).delivery).toMatchObject({
+        state: 'sent',
+        note: null,
+    })
     expect((await decide(w, id, 'undo')).status).toBe('done')
     expect(() => w.online('page.html')).toThrow()
     expect(existsSync(copied)).toBe(false)
@@ -141,7 +144,7 @@ test('a change that clashes with what came online says so and waits', async () =
     elsewhere(w, { 'README.md': '# theirs\n' })
     expect((await decide(w, id, 'approve')).status).toBe('skipped')
     expect(w.online('README.md')).toBe('# theirs')
-    expect(change(w, id)).toMatchObject({
+    expect(await change(w, id)).toMatchObject({
         state: 'ready',
         failure: { sentence: ENDINGS.movedClash.failure },
     })
@@ -181,7 +184,7 @@ test('with no remote, changes are saved beside the checkout and build on each ot
     const head = w.repo.git('rev-parse', 'HEAD')
     const first = await build(w, 'One', write('one.html', '1\n'))
     await decide(w, first, 'approve')
-    expect(change(w, first)).toMatchObject({
+    expect(await change(w, first)).toMatchObject({
         state: 'online',
         delivery: {
             state: 'saved',
@@ -203,7 +206,7 @@ test('with no remote, changes are saved beside the checkout and build on each ot
     ).not.toContain('one.html')
     w.repo.git('merge', '-q', '--no-edit', 'maintain/saved')
     await followDeliveries(w.env)
-    expect(change(w, second).delivery?.note).toBeNull()
+    expect((await change(w, second)).delivery?.note).toBeNull()
 })
 
 test('undo works after later changes, or says why not', async () => {
@@ -264,18 +267,18 @@ test('a sent change is followed until the site answers, or fails plainly', async
     const later = async (minutes: number): Promise<string | undefined> => {
         w.clock.at = new Date(w.clock.at.getTime() + minutes * 60_000)
         await processQueue(w.ctx, w.env)
-        return change(w, id).delivery?.state
+        return (await change(w, id)).delivery?.state
     }
     expect(await later(1)).toBe('sent')
     up = false
     expect(await later(5)).toBe('sent')
     expect(await later(30)).toBe('failed')
-    expect(change(w, id).failure?.sentence).toBe(
+    expect((await change(w, id)).failure?.sentence).toBe(
         'It was sent, but your site does not answer.',
     )
     up = true
     expect(await later(1)).toBe('live')
-    expect(change(w, id)).toMatchObject({
+    expect(await change(w, id)).toMatchObject({
         failure: null,
         delivery: { sentence: 'Sent, and your site answers.' },
     })
@@ -295,9 +298,9 @@ test('a bigger jump waits for the owner under small, and smaller ones go alone',
         const id = w.findingId()
         expect((await attemptFix(w.env, id)).status).toBe(status)
         if (cls !== 'major') continue
-        expect(change(w, id).why).toBe(BIG_JUMP)
+        expect((await change(w, id)).why).toBe(BIG_JUMP)
         await decide(w, id, 'approve')
-        expect(change(w, id).why).not.toBe(BIG_JUMP)
+        expect((await change(w, id)).why).not.toBe(BIG_JUMP)
     }
 })
 
@@ -337,15 +340,18 @@ test('an approval cut by a stop is still held at the next start, and finishes', 
     const stop = start()
     await until('the checks started', () => existsSync(`${hold}.seen`))
     await stop()
-    expect(change(w, id)).toMatchObject({
+    expect(await change(w, id)).toMatchObject({
         state: 'going-online',
         failure: null,
     })
     rmSync(hold)
     start()
-    await until('it is online', () => change(w, id).state === 'online')
+    await until(
+        'it is online',
+        async () => (await change(w, id)).state === 'online',
+    )
     expect(w.online('page.html')).toBe('new')
-    expect(change(w, id).failure).toBeNull()
+    expect((await change(w, id)).failure).toBeNull()
 })
 
 test('every way a change can end is said in plain words, with something to do', () => {
