@@ -132,7 +132,10 @@ export async function deliver(
                 sha: tip,
                 place: baseRef.startsWith('upstream/') ? 'sent' : 'saved',
             }
-        if (!(await contains(env, dir, branch, base))) {
+        // Rewritten online: the change still sits on what was taken out.
+        const rewritten =
+            from !== null && !(await contains(env, dir, base, from))
+        if (rewritten || !(await contains(env, dir, branch, base))) {
             const moved = await moveOnto(env, dir, branch, base, from)
             if ('clash' in moved)
                 return {

@@ -95,7 +95,7 @@ function noted(
     })
 }
 
-const waiting = (db: Db, ctx: Ctx, appId: string): boolean => {
+export const waitsToRetry = (db: Db, ctx: Ctx, appId: string): boolean => {
     const retryAt = onlineState(db, appId)?.retryAt
     return Boolean(retryAt && retryAt > ctx.now().toISOString())
 }
@@ -222,7 +222,7 @@ export function adopt(
         const folder = stored.path
         const url = await addressOf(ctx, folder)
         if (!url) return stored
-        if (waiting(db, ctx, app.id)) return null
+        if (waitsToRetry(db, ctx, app.id)) return null
         mkdirSync(copiesDir(home), { recursive: true })
         const root = real(copiesDir(home))
         let target = join(root, stored.id)

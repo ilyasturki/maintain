@@ -209,6 +209,7 @@ export const scanPhase: Phase = {
                     detectors: enabled,
                     watchers: [row.watcher],
                     home,
+                    refreshed: true,
                 })
                 const failed = runs.filter((r) => !r.ok).length
                 did.push(

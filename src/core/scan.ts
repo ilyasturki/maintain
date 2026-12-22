@@ -11,8 +11,8 @@ import {
 } from './finding.ts'
 import { safeGit } from './git.ts'
 import { keepInside } from './inside.ts'
-import { adopt, savedOnly } from './online.ts'
-import { type App, ownFolder } from './registry.ts'
+import { adopt, refreshApp, savedOnly, waitsToRetry } from './online.ts'
+import { type App, listApps, ownFolder } from './registry.ts'
 import { FIXES, SEVERITIES, type Watcher } from './types.ts'
 
 export type ScanOptions = {
@@ -21,6 +21,8 @@ export type ScanOptions = {
     timeoutMs?: number
     // With it, the app is looked at as it is online, or as it was last saved; without, `app.path` is read as it is.
     home?: string
+    // The caller has just brought the copy up to date.
+    refreshed?: boolean
 }
 
 export type RunSummary = {
@@ -91,12 +93,17 @@ function withTimeout<T>(
 async function seenApp(
     db: Db,
     ctx: Ctx,
-    home: string | undefined,
+    { home, refreshed }: ScanOptions,
     app: App,
 ): Promise<App | null> {
     if (!home) return app
     const adopted = await adopt(db, ctx, home, app)
-    if (!adopted || isCopy(home, adopted.path)) return adopted
+    if (!adopted) return null
+    if (isCopy(home, adopted.path)) {
+        if (refreshed || waitsToRetry(db, ctx, adopted.id)) return adopted
+        await refreshApp(db, ctx, adopted)
+        return listApps(db).find((a) => a.id === adopted.id) ?? adopted
+    }
     try {
         return await savedOnly(ctx, home, adopted)
     } catch (error) {
@@ -113,7 +120,7 @@ export async function scan(
 ): Promise<RunSummary[]> {
     const summaries: RunSummary[] = []
     for (const given of apps) {
-        const app = await seenApp(db, ctx, options.home, given)
+        const app = await seenApp(db, ctx, options, given)
         if (!app) continue
         // What is about the folder someone works in is asked of that folder.
         const own = ownFolder(db, app.id) ?? given.path

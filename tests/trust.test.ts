@@ -29,6 +29,7 @@ import {
     VERSION_RECIPE,
 } from './fixkit.ts'
 import { stubEngine, until } from './stub-engine.ts'
+import { git } from './kit.ts'
 
 let world: World | null = null
 const secrets: string[] = []
@@ -40,6 +41,22 @@ afterEach(() => {
 
 const VERIFY = '[verify]\ncommand = "sh test.sh"\n'
 const WORKFLOW = { '.github/workflows/ci.yml': 'name: ci\non: push\n' }
+
+// Someone else commits on a prepared branch, where the tool keeps it.
+function addedByAnother(
+    w: World,
+    branch: string,
+    message: string,
+    files: Record<string, string> = {},
+): void {
+    const dir = w.kept()
+    git(dir, 'checkout', '-q', branch)
+    for (const [path, text] of Object.entries(files))
+        writeFileSync(join(dir, path), text)
+    git(dir, 'add', '-A')
+    git(dir, 'commit', '-q', '--allow-empty', '-m', message)
+    git(dir, 'checkout', '-q', 'main')
+}
 
 async function setup(
     options: Parameters<typeof makeWorld>[0] = {},
@@ -237,9 +254,7 @@ test('approve reruns every gate when the branch has moved and merges if they pas
     const id = w.findingId()
     await attemptFix(w.env, id)
     const branch = getFinding(w.db, id)?.branch as string
-    w.repo.git('checkout', '-q', branch)
-    w.repo.commit('chore: same content again')
-    w.repo.git('checkout', '-q', 'wip')
+    addedByAnother(w, branch, 'chore: same content again')
     setIntent(w.db, id, 'approve', { actor: 'user', now: w.ctx.now() })
     expect((await processIntent(w.env, id)).status).toBe('done')
     expect(w.online('VERSION')).toBe('1.0.1')
@@ -251,9 +266,9 @@ test('approve refuses a moved branch that touches a file the fix may not', async
     const id = w.findingId()
     await attemptFix(w.env, id)
     const branch = getFinding(w.db, id)?.branch as string
-    w.repo.git('checkout', '-q', branch)
-    w.repo.commit('chore: a harmless follow-up', { 'notes.txt': 'hello\n' })
-    w.repo.git('checkout', '-q', 'wip')
+    addedByAnother(w, branch, 'chore: a harmless follow-up', {
+        'notes.txt': 'hello\n',
+    })
     setIntent(w.db, id, 'approve', { actor: 'user', now: w.ctx.now() })
     const approved = await processIntent(w.env, id)
     expect(approved.status).toBe('skipped')
@@ -268,9 +283,7 @@ test('approve refuses a moved branch whose new commit breaks the app', async () 
     const id = w.findingId()
     await attemptFix(w.env, id)
     const branch = getFinding(w.db, id)?.branch as string
-    w.repo.git('checkout', '-q', branch)
-    w.repo.commit('chore: break it', { 'tests/passing.txt': '' })
-    w.repo.git('checkout', '-q', 'wip')
+    addedByAnother(w, branch, 'chore: break it', { 'tests/passing.txt': '' })
     setIntent(w.db, id, 'approve', { actor: 'user', now: w.ctx.now() })
     const approved = await processIntent(w.env, id)
     expect(approved.status).toBe('skipped')
@@ -285,14 +298,18 @@ test('approve refuses a moved branch whose new commit breaks the app', async () 
         failure: {
             sentence:
                 'Someone else changed what was prepared and its checks now fail, so it did not go online.',
-            next: 'Ask it to try again, which leaves their changes out, or say no to it.',
+            next: 'Ask it to try again, which is done apart and leaves their work where it is, or say no to it.',
         },
     })
     expect(actOnChange(api, id, 'online', {})).rejects.toThrow('not waiting')
     const becomes = (state: string) =>
         until(state, async () => (await changeOf(api, id))?.state === state)
+    const theirs = git(w.kept(), 'rev-parse', branch)
     await actOnChange(api, id, 'retry', {})
     await becomes('ready')
+    expect(git(w.kept(), 'rev-parse', branch)).toBe(theirs)
+    expect(getFinding(w.db, id)?.branch).toBe(`${branch}-2`)
+    expect((await changeOf(api, id))?.why).toContain('left as it was')
     await actOnChange(api, id, 'online', {})
     await becomes('online')
     expect(w.online('VERSION')).toBe('1.0.1')
