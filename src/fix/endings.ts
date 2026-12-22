@@ -64,11 +64,11 @@ export const ENDINGS = {
     ),
     refused: say(
         'The place your app is kept refused the change. Nothing was changed.',
-        'Check that this computer may still send changes there, then ask it to try again.',
+        'Check that this computer may still send changes there, then try again.',
     ),
     unreachable: say(
         'The place your app is kept did not answer, so nothing was changed.',
-        'Check your connection, then ask it to try again.',
+        'Check your connection, then try again.',
     ),
     notSent: say(
         'The place your app is kept did not answer, so it did not go online.',

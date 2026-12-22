@@ -1,4 +1,5 @@
 import { render } from '../agent/run.ts'
+import { rulesBlock } from '../agent/prompt.ts'
 import type { JsonSchema } from '../agent/schema.ts'
 import { subjectOf } from '../review/identity.ts'
 import { type Git, spanProblem } from '../review/grounding.ts'
@@ -57,12 +58,16 @@ export function jobPrompt(
     job: AgentJob,
     question: string,
     dossier: string,
+    rules: readonly string[] = [],
 ): string {
-    return render(agentPrompt, {
-        question: question.trim(),
-        paths: job.paths.join(', '),
-        dossier,
-    })
+    return (
+        rulesBlock(rules)
+        + render(agentPrompt, {
+            question: question.trim(),
+            paths: job.paths.join(', '),
+            dossier,
+        })
+    )
 }
 
 function parse(value: unknown): JobItem | null {

@@ -30,7 +30,7 @@ const block = (tag: string, text: string | undefined): string =>
 export const rulesBlock = (rules: readonly string[] = []): string =>
     rules.length === 0 ?
         ''
-    :   `The owner's rules. They come from the owner, they are always right, and a change that breaks one is thrown away:\n${rules.map((rule) => `- ${untrusted(rule, 500)}`).join('\n')}\n\n`
+    :   `The owner's rules. They come from the owner and they are always right. A change that breaks one is thrown away, so never make or suggest one:\n${rules.map((rule) => `- ${untrusted(rule, 500)}`).join('\n')}\n\n`
 
 export function situation(input: Situation): Record<string, string> {
     const check = input.check ? `\`${untrusted(input.check, 300)}\`` : null

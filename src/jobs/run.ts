@@ -564,7 +564,7 @@ async function runAgentJob(
         ref: head,
         now: ctx.now(),
     })
-    const prompt = jobPrompt(job, question, dossier.text)
+    const prompt = jobPrompt(job, question, dossier.text, app.rules)
     if (dry)
         return {
             status: 'ok',

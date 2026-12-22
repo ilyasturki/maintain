@@ -1,3 +1,4 @@
+import { isPlain } from '../api/sentences.ts'
 import { fixPrompt, type Situation } from '../agent/prompt.ts'
 import { runRecorded } from '../agent/record.ts'
 import type { AgentResult } from '../agent/run.ts'
@@ -129,17 +130,30 @@ export async function runAgentStep(
     }
 }
 
-export function questionOf(verdict: FixVerdict): {
-    text: string
-    answers: string[]
-} {
+export type Asked = { text: string; answers: string[] }
+
+const FILE_NAME =
+    /\b[\w-]+\.(?:[cm]?[jt]sx?|json|toml|ya?ml|css|html?|svelte|vue|py|rs|go|md|sql|sh)\b/i
+
+const readable = (text: string): boolean =>
+    isPlain(text) && !FILE_NAME.test(text)
+
+export const UNCLEAR =
+    'Your question cannot be shown to the owner, who is not technical. Ask it again in plain words, without file names or technical words, with two to four short answers in plain words.'
+
+export const OPEN_QUESTION: Asked = {
+    text: 'The AI needs a choice from you to go on: how should this work for the people using your app?',
+    answers: ['The simplest way', 'The most complete way'],
+}
+
+export function questionOf(verdict: FixVerdict): Asked | null {
+    const text = verdict.question?.trim() ?? ''
     const answers = [
         ...new Set(
             (verdict.answers ?? []).map((a) => a.trim()).filter(Boolean),
         ),
     ].slice(0, 4)
-    return {
-        text: verdict.question?.trim() || verdict.summary,
-        answers: answers.length >= 2 ? answers : [],
-    }
+    return text && answers.length >= 2 && [text, ...answers].every(readable) ?
+            { text, answers }
+        :   null
 }

@@ -12,7 +12,7 @@ import type { Ctx } from '../core/ctx.ts'
 import type { Proof } from '../core/attempts.ts'
 import type { App } from '../core/registry.ts'
 import type { FixEnv } from './env.ts'
-import { INSIDE_DIR, INSIDE_PORT } from './outside.ts'
+import { INSIDE_DIR, INSIDE_PORT, openOutside } from './outside.ts'
 import { appFolder, tail, usesBun } from './proof.ts'
 import { cloneCtx, scratchDir } from './sandbox.ts'
 
@@ -99,24 +99,36 @@ export async function look(
     const scratch = scratchDir(env.home, dir)
     mkdirSync(scratch, { recursive: true })
     const picture = join(scratch, `${randomUUID()}.png`)
-    const ctx = cloneCtx(env, { network: true, sandbox: true, scratch })
-    const result = await ctx.exec(
-        'env',
-        [
-            'BUN_BE_BUN=1',
-            '/tmp/.maintain-run',
-            `${INSIDE_DIR}/look.js`,
-            JSON.stringify({
-                ...(start ?? { ways: [], folder: '' }),
-                page,
-                picture,
-                chrome: findBrowser(env),
-                proxyPort: INSIDE_PORT,
-                seconds: LOOK_SECONDS,
-            }),
-        ],
-        { cwd: dir, timeoutMs: (LOOK_SECONDS + 90) * 1000, group: true },
-    )
+    const { resolve } = env.ctx
+    const outside =
+        !start && resolve ?
+            await openOutside({ resolve, site: page })
+        :   undefined
+    const ctx = cloneCtx(env, {
+        network: true,
+        sandbox: true,
+        scratch,
+        ...(outside ? { outside } : {}),
+    })
+    const result = await ctx
+        .exec(
+            'env',
+            [
+                'BUN_BE_BUN=1',
+                '/tmp/.maintain-run',
+                `${INSIDE_DIR}/look.js`,
+                JSON.stringify({
+                    ...(start ?? { ways: [], folder: '' }),
+                    page,
+                    picture,
+                    chrome: findBrowser(env),
+                    proxyPort: INSIDE_PORT,
+                    seconds: LOOK_SECONDS,
+                }),
+            ],
+            { cwd: dir, timeoutMs: (LOOK_SECONDS + 90) * 1000, group: true },
+        )
+        .finally(() => outside?.stop())
     const bytes = takePicture(picture)
     let said: { status: number | null; output: string } = {
         status: null,

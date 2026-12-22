@@ -1,0 +1,119 @@
+import { mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { getChange, patchChange } from '../core/changes.ts'
+import { type App, listApps } from '../core/registry.ts'
+import { isPaused } from './eligibility.ts'
+import type { FixEnv } from './env.ts'
+import { git, gitOut } from './git.ts'
+import {
+    type Opening,
+    dropPicture,
+    findBrowser,
+    isVisible,
+    keepPicture,
+    look,
+    startOf,
+} from './look.ts'
+import { sandboxActive } from './sandbox.ts'
+
+const DAY_MS = 24 * 60 * 60_000
+const UNSAVED_MS = 60 * 60_000
+
+export async function keepPictures(
+    env: FixEnv,
+    app: App,
+    change: {
+        id: string
+        dir: string
+        base: string
+        branch: string
+        paths: readonly string[]
+        opening: Opening | null
+    },
+): Promise<void> {
+    const old = getChange(env.db, change.id)
+    dropPicture(env.home, old.beforePicture)
+    dropPicture(env.home, old.afterPicture)
+    patchChange(env.db, change.id, { beforePicture: null, afterPicture: null })
+    const { opening, dir } = change
+    const after = opening?.after?.picture
+    if (!after || !isVisible(change.paths)) return
+    let before = opening.before
+    if (opening.page !== '/') {
+        const goTo = async (ref: string): Promise<void> => {
+            await git(env, dir, ['reset', '--hard', '-q'])
+            await git(env, dir, ['clean', '-fdq'])
+            await gitOut(env, dir, ['checkout', '-q', ref])
+        }
+        await goTo(change.base)
+        try {
+            const start = await startOf(env.ctx, dir, app.stacks)
+            before =
+                start && (await look(env, { dir, start, page: opening.page }))
+        } finally {
+            await goTo(change.branch)
+        }
+    }
+    if (before?.picture?.equals(after)) return
+    patchChange(env.db, change.id, {
+        beforePicture:
+            before?.picture ? keepPicture(env.home, before.picture) : null,
+        afterPicture: keepPicture(env.home, after),
+    })
+}
+
+function prune(env: FixEnv): void {
+    const dir = join(env.home, 'pictures')
+    const used = new Set(
+        env.db
+            .query<{ name: string }, []>(
+                `SELECT picture AS name FROM apps WHERE picture IS NOT NULL
+                 UNION SELECT before_picture FROM changes WHERE before_picture IS NOT NULL
+                 UNION SELECT after_picture FROM changes WHERE after_picture IS NOT NULL`,
+            )
+            .all()
+            .map((row) => row.name),
+    )
+    for (const name of readdirSync(dir)) {
+        const path = join(dir, name)
+        if (used.has(name)) continue
+        const age =
+            Date.now()
+            - (statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? 0)
+        if (age > UNSAVED_MS) rmSync(path, { force: true })
+    }
+}
+
+export async function pictureApps(env: FixEnv, only?: string): Promise<void> {
+    if (!findBrowser(env) || !(await sandboxActive(env))) return
+    const now = env.ctx.now()
+    const due = new Set(
+        env.db
+            .query<{ id: string }, [string]>(
+                'SELECT id FROM apps WHERE url IS NOT NULL AND (picture_at IS NULL OR picture_at <= ?)',
+            )
+            .all(new Date(now.getTime() - DAY_MS).toISOString())
+            .map((row) => row.id),
+    )
+    for (const app of listApps(env.db)) {
+        if (!due.has(app.id) || (only && app.id !== only)) continue
+        if (isPaused(env.db, app.id)) continue
+        env.db
+            .query('UPDATE apps SET picture_at = ? WHERE id = ?')
+            .run(now.toISOString(), app.id)
+        const dir = join(env.home, 'desks', 'picture')
+        mkdirSync(dir, { recursive: true })
+        let picture: Buffer | null = null
+        try {
+            picture = (
+                await look(env, { dir, start: null, page: app.url as string })
+            ).picture
+        } catch {}
+        if (!picture) continue
+        dropPicture(env.home, app.picture)
+        env.db
+            .query('UPDATE apps SET picture = ? WHERE id = ?')
+            .run(keepPicture(env.home, picture), app.id)
+        prune(env)
+    }
+}

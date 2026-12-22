@@ -95,7 +95,7 @@ export async function planFix(
         reasons.length === 0 ?
             app.remote ?
                 'merged alone once the pull request checks are green'
-            :   'merged alone by fast-forward'
+            :   'merged alone'
         :   `proposed only: ${reasons.join('; ')}`
     const eligible = eligibility.ok && !parked
     return {

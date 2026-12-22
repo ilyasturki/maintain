@@ -333,7 +333,7 @@ export async function runReview(
                 costUsd: 0,
             }
         }
-        const prompt = reviewPrompt(kind, dossier.text)
+        const prompt = reviewPrompt(kind, dossier.text, app.rules)
         if (dry)
             return {
                 status: 'dry',

@@ -5,7 +5,12 @@ import { join } from 'node:path'
 import type { Ctx, ExecOptions } from '../core/ctx.ts'
 import { allowsUnsandboxed } from '../core/policy.ts'
 import type { FixEnv } from './env.ts'
-import { OUTSIDE_ENV, outsideOf, throughOutside } from './outside.ts'
+import {
+    OUTSIDE_ENV,
+    type Outside,
+    outsideOf,
+    throughOutside,
+} from './outside.ts'
 
 const ENV_ALLOW = [
     'PATH',
@@ -277,6 +282,7 @@ export function cloneCtx(
         sandbox: boolean
         scratch?: string
         nix?: boolean
+        outside?: Outside
     },
 ): Ctx {
     const { ctx } = env
@@ -304,7 +310,7 @@ export function cloneCtx(
             const way =
                 options.network ?
                     throughOutside(
-                        (await outsideOf(ctx)).dir,
+                        (options.outside ?? (await outsideOf(ctx))).dir,
                         opts.cwd,
                         cmd,
                         args,

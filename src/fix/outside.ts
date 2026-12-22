@@ -78,6 +78,8 @@ export type OutsideOptions = {
     resolve: (host: string) => Promise<string[]>
     blocked?: (address: string) => boolean
     ports?: ReadonlySet<number>
+    // The app's own address, wherever it is.
+    site?: string
 }
 
 function dial(host: string, port: number): Promise<Socket | null> {
@@ -97,15 +99,24 @@ function dial(host: string, port: number): Promise<Socket | null> {
     })
 }
 
+function isSite(site: string, name: string, port: number): boolean {
+    const { protocol, hostname, port: own } = new URL(site)
+    return (
+        hostname.replace(/^\[|\]$/g, '') === name
+        && Number(own || (protocol === 'https:' ? 443 : 80)) === port
+    )
+}
+
 async function reach(
     { host, port }: Target,
     options: OutsideOptions,
 ): Promise<Socket> {
     const blocked = options.blocked ?? isBlocked
     const name = host.replace(/^\[|\]$/g, '')
-    if (!(options.ports ?? PORTS).has(port)) throw new Error('port')
+    const own = options.site !== undefined && isSite(options.site, name, port)
+    if (!own && !(options.ports ?? PORTS).has(port)) throw new Error('port')
     const found = isIP(name) ? [name] : await options.resolve(name)
-    if (found.some(blocked)) throw new Error('address')
+    if (!own && found.some(blocked)) throw new Error('address')
     // The addresses checked are the ones dialled: a second lookup could answer something else.
     for (const address of found) {
         const socket = await dial(address, port)

@@ -1,6 +1,7 @@
 import { untrusted } from '../agent/untrusted.ts'
 import { createHash } from 'node:crypto'
 import { render } from '../agent/run.ts'
+import { rulesBlock } from '../agent/prompt.ts'
 import type { JsonSchema } from '../agent/schema.ts'
 import bugs from './prompts/bugs.md' with { type: 'text' }
 import health from './prompts/health.md' with { type: 'text' }
@@ -39,8 +40,15 @@ export const PROMPTS: Record<ReviewKind, PromptFile> = {
     bugs: load('bugs', bugs),
 }
 
-export function reviewPrompt(kind: ReviewKind, dossier: string): string {
-    return render(PROMPTS[kind].text, { dossier: untrusted(dossier, 80_000) })
+export function reviewPrompt(
+    kind: ReviewKind,
+    dossier: string,
+    rules: readonly string[] = [],
+): string {
+    return (
+        rulesBlock(rules)
+        + render(PROMPTS[kind].text, { dossier: untrusted(dossier, 80_000) })
+    )
 }
 
 export const REVIEW_SCHEMA: JsonSchema = {

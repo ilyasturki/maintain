@@ -1,3 +1,5 @@
+import { jobPrompt } from '../src/jobs/agent.ts'
+import { reviewPrompt } from '../src/review/prompts.ts'
 import { afterEach, expect, test } from 'bun:test'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -273,3 +275,50 @@ sandboxed(
     },
     90_000,
 )
+
+test('a question the owner cannot read is asked again in plain words', async () => {
+    const technical = {
+        status: 'needs_human' as const,
+        question: 'Should I edit src/theme.ts or the lockfile?',
+        answers: ['theme.ts', 'lockfile'],
+    }
+    const { w, id, engine } = await ask('Change the colour', [
+        () => technical,
+        () => ({
+            status: 'needs_human',
+            question: 'Which colour do you want?',
+            answers: ['Green', 'Blue'],
+        }),
+    ])
+    expect((await attemptFix(w.env, id)).status).toBe('needs_you')
+    expect(engine.runs[1]?.prompt).toContain('not technical. Ask it again')
+    expect(openQuestion(w.db, id)).toMatchObject({
+        text: 'Which colour do you want?',
+        options: ['Green', 'Blue'],
+    })
+
+    const stubborn = await ask('Change the colour', [
+        () => technical,
+        () => technical,
+    ])
+    await attemptFix(stubborn.w.env, stubborn.id)
+    const shown = openQuestion(stubborn.w.db, stubborn.id)
+    expect(shown?.text).toContain('needs a choice from you')
+    expect(shown?.options).toHaveLength(2)
+    w.cleanup()
+})
+
+test("the owner's rules are in the trusted part of every prompt", () => {
+    const rules = ['Never touch the prices']
+    const job = { paths: ['**'] } as unknown as Parameters<typeof jobPrompt>[0]
+    for (const prompt of [
+        reviewPrompt('ideas', 'NOTES', rules),
+        jobPrompt(job, 'Anything odd?', 'NOTES', rules),
+    ]) {
+        expect(prompt).toContain('- Never touch the prices')
+        expect(prompt.indexOf('Never touch')).toBeLessThan(
+            prompt.indexOf('<dossier>'),
+        )
+    }
+    expect(reviewPrompt('ideas', 'NOTES')).not.toContain("owner's rules")
+})

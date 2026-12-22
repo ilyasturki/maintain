@@ -362,10 +362,13 @@ test('fix, attempts, approve, undo and reject run the pipeline from the command 
         expect(cli(home, ['fix', short]).code).toBe(0)
         const approved = cli(home, ['approve', short])
         expect(approved.code).toBe(0)
-        expect(repo.git('show', 'HEAD:README.md')).toBe('# app')
+        expect(repo.git('show', 'maintain/saved:README.md')).toBe('# app')
+        expect(repo.git('ls-files', 'README.md')).toBe('')
         const undone = cli(home, ['undo', short, '--reason', 'oops'])
         expect(undone.code).toBe(0)
-        expect(repo.git('ls-files', 'README.md')).toBe('')
+        expect(
+            repo.git('ls-tree', '--name-only', 'maintain/saved'),
+        ).not.toContain('README.md')
         expect(cli(home, ['approve', short]).code).toBe(1)
     } finally {
         home.cleanup()

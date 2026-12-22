@@ -285,6 +285,10 @@ export async function followDeliveries(
                 failureNext: failure?.failureNext ?? null,
             })
             recordState(env.db, row.id, now)
+            if (delivery === 'live')
+                env.db
+                    .query('UPDATE apps SET picture_at = NULL WHERE id = ?')
+                    .run(row.appId)
         }
         if (deploy?.status === 'waiting' || deploy?.status === 'unhealthy')
             continue

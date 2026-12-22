@@ -51,7 +51,13 @@ import {
     targetApp,
     workDir,
 } from './clone.ts'
-import { deadlineOf, questionOf, runAgentStep } from './agent-step.ts'
+import {
+    OPEN_QUESTION,
+    UNCLEAR,
+    deadlineOf,
+    questionOf,
+    runAgentStep,
+} from './agent-step.ts'
 import {
     ENDINGS,
     type Ending,
@@ -102,6 +108,7 @@ import {
     pushBranch,
 } from './publish.ts'
 import { type Place, deliver, recordDelivery } from './deliver.ts'
+import { keepPictures } from './pictures.ts'
 import { runMergePr } from './merge-pr.ts'
 import { type LockfileCheck, refreshAfterAgent } from './reinstall.ts'
 import { tryRepairs } from './repairs.ts'
@@ -612,6 +619,7 @@ async function runLocked(
 
         const extraPaths: string[] = []
         let summary: string | null = null
+        let reworded = false
         const dossierText =
             finding.fix === 'feature' ?
                 (
@@ -722,10 +730,15 @@ async function runLocked(
                 durationMs: 0,
             })
             if (verdict.status === 'needs_human') {
+                const question = questionOf(verdict)
+                if (!question && !reworded) {
+                    reworded = true
+                    return await agentRound(UNCLEAR)
+                }
                 const asked = await conclude('question', 'needs_you', {
                     reason: `the agent asks: ${verdict.summary}`,
                 })
-                const { text, answers } = questionOf(verdict)
+                const { text, answers } = question ?? OPEN_QUESTION
                 askQuestion(db, finding.id, text, answers, ctx.now())
                 return asked
             }
@@ -1070,6 +1083,16 @@ async function runLocked(
         headSha = await gitOut(env, dir, ['rev-parse', 'HEAD'])
         note(env, finding, 'committed', { attempt: n, sha: headSha })
 
+        await keepPictures(env, app, {
+            id: finding.id,
+            dir,
+            base,
+            branch,
+            paths: diff.changes.map((change) => change.path),
+            opening,
+        })
+        checkPause()
+
         const pushError = await pushBranch(env, app, dir, branch)
         if (pushError) {
             add({
@@ -1109,6 +1132,7 @@ async function runLocked(
             if ('error' in pr && !pr.unusable) {
                 return await conclude('error', 'needs_you', {
                     error: `the branch is pushed but the pull request failed: ${pr.error}`,
+                    ending: ENDINGS.notSent,
                     patch: { branch },
                 })
             }
@@ -1127,6 +1151,17 @@ async function runLocked(
                 patch: { branch, prUrl },
             })
 
+        const waits = async (
+            reason: string,
+            ending: Ending,
+        ): Promise<AttemptResult> => {
+            const waiting = await conclude('proposed', 'proposed', {
+                reason,
+                patch: { branch, prUrl },
+            })
+            patchChange(db, finding.id, ending)
+            return waiting
+        }
         let mergedSha: string
         let place: Place = 'sent'
         if (prUrl) {
@@ -1141,10 +1176,7 @@ async function runLocked(
                 durationMs: 0,
             })
             if (checks.state === 'red' || checks.state === 'timeout')
-                return await conclude('proposed', 'proposed', {
-                    reason: checksWords(checks),
-                    patch: { branch, prUrl },
-                })
+                return await waits(checksWords(checks), ENDINGS.onlineChecks)
             checkPause()
             const merged = await mergePullRequest(
                 env,
@@ -1153,10 +1185,10 @@ async function runLocked(
                 headSha ?? undefined,
             )
             if ('error' in merged)
-                return await conclude('proposed', 'proposed', {
-                    reason: `the merge failed: ${merged.error}`,
-                    patch: { branch, prUrl },
-                })
+                return await waits(
+                    `the merge failed: ${merged.error}`,
+                    ENDINGS.notSent,
+                )
             mergedSha = merged.sha
         } else {
             checkPause()
@@ -1168,14 +1200,9 @@ async function runLocked(
                 branch,
                 listAttempts(db, finding.id).at(-1) as Attempt,
             )
-            checkPause()
             if (!delivered.ok) {
-                const waiting = await conclude('proposed', 'proposed', {
-                    reason: delivered.reason,
-                    patch: { branch, prUrl },
-                })
-                patchChange(db, finding.id, delivered.ending)
-                return waiting
+                checkPause()
+                return await waits(delivered.reason, delivered.ending)
             }
             mergedSha = delivered.sha
             headSha = mergedSha

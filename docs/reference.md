@@ -354,6 +354,7 @@ So the agent installs packages, runs the checks, starts the app and reads the hi
 The limits of this arrangement:
 
 - The code of the app reaches the public internet while the agent works: it can send away what is in the app's own repository.
+- While the picture of an app is taken from its address, that page also reaches its own address when it is on your home network, and nothing else there.
 - Packages from a private registry, or from an address on your home network, cannot be installed.
 - System files that every user of the computer can read stay readable, and so do the toolchain folders listed above.
 - What the code prints is read by the AI, so a hostile app can try to talk it into something. It can then only do what the sandbox allows, and its change still has to pass every check below.
@@ -388,17 +389,23 @@ The steps, each one an audit event, each gate a row of the attempt's proofs:
 4. A gate after a red one shows `not run`. Any red gate deletes the branch and records `failed_gate` with the failing proofs; the finding goes back to `open`, or to `gave_up` once the attempts are used up. `maintain fix` says `fix refused: <the gate in plain words>` and exits 1.
 5. All green: one Conventional Commit naming the finding, with the commit it proved recorded as the attempt's `head_sha`.
 
+With a chromium or Chrome on the machine, a change that alters what is seen gets a picture before and after, taken by starting the app in the sandbox at the page concerned, and an app with an address gets a picture of it once a day. Without a browser, or when the app does not start, there is no picture and no error.
+
 Then it proposes or merges, failing closed:
 
-- With a GitHub remote it pushes the branch and opens a pull request whose body lists what was found, the fix, the proofs, the diff stat and how to undo it. Without one it pushes the branch to your repo as a ref only.
+- With a GitHub remote and a signed-in `gh` it pushes the branch and opens a pull request whose body lists what was found, the fix, the proofs, the diff stat and how to undo it. On any other remote it pushes the branch there.
 - It merges alone only when the policy mode is `auto`, the kind is in `autoMerge`, the proof is `strong`, every gate is green and none is amber, and the pull request checks are green (or the repo has no workflow). What an agent wrote passes the same proofs and is treated the same; `[policy] agentAutoMerge = false` keeps it proposed. The freedom of the app decides the rest: `ask` puts nothing online alone, `small` puts proven updates and repairs online, `everything` also proven new things. `propose` is the freedom `ask`, `auto` is `small` or `everything`. An app has neither until you choose. Default `autoMerge`: `*` (every kind of its own change), plus patch or minor robot pull requests and the closing of dead ones. Your config overrides all of it.
-- Without a remote it merges alone by pushing to the default branch only when that branch is not checked out in your repo. When it is checked out, the fix stays proposed and says the exact command (`git -C <repo> merge --ff-only <branch>`); only an explicit `approve` fast-forwards it, and only when your checkout is clean.
+- Accepting a change, or the app's freedom, sends it to the default branch of the app's remote: through the pull request, or by a plain push that is never forced. When the app moved since, the change is put on top of what is there and every gate runs again, up to three times.
+- With no remote the change is saved in your repo: on the default branch when no checkout has it open, else on the branch `maintain/saved`, which the next changes build on. `git merge maintain/saved` brings them into your copy.
+- Your own checkout, index and unsaved files are never moved. When your copy does not have a change yet, the change says so.
+- A sent change is followed for 24 hours when the app has an address: it is live once the site answers, and it failed when the site stays silent for 30 minutes. For an app with a version endpoint, that check decides (see [Production](#production)).
+- `undo` takes the same way back. It works after later changes when nothing they touch overlaps and the checks still pass without it; otherwise it says why and leaves the app as it is.
 - `approve` merges what was proven: the branch tip must equal the attempt's `head_sha`. When it moved, every gate runs again on the new tip and the merge is refused with the reason if one is red. Through a pull request the merge is pinned to that commit. `reject [--reason]` closes it and the finding is not retried without a `fix`. `undo [--reason]` reverts the merge. The reason is stored, shown by `maintain show`, and given to the next agent attempt as data.
 - After a merge it did alone, the tool reads the default branch CI for the merged commit. A red run within 24 hours, with no human commit since, reverts it by itself, holds the finding and flags it `needs_you`. A green run closes the watch. An app with no CI has no watch, and the pull request says so. A scan that no longer reports a merged finding does not resolve it while its watch is open, nor for 7 days after the merge, so `undo` and the watch keep working and the web app keeps it under "Done alone" with its Undo.
 
 `maintain fix` exits 0 when the fix was merged (`fixed and merged`) or proposed (`fix proposed`), 1 when a gate failed or the attempt errored, and 3 when it was skipped, parked or waits for you. `maintain log` names the proof on each proof event, and `maintain run` reports a skipped fix once per reason, not once per app.
 
-The tool never: modifies your checkout on its own (only an explicit `approve` fast-forwards it, and only when it is clean), merges a weak or unproven fix alone, puts something new online alone unless the app's freedom is `everything`, merges on a red default-branch CI, kills or restarts a process it did not start, binds a port in your dev range, opens a GUI or plays a sound, deletes or skips a test to make a fix pass, retries a rejected or reverted fix by itself, or acts while paused. `maintain scan <app>` still works on a paused app.
+The tool never: modifies your checkout, merges a weak or unproven fix alone, puts something new online alone unless the app's freedom is `everything`, merges on a red default-branch CI, kills or restarts a process it did not start, binds a port in your dev range, opens a GUI or plays a sound, deletes or skips a test to make a fix pass, retries a rejected or reverted fix by itself, or acts while paused. `maintain scan <app>` still works on a paused app.
 
 ## Robot pull requests
 

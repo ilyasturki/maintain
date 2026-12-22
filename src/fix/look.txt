@@ -9,6 +9,10 @@ const { ways, folder, page, picture, chrome, proxyPort, seconds } = JSON.parse(
 )
 const env = { ...process.env, PORT: '4173', BROWSER: 'none' }
 delete env.BUN_BE_BUN
+const remote = /^https?:/.test(page)
+const through = `http://127.0.0.1:${proxyPort}`
+if (remote) delete process.env.NO_PROXY
+if (remote) delete process.env.no_proxy
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const end = Date.now() + seconds * 1000
 let output = ''
@@ -62,7 +66,7 @@ async function ask(url) {
         const response = await fetch(url, {
             signal: AbortSignal.timeout(20_000),
             headers: { accept: 'text/html' },
-            proxy: undefined,
+            ...(remote ? { proxy: through } : {}),
         })
         const text = await response.text()
         return {
@@ -129,8 +133,8 @@ async function shoot(url) {
             '--user-data-dir=/tmp/browser',
             ...(proxyPort ?
                 [
-                    `--proxy-server=http://127.0.0.1:${proxyPort}`,
-                    '--proxy-bypass-list=127.0.0.1;[::1];localhost',
+                    `--proxy-server=${through}`,
+                    `--proxy-bypass-list=${remote ? '<-loopback>' : '127.0.0.1;[::1];localhost'}`,
                 ]
             :   []),
             `--screenshot=${picture}`,
@@ -142,7 +146,7 @@ async function shoot(url) {
 }
 
 let found = null
-if (/^https?:/.test(page)) {
+if (remote) {
     const answer = await ask(page)
     found = answer && { base: '', status: answer.status }
 } else
