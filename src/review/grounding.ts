@@ -4,6 +4,8 @@ import { safeGit } from '../core/git.ts'
 import { normalise } from './identity.ts'
 import {
     CAPS,
+    CHECK_RUNTIMES,
+    type Check,
     type DropReason,
     type Drops,
     ITEM_SEVERITIES,
@@ -16,6 +18,18 @@ import {
 const SEVERITY_ORDER = ['high', 'medium', 'low', 'info']
 const MIN_QUOTE = 8
 const MAX_SPAN = 40
+
+function parseCheck(value: unknown): Check | undefined {
+    const o = value as Partial<Check> | null | undefined
+    return (
+            CHECK_RUNTIMES.includes(o?.runtime as never)
+                && typeof o?.script === 'string'
+                && o.script.trim()
+                && o.script.length <= 4000
+        ) ?
+            { runtime: o.runtime as Check['runtime'], script: o.script }
+        :   undefined
+}
 
 export function parseItem(value: unknown): ReviewItem | null {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return null
@@ -30,6 +44,8 @@ export function parseItem(value: unknown): ReviewItem | null {
     const file = text('file')
     const quote = text('quote')
     const { lineStart, lineEnd, severity, size } = o
+    const where = text('where')
+    const check = parseCheck(o.check)
     if (
         !REVIEW_KINDS.includes(kind as ReviewKind)
         || !title
@@ -40,6 +56,7 @@ export function parseItem(value: unknown): ReviewItem | null {
         || !Number.isInteger(lineEnd)
         || !ITEM_SEVERITIES.includes(severity as never)
         || !ITEM_SIZES.includes(size as never)
+        || (kind === 'ideas' && !where)
     )
         return null
     return {
@@ -52,6 +69,8 @@ export function parseItem(value: unknown): ReviewItem | null {
         quote,
         severity: severity as ReviewItem['severity'],
         size: size as ReviewItem['size'],
+        ...(where ? { where } : {}),
+        ...(check && kind === 'bugs' ? { check } : {}),
     }
 }
 
@@ -135,6 +154,10 @@ export async function ground(
             drop('kind')
             continue
         }
+        if (kind === 'ideas' && item.size !== 'small') {
+            drop('size')
+            continue
+        }
         const reason = await spanProblem(git, ref, files, item)
         if (reason) {
             drop(reason)
@@ -149,6 +172,7 @@ export function capItems<T extends { item: ReviewItem }>(
     kept: T[],
     kind: ReviewKind,
     drops: Drops,
+    cap = CAPS[kind],
 ): T[] {
     const rank = (entry: T): number =>
         SEVERITY_ORDER.indexOf(entry.item.severity)
@@ -156,7 +180,6 @@ export function capItems<T extends { item: ReviewItem }>(
         .map((entry, index) => ({ entry, index }))
         .toSorted((a, b) => rank(a.entry) - rank(b.entry) || a.index - b.index)
         .map(({ entry }) => entry)
-    const cap = CAPS[kind]
     if (ordered.length > cap)
         drops.cap = (drops.cap ?? 0) + ordered.length - cap
     return ordered.slice(0, cap)

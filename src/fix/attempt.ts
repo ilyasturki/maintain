@@ -32,7 +32,7 @@ import {
     transition,
     waitsForOwner,
 } from '../core/finding.ts'
-import { aiStop } from '../core/allowance.ts'
+import { aiStop, overShare } from '../core/allowance.ts'
 import { setMeta } from '../core/meta.ts'
 import {
     type FixLimits,
@@ -71,6 +71,8 @@ import {
     runProof,
     tail,
 } from './proof.ts'
+import { runCheck } from '../review/check.ts'
+import type { Check } from '../review/types.ts'
 import {
     defaultBranchCiRed,
     checkedOutAt,
@@ -257,6 +259,13 @@ async function startAttempt(
         && parkedUntil(env)
     )
         return skipped(`the agent queue is parked until ${parkedUntil(env)}`)
+    if (
+        finding.watcher === 'review'
+        && finding.fix === 'agent'
+        && app.focus
+        && overShare(db, app.id, ctx.now())
+    )
+        return skipped('this app has used its share of the week')
     const refusal = await sandboxRefusal(env)
     if (refusal) {
         if (!hasEvent(env, finding.id, 'needs_sandbox'))
@@ -515,6 +524,12 @@ async function runLocked(
                 durationMs: 0,
             })
         }
+        const bug =
+            finding.watcher === 'review' ?
+                (finding.evidence as { check?: Check } | null)?.check
+            :   undefined
+        const bugSeen =
+            bug !== undefined && (await runCheck(env, dir, bug)) === 'seen'
         await gitOut(env, dir, ['reset', '--hard', '-q'])
         await gitOut(env, dir, ['clean', '-fdq'])
         const detectors = await detectorsFor(env, finding)
@@ -898,6 +913,28 @@ async function runLocked(
                 reason: red.map(gateWords).join('; '),
             })
         }
+        let bugProven = false
+        if (bug && bugSeen) {
+            const result = await runCheck(env, dir, bug)
+            bugProven = result === 'absent'
+            add({
+                name: 'gate:bug',
+                ok: result !== 'seen',
+                detail:
+                    bugProven ?
+                        'the script showed the bug before the change and no longer does'
+                    : result === 'seen' ? 'the script still shows the bug'
+                    : 'the script that showed the bug did not run to the end',
+                durationMs: 0,
+                ...(result === 'broken' || result === 'not-run' ?
+                    { level: 'not-run' as const }
+                :   {}),
+            })
+            if (result === 'seen')
+                return await conclude('failed_gate', 'open', {
+                    reason: gateWords('gate:bug'),
+                })
+        }
         checkPause()
 
         const workflow = await hasWorkflow(env, dir)
@@ -913,6 +950,7 @@ async function runLocked(
             proofStrength: command.strength,
             ...(command.note ? { proofNote: command.note } : {}),
             agentTouched,
+            bugProven,
             extraBlockers: [
                 ...(mergeBlocked ? [mergeBlocked] : []),
                 ...(proofs.some((p) => p.level === 'amber') ?

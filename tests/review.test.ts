@@ -16,7 +16,7 @@ import { loadGlobalSettings } from '../src/daemon/global.ts'
 import { reviewPhase } from '../src/review/phase.ts'
 import { PROMPTS } from '../src/review/prompts.ts'
 import { runReview } from '../src/review/run.ts'
-import { kindSchedule } from '../src/review/schedule.ts'
+import { kindSchedule, kindsFor } from '../src/review/schedule.ts'
 import { listReviews } from '../src/review/store.ts'
 import {
     REVIEW_KINDS,
@@ -61,6 +61,9 @@ async function setup(settings = ''): Promise<World> {
         config: CONFIG,
         detectors: [noLicense],
     })
+    // These cover the schedule of an app with no job; tests/hunt.test.ts has the jobs.
+    world.db.query('UPDATE apps SET focus = NULL').run()
+    world.app.focus = null
     if (settings) {
         const dir = join(world.home.path, 'config')
         await Bun.write(join(dir, 'config.toml'), settings)
@@ -113,6 +116,7 @@ function item(over: Partial<ReviewItem> & { n: number }): Partial<ReviewItem> {
         quote: line,
         severity: 'medium',
         size: 'small',
+        ...(rest.kind === 'ideas' ? { where: 'On the list page.' } : {}),
         ...rest,
     }
 }
@@ -596,10 +600,10 @@ test('a tick runs at most the configured number of reviews, oldest first, on pro
 })
 
 async function approved(w: World, edit: string, settings?: string) {
-    recorded(w, 'ideas-features')
+    recorded(w, 'ideas')
     await run(w, 'ideas')
     const idea = findings(w, 'review/ideas').find((f) =>
-        /JSON|persist/i.test(f.title),
+        /single note/i.test(f.title),
     )
     expect(idea).toBeTruthy()
     const id = idea?.id as string
@@ -688,7 +692,7 @@ test('the build diff cap is configurable', async () => {
 
 test('a build that stops for a decision lands in needs you', async () => {
     const w = await setup()
-    recorded(w, 'ideas-features')
+    recorded(w, 'ideas')
     await run(w, 'ideas')
     const id = findings(w, 'review/ideas')[0]?.id as string
     w.stub.mode('needs_human_denied', FEATURE)
@@ -774,7 +778,7 @@ test('a first tick runs nothing; later ticks stay under maxPerDay and keep the o
             })
         const day = 86_400_000
         const start = w.clock.at.getTime()
-        const firsts = REVIEW_KINDS.map(
+        const firsts = kindsFor(null).map(
             (k) =>
                 Date.parse(
                     kindSchedule(w.db, w.app.id, k, w.clock.at, 30 * day, {
@@ -823,7 +827,7 @@ test('the plan lists the next ten with at most maxPerDay a day, and the due list
 test('--dry-run prints the dossier once for the three kinds', async () => {
     const w = await setup()
     const outcomes: Awaited<ReturnType<typeof run>>[] = []
-    for (const kind of REVIEW_KINDS) outcomes.push(await run(w, kind, true))
+    for (const kind of kindsFor(null)) outcomes.push(await run(w, kind, true))
     expect(outcomes.every((o) => o.status === 'dry')).toBe(true)
     expect(outcomes.every((o) => o.dossier === outcomes[0]?.dossier)).toBe(true)
 })

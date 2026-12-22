@@ -71,6 +71,7 @@ import { lowerPriority } from '../daemon/priority.ts'
 import { dueRows } from '../daemon/scan-phase.ts'
 import { expiryFrom } from '../core/expiry.ts'
 import { planNext, reviewPlan } from '../review/due.ts'
+import { kindsFor } from '../review/schedule.ts'
 import { runReview } from '../review/run.ts'
 import { jobDueRows, jobsCommand, listRows } from './jobs.ts'
 import { listReviews, spentThisMonth } from '../review/store.ts'
@@ -171,9 +172,9 @@ Commands:
   prod discover [--yes]         propose every unwatched app that has a homepage
                                 list, stop or run the production probes now
   review <app> [--kind k] [--dry-run]
-                                run the monthly agent review now (kinds: security,
-                                health, ideas; default all three); --dry-run prints
-                                what the agent would be given and runs nothing
+                                run an agent review now (kinds: security, health,
+                                ideas, bugs; default those of the app's job);
+                                --dry-run prints what the agent would be given
   reviews [app]                 past reviews with cost, time, kept and dropped items;
                                 --plan lists the next ten planned reviews
   jobs [list | run <job> [app] [--dry-run] | new <check|agent> <name>
@@ -1014,8 +1015,11 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                         throw new UsageError(
                             `--kind is one of ${REVIEW_KINDS.join(', ')}`,
                         )
+                    const ofJob = kindsFor(app.focus)
                     const kinds =
-                        wanted ? [wanted as ReviewKind] : [...REVIEW_KINDS]
+                        wanted ? [wanted as ReviewKind]
+                        : ofJob.length ? ofJob
+                        : kindsFor(null)
                     const reviewEnv: FixEnv = {
                         db,
                         ctx: io.ctx,

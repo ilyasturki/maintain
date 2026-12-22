@@ -2,10 +2,17 @@ import { untrusted } from '../agent/untrusted.ts'
 import { createHash } from 'node:crypto'
 import { render } from '../agent/run.ts'
 import type { JsonSchema } from '../agent/schema.ts'
+import bugs from './prompts/bugs.md' with { type: 'text' }
 import health from './prompts/health.md' with { type: 'text' }
 import ideas from './prompts/ideas.md' with { type: 'text' }
 import security from './prompts/security.md' with { type: 'text' }
-import { ITEM_SEVERITIES, ITEM_SIZES, type ReviewKind } from './types.ts'
+import {
+    CHECK_RUNTIMES,
+    ITEM_SEVERITIES,
+    ITEM_SIZES,
+    REVIEW_KINDS,
+    type ReviewKind,
+} from './types.ts'
 
 export type PromptFile = {
     kind: ReviewKind
@@ -29,6 +36,7 @@ export const PROMPTS: Record<ReviewKind, PromptFile> = {
     security: load('security', security),
     health: load('health', health),
     ideas: load('ideas', ideas),
+    bugs: load('bugs', bugs),
 }
 
 export function reviewPrompt(kind: ReviewKind, dossier: string): string {
@@ -55,7 +63,7 @@ export const REVIEW_SCHEMA: JsonSchema = {
                     'size',
                 ],
                 properties: {
-                    kind: { enum: ['security', 'health', 'ideas'] },
+                    kind: { enum: REVIEW_KINDS },
                     title: { type: 'string' },
                     why: { type: 'string' },
                     file: { type: 'string' },
@@ -64,6 +72,15 @@ export const REVIEW_SCHEMA: JsonSchema = {
                     quote: { type: 'string' },
                     severity: { enum: ITEM_SEVERITIES },
                     size: { enum: ITEM_SIZES },
+                    where: { type: 'string' },
+                    check: {
+                        type: 'object',
+                        required: ['runtime', 'script'],
+                        properties: {
+                            runtime: { enum: CHECK_RUNTIMES },
+                            script: { type: 'string' },
+                        },
+                    },
                 },
             },
         },

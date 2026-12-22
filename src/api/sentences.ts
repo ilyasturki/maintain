@@ -102,6 +102,7 @@ function checkWords(proof: Proof): string | null {
             : `${count} checks passed`
         )
     }
+    if (proof.name === 'gate:bug') return 'The bug no longer happens'
     if (proof.name === 'gate:no-secret') return 'No password was left inside'
     if (proof.name === 'gate:detector-clean')
         return /has no detector/.test(proof.detail) ? null : (

@@ -10,6 +10,7 @@ export type VerdictInput = {
     proofStrength: string
     proofNote?: string
     agentTouched: boolean
+    bugProven?: boolean
     extraBlockers?: string[]
 }
 
@@ -25,7 +26,7 @@ export function modeOf(policy: { mode: Mode }, chosen: boolean): string {
 export function decide(input: VerdictInput): Verdict {
     const { finding, policy } = input
     const reasons: string[] = []
-    if (finding.fix !== 'feature' && waitsForOwner(finding))
+    if (finding.fix !== 'feature' && waitsForOwner(finding) && !input.bugProven)
         reasons.push(
             'a finding from the review is never merged without the owner',
         )

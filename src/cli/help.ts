@@ -150,8 +150,8 @@ Watch an app in production through its public urls only. add stores the urls,
 paths and checks in config.toml; check runs the probes now.`,
     review: `maintain review <app> [--kind k] [--dry-run]
 
-Run the monthly agent review of an app now. Kinds: security, health, ideas
-(default all three). --dry-run prints what would be sent, from the
+Run an agent review of an app now. Kinds: security, health, ideas, bugs
+(default: those of the app's job, else the first three). --dry-run prints what would be sent, from the
 registered path, and touches no network and no clone.`,
     reviews: `maintain reviews [app] [--json]
 

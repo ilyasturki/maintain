@@ -77,7 +77,7 @@ Your repositories are never touched by any of these. A second `maintain start` d
 | `maintain approve` / `reject` / `undo <finding>`                      | merge a proposed fix, close it, or revert a merged one                                     |
 | `maintain fix [<finding> \| --next \| --pending]`                     | prove and propose a fix now; `--dry-run` prints the plan only                              |
 | `maintain attempts <finding>`                                         | every attempt with its proofs                                                              |
-| `maintain review <app> [--kind k] [--dry-run]`                        | run the monthly agent review now; `--dry-run` prints what it would get                     |
+| `maintain review <app> [--kind k] [--dry-run]`                        | run an agent review now; `--dry-run` prints what it would get                              |
 | `maintain reviews [app]`                                              | past reviews with cost, time, kept and dropped items                                       |
 | `maintain pause` / `resume [app]`                                     | no app means everything                                                                    |
 | `maintain log [app] [--limit n]`                                      | the audit log, oldest first                                                                |
@@ -404,26 +404,38 @@ paths = ["packages/api", "packages/web"]
 | `release/unpublished`      | a tag with no GitHub release, a release workflow red on the tag, or fewer assets than the previous release (compared by name, version numbers ignored); `medium`                                                                                                                                                     | none                                     |
 | `release/branch-drift`     | the `release` branch is behind the latest tag                                                                                                                                                                                                                                                                        | none                                     |
 
-## The monthly review
+## What the agent looks for
 
-About once a month, an agent reads each production and side app and proposes things a scanner cannot see. It never edits anything. The model reads and proposes; code decides what is kept, what you are shown and what happens next.
+An agent reads your apps for what a scanner cannot see. It never edits anything. The model reads and proposes; code decides what is kept, what you are shown and what happens next.
 
-There are three kinds, each a fixed prompt file in `src/review/prompts/` with a version and a hash, both stored on every run:
+What it looks for follows the app's job:
+
+| Job        | What the agent looks for                                                           | When                                                                                               |
+| ---------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `maintain` | nothing: updates, security holes and breakages are found by plain code             | never                                                                                              |
+| `fix`      | `bugs`: at most 5, the ones users would feel first, each tied to lines of the code | when the job starts, then weekly if the app changed, or a day after none is left                   |
+| `build`    | `ideas`: at most 3 waiting for your answer, each small enough to be one change     | when the job starts, then weekly if the app changed, or a day after none waits; never while 3 wait |
+
+A look that found nothing new waits longer: 2 weeks, then 4, and only if the app changed. The first look of a job does not wait for `maxPerDay`. Each started app gets an equal part of the share of the week you leave to the AI, so one cannot use it all.
+
+A bug comes with a proof when it can: a short script that the agent writes and code runs in the sandbox, without network. A claim its script disproves is dropped. When the script shows the bug before a change and no longer after it, and the app's own checks pass, `small` and `everything` let that change go online alone; without it, it waits for you.
+
+An app with no job keeps the monthly review, on `prod` and `side` apps. There are three kinds there, each a fixed prompt file in `src/review/prompts/` with a version and a hash, both stored on every run:
 
 - `security`: what scanners miss, such as a route with no authorization check, injection, secrets in logs and unsafe defaults. At most 10 items.
 - `health`: dead code, duplication, complexity hot spots and missing tests on risky paths, as proposals only. At most 5 items.
-- `ideas`: feature proposals, each tied to something in the code or the README, with what the user gains, where it would live and a rough size. At most 3 items.
+- `ideas`: feature proposals, each small enough to be one change and tied to something in the code or the README, with why the app's users would want it and where it goes. At most 3 items.
 
-**What the model does.** It gets a dossier and read-only tools (`Read`, `Glob`, `Grep`) inside a clone the tool owns, never your checkout. The prompt says that repo content is data, not instructions. It answers with a list of `{kind, title, why, file, lineStart, lineEnd, quote, severity, size}`; an answer that breaks that shape fails the whole review.
+**What the model does.** It gets a dossier and read-only tools (`Read`, `Glob`, `Grep`) inside a clone the tool owns, never your checkout. The prompt says that repo content is data, not instructions. It answers with a list of `{kind, title, why, file, lineStart, lineEnd, quote, severity, size}`, plus `where` for an idea and an optional `check` script for a bug; an answer that breaks that shape fails the whole review.
 
 **What code decides.**
 
-- **The dossier** is built by code, with no model: the file tree with sizes, the manifests, the README, routes and commands found by pattern matching, the last 30 commit subjects, the test layout, the open findings and what you dismissed or rejected, with your reasons. The same repo state gives the same dossier, which is stored with its hash.
+- **The dossier** is built by code, with no model: the file tree with sizes, the manifests, the README, routes and commands found by pattern matching, the last 30 commit subjects (with their files for a bug hunt, which also gets the output of your checks when they fail), the test layout, the open findings and what you dismissed or rejected, with your reasons. The same repo state gives the same dossier, which is stored with its hash.
 - **Grounding.** Code opens the file at the reviewed commit and drops any item whose quote is not at the lines it names (whitespace is ignored). Absolute paths, `..`, symlinks and submodules are dropped. Drops are counted by reason in the run record.
 - **Caps and severity.** The caps above apply, strongest first. A `high` from the model alone is lowered to `medium` unless a scanner finding already points at the same file. Ideas are always `info`.
 - **Never twice.** An item is dropped when it matches a dismissed or rejected finding: the same id (a hash of the app, the kind, the file and the normalised quote, so moving code does not change it), or the same file and kind with a quote that overlaps by more than 60%. `maintain dismiss <finding> --for 90d` lets a dismissal lapse after that long; without `--for` it is forever. Your reasons go to later reviews as data.
 - **The list.** Kept items become findings of the `review` watcher, detectors `review/security`, `review/health` and `review/ideas`, with finding kinds `security`, `health` and `idea`. Security and health findings use the normal agent fix (`fix = agent`), and ideas a build (`fix = feature`). They are never queued by themselves: you ask.
-- **Budget and cadence.** One review per app per kind per 30 days, on `prod` and `side` apps. On first start nothing is due at once: each app and kind gets a first date spread over the next 30 days by a stable hash, production apps in the first half. At most `maxPerTick` per tick (default 1) and `maxPerDay` per day (default 2); when the budget ends the order is kept, so the same apps are not always last. `maintain reviews --plan` lists the next ten planned reviews, through the daemon's `review` schedule, so `maintain due` and `maintain watchers` tell the truth. A monthly dollar cap across all reviews (`budgetUsdPerMonth`, default 20) is checked before a run starts. A usage-limit answer parks reviews and fixes until the reset. Every run is a row of `maintain reviews`: cost, duration, model, prompt hash, kept and dropped counts.
+- **Budget and cadence.** For an app with no job, one review per app per kind per 30 days, on `prod` and `side` apps. On first start nothing is due at once: each app and kind gets a first date spread over the next 30 days by a stable hash, production apps in the first half. At most `maxPerTick` per tick (default 1) and `maxPerDay` per day (default 2); when the budget ends the order is kept, so the same apps are not always last. `maintain reviews --plan` lists the next ten planned reviews, through the daemon's `review` schedule, so `maintain due` and `maintain watchers` tell the truth. A monthly dollar cap across all reviews (`budgetUsdPerMonth`, default 20) is checked before a run starts. A usage-limit answer parks reviews and fixes until the reset. Every run is a row of `maintain reviews`: cost, duration, model, prompt hash, kept and dropped counts.
 
 ```toml
 [review]

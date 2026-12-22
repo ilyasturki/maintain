@@ -24,6 +24,7 @@ export const GATE_WORDS: Record<string, string> = {
     'gate:tests-kept': 'it removed or skipped tests',
     'gate:no-secret': 'it would have committed a secret',
     'gate:proof': "the app's own checks fail after the change",
+    'gate:bug': 'the bug is still there after the change',
     'gate:detector-clean': 'the problem is still reported after the change',
     'gate:no-new-findings': 'the change creates a new problem',
     'gate:test-integrity': 'the agent weakened the tests',

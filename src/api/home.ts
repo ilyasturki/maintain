@@ -1,4 +1,6 @@
 import { runningAgents } from '../agent/record.ts'
+import { foundNothing, kindsFor } from '../review/schedule.ts'
+import type { ReviewKind } from '../review/types.ts'
 import { aiStop } from '../core/allowance.ts'
 import { BRAND } from '../core/brand.ts'
 import { getChange, openQuestion } from '../core/changes.ts'
@@ -257,6 +259,17 @@ function broken(env: QueryEnv, app: App): string | null {
     return finding ? whatOf(finding, getChange(env.db, finding.id)) : null
 }
 
+const NOTHING: Partial<Record<ReviewKind, string>> = {
+    bugs: 'Looked for bugs and found nothing new, so it waits longer before the next look',
+    ideas: 'No new idea came up, so it waits longer before looking again',
+}
+
+const emptyLook = (env: QueryEnv, app: App): string | null =>
+    kindsFor(app.focus)
+        .filter((kind) => foundNothing(env.db, app.id, kind))
+        .map((kind) => NOTHING[kind])
+        .find(Boolean) ?? null
+
 function cardOf(
     env: QueryEnv,
     app: App,
@@ -283,7 +296,7 @@ function cardOf(
         : state === 'calling' ? calling()
         : (broken(env, app)
             ?? (daemonState(env).running ?
-                'Nothing to do right now'
+                (emptyLook(env, app) ?? 'Nothing to do right now')
             :   `Nobody looks after it while ${BRAND} is stopped`))
     return {
         id: app.id,

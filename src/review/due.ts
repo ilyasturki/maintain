@@ -2,7 +2,13 @@ import type { Db } from '../core/db.ts'
 import type { DueReason, DueRow } from '../daemon/due.ts'
 import type { AppPlan } from '../daemon/scan-phase.ts'
 import { DAY_MS } from '../core/settings.ts'
-import { type KindSchedule, appSchedule, reviewAnchor } from './schedule.ts'
+import {
+    type KindSchedule,
+    jobSchedule,
+    kindSchedule,
+    kindsFor,
+    reviewAnchor,
+} from './schedule.ts'
 
 export type ReviewPlan = {
     appId: string
@@ -25,7 +31,7 @@ export function reviewPlan(db: Db, plan: AppPlan, now: Date): ReviewPlan {
             kinds: [],
             blocked: { reason: 'app paused', detail: 'paused' },
         }
-    if (due.tier !== 'prod' && due.tier !== 'side')
+    if (!app.focus && due.tier !== 'prod' && due.tier !== 'side')
         return {
             ...base,
             kinds: [],
@@ -43,13 +49,32 @@ export function reviewPlan(db: Db, plan: AppPlan, now: Date): ReviewPlan {
                 detail: 'review is switched off',
             },
         }
+    const kinds = kindsFor(app.focus)
+    if (kinds.length === 0)
+        return {
+            ...base,
+            kinds: [],
+            blocked: {
+                reason: 'watcher off',
+                detail: 'this job needs no reading of the code',
+            },
+        }
+    const first = { anchor: reviewAnchor(db, now), tier: due.tier }
     return {
         ...base,
         blocked: null,
-        kinds: appSchedule(db, app.id, now, settings.intervalMs.review, {
-            anchor: reviewAnchor(db, now),
-            tier: due.tier,
-        }),
+        kinds: kinds.map((kind) =>
+            app.focus ?
+                jobSchedule(db, app.id, kind, now)
+            :   kindSchedule(
+                    db,
+                    app.id,
+                    kind,
+                    now,
+                    settings.intervalMs.review,
+                    first,
+                ),
+        ),
     }
 }
 

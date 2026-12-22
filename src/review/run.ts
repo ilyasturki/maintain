@@ -4,6 +4,7 @@ import { UserError } from '../core/errors.ts'
 import { recordEvent } from '../core/events.ts'
 import { getFinding, transition, upsertDetected } from '../core/finding.ts'
 import { setMeta } from '../core/meta.ts'
+import { loadConfigs } from '../core/policy.ts'
 import type { App } from '../core/registry.ts'
 import type { ReviewSettings } from '../core/settings.ts'
 import type { Severity } from '../core/types.ts'
@@ -14,13 +15,24 @@ import type { FixEnv } from '../fix/env.ts'
 import { git, gitOut } from '../fix/git.ts'
 import { parkedUntil } from '../fix/attempt.ts'
 import { acquireLock } from '../fix/lock.ts'
+import {
+    detectProof,
+    displayCommand,
+    installDependencies,
+    runProof,
+    tail,
+} from '../fix/proof.ts'
+import { cloneCtx, sandboxActive, sandboxRefusal } from '../fix/sandbox.ts'
+import { runCheck } from './check.ts'
 import { type Candidate, dedupe, detectorOf } from './dedupe.ts'
 import { type Dossier, buildDossier } from './dossier.ts'
 import { capItems, ground, totalDropped } from './grounding.ts'
+import { unchangedKey, waitingOf } from './schedule.ts'
 import { subjectOf } from './identity.ts'
 import { PROMPTS, REVIEW_SCHEMA, reviewPrompt } from './prompts.ts'
 import { finishReview, spentThisMonth, startReview } from './store.ts'
 import {
+    CAPS,
     FINDING_KIND,
     type Drops,
     type ReviewItem,
@@ -30,7 +42,7 @@ import {
 export const PARKED_KEY = 'fix_parked_until'
 
 export type ReviewOutcome = {
-    status: 'ok' | 'failed' | 'limited' | 'refused' | 'dry'
+    status: 'ok' | 'failed' | 'limited' | 'refused' | 'unchanged' | 'dry'
     reason: string | null
     reviewId: number | null
     kept: number
@@ -104,11 +116,14 @@ function store(
                 quote: item.quote,
                 size: item.size,
                 why: item.why,
+                ...(item.where ? { where: item.where } : {}),
+                ...(item.check ? { check: item.check } : {}),
                 reviewId,
                 model,
                 promptVersion: PROMPTS[kind].version,
             }
-            const detail = `${item.why}\n\n${item.file}:${item.lineStart}-${item.lineEnd}, rough size: ${item.size}`
+            const said = [item.why, item.where].filter(Boolean).join(' ')
+            const detail = `${said}\n\n${item.file}:${item.lineStart}-${item.lineEnd}, rough size: ${item.size}`
             const fixKind = kind === 'ideas' ? 'feature' : 'agent'
             if (reopen) {
                 env.db
@@ -160,11 +175,53 @@ function store(
     })()
 }
 
+// What the app itself says is broken, for the hunt to start from.
+async function ownErrors(env: FixEnv, app: App, dir: string): Promise<string> {
+    if (await sandboxRefusal(env)) return ''
+    const { repo } = await loadConfigs(env.ctx, app, env.configDir)
+    const sandbox = await sandboxActive(env)
+    const timeout = 5 * 60_000
+    const command = await detectProof(env.ctx, dir, repo.verify, app.stacks)
+    await installDependencies(
+        cloneCtx(env, { network: true, sandbox }),
+        dir,
+        timeout,
+    )
+    if (command.strength === 'none') return ''
+    const run = await runProof(
+        cloneCtx(env, { network: false, sandbox }),
+        command,
+        dir,
+        timeout,
+    )
+    await git(env, dir, ['reset', '--hard', '-q'])
+    return run.ok ? '' : (
+            `${displayCommand(command.argv)} fails right now:\n${tail(run.output, 30)}`
+        )
+}
+
+// A claim the app's own code refutes is dropped; one that cannot be run keeps only its lines.
+async function checked(
+    env: FixEnv,
+    dir: string,
+    items: ReviewItem[],
+    drops: Drops,
+): Promise<ReviewItem[]> {
+    const kept: ReviewItem[] = []
+    for (const item of items) {
+        const { check, ...bare } = item
+        const result = check ? await runCheck(env, dir, check) : 'not-run'
+        if (result === 'absent') drops.refuted = (drops.refuted ?? 0) + 1
+        else kept.push(result === 'seen' ? item : bare)
+    }
+    return kept
+}
+
 export async function runReview(
     env: FixEnv,
     app: App,
     kind: ReviewKind,
-    options: { dryRun?: boolean; manual?: boolean } = {},
+    options: { dryRun?: boolean; manual?: boolean; since?: string } = {},
 ): Promise<ReviewOutcome> {
     const { db, ctx } = env
     const settings = (await loadGlobalSettings(ctx, env.configDir)).review
@@ -202,15 +259,29 @@ export async function runReview(
                     '--verify',
                     `${baseRef}^{commit}`,
                 ])
+                if (head === options.since) {
+                    setMeta(
+                        db,
+                        unchangedKey(app.id, kind),
+                        ctx.now().toISOString(),
+                    )
+                    return {
+                        ...refused('the app has not changed'),
+                        status: 'unchanged',
+                    }
+                }
                 await git(env, dir, ['reset', '--hard', '-q'])
                 await git(env, dir, ['clean', '-fdxq'])
                 await gitOut(env, dir, ['checkout', '-q', '--detach', head])
             }
+            const hunting = kind === 'bugs' && !dry
             dossier = await buildDossier(ctx, db, {
                 appId: app.id,
                 dir,
                 ref: head,
                 now: ctx.now(),
+                ...(kind === 'bugs' ? { history: true } : {}),
+                ...(hunting ? { errors: await ownErrors(env, app, dir) } : {}),
             })
         } catch (error) {
             if (dry)
@@ -438,8 +509,19 @@ export async function runReview(
                 result.structured.items,
                 drops,
             )
-            const fresh = dedupe(db, app.id, kind, grounded, finished, drops)
-            const candidates = capItems(fresh, kind, drops)
+            const proven =
+                kind === 'bugs' ?
+                    await checked(env, dir, grounded, drops)
+                :   grounded
+            const fresh = dedupe(db, app.id, kind, proven, finished, drops)
+            const candidates = capItems(
+                fresh,
+                kind,
+                drops,
+                kind === 'ideas' ?
+                    Math.max(0, CAPS.ideas - waitingOf(db, app.id, kind))
+                :   CAPS[kind],
+            )
             const kept = store(
                 env,
                 app,

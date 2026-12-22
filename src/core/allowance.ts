@@ -14,6 +14,7 @@ export type Allowance = {
 }
 
 const HOUR_MS = 3_600_000
+const WEEK_MS = 7 * 24 * HOUR_MS
 const LIMIT_KEY = 'fix_parked_until'
 const STOP_KEY = 'ai_stop_percent'
 export const DEFAULT_STOP_PERCENT = 60
@@ -77,4 +78,27 @@ export function aiStop(db: Db, now: Date): AiStop | null {
         reason: 'share',
         until: week.resetsAt ?? new Date(now.getTime() + HOUR_MS).toISOString(),
     }
+}
+
+// An equal part each of what the owner leaves to the AI, so one app cannot use it all.
+export function appShare(db: Db, joining = 0): number {
+    const apps =
+        db
+            .query<{ n: number }, []>(
+                'SELECT COUNT(*) AS n FROM apps WHERE focus IS NOT NULL AND paused = 0',
+            )
+            .get()?.n ?? 0
+    return stopPercent(db) / Math.max(1, apps + joining)
+}
+
+export function overShare(db: Db, appId: string, now: Date): boolean {
+    const resetsAt = readAllowance(db, 'week', now)?.resetsAt
+    const since = (resetsAt ? Date.parse(resetsAt) : now.getTime()) - WEEK_MS
+    const used =
+        db
+            .query<{ used: number | null }, [string, string]>(
+                'SELECT SUM(week_share) AS used FROM agent_runs WHERE app_id = ? AND started_at >= ?',
+            )
+            .get(appId, new Date(since).toISOString())?.used ?? 0
+    return used >= appShare(db)
 }

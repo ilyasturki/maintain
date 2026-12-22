@@ -180,7 +180,14 @@ export function findingsSection(
 export async function buildDossier(
     ctx: Ctx,
     db: Db,
-    input: { appId: string; dir: string; ref: string; now: Date },
+    input: {
+        appId: string
+        dir: string
+        ref: string
+        now: Date
+        history?: boolean
+        errors?: string
+    },
 ): Promise<Dossier> {
     const git = gitAt(ctx, input.dir)
     const entries = await tree(git, input.ref)
@@ -201,8 +208,17 @@ export async function buildDossier(
         'Routes and commands (found by pattern matching, not exhaustive)',
         await routes(git, input.ref),
     ])
-    const log = await git(['log', '-30', '--format=%s', input.ref])
-    sections.push(['Last 30 commit subjects', log.stdout.trim() || 'none'])
+    const log = await git([
+        'log',
+        '-30',
+        ...(input.history ? ['--name-only', '--format=# %s'] : ['--format=%s']),
+        input.ref,
+    ])
+    sections.push([
+        'Last 30 commit subjects',
+        log.stdout.trim().slice(0, 8000) || 'none',
+    ])
+    if (input.errors) sections.push(['Errors', input.errors])
     sections.push(['Test layout', testLayout(entries)])
     const found = findingsSection(db, input.appId, input.now)
     sections.push(['Open findings', found.open])
