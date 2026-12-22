@@ -33,7 +33,8 @@ const app: App = {
 }
 
 const LS = 'git ls-files -z'
-const OSV = 'osv-scanner scan source --format json -L package-lock.json'
+const OSV =
+    'osv-scanner scan source --no-call-analysis=all --format json -L package-lock.json'
 const GITLEAKS =
     'gitleaks dir . --report-format json --report-path - --redact --no-banner --exit-code 0'
 const GITLEAKS_GIT = GITLEAKS.replace('dir', 'git')

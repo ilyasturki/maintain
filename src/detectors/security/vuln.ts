@@ -733,6 +733,7 @@ export const vuln: Detector = {
             [
                 'scan',
                 'source',
+                '--no-call-analysis=all',
                 '--format',
                 'json',
                 ...lockfiles.flatMap((path) => ['-L', path]),

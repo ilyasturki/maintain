@@ -45,7 +45,8 @@ const app: App = {
     addedAt: '2026-01-01T00:00:00.000Z',
 }
 
-const OSV = 'osv-scanner scan source --format json -L package-lock.json'
+const OSV =
+    'osv-scanner scan source --no-call-analysis=all --format json -L package-lock.json'
 const ALL_CVES = [
     'CVE-2020-28500',
     'CVE-2021-23337',
