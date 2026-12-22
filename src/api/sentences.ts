@@ -105,7 +105,10 @@ function checkWords(proof: Proof): string | null {
         )
     }
     if (proof.name === 'gate:no-secret') return 'No password was left inside'
-    if (proof.name === 'gate:detector-clean') return 'The problem is gone'
+    if (proof.name === 'gate:detector-clean')
+        return /has no detector/.test(proof.detail) ? null : (
+                'The problem is gone'
+            )
     if (proof.name === 'gate:no-new-findings') return 'No new problem appeared'
     return null
 }
