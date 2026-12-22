@@ -61,6 +61,7 @@ const PLANNED: Watcher[] = ['security', 'deps', 'ci']
 type Seen = {
     lanes: Partial<Record<Lane, string[]>>
     yours: number
+    noChecks: boolean
     securityChecked: boolean
 }
 
@@ -105,11 +106,13 @@ function seenIn(db: Db, appId: string): Seen {
         .all(appId)
     const lanes: Seen['lanes'] = {}
     let yours = 0
+    let noChecks = false
     for (const row of rows) {
         const lane = laneOf(row)
         if (row.fix === 'manual' && lane !== 'other') yours++
         else if (['deterministic', 'agent', 'merge-pr'].includes(row.fix))
-            (lanes[lane] ??= []).push(row.title)
+            if (row.detector === 'ci/missing') noChecks = true
+            else (lanes[lane] ??= []).push(row.title)
     }
     const unchecked = db
         .query(
@@ -117,7 +120,7 @@ function seenIn(db: Db, appId: string): Seen {
                 AND id IN (SELECT MAX(id) FROM runs WHERE app_id = ? GROUP BY detector)`,
         )
         .get(appId)
-    return { lanes, yours, securityChecked: !unchecked }
+    return { lanes, yours, noChecks, securityChecked: !unchecked }
 }
 
 const many = (n: number, one: string, more: string): string =>
@@ -130,7 +133,7 @@ const say = (kind: PlanSentence['kind'], sentence: string): PlanSentence => ({
 
 function sentencesFor(
     focus: Focus,
-    { lanes, yours, securityChecked }: Seen,
+    { lanes, yours, noChecks, securityChecked }: Seen,
     hasBlocks: boolean,
 ): PlanSentence[] {
     const holes = lanes.security?.length ?? 0
@@ -140,12 +143,17 @@ function sentencesFor(
         'repair',
         `Close ${many(holes, 'security hole', 'security holes')}`,
     )
-    const repair = say(
+    const checks = say('repair', 'Add checks that run each time it changes')
+    const fixing = say(
         'repair',
         broken ?
             `Repair ${many(broken, 'thing that stopped working', 'things that stopped working')}`
         :   'Repair whatever stops working',
     )
+    const repairs =
+        !noChecks ? [fixing]
+        : broken ? [fixing, checks]
+        : [checks]
     const asked = say('new', 'Do what you ask for before anything else')
     const needsYou =
         yours ?
@@ -158,7 +166,7 @@ function sentencesFor(
         :   []
     if (focus === 'fix')
         return [
-            repair,
+            ...repairs,
             say(
                 'look',
                 'Read the app and look for up to 5 bugs, the ones its users would feel first',
@@ -182,7 +190,7 @@ function sentencesFor(
                 'Read the app and suggest up to 3 small ideas, starting none without your yes',
             ),
             ...(holes ? [close] : []),
-            repair,
+            ...repairs,
             ...needsYou,
         ]
     return [
@@ -193,7 +201,7 @@ function sentencesFor(
                 'look',
                 'Check for security holes, which could not be done just now',
             ),
-        repair,
+        ...repairs,
         ...(updates.length === 1 ? [say('update', updates[0] as string)]
         : updates.length > 1 ?
             [say('update', `Make ${updates.length} updates, one at a time`)]

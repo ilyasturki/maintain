@@ -1,7 +1,9 @@
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { isPlain } from '../src/api/sentences.ts'
+import { isPlain, whyOf } from '../src/api/sentences.ts'
+import type { ChangeRow } from '../src/core/changes.ts'
+import type { Finding } from '../src/core/finding.ts'
 import { titles } from '../src/detectors/titles.ts'
 
 const FORBIDDEN =
@@ -73,4 +75,23 @@ test('the detectors kept in view word every problem with those titles', () => {
     })
     expect(files.length).toBeGreaterThan(15)
     expect(own).toEqual([])
+})
+
+const reason = (watcher: string, detector: string, detail: string): string =>
+    whyOf(
+        { watcher, detector, kind: 'x', fix: 'agent', detail } as Finding,
+        { why: null, asked: null } as ChangeRow,
+    )
+
+test('the reason under a change names no file and fits the change', () => {
+    expect(
+        reason(
+            'security',
+            'security/vuln',
+            'bun.lock locks 1 package with known security problems.',
+        ),
+    ).not.toContain('lock')
+    expect(reason('ci', 'ci/missing', 'No workflow runs the tests.')).toContain(
+        'Without them',
+    )
 })

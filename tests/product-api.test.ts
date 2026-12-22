@@ -514,6 +514,23 @@ test('the plan names what the job will do with what a first look found', async (
     expect(s.db.query('SELECT count(*) AS n FROM apps').get()).toEqual({ n: 2 })
 })
 
+test('the plan says it adds checks, not that something broke', async () => {
+    const missing: Detector = {
+        ...reports('ci', [{ fix: 'deterministic' }]),
+        id: 'ci/missing',
+    }
+    const s = setup([], { focus: null, detectors: [missing] })
+    const app = makeRepo({
+        parent: s.home.path,
+        name: 'TEST-menu',
+        files: { 'index.js': '1\n' },
+    })
+    const query = new URLSearchParams({ path: app.path, dir: app.path })
+    const { plan } = await s.get<Setup>(`/setup?${query}`)
+    expect(said(plan!)).toContain('Add checks that run each time it changes')
+    expect(said(plan!).join()).not.toContain('stopped working')
+})
+
 test('the plan does not clear an app it could not check', async () => {
     const broken: Detector = {
         ...reports('security', []),

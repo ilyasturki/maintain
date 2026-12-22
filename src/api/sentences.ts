@@ -6,7 +6,7 @@ import type { Outcome } from '../core/types.ts'
 import type { Failure } from './product.ts'
 
 const TECHNICAL =
-    /\b(branch(es)?|pull requests?|PRs?|merg(e|es|ed|ing)|commit(s|ted)?|lockfiles?|CI|test suites?|findings?|watchers?|detectors?|tiers?|polic(y|ies)|sandbox(ed)?|repositor(y|ies)|repos?|workflows?|stderr|exit code)\b|(^|\s)[~.]?\/\S+|\w+\/\w+\/|`/i
+    /\b(branch(es)?|pull requests?|PRs?|merg(e|es|ed|ing)|commit(s|ted)?|lockfiles?|CI|test suites?|findings?|watchers?|detectors?|tiers?|polic(y|ies)|sandbox(ed)?|repositor(y|ies)|repos?|workflows?|stderr|exit code)\b|\.lockb?\b|-lock\.(json|yaml)\b|(^|\s)[~.]?\/\S+|\w+\/\w+\/|`/i
 
 export const isPlain = (text: string): boolean => !TECHNICAL.test(text)
 
@@ -28,6 +28,9 @@ const WHY: Record<Lane, string> = {
     other: 'It makes the app more reliable.',
 }
 
+const NO_CHECKS =
+    'Without them, a change that breaks the app is only noticed by the people using it.'
+
 const firstSentence = (text: string): string =>
     /^.*?[.!?](?=\s|$)/s.exec(text.trim())?.[0].replace(/\s+/g, ' ') ?? ''
 
@@ -40,6 +43,7 @@ export function whatOf(finding: Finding, change: ChangeRow): string {
 export function whyOf(finding: Finding, change: ChangeRow): string {
     if (change.why) return change.why
     if (change.asked) return 'You asked for it.'
+    if (finding.detector === 'ci/missing') return NO_CHECKS
     const said = firstSentence(finding.detail)
     return said && said.length <= 200 && isPlain(said) ?
             said
