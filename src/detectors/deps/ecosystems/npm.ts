@@ -1,8 +1,8 @@
 import { usable } from '../../../core/names.ts'
 import { join } from 'node:path'
 import { mapPool, type Collector, type Entry, type Pkg } from '../types.ts'
-import { filesNamed, dirOf, inRepo } from '../files.ts'
-import { DEP_SECTIONS, readNpmLock } from '../npm-lock.ts'
+import { filesNamed, dirOf, nearestFile } from '../files.ts'
+import { DEP_SECTIONS, NPM_LOCKFILES, readNpmLock } from '../npm-lock.ts'
 import { parseVersion } from '../version.ts'
 
 const REGISTRY = 'https://registry.npmjs.org/'
@@ -64,6 +64,8 @@ export const collectNpm: Collector = async (app, ctx, files) => {
                 { cause: error },
             )
         }
+        // With no lockfile, adding one comes first: two changes writing it would clash.
+        if (!nearestFile(fileSet, dirOf(path), NPM_LOCKFILES)) continue
         const lock = await readNpmLock(ctx, app, fileSet, path)
         const declared: { name: string; range: string; group: string }[] = []
         for (const group of DEP_SECTIONS) {
@@ -109,14 +111,7 @@ export const collectNpm: Collector = async (app, ctx, files) => {
         })
         const packages = fetched.filter((pkg): pkg is Pkg => pkg !== null)
         const lockPath = lock?.file ?? null
-        const own = app.stacks.includes('bun') ? 'bun' : 'npm'
-        const pm = lock?.pm === 'yarn' ? 'bun' : (lock?.pm ?? own)
-        const written =
-            lockPath
-            ?? inRepo(
-                dirOf(path),
-                pm === 'bun' ? 'bun.lock' : 'package-lock.json',
-            )
+        const pm = lock?.pm === 'yarn' || !lock ? 'bun' : lock.pm
         manifests.push({
             path,
             ecosystem: 'npm' as const,
@@ -147,7 +142,7 @@ export const collectNpm: Collector = async (app, ctx, files) => {
                 return {
                     commands,
                     network: true,
-                    allowedPaths: [path, written],
+                    allowedPaths: [path, ...(lockPath ? [lockPath] : [])],
                 }
             },
         })

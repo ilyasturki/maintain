@@ -640,22 +640,10 @@ test('outdated evidence carries no age text, so it does not change from one day 
     )
 })
 
-test('with no lockfile, an update may write the one its package manager makes', async () => {
-    const ctx = world(
-        { 'package.json': JSON.stringify({ dependencies: { a: '^1.0.0' } }) },
-        {
-            fetch: {
-                'https://registry.npmjs.org/a': packument(
-                    { '1.0.0': ago(400), '1.1.0': ago(20) },
-                    '1.1.0',
-                ),
-            },
-        },
-    )
-    const [update] = await outdated.run(app(['node']), ctx)
-    expect(update?.recipe?.commands[0]?.[0]).toBe('npm')
-    expect(update?.recipe?.allowedPaths).toEqual([
-        'package.json',
-        'package-lock.json',
-    ])
+test('with no lockfile, updates wait for the change that adds one', async () => {
+    const manifest = JSON.stringify({ dependencies: { a: '^1.0.0' } })
+    const ctx = world({ 'package.json': manifest })
+    expect(await outdated.run(app(['node']), ctx)).toEqual([])
+    const [missing] = await lockfileMissing.run(app(['node']), ctx)
+    expect(missing?.subject).toBe('package.json')
 })
