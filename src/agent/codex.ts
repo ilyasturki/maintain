@@ -93,22 +93,41 @@ const sandbox = (write: boolean): string[] => [
     'shell_environment_policy.exclude=["CODEX_API_KEY","OPENAI_API_KEY"]',
 ]
 
+const NULL: JsonSchema = { type: 'null' }
+
 // Codex refuses a schema that leaves any property optional.
 export const strictSchema = (schema: JsonSchema): JsonSchema => ({
     ...schema,
     ...(schema.properties ?
         {
+            additionalProperties: false as const,
             required: Object.keys(schema.properties),
             properties: Object.fromEntries(
                 Object.entries(schema.properties).map(([key, child]) => [
                     key,
-                    strictSchema(child),
+                    schema.required?.includes(key) ?
+                        strictSchema(child)
+                    :   { anyOf: [strictSchema(child), NULL] },
                 ]),
             ),
         }
     :   {}),
     ...(schema.items ? { items: strictSchema(schema.items) } : {}),
 })
+
+// Codex must answer every field, so an optional one it leaves empty comes back null.
+export function withoutNulls(schema: JsonSchema, value: unknown): unknown {
+    if (Array.isArray(value))
+        return value.map((item) => withoutNulls(schema.items ?? {}, item))
+    if (!value || typeof value !== 'object') return value
+    return Object.fromEntries(
+        Object.entries(value).flatMap(([key, child]) =>
+            child === null && !schema.required?.includes(key) ?
+                []
+            :   [[key, withoutNulls(schema.properties?.[key] ?? {}, child)]],
+        ),
+    )
+}
 
 const ownTools = (request: RunRequest, own: CodexOwn): string[] =>
     request.access === 'shell' && request.hands ?
@@ -372,7 +391,7 @@ async function* execCodex(
     }
     let parsed: unknown
     try {
-        parsed = JSON.parse(answer ?? '')
+        parsed = withoutNulls(request.schema, JSON.parse(answer ?? ''))
     } catch {
         yield { ...done, error: 'the run ended without structured output' }
         return

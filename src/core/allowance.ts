@@ -135,7 +135,12 @@ export function appShare(db: Db, joining = 0): number {
 }
 
 export function overShare(db: Db, appId: string, now: Date): boolean {
-    const resetsAt = readAllowance(db, 'week', now)?.resetsAt
+    const resetsAt = readAllowance(
+        db,
+        'week',
+        now,
+        activeAi(db)?.engine,
+    )?.resetsAt
     const since = (resetsAt ? Date.parse(resetsAt) : now.getTime()) - WEEK_MS
     const used =
         db

@@ -1,5 +1,6 @@
 export type JsonSchema = {
-    type?: 'object' | 'array' | 'string' | 'number' | 'boolean'
+    type?: 'object' | 'array' | 'string' | 'number' | 'boolean' | 'null'
+    anyOf?: readonly JsonSchema[]
     enum?: readonly unknown[]
     required?: readonly string[]
     properties?: Record<string, JsonSchema>

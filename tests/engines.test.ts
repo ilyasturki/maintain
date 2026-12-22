@@ -15,6 +15,7 @@ import {
     parseRetry,
     unwrapShell,
     strictSchema,
+    withoutNulls,
 } from '../src/agent/codex.ts'
 import {
     claudeSecrets,
@@ -29,7 +30,12 @@ import {
     noteOutcome,
 } from '../src/agent/select.ts'
 import { narrator, sentenceOf } from '../src/agent/narrate.ts'
-import { aiStop, noteActive, recordAllowance } from '../src/core/allowance.ts'
+import {
+    aiStop,
+    noteActive,
+    recordAllowance,
+    overShare,
+} from '../src/core/allowance.ts'
 import { pickEngine } from '../src/api/ai.ts'
 import { openDb } from '../src/core/db.ts'
 import { runEventsAfter } from '../src/core/live.ts'
@@ -291,6 +297,7 @@ cat >/dev/null
 
 // Codex refuses a schema that leaves any of these open.
 function loose(schema: JsonSchema, at = '$'): string[] {
+    if (schema.anyOf) return schema.anyOf.flatMap((option) => loose(option, at))
     const own = [
         ...(schema.type ? [] : [`${at}: no type`]),
         ...(schema.properties && schema.additionalProperties !== false ?
@@ -315,6 +322,15 @@ test('every answer schema is one codex accepts', () => {
             loose(strictSchema(s)),
         ),
     ).toEqual([])
+})
+
+test('an optional field codex leaves empty is left out of the answer', () => {
+    const answer = {
+        items: [{ title: 't', where: null, check: null, file: 'a.js' }],
+    }
+    expect(withoutNulls(REVIEW_SCHEMA, answer)).toEqual({
+        items: [{ title: 't', file: 'a.js' }],
+    })
 })
 
 const AI_ENV = (files: Record<string, string> = {}) => {
@@ -510,4 +526,33 @@ test('choosing the other AI applies its own allowance at once', async () => {
     const env = { db, ctx, home: '/h', configDir: '/c', version: '1' }
     await pickEngine({ ...env, engine: stubEngine() }, { engine: 'claude' })
     expect(aiStop(db, ctx.now())?.reason).toBe('share')
+})
+
+test('an app’s share of the week is counted on the chosen AI’s week', () => {
+    const db = openDb(':memory:')
+    const now = new Date('2026-01-10T12:00:00Z')
+    for (const [engine, resetsAt] of [
+        ['codex', '2026-01-11T00:00:00.000Z'],
+        ['claude', '2026-01-17T00:00:00.000Z'],
+    ] as const)
+        recordAllowance(db, {
+            engine,
+            span: 'week',
+            usedPercent: 10,
+            spentUsd: null,
+            resetsAt,
+            readAt: now.toISOString(),
+        })
+    db.query(
+        `INSERT INTO apps (id, name, path, default_branch, added_at)
+         VALUES ('a', 'a', '/a', 'main', ?)`,
+    ).run(now.toISOString())
+    db.query(
+        `INSERT INTO agent_runs (app_id, purpose, engine, model, started_at, week_share)
+         VALUES ('a', 'review', 'codex', 'm', '2026-01-05T00:00:00.000Z', 70)`,
+    ).run()
+    noteActive(db, { engine: 'codex', billing: 'plan', dailyUsd: 5 })
+    expect(overShare(db, 'a', now)).toBe(true)
+    noteActive(db, { engine: 'claude', billing: 'plan', dailyUsd: 5 })
+    expect(overShare(db, 'a', now)).toBe(false)
 })
