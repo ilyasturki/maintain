@@ -78,25 +78,50 @@ export const ENDINGS = {
         'Your own latest work and the changes saved earlier touch the same lines, so nothing was changed.',
         'Bring the saved changes into your own copy first, then ask it to try again.',
     ),
-    movedClash: say(
-        'Your app changed at the same place since, so this did not go online. Nothing was changed.',
-        'Say no to it, then ask for it again.',
-    ),
+    movedClash: say('Your app changed at the same place since.'),
     movedBreaks: say(
-        'Your app changed since, and the checks fail with both together, so this did not go online.',
-        'Say no to it, then ask for it again.',
+        'Your app changed since, and the checks fail with both together.',
     ),
-    already: say(
-        'Your app already has this change, so there was nothing to put online.',
+    already: say('Your app already had this change.'),
+    stillChecking: say(
+        'The checks that run online are still running, so it did not go online yet.',
+        'Put it online again in a while, or say no to it.',
+    ),
+    onlineChecksStay: say(
+        'The checks that run online keep failing with this change, so it did not go online.',
+        'Ask it to try again, or say no to it.',
+    ),
+    keepsMoving: say(
+        'Your app keeps changing at the same place, so this did not go online. Nothing was changed.',
+        'Ask it to try again once you have finished there, or say no to it.',
+    ),
+    changedByOthers: say(
+        'Someone else changed what was prepared, so it did not go online yet.',
+        'Put it online again to check it with their work, or say no to it.',
+    ),
+    othersBroke: say(
+        'Someone else changed what was prepared and its checks now fail, so it did not go online.',
+        'Ask it to try again, or say no to it.',
+    ),
+    needsApproval: say(
+        'The place your app is kept wants someone to approve it first, so it did not go online.',
+        'Approve it there, then put it online again.',
+    ),
+    updateUnsafe: say(
+        'This update is no longer safe to put online, so nothing was changed.',
         'Say no to it to clear it away.',
     ),
-    branchGone: say(
-        'The prepared change is not there any more, so it did not go online. Nothing was changed.',
-        'Say no to it, then ask for it again.',
+    clashingUpdate: say(
+        'This update clashes with what your app has now, so it did not go online.',
+        'Say no to it to clear it away.',
     ),
-    onlineChecks: say(
-        'The checks that run online did not pass, so it did not go online.',
-        'Put it online again once they pass, or say no to it.',
+    alreadyRed: say(
+        'The checks that run online already fail on your app, so they cannot tell whether this change is fine.',
+        'Put it online again to go ahead anyway, or say no to it.',
+    ),
+    updateGone: say(
+        'This update is not offered any more, so there is nothing to put online.',
+        'Say no to it to clear it away.',
     ),
     undoClash: say(
         'Later changes touch the same place, so this one cannot be undone alone. Your app is as it was.',

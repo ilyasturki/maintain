@@ -12,8 +12,10 @@ import type { App } from '../core/registry.ts'
 import type { FindingState, Outcome, Policy } from '../core/types.ts'
 import type { Proof } from '../core/attempts.ts'
 import { type AttemptResult, note } from './attempt.ts'
+import { ENDINGS } from './endings.ts'
 import type { FixEnv } from './env.ts'
 import { gh, mergePullRequest } from './publish.ts'
+import { type Stuck, stuckMerge } from './stuck.ts'
 import { decide } from './verdict.ts'
 
 type Evidence = { number?: number; sha?: string; action?: string }
@@ -264,24 +266,49 @@ export async function runMergePr(
     }
 }
 
+async function botStuck(
+    env: FixEnv,
+    url: string,
+    error: string,
+): Promise<Stuck> {
+    const stuck = await stuckMerge(env, env.home, url, error)
+    // Its branch is the bot's, not ours to redo.
+    return stuck.kind === 'redo' ?
+            { kind: 'stop', ending: ENDINGS.clashingUpdate, reason: error }
+        :   stuck
+}
+
 export async function approveBotPr(
     env: FixEnv,
     finding: Finding,
     app: App,
-): Promise<{ ok: true; sha: string | null } | { ok: false; reason: string }> {
+): Promise<
+    | { ok: true; sha: string | null }
+    | { ok: false; reason: string; stuck?: Stuck }
+> {
     const wanted = evidenceOf(finding)
     const proven = listAttempts(env.db, finding.id).findLast(
         (a) => a.outcome === 'proposed',
     )
     const a = await assess(env, app, Number(wanted.number))
-    if (!a || a.action !== wanted.action)
+    if (!a || a.action !== wanted.action) {
+        const reason =
+            a ?
+                `it is not safe any more: ${failedWords(a) || a.reason}`
+            :   'the pull request is no longer open'
         return {
             ok: false,
-            reason:
-                a ?
-                    `it is not safe any more: ${failedWords(a) || a.reason}`
-                :   'the pull request is no longer open',
+            reason,
+            stuck:
+                stillSettling(a) ?
+                    { kind: 'wait', ending: ENDINGS.stillChecking, reason }
+                :   {
+                        kind: 'stop',
+                        ending: a ? ENDINGS.updateUnsafe : ENDINGS.updateGone,
+                        reason,
+                    },
         }
+    }
     if (proven?.headSha && proven.headSha !== a.pull.sha) {
         transition(env.db, finding.id, 'open', {
             actor: 'runner',
@@ -290,7 +317,11 @@ export async function approveBotPr(
             detail: {
                 reason: `the pull request changed after it was judged (${proven.headSha.slice(0, 8)} to ${a.pull.sha.slice(0, 8)}); it will be judged again`,
             },
-            patch: { branch: null, prUrl: null },
+            patch: {
+                branch: null,
+                prUrl: null,
+                attempts: Math.max(0, finding.attempts - 1),
+            },
         })
         return {
             ok: false,
@@ -315,7 +346,12 @@ export async function approveBotPr(
         return { ok: true, sha: null }
     }
     const merged = await mergePullRequest(env, env.home, a.pull.url, a.pull.sha)
-    if ('error' in merged) return { ok: false, reason: merged.error }
+    if ('error' in merged)
+        return {
+            ok: false,
+            reason: merged.error,
+            stuck: await botStuck(env, a.pull.url, merged.error),
+        }
     note(env, finding, 'merged', {
         approved: true,
         sha: merged.sha,

@@ -13,6 +13,7 @@ import { UserError } from '../core/errors.ts'
 import { type Finding, getFinding, mergeStillLive } from '../core/finding.ts'
 import { kindOf } from '../core/focus.ts'
 import type { ChangeState } from '../core/types.ts'
+import { ENDINGS } from '../fix/endings.ts'
 import { isLocked } from '../fix/lock.ts'
 import { type Outlook, loadOutlook } from './outlook.ts'
 import type { Change, ChangeSummary, Failure, Question } from './product.ts'
@@ -45,19 +46,26 @@ export function shownState(env: QueryEnv, finding: Finding): ChangeState {
 
 const UNDO_MS = 7 * 24 * 60 * 60_000
 
+const NO_UNDO = new Set<string>([
+    ENDINGS.undoClash.failure,
+    ENDINGS.undoBreaks.failure,
+    ENDINGS.undoGone.failure,
+])
+
 export const canUndo = (
     db: Db,
     finding: Finding,
     state: ChangeState,
     now: Date,
 ): boolean =>
-    mergeStillLive(db, finding) ?
+    !NO_UNDO.has(getChange(db, finding.id).failure ?? '')
+    && (mergeStillLive(db, finding) ?
         state === 'failed'
     :   state === 'online'
         && finding.state === 'merged'
         && finding.mergedSha !== null
         && finding.mergedAt !== null
-        && now.getTime() - Date.parse(finding.mergedAt) <= UNDO_MS
+        && now.getTime() - Date.parse(finding.mergedAt) <= UNDO_MS)
 
 export const isIdea = (finding: Finding, change: ChangeRow): boolean =>
     finding.fix === 'feature'
@@ -155,8 +163,14 @@ const sum = (values: (number | null)[]): number | null => {
 export const costShareOf = (db: Db, id: string): number | null =>
     sum(agentRunsOf(db, id).map((run) => run.weekShare))
 
-function ifItGoesWrong(state: ChangeState, undoable: boolean): string {
+function ifItGoesWrong(
+    state: ChangeState,
+    undoable: boolean,
+    ours: boolean,
+): string {
     if (undoable) return 'Undo puts your app back as it was before this change.'
+    if (state === 'online' && !ours)
+        return 'Your app had it already, so there is nothing to undo.'
     if (state === 'online')
         return 'It has been online for a while. Ask for the opposite change to go back.'
     if (state === 'undone' || state === 'refused')
@@ -190,7 +204,11 @@ export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
         costUsd:
             sum(runs.map((run) => run.costUsd))
             ?? sum(attempts.map((attempt) => attempt.costUsd)),
-        ifItGoesWrong: ifItGoesWrong(summary.state, summary.canUndo),
+        ifItGoesWrong: ifItGoesWrong(
+            summary.state,
+            summary.canUndo,
+            finding.state !== 'resolved' || finding.mergedSha !== null,
+        ),
         question: toQuestion(lastQuestion(db, id)),
         delivery: deliveryOf(change, summary.state),
         technical: {

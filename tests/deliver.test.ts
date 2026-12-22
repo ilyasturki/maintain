@@ -18,10 +18,12 @@ import { ENDINGS, missingProgram } from '../src/fix/endings.ts'
 import { followDeliveries } from '../src/fix/deliver.ts'
 import { attemptFix, processIntent, processQueue } from '../src/fix/index.ts'
 import { giveUpIntent } from '../src/fix/intents.ts'
-import { BIG_JUMP } from '../src/fix/verdict.ts'
+import { ALREADY_RED, BIG_JUMP } from '../src/fix/verdict.ts'
 import {
     type World,
     type WorldOptions,
+    fail,
+    fakeGithub,
     makeWorld,
     staleVersion,
 } from './fixkit.ts'
@@ -138,19 +140,64 @@ test('a change is checked again with what came online meanwhile', async () => {
     expect(w.online('other.html')).toBe('theirs')
 })
 
-test('a change that clashes with what came online says so and waits', async () => {
+const redone = 'Your app changed at the same place since, so it'
+
+test('two changes to the same line both go online, the second redone', async () => {
+    const w = await world()
+    const first = await build(w, 'One title', write('README.md', '# one\n'))
+    const second = await build(w, 'Two title', write('README.md', '# two\n'))
+    expect((await decide(w, first, 'approve')).status).toBe('done')
+    await decide(w, second, 'approve')
+    expect(await change(w, second)).toMatchObject({
+        state: 'planned',
+        why: `${redone} is being done again.`,
+        failure: null,
+    })
+    expect((await processIntent(w.env, second)).attempt).toBe('proposed')
+    expect(await change(w, second)).toMatchObject({
+        state: 'ready',
+        why: `${redone} was done again.`,
+        failure: null,
+    })
+    expect((await decide(w, second, 'approve')).status).toBe('done')
+    expect(w.online('README.md')).toBe('# two')
+})
+
+test('with full freedom the redone change goes online by itself', async () => {
     const w = await world()
     const id = await build(w, 'New title', write('README.md', '# mine\n'))
+    w.app = setFreedom(w.db, w.ctx, w.app, 'everything')
     elsewhere(w, { 'README.md': '# theirs\n' })
-    expect((await decide(w, id, 'approve')).status).toBe('skipped')
+    await decide(w, id, 'approve')
     expect(w.online('README.md')).toBe('# theirs')
+    expect((await processIntent(w.env, id)).attempt).toBe('merged')
+    expect(w.online('README.md')).toBe('# mine')
+    expect((await change(w, id)).state).toBe('online')
+})
+
+test('a place that keeps changing stops the redoing, with nothing left to put online', async () => {
+    const w = await world()
+    w.app = setFreedom(w.db, w.ctx, w.app, 'everything')
+    let theirs = 0
+    w.env.engine = scriptedEngine(({ cwd }) => {
+        writeFileSync(join(cwd, 'README.md'), '# mine\n')
+        elsewhere(w, { 'README.md': `# theirs ${++theirs}\n` })
+        return {}
+    })
+    const id = createRequest(w.db, w.app.id, 'New title', w.clock.at)
+    await attemptFix(w.env, id)
+    for (let redo = 0; redo < 2; redo++) {
+        expect((await change(w, id)).state).toBe('planned')
+        await processIntent(w.env, id)
+    }
+    expect(theirs).toBe(3)
     expect(await change(w, id)).toMatchObject({
-        state: 'ready',
-        failure: { sentence: ENDINGS.movedClash.failure },
+        state: 'failed',
+        failure: { sentence: ENDINGS.keepsMoving.failure },
     })
 })
 
-test('a change that breaks the checks beside what came online stays out', async () => {
+test('a change that breaks the checks beside what came online is redone, not put online', async () => {
     const w = await world()
     const id = await build(w, 'Add a page', write('page.html', 'new\n'))
     elsewhere(w, {
@@ -159,7 +206,77 @@ test('a change that breaks the checks beside what came online stays out', async 
     })
     await decide(w, id, 'approve')
     expect(() => w.online('page.html')).toThrow()
-    expect(getChange(w.db, id).failure).toBe(ENDINGS.movedBreaks.failure)
+    expect(await change(w, id)).toMatchObject({
+        state: 'planned',
+        failure: null,
+    })
+})
+
+test('a change the app already has is shown as online, with nothing to press', async () => {
+    const w = await world()
+    const id = await build(w, 'Add a page', write('page.html', 'new\n'))
+    elsewhere(w, { 'page.html': 'new\n' })
+    await decide(w, id, 'approve')
+    expect(await change(w, id)).toMatchObject({
+        state: 'online',
+        why: ENDINGS.already.failure,
+        canUndo: false,
+        failure: null,
+    })
+})
+
+test('online, a clash is redone and a refusal keeps a button that can work', async () => {
+    const w = await world()
+    w.withRemote()
+    fakeGithub(w)
+    const id = await build(w, 'New title', write('README.md', '# mine\n'))
+    const github = w.gh.handler
+    const refuse = (error: string): void => {
+        w.gh.handler = (call) =>
+            call.args[1] === 'merge' ? fail(error) : github(call)
+    }
+    refuse('the base branch policy prohibits the merge')
+    await decide(w, id, 'approve')
+    expect(await change(w, id)).toMatchObject({
+        state: 'ready',
+        failure: { sentence: ENDINGS.needsApproval.failure },
+    })
+    refuse('the merge commit cannot be cleanly created')
+    await decide(w, id, 'approve')
+    expect(await change(w, id)).toMatchObject({
+        state: 'planned',
+        failure: null,
+    })
+    expect((await processIntent(w.env, id)).attempt).toBe('proposed')
+})
+
+test('red online checks: redone, or said first when the app fails them already', async () => {
+    const w = await world()
+    w.withRemote()
+    const red = JSON.stringify([{ name: 'build', bucket: 'fail' }])
+    const workflow = { '.github/workflows/ci.yml': 'on: push\njobs: {}\n' }
+    elsewhere(w, workflow)
+    fakeGithub(w, { checks: red })
+    const own = await build(w, 'Add a page', write('page.html', 'new\n'))
+    await decide(w, own, 'approve')
+    expect(await change(w, own)).toMatchObject({
+        state: 'planned',
+        why: 'The checks that run online did not pass, so it is being done again.',
+    })
+
+    fakeGithub(w, {
+        checks: red,
+        ci: JSON.stringify([
+            { conclusion: 'failure', status: 'completed', workflowName: 'ci' },
+        ]),
+    })
+    const id = await build(w, 'Another', write('two.html', '2\n'))
+    expect(await change(w, id)).toMatchObject({
+        state: 'ready',
+        why: ALREADY_RED,
+    })
+    await decide(w, id, 'approve')
+    expect((await change(w, id)).state).toBe('online')
 })
 
 test('a remote that does not answer or refuses is a plain failure', async () => {

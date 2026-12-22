@@ -3,7 +3,8 @@ import type { ChangeRow } from '../core/changes.ts'
 import type { Finding } from '../core/finding.ts'
 import { type Lane, laneOf } from '../core/focus.ts'
 import type { ChangeState, Outcome } from '../core/types.ts'
-import { BIG_JUMP } from '../fix/verdict.ts'
+import { REDO } from '../fix/stuck.ts'
+import { ALREADY_RED, BIG_JUMP } from '../fix/verdict.ts'
 import type { Delivery, Failure } from './product.ts'
 
 const TECHNICAL =
@@ -41,12 +42,27 @@ export function whatOf(finding: Finding, change: ChangeRow): string {
     return isPlain(finding.title) ? finding.title : WHAT[laneOf(finding)]
 }
 
+function redone(cause: string, state: ChangeState): string {
+    const again =
+        state === 'ready' || state === 'online' ? 'it was done again'
+        : ['failed', 'tried', 'refused', 'undone'].includes(state) ?
+            'it was tried again'
+        :   'it is being done again'
+    return `${cause}, so ${again}.`
+}
+
 export function whyOf(
     finding: Finding,
     change: ChangeRow,
     state: ChangeState,
 ): string {
-    if (change.why && (change.why !== BIG_JUMP || state === 'ready'))
+    if (change.why && Object.values<string>(REDO).includes(change.why))
+        return redone(change.why, state)
+    if (
+        change.why
+        && ((change.why !== BIG_JUMP && change.why !== ALREADY_RED)
+            || state === 'ready')
+    )
         return change.why
     if (change.asked) return 'You asked for it.'
     if (finding.detector === 'ci/missing') return NO_CHECKS

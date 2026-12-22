@@ -22,6 +22,9 @@ export type Verdict = {
 export const BIG_JUMP =
     'This update changes more than usual, so it waits for you.'
 
+export const ALREADY_RED =
+    'The checks that run online already fail on your app, so they cannot tell whether this change is fine.'
+
 export function isBigJump(
     finding: Pick<Finding, 'kind' | 'evidence'>,
 ): boolean {

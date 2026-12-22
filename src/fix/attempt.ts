@@ -70,7 +70,14 @@ import { forgetWork, rescueWork, restoreWork, saveWork } from './work.ts'
 import { isPaused, nextStep, tierDefaults, usesAi } from './eligibility.ts'
 import { CI_ENV, FixError, type FixEnv } from './env.ts'
 import { cloneCtx, sandboxActive, sandboxRefusal } from './sandbox.ts'
-import { BIG_JUMP, decide } from './verdict.ts'
+import { ALREADY_RED, BIG_JUMP, decide } from './verdict.ts'
+import {
+    type Stuck,
+    settleStuck,
+    stuckChecks,
+    stuckDelivery,
+    stuckMerge,
+} from './stuck.ts'
 import { vulnerableNames } from '../detectors/security/vuln.ts'
 import { detectorsFor } from '../jobs/detector.ts'
 import { START_GATE, gateWords, runGates } from './verify.ts'
@@ -152,6 +159,7 @@ const isOpen = (proof: Proof): boolean => proof.name === START_GATE && proof.ok
 
 export { AGENT_MODEL } from './agent-step.ts'
 
+const CI_RED = 'the default branch CI is red'
 const MAX_RETURNS = 3
 const LAST_CENTS = 0.02
 
@@ -554,7 +562,7 @@ async function runLocked(
             const ci = await defaultBranchCiRed(env, app, dir)
             if (!ci.known) mergeBlocked = ci.detail
             else if (ci.red && !finding.detector.startsWith('ci/'))
-                mergeBlocked = 'the default branch CI is red'
+                mergeBlocked = CI_RED
             add({
                 name: 'baseline:ci',
                 ok: true,
@@ -1115,7 +1123,7 @@ async function runLocked(
             if ('error' in pr && !pr.unusable) {
                 return await conclude('error', 'needs_you', {
                     error: `the branch is pushed but the pull request failed: ${pr.error}`,
-                    ending: ENDINGS.notSent,
+                    ending: ENDINGS.unreachable,
                     patch: { branch },
                 })
             }
@@ -1126,6 +1134,10 @@ async function runLocked(
             }
         }
 
+        if (mergeBlocked === CI_RED)
+            patchChange(db, finding.id, { why: ALREADY_RED })
+        else if (getChange(db, finding.id).why === ALREADY_RED)
+            patchChange(db, finding.id, { why: null })
         if (reasons.includes(BIG_JUMP))
             patchChange(db, finding.id, { why: BIG_JUMP })
         if (reasons.length > 0)
@@ -1134,15 +1146,13 @@ async function runLocked(
                 patch: { branch, prUrl },
             })
 
-        const waits = async (
-            reason: string,
-            ending: Ending,
-        ): Promise<AttemptResult> => {
+        const waits = async (stuck: Stuck): Promise<AttemptResult> => {
             const waiting = await conclude('proposed', 'proposed', {
-                reason,
+                reason: stuck.reason,
                 patch: { branch, prUrl },
             })
-            patchChange(db, finding.id, ending)
+            const proposed = getFinding(db, finding.id) as Finding
+            await settleStuck(env, proposed, app, dir, stuck)
             return waiting
         }
         let mergedSha: string
@@ -1159,7 +1169,7 @@ async function runLocked(
                 durationMs: 0,
             })
             if (checks.state === 'red' || checks.state === 'timeout')
-                return await waits(checksWords(checks), ENDINGS.onlineChecks)
+                return await waits(stuckChecks(checks))
             checkPause()
             const merged = await mergePullRequest(
                 env,
@@ -1169,8 +1179,7 @@ async function runLocked(
             )
             if ('error' in merged)
                 return await waits(
-                    `the merge failed: ${merged.error}`,
-                    ENDINGS.notSent,
+                    await stuckMerge(env, dir, prUrl, merged.error),
                 )
             mergedSha = merged.sha
         } else {
@@ -1185,7 +1194,7 @@ async function runLocked(
             )
             if (!delivered.ok) {
                 checkPause()
-                return await waits(delivered.reason, delivered.ending)
+                return await waits(stuckDelivery(delivered))
             }
             mergedSha = delivered.sha
             headSha = mergedSha
@@ -1261,7 +1270,7 @@ export async function previousReason(
 ): Promise<string | null> {
     const rows = env.db
         .query<{ action: string; detail: string }, [string]>(
-            `SELECT action, detail FROM events WHERE finding_id = ? AND action IN ('reject', 'undo', 'reverted_by_watch') ORDER BY id DESC LIMIT 3`,
+            `SELECT action, detail FROM events WHERE finding_id = ? AND action IN ('reject', 'undo', 'reverted_by_watch', 'redo') ORDER BY id DESC LIMIT 3`,
         )
         .all(findingId)
     const reasons = rows

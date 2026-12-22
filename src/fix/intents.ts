@@ -6,7 +6,7 @@ import {
     transition,
 } from '../core/finding.ts'
 import type { Intent } from '../core/types.ts'
-import { patchChange, recordState } from '../core/changes.ts'
+import { getChange, patchChange, recordState } from '../core/changes.ts'
 import type { App } from '../core/registry.ts'
 import { type AttemptResult, appById, attemptFix, note } from './attempt.ts'
 import type { FixEnv } from './env.ts'
@@ -31,6 +31,14 @@ import { ENDINGS, type Ending } from './endings.ts'
 import { approveBotPr } from './merge-pr.ts'
 import { breaksWithout, reprove } from './reprove.ts'
 import {
+    type Stuck,
+    settleStuck,
+    stuckChecks,
+    stuckDelivery,
+    stuckMerge,
+} from './stuck.ts'
+import { ALREADY_RED } from './verdict.ts'
+import {
     deleteRemoteBranch,
     gh,
     hasWorkflow,
@@ -38,6 +46,7 @@ import {
     onGithub,
     openPullRequest,
     checksWords,
+    defaultBranchCiRed,
     pullRequestChecks,
 } from './publish.ts'
 
@@ -118,8 +127,17 @@ export async function approve(
         async (): Promise<IntentResult> => {
             if (finding.fix === 'merge-pr') {
                 const result = await approveBotPr(env, finding, app)
-                if (!result.ok)
+                if (!result.ok) {
+                    if (result.stuck)
+                        await settleStuck(
+                            env,
+                            finding,
+                            app,
+                            env.home,
+                            result.stuck,
+                        )
                     return skipped(finding, 'approve', result.reason)
+                }
                 const closed = result.sha === null
                 transition(env.db, finding.id, closed ? 'resolved' : 'merged', {
                     actor: 'user',
@@ -139,22 +157,30 @@ export async function approve(
             await git(env, dir, ['reset', '--hard', '-q'])
             await git(env, dir, ['clean', '-fdxq'])
             await git(env, dir, ['checkout', '-q', '--detach'])
-            if (!(await fetchBranch(env, app, dir, branch)))
+            const stop = async (stuck: Stuck): Promise<IntentResult> => {
+                await settleStuck(env, finding, app, dir, stuck)
                 return skipped(
                     finding,
                     'approve',
-                    `the branch ${branch} is gone`,
-                    ENDINGS.branchGone,
+                    stuck.reason,
+                    'ending' in stuck ? stuck.ending : undefined,
                 )
+            }
+            if (!(await fetchBranch(env, app, dir, branch)))
+                return stop({
+                    kind: 'redo',
+                    cause: 'gone',
+                    reason: `the branch ${branch} is gone`,
+                })
             const proven = listAttempts(env.db, finding.id).findLast(
                 (a) => a.outcome === 'proposed',
             )
             if (!proven?.headSha)
-                return skipped(
-                    finding,
-                    'approve',
-                    'the commit that was proven is unknown, so nothing can be checked against it',
-                )
+                return stop({
+                    kind: 'redo',
+                    cause: 'gone',
+                    reason: 'the commit that was proven is unknown, so nothing can be checked against it',
+                })
             const tip = (
                 await gitOut(env, dir, ['rev-parse', `refs/heads/${branch}`])
             ).trim()
@@ -182,12 +208,11 @@ export async function approve(
                     },
                 )
                 if (!again.ok)
-                    return skipped(
-                        finding,
-                        'approve',
-                        `the branch moved after it was proven (${proven.headSha.slice(0, 8)} to ${tip.slice(0, 8)}) and the checks fail on the new commit: ${again.reason}`,
-                        ENDINGS.movedBreaks,
-                    )
+                    return stop({
+                        kind: 'stop',
+                        ending: ENDINGS.othersBroke,
+                        reason: `the branch moved after it was proven (${proven.headSha.slice(0, 8)} to ${tip.slice(0, 8)}) and the checks fail on the new commit: ${again.reason}`,
+                    })
             }
             let sha: string
             let place: Place = 'sent'
@@ -199,16 +224,26 @@ export async function approve(
                     finding.prUrl,
                     workflow,
                 )
-                if (checks.state === 'red' || checks.state === 'timeout') {
+                // Checks that already failed without it say nothing about this change.
+                const broken =
+                    checks.state === 'red'
+                    && !finding.detector.startsWith('ci/')
+                    && (await defaultBranchCiRed(env, app, dir)).red
+                const told = getChange(env.db, finding.id).why === ALREADY_RED
+                if (
+                    !(broken && told)
+                    && (checks.state === 'red' || checks.state === 'timeout')
+                ) {
                     note(env, finding, 'approve_blocked', {
                         checks: checks.state,
                     })
-                    return skipped(
-                        finding,
-                        'approve',
-                        checksWords(checks),
-                        ENDINGS.onlineChecks,
-                    )
+                    if (!broken) return stop(stuckChecks(checks))
+                    patchChange(env.db, finding.id, { why: ALREADY_RED })
+                    return stop({
+                        kind: 'wait',
+                        ending: ENDINGS.alreadyRed,
+                        reason: checksWords(checks),
+                    })
                 }
                 const merged = await mergePullRequest(
                     env,
@@ -217,7 +252,9 @@ export async function approve(
                     tip,
                 )
                 if ('error' in merged)
-                    return skipped(finding, 'approve', merged.error)
+                    return stop(
+                        await stuckMerge(env, dir, finding.prUrl, merged.error),
+                    )
                 sha = merged.sha
             } else {
                 const delivered = await deliver(
@@ -227,13 +264,7 @@ export async function approve(
                     branch,
                     proven,
                 )
-                if (!delivered.ok)
-                    return skipped(
-                        finding,
-                        'approve',
-                        delivered.reason,
-                        delivered.ending,
-                    )
+                if (!delivered.ok) return stop(stuckDelivery(delivered))
                 sha = delivered.sha
                 place = delivered.place
                 await deleteRemoteBranch(env, app, dir, branch)
@@ -357,6 +388,19 @@ export async function revertMerged(
     return result
 }
 
+const undoRefusal = (error: string): Ending =>
+    refusal(error) === ENDINGS.notSent ? ENDINGS.unreachable : ENDINGS.refused
+
+// What stopped an earlier undo may be gone once a later change is.
+function mayUndoAgain(env: FixEnv, appId: string): void {
+    env.db
+        .query(
+            `UPDATE changes SET failure = NULL, failure_next = NULL
+             WHERE failure IN (?, ?) AND id IN (SELECT id FROM findings WHERE app_id = ?)`,
+        )
+        .run(ENDINGS.undoClash.failure, ENDINGS.undoBreaks.failure, appId)
+}
+
 async function revertOnce(
     env: FixEnv,
     finding: Finding,
@@ -425,7 +469,7 @@ async function revertOnce(
         if (pushed.code !== 0)
             return await stop(
                 `push failed: ${pushed.stderr.trim().slice(0, 200)}`,
-                refusal(pushed.stderr),
+                undoRefusal(pushed.stderr),
             )
         const pr = await openPullRequest(
             env,
@@ -453,7 +497,7 @@ async function revertOnce(
         :   {
                 ok: false,
                 reason: `push failed: ${pushed.error}`,
-                ending: refusal(pushed.error),
+                ending: undoRefusal(pushed.error),
             }
 }
 
@@ -496,6 +540,7 @@ export async function undo(
                 detail: { reason },
                 patch: { hold: true, watch: 'none' },
             })
+            mayUndoAgain(env, finding.appId)
             return done(finding, 'undo')
         },
     )
