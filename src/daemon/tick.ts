@@ -3,9 +3,12 @@ import { cleanOld } from './cleanup.ts'
 import { loadGlobalSettings } from './global.ts'
 import { acquireLock, lockPath } from './lock.ts'
 import { PHASES } from './phases.ts'
-import type { PhaseReport, TickEnv, TickReport } from './types.ts'
+import type { Phase, PhaseReport, TickEnv, TickReport } from './types.ts'
 
-export async function runTick(env: TickEnv): Promise<TickReport> {
+export async function runTick(
+    env: TickEnv,
+    phasesToRun: Phase[] = PHASES,
+): Promise<TickReport> {
     const { db, ctx } = env
     const lock = acquireLock(lockPath(env.home), ctx.now())
     if (!lock) return { status: 'locked' }
@@ -25,7 +28,7 @@ export async function runTick(env: TickEnv): Promise<TickReport> {
                 ctx.log('warn', `cleanup: ${String(error)}`)
             }
         const phases: PhaseReport[] = []
-        for (const phase of PHASES) {
+        for (const phase of phasesToRun) {
             if (env.stop()) break
             if (isGloballyPaused(db)) {
                 phases.push({

@@ -1,5 +1,4 @@
-import { type FixEnv } from '../fix/env.ts'
-import type { Phase } from '../daemon/types.ts'
+import { type Phase, fixEnvOf } from '../daemon/types.ts'
 import { loadGlobalSettings } from '../daemon/global.ts'
 import { planApp } from '../daemon/scan-phase.ts'
 import { isGloballyPaused } from '../core/meta.ts'
@@ -10,22 +9,18 @@ import type { ReviewKind } from './types.ts'
 
 export const reviewPhase: Phase = {
     name: 'review',
-    async run({ db, ctx, home, configDir, detectors, stop }) {
+    async run(tick) {
+        const { db, ctx, configDir, detectors, stop } = tick
         if (isGloballyPaused(db)) return { did: [] }
         const global = await loadGlobalSettings(ctx, configDir)
-        const env: FixEnv = {
-            db,
-            ctx,
-            home,
-            configDir,
-            detectors,
-            claudeBin: process.env.MAINTAIN_CLAUDE_BIN,
-        }
+        const env = fixEnvOf(tick)
         const parked = parkedUntil(env)
         if (parked) return { did: [`parked until ${parked}`] }
         const now = ctx.now()
         const due: { appId: string; kind: ReviewKind; nextRun: string }[] = []
-        const apps = listApps(db)
+        const apps = listApps(db).filter(
+            (app) => !tick.app || app.id === tick.app,
+        )
         for (const app of apps) {
             const plan = reviewPlan(
                 db,

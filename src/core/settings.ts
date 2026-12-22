@@ -79,6 +79,7 @@ export type GlobalSettings = Sections & {
     notify: NotifySettings
     baseUrl: string | null
     retentionDays: number
+    appsAtOnce: number
     review: ReviewSettings
 }
 
@@ -259,7 +260,17 @@ export function parseSections(
     if (review) out.review = parseReview(file, review)
     const daemon = section(file, table, 'daemon')
     if (daemon) {
-        rejectUnknown(file, daemon, 'daemon.', ['retentionDays'])
+        rejectUnknown(file, daemon, 'daemon.', ['retentionDays', 'appsAtOnce'])
+        const atOnce = daemon.appsAtOnce
+        if (atOnce !== undefined) {
+            if (
+                typeof atOnce !== 'number'
+                || !Number.isInteger(atOnce)
+                || atOnce < 1
+            )
+                fail(file, 'daemon.appsAtOnce', 'a whole number, 1 or more')
+            out.appsAtOnce = atOnce as number
+        }
         const days = daemon.retentionDays
         if (days !== undefined) {
             if (typeof days !== 'number' || !Number.isInteger(days) || days < 1)
@@ -281,6 +292,7 @@ export const DEFAULT_SETTINGS: GlobalSettings = {
     notify: { digestHour: 9, heartbeat: false, ntfy: null, webhook: null },
     baseUrl: null,
     retentionDays: 30,
+    appsAtOnce: 2,
     review: DEFAULT_REVIEW,
 }
 

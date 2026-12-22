@@ -8,12 +8,13 @@ import {
     patchChange,
 } from '../src/core/changes.ts'
 import { openDb } from '../src/core/db.ts'
-import { getFinding } from '../src/core/finding.ts'
+import { getFinding, setIntent } from '../src/core/finding.ts'
 import { runEventsAfter } from '../src/core/live.ts'
 import { setFocus, setFreedom } from '../src/core/registry.ts'
 import type { Focus, Freedom, Policy } from '../src/core/types.ts'
 import { agentRunsOf, startAgentRun } from '../src/agent/record.ts'
 import { attemptFix, nextCandidates } from '../src/fix/index.ts'
+import { giveUpIntent } from '../src/fix/intents.ts'
 import { recoverInterrupted } from '../src/fix/recover.ts'
 import { decide } from '../src/fix/verdict.ts'
 import { type World, makeWorld, noLicense, staleVersion } from './fixkit.ts'
@@ -227,4 +228,23 @@ test('what a crash left half done is put back in line at the next start', async 
     expect(getFinding(w.db, id)?.state).toBe('open')
     expect(agentRunsOf(w.db, id)[0]?.status).toBe('stopped')
     expect(nextCandidates(w.db)).toEqual([id])
+})
+
+test('an approval that fails is given up once and said plainly', async () => {
+    const w = await chosen('build', 'ask')
+    const [id = ''] = seedDb(w.db, {
+        findings: [{ app: w.app.id, state: 'proposed', branch: 'gone' }],
+    })
+    setIntent(w.db, id, 'approve', { actor: 'user', now: w.clock.at })
+    giveUpIntent(w.env, {
+        findingId: id,
+        intent: 'approve',
+        status: 'refused',
+        reason: 'the branch is gone',
+    } as never)
+    expect(getFinding(w.db, id)?.intent).toBeNull()
+    expect(getChange(w.db, id)).toMatchObject({
+        failure: 'It could not go online. Nothing was changed.',
+        failureNext: 'Put it online again, or say no to it.',
+    })
 })

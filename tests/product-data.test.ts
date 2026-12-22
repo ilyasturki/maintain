@@ -185,6 +185,7 @@ test('a request, its steps and its question live under one id', () => {
     expect(getChange(db, id).unblockedAt).toBe(now.toISOString())
     expect(runEventsAfter(db, 0, id).map((e) => e.step ?? e.state)).toEqual([
         'changing',
+        'planned',
         'waiting',
         'question',
         'planned',

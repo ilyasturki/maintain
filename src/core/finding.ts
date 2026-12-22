@@ -481,8 +481,8 @@ export function resolveMissing(
     const rows = db
         .query<{ id: string }, [string, string, string]>(
             `SELECT id FROM findings
-             WHERE app_id = ? AND detector = ? AND state NOT IN ('dismissed', 'resolved')
-               AND NOT (state = 'merged' AND (watch = 'open' OR (merged_alone = 1 AND merged_at >= ?)))
+             WHERE app_id = ? AND detector = ? AND state NOT IN ('dismissed', 'resolved', 'fixing')
+               AND NOT (state = 'merged' AND (watch = 'open' OR merged_at >= ?))
              ORDER BY id`,
         )
         .all(appId, detector, keepSince)

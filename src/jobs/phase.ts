@@ -3,8 +3,7 @@ import { isGloballyPaused } from '../core/meta.ts'
 import { listApps } from '../core/registry.ts'
 import { loadAppSettings } from '../core/settings.ts'
 import { loadGlobalSettings } from '../daemon/global.ts'
-import type { Phase } from '../daemon/types.ts'
-import type { FixEnv } from '../fix/env.ts'
+import { type Phase, fixEnvOf } from '../daemon/types.ts'
 import { parkedUntil } from '../review/run.ts'
 import { type JobPlan, planJobs } from './due.ts'
 import { loadJobs } from './load.ts'
@@ -14,24 +13,20 @@ const MAX_PER_TICK = 6
 
 export const jobsPhase: Phase = {
     name: 'jobs',
-    async run({ db, ctx, home, configDir, detectors, stop }) {
+    async run(tick) {
+        const { db, ctx, configDir, stop } = tick
         if (isGloballyPaused(db)) return { did: [] }
         const settings = await loadGlobalSettings(ctx, configDir)
         if (settings.watchers.jobs === false) return { did: [] }
-        const env: FixEnv = {
-            db,
-            ctx,
-            home,
-            configDir,
-            detectors,
-            claudeBin: process.env.MAINTAIN_CLAUDE_BIN,
-        }
+        const env = fixEnvOf(tick)
         const apps = listApps(db)
         const loaded = await loadJobs(ctx, db, configDir, apps)
         const did: string[] = loaded.errors.map((e) => e.message)
         const now = ctx.now()
         const due = planJobs(db, loaded.jobs, apps, now)
-            .filter((plan) => plan.due)
+            .filter(
+                (plan) => plan.due && (!tick.app || plan.app.id === tick.app),
+            )
             .toSorted(
                 (a, b) =>
                     (a.next?.getTime() ?? 0) - (b.next?.getTime() ?? 0)

@@ -1,5 +1,11 @@
 import { listAttempts } from '../core/attempts.ts'
-import { type Finding, getFinding, transition } from '../core/finding.ts'
+import {
+    type Finding,
+    getFinding,
+    setIntent,
+    transition,
+} from '../core/finding.ts'
+import type { Intent } from '../core/types.ts'
 import { patchChange, recordState } from '../core/changes.ts'
 import type { App } from '../core/registry.ts'
 import { type AttemptResult, appById, attemptFix, note } from './attempt.ts'
@@ -33,6 +39,8 @@ export type IntentResult = {
 export type RevertOutcome =
     | { ok: true; sha: string; url: string | null }
     | { ok: false; reason: string; command?: string }
+
+const LATER = 'another attempt is running on this app'
 
 const done = (f: Finding, intent: string): IntentResult => ({
     findingId: f.id,
@@ -222,10 +230,7 @@ export async function approve(
             return done(finding, 'approve')
         },
     )
-    return (
-        outcome
-        ?? skipped(finding, 'approve', 'another attempt is running on this app')
-    )
+    return outcome ?? skipped(finding, 'approve', LATER)
 }
 
 export async function reject(
@@ -261,10 +266,7 @@ export async function reject(
         })
         return done(finding, 'reject')
     })
-    return (
-        outcome
-        ?? skipped(finding, 'reject', 'another attempt is running on this app')
-    )
+    return outcome ?? skipped(finding, 'reject', LATER)
 }
 
 export async function rejectIdea(
@@ -303,10 +305,7 @@ export async function rejectIdea(
             await deleteRemoteBranch(env, app, dir, finding.branch)
         return settle()
     })
-    return (
-        outcome
-        ?? skipped(finding, 'reject', 'another attempt is running on this app')
-    )
+    return outcome ?? skipped(finding, 'reject', LATER)
 }
 
 export async function revertMerged(
@@ -433,10 +432,7 @@ export async function undo(
             return done(finding, 'undo')
         },
     )
-    return (
-        outcome
-        ?? skipped(finding, 'undo', 'another attempt is running on this app')
-    )
+    return outcome ?? skipped(finding, 'undo', LATER)
 }
 
 async function buildIdea(env: FixEnv, finding: Finding): Promise<IntentResult> {
@@ -504,4 +500,35 @@ async function runIntent(
             }
         }
     }
+}
+
+const UNABLE: Partial<
+    Record<Intent, { failure: string; failureNext: string }>
+> = {
+    approve: {
+        failure: 'It could not go online. Nothing was changed.',
+        failureNext: 'Put it online again, or say no to it.',
+    },
+    undo: {
+        failure: 'It could not be undone. Your app is as it was.',
+        failureNext: 'Try again, or ask for the opposite change.',
+    },
+    reject: {
+        failure: 'It could not be cleaned up. Your app was not changed.',
+        failureNext: 'Say no to it again.',
+    },
+}
+
+export function giveUpIntent(env: FixEnv, result: IntentResult): void {
+    const finding = getFinding(env.db, result.findingId)
+    const intent = finding?.intent
+    const unable = intent && UNABLE[intent]
+    if (!finding || !unable || result.status === 'done') return
+    if (intent === 'approve' && finding.state !== 'proposed') return
+    if (result.reason === LATER || isPaused(env.db, finding.appId)) return
+    const now = env.ctx.now()
+    note(env, finding, 'intent_failed', { intent, reason: result.reason })
+    setIntent(env.db, finding.id, null, { actor: 'runner', now })
+    patchChange(env.db, finding.id, unable)
+    recordState(env.db, finding.id, now)
 }

@@ -52,6 +52,7 @@ function walk(
     depth: number,
     found: string[],
     skipped: Discovery['skipped'],
+    hidden = true,
 ): void {
     const kind = gitKind(root)
     if (kind === 'repo') {
@@ -73,8 +74,27 @@ function walk(
         a.name.localeCompare(b.name),
     )) {
         if (!entry.isDirectory() || SKIP_DIRS.has(entry.name)) continue
-        walk(join(root, entry.name), depth - 1, found, skipped)
+        if (!hidden && entry.name.startsWith('.')) continue
+        walk(join(root, entry.name), depth - 1, found, skipped, hidden)
     }
+}
+
+export function findRepos(
+    dirs: string[],
+    depth: number,
+    options: { hidden: boolean },
+): string[] {
+    const found: string[] = []
+    for (const dir of dirs) {
+        let real: string
+        try {
+            real = realpathSync(resolve(dir))
+        } catch {
+            continue
+        }
+        walk(real, depth, found, [], options.hidden)
+    }
+    return [...new Set(found)]
 }
 
 const TEMP_ROOTS = ['/tmp', '/var/tmp', '/private/tmp', '/private/var/folders']

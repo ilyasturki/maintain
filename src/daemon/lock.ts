@@ -1,7 +1,20 @@
-import { closeSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs'
+import {
+    closeSync,
+    openSync,
+    readFileSync,
+    renameSync,
+    rmSync,
+    writeFileSync,
+    writeSync,
+} from 'node:fs'
 import { join } from 'node:path'
 
-export type LockInfo = { pid: number; startedAt: string; start?: string }
+export type LockInfo = {
+    pid: number
+    startedAt: string
+    start?: string
+    url?: string
+}
 
 export type LockState =
     | { state: 'free' }
@@ -59,7 +72,7 @@ export function readLock(
     }
 }
 
-export type Lock = { release(): void }
+export type Lock = { release(): void; setUrl(url: string): void }
 
 export function acquireLock(
     path: string,
@@ -70,17 +83,24 @@ export function acquireLock(
 ): Lock | null {
     for (let attempt = 0; attempt < 2; attempt++) {
         try {
+            const info: LockInfo = {
+                pid,
+                startedAt: now.toISOString(),
+                start: startOf(pid),
+            }
             const fd = openSync(path, 'wx')
-            writeSync(
-                fd,
-                JSON.stringify({
-                    pid,
-                    startedAt: now.toISOString(),
-                    start: startOf(pid),
-                }),
-            )
+            writeSync(fd, JSON.stringify(info))
             closeSync(fd)
-            return { release: () => rmSync(path, { force: true }) }
+            return {
+                release: () => rmSync(path, { force: true }),
+                setUrl(url) {
+                    writeFileSync(
+                        `${path}.new`,
+                        JSON.stringify({ ...info, url }),
+                    )
+                    renameSync(`${path}.new`, path)
+                },
+            }
         } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
             if (readLock(path, alive, startOf).state === 'held') return null

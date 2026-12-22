@@ -24,6 +24,7 @@ export async function loadGlobalSettings(
         notify: parsed.notify ?? DEFAULT_SETTINGS.notify,
         baseUrl: parsed.baseUrl ?? null,
         retentionDays: parsed.retentionDays ?? DEFAULT_SETTINGS.retentionDays,
+        appsAtOnce: parsed.appsAtOnce ?? DEFAULT_SETTINGS.appsAtOnce,
         review: parsed.review ?? DEFAULT_SETTINGS.review,
     }
 }

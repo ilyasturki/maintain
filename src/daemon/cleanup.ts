@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { DAY_MS } from '../core/settings.ts'
+import { isLocked } from '../fix/lock.ts'
 
 export const RETAINED_DIRS = ['clones', 'logs']
 
@@ -16,6 +17,7 @@ export function cleanOld(
         if (!existsSync(dir)) continue
         for (const entry of readdirSync(dir)) {
             const path = join(dir, entry)
+            if (isLocked(join(home, 'work', `${entry}.lock`))) continue
             if (statSync(path).mtimeMs >= cutoff) continue
             rmSync(path, { recursive: true, force: true })
             removed++

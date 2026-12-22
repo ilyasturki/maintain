@@ -1,0 +1,240 @@
+import { loadGlobalSettings } from './global.ts'
+import { isGloballyPaused, setMeta } from '../core/meta.ts'
+import { type App, listApps } from '../core/registry.ts'
+import { isPaused } from '../fix/eligibility.ts'
+import { describeQueue } from '../fix/phase.ts'
+import { giveUpIntent } from '../fix/intents.ts'
+import { processQueue } from '../fix/queue.ts'
+import { recoverInterrupted } from '../fix/recover.ts'
+import { jobsPhase } from '../jobs/phase.ts'
+import { notifyPhase } from '../notify/phase.ts'
+import { reviewPhase } from '../review/phase.ts'
+import { prodPhase } from './prod-phase.ts'
+import { scanPhase } from './scan-phase.ts'
+import { describeTick, runTick } from './tick.ts'
+import { type TickEnv, fixEnvOf } from './types.ts'
+
+const SECOND = 1000
+const MINUTE = 60 * SECOND
+const MAX_SCAN_DELAY = 30 * MINUTE
+
+export const SCANS_WAITING_KEY = 'scans_waiting_since'
+
+export type Level = 'info' | 'warn' | 'error'
+
+export type RunnerOptions = {
+    env: Omit<TickEnv, 'stop' | 'app'>
+    signal: AbortSignal
+    log(level: Level, line: string): void
+    intervalMs?: number
+    pollMs?: number
+}
+
+export type Runner = {
+    nudge(appId?: string): void
+    working(): string[]
+    stopped: Promise<void>
+}
+
+type Waiter = { wait(ms: number): Promise<void>; wake(): void }
+
+function waiter(signal: AbortSignal): Waiter {
+    let woken = false
+    let finish: (() => void) | null = null
+    const wake = (): void => {
+        woken = true
+        finish?.()
+    }
+    signal.addEventListener('abort', wake)
+    return {
+        wake,
+        async wait(ms) {
+            if (!woken && !signal.aborted)
+                await new Promise<void>((resolve) => {
+                    const timer = setTimeout(resolve, ms)
+                    finish = () => {
+                        clearTimeout(timer)
+                        resolve()
+                    }
+                })
+            finish = null
+            woken = false
+        },
+    }
+}
+
+const message = (error: unknown): string =>
+    error instanceof Error ? error.message : String(error)
+
+export function startRunner(options: RunnerOptions): Runner {
+    const { env, signal, log } = options
+    const { db } = env
+    const intervalMs = options.intervalMs ?? MINUTE
+    const pollMs = options.pollMs ?? SECOND
+    const working = new Map<string, AbortController>()
+    const passes = new Set<Promise<void>>()
+    const nextPass = new Map<string, number>()
+    const again = new Set<string>()
+    const said = new Map<string, string>()
+    const work = waiter(signal)
+    const scans = waiter(signal)
+
+    // Resolves to whether something was done, so more may be waiting behind it.
+    async function pass(app: App, stop: AbortSignal): Promise<boolean> {
+        const tick: TickEnv = {
+            ...env,
+            app: app.id,
+            stop: () => stop.aborted,
+            fix: { ...env.fix, signal: stop },
+        }
+        const { ctx, ...fixEnv } = fixEnvOf(tick)
+        const queue = await processQueue(ctx, {
+            ...fixEnv,
+            app: app.id,
+            max: 1,
+        })
+        for (const result of queue.intents)
+            giveUpIntent({ ...fixEnv, ctx }, result)
+        const lines = describeQueue(queue)
+        const worked = queue.attempts.some((a) =>
+            ['merged', 'proposed', 'needs_you'].includes(a.status),
+        )
+        if (!worked && app.focus)
+            for (const phase of [reviewPhase, jobsPhase]) {
+                if (stop.aborted) break
+                lines.push(...(await phase.run(tick)).did)
+            }
+        const line = lines.join('; ')
+        if (line && line !== said.get(app.id)) log('info', `${app.id}: ${line}`)
+        said.set(app.id, line)
+        return worked
+    }
+
+    async function finish(app: App, stop: AbortSignal): Promise<void> {
+        let worked = false
+        try {
+            worked = await pass(app, stop)
+        } catch (error) {
+            log('error', `${app.id}: ${message(error)}`)
+        }
+        const soon = again.delete(app.id) || worked
+        nextPass.set(app.id, Date.now() + (soon ? 0 : intervalMs))
+    }
+
+    async function run(): Promise<void> {
+        await Promise.all([workLoop(), scanLoop()])
+        setMeta(db, SCANS_WAITING_KEY, null)
+    }
+
+    function begin(app: App): void {
+        const controller = new AbortController()
+        const stop = (): void => controller.abort()
+        signal.addEventListener('abort', stop)
+        working.set(app.id, controller)
+        const running = finish(app, controller.signal).finally(() => {
+            signal.removeEventListener('abort', stop)
+            working.delete(app.id)
+            passes.delete(running)
+            work.wake()
+        })
+        passes.add(running)
+    }
+
+    async function workLoop(): Promise<void> {
+        while (!signal.aborted) {
+            try {
+                const apps = new Map(listApps(db).map((app) => [app.id, app]))
+                for (const [id, controller] of working)
+                    if (!apps.has(id) || isPaused(db, id)) controller.abort()
+                const { appsAtOnce } = await loadGlobalSettings(
+                    env.ctx,
+                    env.configDir,
+                )
+                const turn = (app: App): number => nextPass.get(app.id) ?? 0
+                const ready = [...apps.values()]
+                    .filter(
+                        (app) =>
+                            !working.has(app.id)
+                            && turn(app) <= Date.now()
+                            && !isPaused(db, app.id),
+                    )
+                    .toSorted((a, b) => turn(a) - turn(b))
+                for (const app of ready.slice(
+                    0,
+                    Math.max(0, appsAtOnce - working.size),
+                ))
+                    begin(app)
+            } catch (error) {
+                log('error', `work: ${message(error)}`)
+            }
+            await work.wait(pollMs)
+        }
+        await Promise.all(passes)
+    }
+
+    async function scanLoop(): Promise<void> {
+        let waitingSince: number | null = null
+        while (!signal.aborted) {
+            try {
+                const { load1, cpus } = env.load()
+                const now = env.ctx.now()
+                waitingSince =
+                    load1 > cpus ? (waitingSince ?? now.getTime()) : null
+                const held =
+                    waitingSince !== null
+                    && now.getTime() - waitingSince < MAX_SCAN_DELAY
+                setMeta(
+                    db,
+                    SCANS_WAITING_KEY,
+                    held ?
+                        new Date(waitingSince as number).toISOString()
+                    :   null,
+                )
+                const report = await runTick(
+                    {
+                        ...env,
+                        stop: () => signal.aborted,
+                        load: () => ({ load1: 0, cpus: 1 }),
+                    },
+                    held ? [notifyPhase] : [scanPhase, prodPhase, notifyPhase],
+                )
+                if (!held) waitingSince = null
+                const lines = describeTick(report)
+                if (
+                    report.status === 'ran'
+                    && !isGloballyPaused(db)
+                    && lines.length > 0
+                ) {
+                    log('info', lines.join('; '))
+                    nudge()
+                }
+            } catch (error) {
+                log('error', `scan: ${message(error)}`)
+            }
+            await scans.wait(intervalMs)
+        }
+    }
+
+    function nudgeOne(id: string): void {
+        if (working.has(id)) again.add(id)
+        else nextPass.set(id, 0)
+    }
+
+    function nudge(appId?: string): void {
+        for (const id of appId ? [appId] : listApps(db).map((app) => app.id))
+            nudgeOne(id)
+        work.wake()
+        if (appId) scans.wake()
+    }
+
+    const recovered = recoverInterrupted(
+        fixEnvOf({ ...env, stop: () => false }),
+    )
+    if (recovered > 0)
+        log('info', `put ${recovered} interrupted changes back in line`)
+    return {
+        nudge,
+        working: () => [...working.keys()],
+        stopped: run(),
+    }
+}

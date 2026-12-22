@@ -1,6 +1,7 @@
 import type { Ctx } from '../core/ctx.ts'
 import type { Db } from '../core/db.ts'
 import type { Detector } from '../core/detector.ts'
+import type { FixEnv } from '../fix/env.ts'
 
 export type TickEnv = {
     db: Db
@@ -10,7 +11,19 @@ export type TickEnv = {
     detectors: Detector[]
     stop(): boolean
     load(): { load1: number; cpus: number }
+    app?: string
+    fix?: Partial<FixEnv>
 }
+
+export const fixEnvOf = (env: TickEnv): FixEnv => ({
+    db: env.db,
+    ctx: env.ctx,
+    home: env.home,
+    configDir: env.configDir,
+    detectors: env.detectors,
+    claudeBin: process.env.MAINTAIN_CLAUDE_BIN,
+    ...env.fix,
+})
 
 export type PhaseReport = {
     name: string

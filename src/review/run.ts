@@ -3,7 +3,7 @@ import { runRecorded } from '../agent/record.ts'
 import { UserError } from '../core/errors.ts'
 import { recordEvent } from '../core/events.ts'
 import { getFinding, transition, upsertDetected } from '../core/finding.ts'
-import { getMeta, setMeta } from '../core/meta.ts'
+import { setMeta } from '../core/meta.ts'
 import type { App } from '../core/registry.ts'
 import type { ReviewSettings } from '../core/settings.ts'
 import type { Severity } from '../core/types.ts'
@@ -12,6 +12,7 @@ import { syncClone } from '../fix/clone.ts'
 import { isPaused } from '../fix/eligibility.ts'
 import type { FixEnv } from '../fix/env.ts'
 import { git, gitOut } from '../fix/git.ts'
+import { parkedUntil } from '../fix/attempt.ts'
 import { acquireLock } from '../fix/lock.ts'
 import { type Candidate, dedupe, detectorOf } from './dedupe.ts'
 import { type Dossier, buildDossier } from './dossier.ts'
@@ -50,10 +51,7 @@ const refused = (reason: string): ReviewOutcome => ({
     costUsd: 0,
 })
 
-export function parkedUntil(env: FixEnv): string | null {
-    const until = getMeta(env.db, PARKED_KEY)
-    return until && Date.parse(until) > env.ctx.now().getTime() ? until : null
-}
+export { parkedUntil }
 
 export function reviewDir(env: FixEnv, app: App): string {
     return join(env.home, 'review', app.id)

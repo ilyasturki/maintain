@@ -30,7 +30,8 @@ import {
     transition,
     waitsForOwner,
 } from '../core/finding.ts'
-import { getMeta, setMeta } from '../core/meta.ts'
+import { aiStop } from '../core/allowance.ts'
+import { setMeta } from '../core/meta.ts'
 import {
     type FixLimits,
     loadConfigs,
@@ -113,12 +114,11 @@ class Parked extends Error {
 
 class Concluded extends Error {}
 
-const AGENT_MODEL = 'sonnet'
+export const AGENT_MODEL = 'sonnet'
 const DAY = 24 * 60 * 60 * 1000
 
 export function parkedUntil(env: FixEnv): string | null {
-    const until = getMeta(env.db, 'fix_parked_until')
-    return until && Date.parse(until) > env.ctx.now().getTime() ? until : null
+    return aiStop(env.db, env.ctx.now())?.until ?? null
 }
 
 export function appById(env: FixEnv, id: string): App {
@@ -147,11 +147,13 @@ export function note(
 function moveToFixing(env: FixEnv, finding: Finding): Finding {
     const now = env.ctx.now()
     let current = finding
+    const asked = finding.intent === 'fix'
     const step = (to: FindingState, viaFix = false): void => {
         current = transition(env.db, current.id, to, {
             actor: 'runner',
             now,
             viaFix,
+            ...(asked ? { patch: { hold: false } } : {}),
         })
     }
     if (current.state === 'gave_up') step('open', true)
@@ -358,6 +360,12 @@ async function runLocked(
             },
             patch: { attempts, ...detail.patch },
         })
+        if (state === 'open' && counted)
+            patchChange(db, finding.id, {
+                retryAt: new Date(
+                    ctx.now().getTime() + limits.backoffMinutes * 60_000,
+                ).toISOString(),
+            })
         if (outcome !== 'question') recordState(db, finding.id, ctx.now())
         const status: AttemptResult['status'] =
             (
@@ -782,7 +790,12 @@ async function runLocked(
                     after = await prove(proofCtx, command, dir, timeout)
                     continue
                 }
-                if (how === 'recipe' && !agentRepaired && budgetUsd > 0) {
+                if (
+                    how === 'recipe'
+                    && !agentRepaired
+                    && budgetUsd > 0
+                    && !parkedUntil(env)
+                ) {
                     agentRepaired = true
                     const made = await runAgentStep(tail(after.output, 40))
                     if (made !== 'ok') return made

@@ -126,6 +126,7 @@ export const CHANGE_STATES = [
     'ready',
     'going-online',
     'online',
+    'undoing',
     'failed',
     'undone',
     'refused',
@@ -134,13 +135,14 @@ export const CHANGE_STATES = [
 export type ChangeState = (typeof CHANGE_STATES)[number]
 
 export function changeState(db: Db, finding: Finding): ChangeState {
+    if (finding.intent === 'undo') return 'undoing'
+    if (finding.intent === 'reject') return 'refused'
+    if (finding.intent === 'fix') return 'planned'
     switch (finding.state) {
         case 'open':
             if (finding.hold)
                 return getChange(db, finding.id).undoneAt ? 'undone' : 'refused'
-            return finding.attempts > 0 && !finding.intent ?
-                    'failed'
-                :   'planned'
+            return finding.attempts > 0 ? 'failed' : 'planned'
         case 'queued':
         case 'fixing':
             return 'working'
@@ -169,6 +171,7 @@ const STATE_SENTENCE: Record<ChangeState, string> = {
     ready: 'Ready, waiting for you',
     'going-online': 'Going online',
     online: 'Online',
+    undoing: 'Being undone',
     failed: 'It did not work',
     undone: 'Undone',
     refused: 'You said no',
@@ -183,7 +186,7 @@ export function recordState(db: Db, id: string, now: Date): void {
         state === 'online' ? 'online'
         : state === 'ready' || state === 'question' ? 'waiting'
         : null
-    if (state !== 'going-online' && state !== 'working')
+    if (!['going-online', 'undoing', 'working'].includes(state))
         setStep(db, finding, step, now)
     recordRunEvent(db, {
         ts: now.toISOString(),
@@ -235,6 +238,7 @@ export function createRequest(
             actor: 'user',
             action: 'requested',
         })
+        recordState(db, id, now)
     })()
     return id
 }
