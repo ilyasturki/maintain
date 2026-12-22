@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { agentArgs, agentEnv, parseReset } from '../src/agent/claude.ts'
+import { fixPrompt } from '../src/agent/prompt.ts'
 import { runAgent } from '../src/agent/run.ts'
 import { FIX_SCHEMA, validate } from '../src/agent/schema.ts'
 import { fakeCtx, realCtx } from '../src/core/ctx.ts'
@@ -180,6 +181,23 @@ const touched = async (rule: string) => {
     )
     return proof?.ok ?? null
 }
+
+test('a repair of the online checks is not forbidden the workflow it is given', () => {
+    const prompt = fixPrompt({
+        finding: finding({
+            watcher: 'ci',
+            detector: 'ci',
+            appId: 'TEST-app',
+            kind: 'failing',
+            title: 'Checks fail',
+            detail: 'The checks fail.',
+        }),
+        paths: ['.github/workflows/*.{yml,yaml}'],
+        shell: true,
+    })
+    expect(prompt).not.toContain('Never touch workflow files')
+    expect(prompt).toContain('unless the paths above include workflows')
+})
 
 test('a rule blocks only the change it forbids', async () => {
     expect(await touched('Never touch src/')).toBe(false)

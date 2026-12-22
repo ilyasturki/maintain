@@ -16,7 +16,7 @@ evidence: {{evidence}}
 
 - Make the smallest change that solves this. Change nothing else.
 - You may only touch these paths: {{paths}}
-- Never edit, delete, skip or weaken a test to make it pass. Never touch workflow files, secret files or anything under .git.
+- Never edit, delete, skip or weaken a test to make it pass. Never touch secret files or anything under .git, nor a workflow file unless the paths above include workflows.
 
 {{means}}
 {{answer}}
