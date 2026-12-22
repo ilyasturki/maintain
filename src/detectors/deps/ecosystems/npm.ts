@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { mapPool, type Collector, type Entry, type Pkg } from '../types.ts'
 import { filesNamed, dirOf, nearestFile } from '../files.ts'
 import { DEP_SECTIONS, NPM_LOCKFILES, readNpmLock } from '../npm-lock.ts'
+import { packageTool } from '../tool.ts'
 import { parseVersion } from '../version.ts'
 
 const REGISTRY = 'https://registry.npmjs.org/'
@@ -66,7 +67,8 @@ export const collectNpm: Collector = async (app, ctx, files) => {
         }
         // With no lockfile, adding one comes first: two changes writing it would clash.
         if (!nearestFile(fileSet, dirOf(path), NPM_LOCKFILES)) continue
-        const lock = await readNpmLock(ctx, app, fileSet, path)
+        const declaredTool = await packageTool(ctx, app.path, dirOf(path), null)
+        const lock = await readNpmLock(ctx, app, fileSet, path, declaredTool)
         const declared: { name: string; range: string; group: string }[] = []
         for (const group of DEP_SECTIONS) {
             const section = json[group]

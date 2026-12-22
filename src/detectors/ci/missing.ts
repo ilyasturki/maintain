@@ -6,6 +6,7 @@ import { DAY_MS, githubRepo, listRuns } from './gh.ts'
 import { commitsSince, trackedFiles, workflowFiles } from './repo.ts'
 import { buildWorkflow, SETUP, type Step } from './workflow.ts'
 import { titles } from '../titles.ts'
+import { packageTool } from '../deps/tool.ts'
 
 const NO_TEST_SCRIPT = /no test specified/i
 const NOT_RUNNING_DAYS = 60
@@ -65,9 +66,9 @@ function jsPlan(
     scripts: Record<string, string>,
     jsTests: string[],
     jsAll: number,
+    pm: string,
 ): void {
     const lock = LOCKS.find(([name]) => files.includes(name))
-    const pm = lock?.[1] ?? 'npm'
     const usable = (name: string): boolean => {
         const script = scripts[name]
         if (script === undefined) return false
@@ -171,7 +172,19 @@ async function planFor(app: App, ctx: Ctx): Promise<Plan | null> {
             parseScripts(await ctx.readFile(`${app.path}/package.json`))
         :   {}
     if (files.includes('package.json'))
-        jsPlan(plan, files, pkg, jsTests, jsAll.length)
+        jsPlan(
+            plan,
+            files,
+            pkg,
+            jsTests,
+            jsAll.length,
+            await packageTool(
+                ctx,
+                app.path,
+                '',
+                LOCKS.find(([name]) => files.includes(name))?.[1] ?? 'npm',
+            ),
+        )
 
     const goDirs = [
         ...new Set(

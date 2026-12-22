@@ -1,3 +1,4 @@
+import { plannedBeforeLockfile } from '../detectors/deps/tool.ts'
 import type { Recipe } from '../core/recipe.ts'
 import { isRepoPath } from '../core/inside.ts'
 import {
@@ -775,8 +776,33 @@ async function runLocked(
             return null
         }
 
+        const planAgain = async () => {
+            const planned = finding.recipe
+            if (
+                !planned
+                || !/^(deps|security)\//.test(finding.detector)
+                || !(await plannedBeforeLockfile(ctx, dir, planned))
+            )
+                return
+            const found = await detectors
+                .find((d) => d.id === finding.detector)
+                ?.run({ ...app, path: dir }, ctx)
+            const now = found?.find(
+                (raw) =>
+                    raw.kind === finding.kind
+                    && raw.subject === finding.subject,
+            )?.recipe
+            if (!now) return
+            finding.recipe = now
+            db.query('UPDATE findings SET recipe = ? WHERE id = ?').run(
+                JSON.stringify(now),
+                finding.id,
+            )
+        }
+
         const recipeRound = async (): Promise<AttemptResult | null> => {
             enter('changing')
+            await planAgain()
             for (const { path, content } of finding.recipe?.writes ?? []) {
                 if (!isRepoPath(path))
                     throw new FixError(

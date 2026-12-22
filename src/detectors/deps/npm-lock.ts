@@ -118,9 +118,15 @@ export async function readNpmLock(
     app: App,
     files: Set<string>,
     manifest: string,
+    prefer?: PackageManager | null,
 ): Promise<NpmLock | null> {
     const manifestDir = dirOf(manifest)
-    const file = nearestFile(files, manifestDir, NPM_LOCKFILES)
+    const preferred = NPM_LOCKFILES.filter((name) =>
+        name.startsWith(prefer === 'npm' ? 'package-lock' : `${prefer ?? '?'}`),
+    )
+    const file =
+        nearestFile(files, manifestDir, preferred)
+        ?? nearestFile(files, manifestDir, NPM_LOCKFILES)
     if (!file) return null
     const name = file.split('/').pop()!
     const pm: PackageManager =

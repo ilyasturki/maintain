@@ -6,7 +6,14 @@ import { declaredRequirements } from './ecosystems/python.ts'
 import { dirOf, filesNamed, inRepo, nearestFile, repoFiles } from './files.ts'
 import { manifestSpecs, NPM_LOCKFILES, readNpmLock } from './npm-lock.ts'
 import { refreshingNixHash } from './nix-hash.ts'
+import { packageTool } from './tool.ts'
 import { titles } from '../titles.ts'
+
+const LOCK_OF = {
+    bun: 'bun.lock',
+    npm: 'package-lock.json',
+    pnpm: 'pnpm-lock.yaml',
+}
 
 const MANAGES = new Set(['bun', 'node', 'rust', 'python'])
 
@@ -62,11 +69,15 @@ export const lockfileMissing: Detector = {
                 (await ctx.readFile(join(app.path, path))) ?? '{}',
             ) as Table
             if (Object.keys(manifestSpecs(json)).length === 0) continue
-            const pm = app.stacks.includes('bun') ? 'bun' : 'npm'
-            const lock = inRepo(
+            const pm = await packageTool(
+                ctx,
+                app.path,
                 dir,
-                pm === 'bun' ? 'bun.lock' : 'package-lock.json',
+                app.stacks.includes('bun') ? 'bun' : 'npm',
             )
+            // No command writes yarn's lockfile alone, and another tool's would be wrong.
+            if (pm === 'yarn') continue
+            const lock = inRepo(dir, LOCK_OF[pm])
             report(path, lock, npmInstallRecipe(pm, dir, lock))
         }
         for (const path of filesNamed(files, 'pyproject.toml')) {

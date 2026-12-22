@@ -11,6 +11,7 @@ import type { Stack } from '../src/core/types.ts'
 import { ageInDays, isCooledDown } from '../src/detectors/deps/cooldown.ts'
 import { LS_FILES_ARGS } from '../src/detectors/deps/files.ts'
 import { flakeInputStale } from '../src/detectors/deps/flake-input-stale.ts'
+import { plannedBeforeLockfile } from '../src/detectors/deps/tool.ts'
 import {
     lockfileDrift,
     lockfileMissing,
@@ -691,4 +692,34 @@ test('with no lockfile, updates wait for the change that adds one', async () => 
     expect(await outdated.run(app(['node']), ctx)).toEqual([])
     const [missing] = await lockfileMissing.run(app(['node']), ctx)
     expect(missing?.subject).toBe('package.json')
+})
+
+test('the tool the app names decides which record of versions is written', async () => {
+    const ctx = world({
+        'package.json': JSON.stringify({
+            packageManager: 'bun@1.3.0',
+            dependencies: { a: '^1.0.0' },
+        }),
+    })
+    const [missing] = await lockfileMissing.run(app(['node']), ctx)
+    expect(missing?.recipe).toMatchObject({
+        commands: [['bun', 'install']],
+        allowedPaths: ['bun.lock', 'package.json'],
+    })
+})
+
+test('a plan made before the lockfile existed is told apart from a current one', async () => {
+    const ctx = world({
+        'package.json': '{}',
+        'package-lock.json': '{}',
+    })
+    const planned = (command: string, allowedPaths: string[]) =>
+        plannedBeforeLockfile(ctx, '/repo', {
+            commands: [[command, 'add', 'a@2.0.0']],
+            allowedPaths,
+        })
+    expect(await planned('bun', ['package.json'])).toBe(true)
+    expect(await planned('npm', ['package.json', 'package-lock.json'])).toBe(
+        false,
+    )
 })

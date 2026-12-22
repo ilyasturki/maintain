@@ -26,6 +26,8 @@ import { cleanLog, nixHashes, tailRedacted } from './log.ts'
 import { titles } from '../titles.ts'
 
 export const DEFAULT_SETTLE_MS = 30 * 60_000
+import { packageTool } from '../deps/tool.ts'
+
 const FIX_SCRIPTS = [
     'lint:fix',
     'fix',
@@ -56,7 +58,12 @@ async function scriptRecipe(app: App, ctx: Ctx): Promise<Recipe | null> {
     }
     const script = FIX_SCRIPTS.find((name) => typeof scripts[name] === 'string')
     if (!script) return null
-    const runner = app.stacks.includes('bun') ? 'bun' : 'npm'
+    const runner = await packageTool(
+        ctx,
+        app.path,
+        '',
+        app.stacks.includes('bun') ? 'bun' : 'npm',
+    )
     return { commands: [[runner, 'run', script]], allowedPaths: ['**'] }
 }
 

@@ -293,10 +293,10 @@ test('a quote found at other lines is kept, with the right ones', async () => {
     const repo = makeRepo({
         files: { 'a.js': 'one\ntwo\nconst total = price * count\nfour\n' },
     })
-    const git = gitAt(realCtx({ quiet: true }), repo.path)
+    const atRepo = gitAt(realCtx({ quiet: true }), repo.path)
     const placed = async (quote: string, lineStart: number) => {
         const span = { file: 'a.js', lineStart, lineEnd: lineStart, quote }
-        const reason = await spanProblem(git, 'HEAD', new Map(), span)
+        const reason = await spanProblem(atRepo, 'HEAD', new Map(), span)
         return reason ?? [span.lineStart, span.lineEnd]
     }
     expect(await placed('const total = price * count', 1)).toEqual([3, 3])
