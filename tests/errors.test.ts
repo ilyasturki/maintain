@@ -23,6 +23,7 @@ const COMMANDS = [
     'pause',
     'resume',
     'log',
+    'start',
     'serve',
     'run',
     'due',

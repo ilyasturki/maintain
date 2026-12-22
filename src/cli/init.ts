@@ -1,3 +1,4 @@
+import { BRAND } from '../core/brand.ts'
 import type { QueryEnv } from '../api/queries.ts'
 import { writeConfigKeys } from '../core/config-write.ts'
 import { UsageError } from '../core/errors.ts'
@@ -367,7 +368,7 @@ export async function runInit(
             }
             const message: Message = {
                 kind: 'heartbeat',
-                title: 'maintain: test notification',
+                title: `${BRAND}: test notification`,
                 body: 'If you read this, notifications work.',
                 link: null,
                 priority: 'default',
@@ -399,7 +400,7 @@ export async function runInit(
     }
     if (settings.baseUrl) say(`  web app address: ${settings.baseUrl}`)
     else if (options.yes && !options.webUrl)
-        say('  web app address: not set (maintain serve answers on port 4680)')
+        say('  web app address: not set (maintain start answers on port 4680)')
     else {
         const web = httpAddress(
             options.webUrl
@@ -411,7 +412,7 @@ export async function runInit(
         if (!web) say('  that is not a web address: skipped')
         else {
             writeConfigKeys(env.configDir, ['web'], { baseUrl: web })
-            say(`  web app: ${web} (start it with \`maintain serve\`)`)
+            say(`  web app: ${web} (start it with \`maintain start\`)`)
         }
     }
 
@@ -435,7 +436,7 @@ export async function runInit(
         for (const command of commands) say(`    ${command}`)
     } else
         say(
-            '  not installed: run `maintain daemon` yourself, or `maintain install --systemd` later (NixOS: the home-manager module)',
+            '  not installed: run `maintain start` yourself, or `maintain install --systemd` later (NixOS: the home-manager module)',
         )
     say()
     say('If it ever bothers you:')

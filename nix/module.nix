@@ -17,7 +17,7 @@ in
       type = lib.types.package;
       default = self.packages.${pkgs.stdenv.hostPlatform.system}.maintain;
       defaultText = lib.literalExpression "maintain.packages.\${system}.maintain";
-      description = "The maintain package the daemon runs.";
+      description = "The maintain package to run.";
     };
 
     extraPackages = lib.mkOption {
@@ -33,7 +33,7 @@ in
       defaultText = lib.literalExpression "[ pkgs.git pkgs.gh pkgs.nix pkgs.coreutils pkgs.bash pkgs.bubblewrap ]";
       example = lib.literalExpression "[ pkgs.git pkgs.gh pkgs.nix pkgs.claude-code pkgs.bun ]";
       description = ''
-        Programs the daemon can run: they make up its PATH, next to the maintain package's own
+        Programs maintain can run: they make up its PATH, next to the maintain package's own
         tools (osv-scanner, gitleaks, bubblewrap, the sandbox fixes need). Add `claude-code` here for agent fixes, and the toolchain
         of your apps (bun, nodejs, cargo, go, uv) for the checks that run in their repositories.
       '';
@@ -65,7 +65,7 @@ in
       };
       Service = {
         Type = "simple";
-        ExecStart = "${lib.getExe cfg.package} daemon";
+        ExecStart = "${lib.getExe cfg.package} start";
         Environment = [
           "PATH=${lib.makeBinPath cfg.extraPackages}:/run/current-system/sw/bin:/usr/bin:/bin"
         ];

@@ -1,6 +1,4 @@
 import { join } from 'node:path'
-import { embeddedUiDir, startServer } from '../api/server.ts'
-import { loadToken } from '../api/token.ts'
 import {
     type QueryEnv,
     getFindingDetail,
@@ -64,8 +62,8 @@ import {
     proposalConfig,
 } from './prod-discover.ts'
 import { runDoctor } from '../daemon/doctor.ts'
-import { acquireLock, daemonLockPath, readLock } from '../daemon/lock.ts'
-import { abortableSleep, runDaemon } from '../daemon/daemon.ts'
+import { startProgram } from './start.ts'
+import { BRAND } from '../core/brand.ts'
 import { discover } from '../daemon/discover.ts'
 import { loadGlobalSettings } from '../daemon/global.ts'
 import { planApp } from '../daemon/scan-phase.ts'
@@ -84,7 +82,6 @@ import { runInit } from './init.ts'
 import { removeUnit, writeUnit } from './unit.ts'
 import { actorLabel, eventLabel, intentExit, intentText } from './words.ts'
 import { describeTick, runTick } from '../daemon/tick.ts'
-import type { TickEnv } from '../daemon/types.ts'
 import { listWatchers } from '../daemon/watchers.ts'
 import { channelNames } from '../notify/channels.ts'
 import { flushOutbox, digestFromState, queueDigest } from '../notify/phase.ts'
@@ -122,7 +119,7 @@ export type CliIo = {
     columns?: number
 }
 
-const HELP = `maintain: keeps your apps maintained, with a deterministic findings engine
+const HELP = `${BRAND}: keeps your apps maintained, with a deterministic findings engine
 
 Usage: maintain <command> [options]
 
@@ -151,13 +148,13 @@ Commands:
   pause [app]                   stop the tool acting, on one app or on all
   resume [app]                  lift a pause
   log [app] [--limit n]         the audit log, oldest first
-  serve [--port n] [--host h]   web app and JSON API (default 127.0.0.1:4680);
-                                always behind a token: MAINTAIN_TOKEN, [web] token,
-                                or one generated on first start; prints a one-time login link
+  start [--port n] [--host h]   the web page and the work, in one program (default
+                                127.0.0.1:4680); prints a login that works once
+  serve                         the same as start
   run                           one tick now: scan what is due, check production,
                                 fix what is allowed, review when due, notify
   due                           what runs when: last run, next run and why
-  daemon [--interval s]         run a tick every minute until stopped
+  daemon                        the same as start
   install --systemd [--dir d]   write a user service unit (enables nothing)
   init [<dir>...] [--yes]       guided first run: look, choose, notify, keep running
   uninstall [--data]            stop and remove the service; --data deletes the state
@@ -243,6 +240,8 @@ const BOOLEAN_FLAGS = new Set([
     'all',
     'data',
     'verbose',
+    'no-open',
+    'page-only',
 ])
 
 export function evidenceLines(detector: string, evidence: Json): string[] {
@@ -932,73 +931,27 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                     )
                     return 0
                 }
-                case 'run':
-                case 'daemon': {
-                    const controller = new AbortController()
-                    const tickEnv: TickEnv = {
+                case 'run': {
+                    await lowerPriority(io.ctx)
+                    const report = await runTick({
                         db,
                         ctx: io.ctx,
                         home,
                         configDir: configDirectory,
                         detectors: DETECTORS,
-                        stop: () => controller.signal.aborted,
+                        stop: () => false,
                         load: () => io.ctx.load(),
-                    }
-                    await lowerPriority(io.ctx)
-                    if (command === 'run') {
-                        const report = await runTick(tickEnv)
-                        const lines = describeTick(report)
-                        print({ report }, () =>
-                            lines.length > 0 ?
-                                lines.join('\n')
-                            :   'nothing to do',
-                        )
-                        return (
-                                report.status === 'ran'
-                                    && report.phases.some((p) => p.error)
-                            ) ?
-                                1
-                            :   0
-                    }
-                    const interval = Number(flag(parsed, 'interval') ?? 60)
-                    if (!Number.isFinite(interval) || interval <= 0)
-                        throw new UsageError(
-                            '--interval must be seconds, above 0',
-                        )
-                    const held = acquireLock(daemonLockPath(home), now())
-                    if (!held) {
-                        const state = readLock(daemonLockPath(home))
-                        const info = state.state === 'held' ? state.info : null
-                        io.err(
-                            info ?
-                                `maintain: another daemon is already running (process ${info.pid}, since ${info.startedAt}); stop it first, or let it keep running\n`
-                            :   'maintain: another daemon is already running\n',
-                        )
-                        return 1
-                    }
-                    const stop = (): void => controller.abort()
-                    process.on('SIGTERM', stop)
-                    process.on('SIGINT', stop)
-                    const journal = Boolean(io.env.JOURNAL_STREAM)
-                    const priority = { info: 6, warn: 4, error: 3 }
-                    try {
-                        return await runDaemon({
-                            tick: () => runTick(tickEnv),
-                            describe: describeTick,
-                            intervalMs: interval * 1000,
-                            signal: controller.signal,
-                            sleep: abortableSleep,
-                            log: (level, line) =>
-                                io.out(
-                                    `${journal ? `<${priority[level]}>` : `${now().toISOString()} ${level} `}maintain: ${line}\n`,
-                                ),
-                        })
-                    } finally {
-                        held.release()
-                        process.off('SIGTERM', stop)
-                        process.off('SIGINT', stop)
-                        db.close()
-                    }
+                    })
+                    const lines = describeTick(report)
+                    print({ report }, () =>
+                        lines.length > 0 ? lines.join('\n') : 'nothing to do',
+                    )
+                    return (
+                            report.status === 'ran'
+                                && report.phases.some((p) => p.error)
+                        ) ?
+                            1
+                        :   0
                 }
                 case 'due': {
                     const { rows } = await dueRows(
@@ -1755,42 +1708,29 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                     )
                     return health.ok ? 0 : 1
                 }
-                case 'serve': {
+                case 'start':
+                case 'serve':
+                case 'daemon': {
                     const port = Number(flag(parsed, 'port') ?? 4680)
                     if (!Number.isInteger(port) || port < 0 || port > 65535)
                         throw new UsageError('--port must be 0 to 65535')
-                    const host = flag(parsed, 'host') ?? '127.0.0.1'
-                    const web = await loadToken(
-                        io.ctx,
-                        env.configDir,
-                        io.env,
-                        env.home,
-                    )
-                    let link = ''
-                    const server = startServer({
-                        env,
-                        port,
-                        host,
-                        token: web.token,
-                        uiDir: embeddedUiDir(io.sourceDir),
-                        onLink: (path) => {
-                            link = path
-                        },
-                    })
-                    const base = `http://${host}:${server.port}`
-                    io.out(`maintain listening on ${base}\n`)
-                    io.out(`log in once with ${base}${link}\n`)
-                    if (web.generatedAt)
-                        io.out(
-                            `the login token is in ${web.generatedAt} (or set MAINTAIN_TOKEN)\n`,
+                    const interval = Number(flag(parsed, 'interval') ?? 60)
+                    if (!Number.isFinite(interval) || interval <= 0)
+                        throw new UsageError(
+                            '--interval must be seconds, above 0',
                         )
-                    await new Promise<never>(() => {})
-                    return 0
+                    return await startProgram(io, env, {
+                        port,
+                        host: flag(parsed, 'host') ?? '127.0.0.1',
+                        intervalMs: interval * 1000,
+                        open: !parsed.flags.has('no-open'),
+                        pageOnly: parsed.flags.has('page-only'),
+                    })
                 }
             }
             return 0
         } finally {
-            if (command !== 'serve' && command !== 'daemon') db.close()
+            db.close()
         }
     } catch (error) {
         const known =
@@ -1804,18 +1744,18 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
             return 1
         }
         if (error instanceof UsageError) {
-            io.err(`maintain: ${error.message}\n`)
+            io.err(`${BRAND}: ${error.message}\n`)
             return 2
         }
         if (known) {
-            io.err(`maintain: ${(error as Error).message}\n`)
+            io.err(`${BRAND}: ${(error as Error).message}\n`)
             return 1
         }
         const message = error instanceof Error ? error.message : String(error)
         io.err(
             io.env.MAINTAIN_DEBUG === '1' ?
-                `maintain: ${error instanceof Error ? (error.stack ?? message) : message}\n`
-            :   `maintain: ${message.split('\n')[0]}\nThis was not expected. Run it again with MAINTAIN_DEBUG=1 to see where it happened.\n`,
+                `${BRAND}: ${error instanceof Error ? (error.stack ?? message) : message}\n`
+            :   `${BRAND}: ${message.split('\n')[0]}\nThis was not expected. Run it again with MAINTAIN_DEBUG=1 to see where it happened.\n`,
         )
         return 1
     }
@@ -1840,6 +1780,7 @@ const COMMANDS = new Set([
     'pause',
     'resume',
     'log',
+    'start',
     'serve',
     'run',
     'due',

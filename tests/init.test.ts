@@ -355,7 +355,7 @@ test('the unit gets a PATH from the tools found, carries the home and config dir
         expect(text).toContain('Environment="MAINTAIN_HOME=/data/maintain"')
         expect(text).toContain('Environment="XDG_CONFIG_HOME=/data/config"')
         expect(text).toContain('Environment="CLAUDE_CONFIG_DIR=/data/claude"')
-        expect(text).toContain(`ExecStart=${process.execPath} daemon`)
+        expect(text).toContain(`ExecStart=${process.execPath} start`)
         const link = join(dir, 'maintain')
         symlinkSync(process.execPath, link)
         const stable = writeUnit(
@@ -367,7 +367,7 @@ test('the unit gets a PATH from the tools found, carries the home and config dir
             dir,
         )
         expect(readFileSync(stable.file, 'utf8')).toContain(
-            `ExecStart=${process.execPath} daemon`,
+            `ExecStart=${process.execPath} start`,
         )
         expect(stableExec({ ...io, which: () => link }, process.execPath)).toBe(
             link,

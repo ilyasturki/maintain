@@ -56,7 +56,7 @@ systemctl --user disable --now maintain   # stop the service (NixOS: disable the
 maintain uninstall                   # remove the unit; add --data to delete the tool's own database and cache
 ```
 
-Your repositories are never touched by any of these. A second `maintain daemon` refuses to start and names the process that holds the lock.
+Your repositories are never touched by any of these. A second `maintain start` does no harm: it says where the first one is and gives you a new login.
 
 ## Commands
 
@@ -81,10 +81,10 @@ Your repositories are never touched by any of these. A second `maintain daemon` 
 | `maintain reviews [app]`                                              | past reviews with cost, time, kept and dropped items                                       |
 | `maintain pause` / `resume [app]`                                     | no app means everything                                                                    |
 | `maintain log [app] [--limit n]`                                      | the audit log, oldest first                                                                |
-| `maintain serve [--port n] [--host h]`                                | web app and JSON API, `127.0.0.1:4680` by default                                          |
+| `maintain start [--port n] [--host h]`                                | the web page and the work in one program, `127.0.0.1:4680` by default                      |
+| `maintain serve` / `maintain daemon`                                  | the same as `maintain start`, kept for old scripts                                         |
 | `maintain run`                                                        | one tick: scan what is due, check production, fix what is allowed, review when due, notify |
 | `maintain due`                                                        | per app and watcher: last run, next run, why                                               |
-| `maintain daemon [--interval s]`                                      | tick every minute until SIGTERM or SIGINT                                                  |
 | `maintain install --systemd [--dir d]`                                | write the user unit and print the commands to enable it                                    |
 | `maintain discover <dir>... [--depth 2] [--yes]`                      | find git repos and add them after confirmation                                             |
 | `maintain tier <app> <tier>`                                          | `prod`, `side` or `archived`                                                               |
@@ -103,7 +103,7 @@ An optional `$XDG_CONFIG_HOME/maintain/config.toml` sets the default policy and 
 ```toml
 tier = "prod"            # prod | side | archived
 [policy]
-autoMerge = ["deps/patch"]        # the mode is stored by the tool: set it with `maintain mode`
+autoMerge = ["deps/patch"]        # narrows what goes online alone; "*" (default) leaves it to the freedom you gave
 maxFixesPerDay = 5
 maxAttempts = 2
 budgetUsdPerFix = 2
@@ -181,14 +181,14 @@ cwd = "repo"
 - Finding identity, de-duplication, resolution when a check goes green again, dismissals and the digest are the tool's, not the job's.
 - Severity is at most `high`, a run keeps at most 20 findings (agent runs 10), output over 1 MB is refused and secrets in the output are redacted.
 - Every remark of an agent job is checked by code against the repo: a remark whose quoted line is not at the cited lines, in a file outside `paths` or that repeats another is dropped, and the drops are counted. What stays waits for you and is never fixed alone. The hash of the prompt is stored on every run and finding, and the cost counts against the monthly review budget.
-- A job never edits your checkout. A `fix` goes through the normal fix proof and merges alone only when you list `job/<name>` in `autoMerge` and the app's mode is `auto`.
+- A job never edits your checkout. A `fix` goes through the normal fix proof and goes online alone only within the freedom you gave the app.
 - Job findings appear like any other finding, headed "From your job <name>", in the web app, `maintain findings`, `due` and `watchers`.
 
 ## Running it always on
 
 `maintain run` is one tick. It takes a global lock (a second tick exits 0 and says so), waits while the load average is above the CPU count, then runs the phases in order: scan, production checks, fix, review, notify. Pause, global or per app, is checked before each phase and each app. Apps are scanned one at a time at low priority (`nice`, `ionice` when present), and `nix` never runs during the scan phase. Clones and logs older than `[daemon] retentionDays` (default 30) are removed.
 
-`maintain daemon` ticks every minute until SIGTERM or SIGINT, finishes the current step, and logs one line per tick that did something (priority-prefixed when journald runs it).
+`maintain start` is the program to leave running: the web page and the work, on one address, until SIGTERM or SIGINT. It works on two apps at once, one agent per app (`[daemon] appsAtOnce`), while scans, the page and the work never wait on one another. A busy machine delays scans by up to 30 minutes and nothing else. Pausing an app stops the agent working on it. It logs one line per thing done (priority-prefixed when journald runs it).
 
 **systemd.** `maintain install --systemd` writes `~/.config/systemd/user/maintain.service` (no new privileges, 2 GB memory cap, restart on failure), prints the two commands that enable it and enables nothing:
 
@@ -242,10 +242,10 @@ review = false           # switch a watcher off
 ## The web app and its token
 
 ```sh
-maintain serve            # prints a one-time login link for http://127.0.0.1:4680
+maintain start            # prints the address to open, http://127.0.0.1:4680, with a login that works once
 ```
 
-The web app and the JSON API in [The API](#the-api) are one server. The server always asks for a token, on loopback too, so a reverse proxy to `127.0.0.1` gets no free pass. The token is `MAINTAIN_TOKEN`, then `[web] token` (the path of a file holding it), then one generated on first start and kept in `$MAINTAIN_HOME/web-token` (mode 600; code run in the sandbox cannot see that folder). `maintain serve` prints a one-time login link: open it and you are in, once; the link dies when used or when the server stops. Otherwise open `/login` and submit the token (`POST /login`; `/login?token=` does not work), or send `Authorization: Bearer <token>` from a script. The browser then holds a random session id in an `HttpOnly`, `SameSite=Strict` cookie (30 days, never the token itself) and every response carries `nosniff`, `no-referrer` and a strict `Content-Security-Policy`. Login is limited to 5 attempts a minute; the 6th gets 429.
+The web app and the JSON API in [The API](#the-api) are one server. The server always asks for a token, on loopback too, so a reverse proxy to `127.0.0.1` gets no free pass. The token is `MAINTAIN_TOKEN`, then `[web] token` (the path of a file holding it), then one generated on first start and kept in `$MAINTAIN_HOME/web-token` (mode 600; code run in the sandbox cannot see that folder). `maintain start` prints a one-time login link and opens your browser (`--no-open` keeps it closed): open it and you are in, once; the link dies when used or when the program stops, and running `maintain start` again gives a new one. Otherwise open `/login` and submit the token (`POST /login`; `/login?token=` does not work), or send `Authorization: Bearer <token>` from a script. The browser then holds a random session id in an `HttpOnly`, `SameSite=Strict` cookie (30 days, never the token itself) and every response carries `nosniff`, `no-referrer` and a strict `Content-Security-Policy`. Login is limited to 5 attempts a minute; the 6th gets 429.
 
 ## Production
 
@@ -359,14 +359,14 @@ The steps, each one an audit event, each gate a row of the attempt's proofs:
 Then it proposes or merges, failing closed:
 
 - With a GitHub remote it pushes the branch and opens a pull request whose body lists what was found, the fix, the proofs, the diff stat and how to undo it. Without one it pushes the branch to your repo as a ref only.
-- It merges alone only when the policy mode is `auto`, the kind is in `autoMerge`, the proof is `strong`, every gate is green and none is amber, and the pull request checks are green (or the repo has no workflow). A fix an agent wrote any part of, a repair step included, is only proposed unless `[policy] agentAutoMerge = true`. An app has no mode until you choose one. Default `autoMerge`: patch and minor dependency updates, stale flake inputs, lockfile drift, vulnerabilities with a deterministic fix, a missing `.gitignore`, and patch or minor robot pull requests and the closing of dead ones. Your config overrides all of it.
+- It merges alone only when the policy mode is `auto`, the kind is in `autoMerge`, the proof is `strong`, every gate is green and none is amber, and the pull request checks are green (or the repo has no workflow). What an agent wrote passes the same proofs and is treated the same; `[policy] agentAutoMerge = false` keeps it proposed. The freedom of the app decides the rest: `ask` puts nothing online alone, `small` puts proven updates and repairs online, `everything` also proven new things. `propose` is the freedom `ask`, `auto` is `small` or `everything`. An app has neither until you choose. Default `autoMerge`: `*` (every kind of its own change), plus patch or minor robot pull requests and the closing of dead ones. Your config overrides all of it.
 - Without a remote it merges alone by pushing to the default branch only when that branch is not checked out in your repo. When it is checked out, the fix stays proposed and says the exact command (`git -C <repo> merge --ff-only <branch>`); only an explicit `approve` fast-forwards it, and only when your checkout is clean.
 - `approve` merges what was proven: the branch tip must equal the attempt's `head_sha`. When it moved, every gate runs again on the new tip and the merge is refused with the reason if one is red. Through a pull request the merge is pinned to that commit. `reject [--reason]` closes it and the finding is not retried without a `fix`. `undo [--reason]` reverts the merge. The reason is stored, shown by `maintain show`, and given to the next agent attempt as data.
-- After a merge it did alone, the tool reads the default branch CI for the merged commit. A red run within 24 hours, with no human commit since, reverts it by itself, holds the finding and flags it `needs_you`. A green run closes the watch. An app with no CI has no watch, and the pull request says so. A scan that no longer reports a merged finding does not resolve it while its watch is open, nor for 7 days after a merge done alone, so `undo` and the watch keep working and the web app keeps it under "Done alone" with its Undo.
+- After a merge it did alone, the tool reads the default branch CI for the merged commit. A red run within 24 hours, with no human commit since, reverts it by itself, holds the finding and flags it `needs_you`. A green run closes the watch. An app with no CI has no watch, and the pull request says so. A scan that no longer reports a merged finding does not resolve it while its watch is open, nor for 7 days after the merge, so `undo` and the watch keep working and the web app keeps it under "Done alone" with its Undo.
 
 `maintain fix` exits 0 when the fix was merged (`fixed and merged`) or proposed (`fix proposed`), 1 when a gate failed or the attempt errored, and 3 when it was skipped, parked or waits for you. `maintain log` names the proof on each proof event, and `maintain run` reports a skipped fix once per reason, not once per app.
 
-The tool never: modifies your checkout on its own (only an explicit `approve` fast-forwards it, and only when it is clean), merges a weak or unproven fix alone, merges an agent-written fix alone unless `agentAutoMerge` is on, merges on a red default-branch CI, kills or restarts a process it did not start, binds a port in your dev range, opens a GUI or plays a sound, deletes or skips a test to make a fix pass, retries a rejected or reverted fix by itself, or acts while paused. `maintain scan <app>` still works on a paused app.
+The tool never: modifies your checkout on its own (only an explicit `approve` fast-forwards it, and only when it is clean), merges a weak or unproven fix alone, puts something new online alone unless the app's freedom is `everything`, merges on a red default-branch CI, kills or restarts a process it did not start, binds a port in your dev range, opens a GUI or plays a sound, deletes or skips a test to make a fix pass, retries a rejected or reverted fix by itself, or acts while paused. `maintain scan <app>` still works on a paused app.
 
 ## Robot pull requests
 
@@ -538,7 +538,7 @@ minReleaseAgeDays = 5
 
 ### The API
 
-`maintain serve` answers JSON under `/api`: `GET /status`, `/apps`, `/apps/:id`, `/findings` (filters `app`, `state`, `watcher`, `severity`), `/findings/:id`, `/events`; `POST /findings/:id/{dismiss,reopen,approve,reject,undo,fix}`, `/apps/:id/{pause,resume,mode,tier}`, `/pause`, `/resume`; `GET /findings/:id/diff` serves the real unified diff of a proposed fix per file. Approve, reject, undo and fix run at once when no daemon is running and queue for the next pass when one is; the answer is `{finding, outcome}`.
+`maintain start` answers JSON under `/api`: `GET /status`, `/apps`, `/apps/:id`, `/findings` (filters `app`, `state`, `watcher`, `severity`), `/findings/:id`, `/events`; `POST /findings/:id/{dismiss,reopen,approve,reject,undo,fix}`, `/apps/:id/{pause,resume,mode,tier}`, `/pause`, `/resume`; `GET /findings/:id/diff` serves the real unified diff of a proposed fix per file. Approve, reject, undo and fix run at once when no daemon is running and queue for the next pass when one is; the answer is `{finding, outcome}`.
 A POST needs the header `x-maintain: 1` and an `Origin` that matches the host, so another site open in the browser cannot trigger one.
 A request whose `Host` is not loopback is refused while the server is bound to loopback, which stops DNS rebinding.
 Errors are `{ "error": "..." }` with 400, 403, 404 or 409.

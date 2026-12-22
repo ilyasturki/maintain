@@ -67,7 +67,7 @@ export function writeUnit(
     const bundled = io.sourceDir.startsWith('/$bunfs')
     const exec = stableExec(io, io.execPath ?? process.execPath)
     const execStart =
-        bundled ? `${exec} daemon` : `${exec} ${io.sourceDir}/cli.ts daemon`
+        bundled ? `${exec} start` : `${exec} ${io.sourceDir}/cli.ts start`
     const env: Record<string, string> = {}
     for (const key of CARRIED) {
         const value = io.env[key]

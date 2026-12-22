@@ -1,0 +1,103 @@
+import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { afterEach, expect, test } from 'bun:test'
+import type { Home } from '../src/api/product.ts'
+import { addressOf } from '../src/cli/start.ts'
+import { type Home as Folder, GIT_ENV, cli, makeHome } from './kit.ts'
+
+const cleanups: (() => unknown)[] = []
+afterEach(async () => {
+    for (const clean of cleanups.splice(0).toReversed()) await clean()
+})
+
+type Running = { address: string; output(): string; stop(): Promise<number> }
+
+async function start(home: Folder, ...args: string[]): Promise<Running> {
+    const child = spawn(
+        'bun',
+        [resolve(import.meta.dirname, '../src/cli.ts'), ...args, '--port', '0'],
+        { env: { ...process.env, ...home.env, ...GIT_ENV } },
+    )
+    let output = ''
+    const ended = new Promise<number>((done) =>
+        child.on('exit', (code) => done(code ?? -1)),
+    )
+    const stop = (): Promise<number> => {
+        child.kill('SIGTERM')
+        return ended
+    }
+    cleanups.push(stop)
+    const address = await new Promise<string>((found, failed) => {
+        const read = (chunk: Buffer): void => {
+            output += chunk.toString()
+            const match = /Open (http\S+)/.exec(output)
+            if (match) found(match[1] as string)
+        }
+        child.stdout.on('data', read)
+        child.stderr.on('data', read)
+        child.on('exit', () => failed(new Error(output)))
+    })
+    return { address, output: () => output, stop }
+}
+
+function folder(): Folder {
+    const home = makeHome()
+    cleanups.push(() => home.cleanup())
+    return home
+}
+
+async function logIn(address: string): Promise<Home> {
+    const entered = await fetch(address, { redirect: 'manual' })
+    const cookie = entered.headers.get('set-cookie')?.split(';')[0] ?? ''
+    const { origin } = new URL(address)
+    const response = await fetch(`${origin}/api/home`, { headers: { cookie } })
+    expect(response.status).toBe(200)
+    return (await response.json()) as Home
+}
+
+test('start opens the page and the work in one program, and a second start says where it is', async () => {
+    const home = folder()
+    const first = await start(home, 'start', '--no-open')
+    const seen = await logIn(first.address)
+    expect(seen.status).toMatchObject({
+        running: true,
+        stoppedBecause: 'no-app',
+    })
+    const { origin } = new URL(first.address)
+    for (const command of ['start', 'serve', 'daemon']) {
+        const second = cli(home, [command, '--no-open'])
+        expect(second.code).toBe(0)
+        expect(second.stdout).toContain('Already running')
+        const link = /Open (http\S+)/.exec(second.stdout)?.[1] as string
+        expect(new URL(link).origin).toBe(origin)
+        expect((await logIn(link)).status.running).toBe(true)
+    }
+    expect(await first.stop()).toBe(0)
+    const lock = join(home.env.MAINTAIN_HOME as string, 'daemon.lock')
+    expect(existsSync(lock)).toBe(false)
+}, 60_000)
+
+test('the page alone does no work and says so', async () => {
+    const home = folder()
+    const page = await start(home, 'start', '--page-only')
+    expect((await logIn(page.address)).status.running).toBe(false)
+}, 60_000)
+
+test('a port already taken is said with one thing to do', async () => {
+    const taken = Bun.serve({ port: 0, fetch: () => new Response('') })
+    cleanups.push(() => taken.stop(true))
+    const home = folder()
+    const out = cli(home, ['start', '--port', String(taken.port)])
+    expect(out.code).toBe(1)
+    expect(out.stderr).toContain(`already uses port ${taken.port}`)
+    expect(
+        existsSync(join(home.env.MAINTAIN_HOME as string, 'daemon.lock')),
+    ).toBe(false)
+}, 60_000)
+
+test('the address printed is one a browser can open', () => {
+    expect(addressOf('0.0.0.0', 80)).toBe('http://127.0.0.1:80')
+    expect(addressOf('::1', 80)).toBe('http://[::1]:80')
+    expect(addressOf('menu.local', 80)).toBe('http://menu.local:80')
+})

@@ -92,12 +92,20 @@ Lift a pause.`,
     log: `maintain log [<app>] [--limit n]
 
 The audit log, oldest first.`,
-    serve: `maintain serve [--port n] [--host h]
+    start: `maintain start [--port n] [--host h] [--no-open] [--page-only]
+               [--interval seconds]
 
-The web app and JSON API. Default 127.0.0.1:4680. It is always behind a
-token: MAINTAIN_TOKEN, a [web] token in config.toml, or one generated on first
-start in the tool's data folder. It prints a one-time login link; otherwise
-enter the token in the form at /login.`,
+The one program: the web page and the work, until stopped. It prints the
+address to open, with a login that works once, and opens the browser when there
+is one. Default 127.0.0.1:4680. A second start says where the first one is and
+gives a new login. The page is always behind a token: MAINTAIN_TOKEN, a [web]
+token in config.toml, or one made on first start in the tool's data folder.
+  --no-open     do not open the browser
+  --page-only   show the page without doing any work
+  --interval    seconds between two looks for what is due, 60 by default`,
+    serve: `maintain serve
+
+The same as \`maintain start\`, kept for old scripts. Same options.`,
     run: `maintain run
 
 One tick now: scan what is due, check production, fix what is allowed, run a
@@ -105,13 +113,12 @@ review when one is due, then notify.`,
     due: `maintain due [<app>] [--json]
 
 What runs when: last run, next run and why, one line per app and watcher.`,
-    daemon: `maintain daemon [--interval seconds]
+    daemon: `maintain daemon
 
-Run a tick every minute (or every --interval seconds) until stopped. Only one
-daemon runs at a time: a second one exits and names the process holding the lock.`,
+The same as \`maintain start\`, kept for old scripts. Same options.`,
     install: `maintain install --systemd [--dir d]
 
-Write a user service unit that runs \`maintain daemon\`. It enables nothing:
+Write a user service unit that runs \`maintain start\`. It enables nothing:
 the command to enable it is printed.`,
     init: `maintain init [<dir>...] [--depth n] [--yes]
               [--select all|active|tier|name,name]

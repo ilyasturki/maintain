@@ -28,7 +28,13 @@ export function startServe(
     home: Home,
     options: { host?: string; token?: string } = {},
 ): Promise<{ url: string; child: ChildProcess }> {
-    const args = [resolve(root, 'src/cli.ts'), 'serve', '--port', '0']
+    const args = [
+        resolve(root, 'src/cli.ts'),
+        'start',
+        '--page-only',
+        '--port',
+        '0',
+    ]
     if (options.host) args.push('--host', options.host)
     const child = spawn('bun', args, {
         env: {
@@ -42,11 +48,11 @@ export function startServe(
         let output = ''
         child.stdout?.on('data', (chunk: Buffer) => {
             output += chunk.toString()
-            const match = /listening on http:\/\/[^:\s]+:(\d+)/.exec(output)
+            const match = /Open http:\/\/[^:\s]+:(\d+)/.exec(output)
             if (match) done({ url: `http://127.0.0.1:${match[1]}`, child })
         })
         child.on('exit', (code) =>
-            fail(new Error(`maintain serve exited with ${code}`)),
+            fail(new Error(`maintain start exited with ${code}`)),
         )
     })
 }

@@ -190,7 +190,7 @@ function tickCheck(env: DoctorEnv): HealthCheck {
     const base = { id: 'tick', label: 'last tick', required: false }
     const last = getMeta(env.db, 'last_tick')
     const fix =
-        'start the daemon: `maintain install --systemd`, or run `maintain run` by hand'
+        'keep it running: `maintain start`, or `maintain install --systemd`'
     if (!last) return { ...base, ok: false, detail: 'no tick has run yet', fix }
     const age = env.ctx.now().getTime() - Date.parse(last)
     const minutes = Math.round(age / 60_000)
@@ -198,7 +198,7 @@ function tickCheck(env: DoctorEnv): HealthCheck {
         return {
             ...base,
             ok: false,
-            detail: `last tick ${minutes} min ago: the daemon looks stopped`,
+            detail: `last tick ${minutes} min ago: it looks stopped`,
             fix: 'check `systemctl --user status maintain` and `journalctl --user -u maintain`',
         }
     return { ...base, ok: true, detail: `${minutes} min ago`, fix: null }

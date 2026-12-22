@@ -262,7 +262,7 @@ test('install --systemd writes the unit to --dir, prints the two commands and en
         )
         const unit = readFileSync(`${dir}/maintain.service`, 'utf8')
         expect(unit).toContain('NoNewPrivileges=yes')
-        expect(unit).toMatch(/ExecStart=.*cli\.ts daemon/)
+        expect(unit).toMatch(/ExecStart=.*cli\.ts start/)
         expect(cli(home, ['install']).code).toBe(2)
     })
 })

@@ -20,7 +20,6 @@ import {
 } from '../src/core/settings.ts'
 import { setGlobalPause } from '../src/core/meta.ts'
 import { cleanOld } from '../src/daemon/cleanup.ts'
-import { abortableSleep, runDaemon } from '../src/daemon/daemon.ts'
 import { type DueApp, type RunRow, computeDue } from '../src/daemon/due.ts'
 import { acquireLock, lockPath, readLock } from '../src/daemon/lock.ts'
 import { withoutNix } from '../src/daemon/scan-phase.ts'
@@ -426,44 +425,9 @@ test('cleanup removes clones and logs older than the retention', () => {
     expect(existsSync(join(dir, 'clones', 'old'))).toBe(false)
 })
 
-test('daemon: ticks until aborted and logs only ticks that did something', async () => {
-    const controller = new AbortController()
-    const lines: string[] = []
-    let n = 0
-    const code = await runDaemon({
-        tick: async () => {
-            n++
-            if (n === 3) controller.abort()
-            return n === 2 ?
-                    {
-                        status: 'ran',
-                        phases: [
-                            {
-                                name: 'scan',
-                                skipped: null,
-                                did: ['a: hygiene 1 run'],
-                                error: null,
-                            },
-                        ],
-                        cleaned: 0,
-                    }
-                :   { status: 'ran', phases: [], cleaned: 0 }
-        },
-        describe: describeTick,
-        intervalMs: 1,
-        signal: controller.signal,
-        sleep: abortableSleep,
-        log: (_level, line) => lines.push(line),
-    })
-    expect(code).toBe(0)
-    expect(lines).toHaveLength(3)
-    expect(lines[1]).toContain('scan: a: hygiene 1 run')
-    expect(lines[2]).toContain('stopped after 3 ticks')
-})
-
 test('systemd unit is sandboxed and restarts on failure', () => {
-    const unit = unitText({ execStart: '/bin/maintain daemon', path: '/bin' })
-    expect(unit).toContain('ExecStart=/bin/maintain daemon')
+    const unit = unitText({ execStart: '/bin/maintain start', path: '/bin' })
+    expect(unit).toContain('ExecStart=/bin/maintain start')
     expect(unit).toContain('NoNewPrivileges=yes')
     expect(unit).toContain('MemoryMax=2G')
     expect(unit).toContain('Restart=on-failure')
