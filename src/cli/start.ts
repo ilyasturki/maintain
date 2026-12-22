@@ -1,3 +1,4 @@
+import { mkdirSync } from 'node:fs'
 import { readdir, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve as absolute } from 'node:path'
@@ -108,7 +109,8 @@ async function eraseData(
         :   [home, configDir]
     for (const path of gone) {
         const full = absolute(path)
-        if (full === '/' || full === homedir()) continue
+        // Outside a data directory, never take the whole home folder with it.
+        if (full === '/' || (!data && full === homedir())) continue
         await rm(full, { recursive: true, force: true })
     }
 }
@@ -150,6 +152,9 @@ export async function startProgram(
         io.out(
             `${journal ? `<${priority[level]}>` : `${ctx.now().toISOString()} ${level} `}${line}\n`,
         )
+    // The sandbox hides the home folder, and cannot when an empty data volume has none yet.
+    if (io.env.MAINTAIN_DATA && io.env.HOME)
+        mkdirSync(io.env.HOME, { recursive: true })
     let server: Bun.Server<undefined> | null = null
     let erase = false
     let runner: Runner | null = null
