@@ -298,6 +298,44 @@ test('a change that did not work can be tried again', async ({
     ).toBeNull()
 })
 
+test('a change waiting for tomorrow’s tries is not told as a look', async ({
+    page,
+    start,
+}) => {
+    const anHourAgo = new Date(Date.now() - 3_600_000).toISOString()
+    const served = await start({
+        ...house(),
+        findings: {
+            ...FINDINGS,
+            spent: {
+                ...FINDINGS.tried,
+                attempts: Array.from({ length: 20 }, () => ({
+                    how: 'agent' as const,
+                    outcome: 'failed_gate' as const,
+                    startedAt: anHourAgo,
+                    finishedAt: anHourAgo,
+                })),
+            },
+            held: {
+                app: 'tidyinvoice',
+                watcher: 'deps',
+                fix: 'agent',
+                title: 'Update the invoice list',
+                change: {
+                    what: 'Update the invoice list',
+                    why: 'A newer version keeps it safe.',
+                },
+            },
+        },
+    })
+    await page.goto(`${served.url}/#/apps/tidyinvoice`)
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+    await expect(page.locator('body')).not.toContainText('It looks again')
+    await page.getByRole('button', { name: /^Coming up/ }).click()
+    await expect(sheet(page)).toContainText('tries are used up')
+    await expect(sheet(page)).not.toContainText('it looks over')
+})
+
 test('a change shows its pictures large and its technical details closed', async ({
     page,
     start,

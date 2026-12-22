@@ -153,6 +153,11 @@
     }
     const focused = (node: HTMLElement) => node.focus()
 
+    let lookAt = $derived(
+        project?.next?.sentence.startsWith('Look over ') ?
+            project.next.at
+        :   null,
+    )
     let line = $derived(
         !card ? ''
         : everything && card.state === 'paused' ? 'Everything is paused.'
@@ -162,9 +167,8 @@
         : works ? stop(project?.now?.what ?? card.line)
         : project?.trouble ? stop(project.trouble)
         : !store.alive ? ''
-        : project?.next?.at ?
-            `Resting. It looks again ${at(project.next.at, store.now)}.`
-        : project?.next ?
+        : lookAt ? `Resting. It looks again ${at(lookAt, store.now)}.`
+        : project?.next && !project.next.at ?
             stop(project.next.sentence.replace(/^Next for .*?: /, 'Next: '))
         : card.state === 'calling' ? 'Resting.'
         : stop(card.line),
@@ -408,11 +412,13 @@
                     </li>
                 {/each}
             </ul>
-            {#if project.next?.at}
+            {#if lookAt}
                 <p class="item q">
-                    {capital(at(project.next.at, store.now))}, it looks over {card.name}
+                    {capital(at(lookAt, store.now))}, it looks over {card.name}
                     again.
                 </p>
+            {:else if project.next?.at}
+                <p class="item q">{stop(card.line)}</p>
             {:else if coming.length + ideas.length === 0}
                 <p class="q">Nothing planned.</p>
             {/if}
