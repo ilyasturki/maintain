@@ -137,6 +137,14 @@ test('a recorded codex run gives the same events, with a cost from its tokens', 
     expect(done(all).costUsd).toBeCloseTo(0.001_646, 6)
 })
 
+test('a codex model with no listed price still counts against a key', async () => {
+    const all = await events(
+        codexEngine(fakeCtx(replay(fixture('codex-exec.jsonl')))),
+        request({ model: 'gpt-next' }),
+    )
+    expect(done(all).costUsd).toBeCloseTo(0.116_025, 6)
+})
+
 test('a session that is gone is told apart from a failure', async () => {
     const claude = await events(
         claudeEngine(
@@ -387,6 +395,10 @@ test('a claude that drops the plan sign-in is said in plain words until it chang
     expect(before.signedIn).toBe(false)
     expect(before.problem?.sentence).toContain('no longer works on your plan')
     version = '9.0.1'
+    expect((await named.status()).signedIn).toBe(true)
+    version = '9.0.0'
+    expect((await named.status()).signedIn).toBe(false)
+    chooseEngine(env.db, 'claude')
     expect((await named.status()).signedIn).toBe(true)
 })
 

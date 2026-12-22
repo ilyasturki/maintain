@@ -58,10 +58,9 @@ const PRICES: Record<string, [number, number, number]> = {
     'gpt-6.3-astra': [8, 0.4, 40],
 }
 
-function costOf(model: string, tokens: Tokens): number | null {
-    const price = PRICES[model]
-    if (!price) return null
-    const [input, cached, output] = price
+function costOf(model: string, tokens: Tokens): number {
+    // An unlisted model counts at the dearest price, so a key's daily limit still holds.
+    const [input, cached, output] = PRICES[model] ?? PRICES['gpt-6.3-astra']!
     return (
         (tokens.input * input + tokens.cached * cached + tokens.output * output)
         / 1_000_000

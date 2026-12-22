@@ -55,8 +55,7 @@ const CODEX_OFF = [
 type CodexServer = { name: string; remote: boolean }
 export type CodexOwn = { catalog: string; servers: CodexServer[] }
 
-// codex has no switch for its patch tool nor for the servers set for the whole machine:
-// the first goes through its model list, the second one by one.
+// codex has no switch for its patch tool (its model list drops it) nor for all MCP servers at once.
 export async function codexOwn(
     ctx: Ctx,
     options: {
