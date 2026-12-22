@@ -147,10 +147,6 @@ test('sentences are put together without a double stop or a lost capital', () =>
 
 test('an app without a picture keeps its own window, whatever its name', () => {
     expect(posterOf('Garden Diary')).toEqual(posterOf('Garden Diary'))
-    expect(posterOf('Garden Diary').letters).toBe('GD')
-    expect(posterOf('lunchbox').letters).toBe('Lu')
-    expect(posterOf('🎈').letters).toBe('?')
-    expect(posterOf('étoile').letters).toBe('Ét')
     const looks = Array.from({ length: 40 }, (_unused, i) => {
         const { shape, ground } = posterOf(`App number ${i}`)
         return `${shape} ${ground}`

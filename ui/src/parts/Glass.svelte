@@ -25,12 +25,18 @@
     }: Props = $props()
 
     let broken = $state<string | null>(null)
+    let pictured = $derived(picture !== null && picture !== broken)
 </script>
 
-<span class="glass {look}" class:calls style:view-transition-name={pane}>
+<span
+    class="glass {look}"
+    class:calls
+    class:plain={!pictured}
+    style:view-transition-name={pane}
+>
     <span class="hole">
         <span class="pane" style:aspect-ratio={shape}>
-            {#if picture && picture !== broken}
+            {#if pictured}
                 <img
                     src={picture}
                     {alt}
@@ -102,6 +108,9 @@
         background: var(--rest);
         opacity: 0;
         transition: opacity 0.5s;
+    }
+    .plain .veil {
+        background: var(--rest-plain);
     }
     .dimmed .veil {
         opacity: 1;

@@ -36,7 +36,6 @@
         />
         <path d="M0 200H200A200 200 0 0 1 0 400Z" fill={poster.deep} />
     {/if}
-    <text x="26" y="268" fill={poster.ink}>{poster.letters}</text>
 </svg>
 
 <style>
@@ -46,10 +45,5 @@
         width: 100%;
         height: 100%;
         display: block;
-    }
-    text {
-        font-size: 178px;
-        font-weight: 500;
-        letter-spacing: -0.05em;
     }
 </style>

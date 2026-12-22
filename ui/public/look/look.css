@@ -43,6 +43,10 @@
         oklch(0.42 0.045 255 / 0.52),
         oklch(0.13 0.03 262 / 0.7)
     );
+    --rest-plain: light-dark(
+        oklch(0.42 0.03 255 / 0.36),
+        oklch(0.13 0.03 262 / 0.72)
+    );
     --spill: light-dark(transparent, oklch(0.9 0.05 90 / 0.17));
     --slat: light-dark(oklch(0.72 0.018 245), oklch(0.285 0.022 255));
     --slat-hi: light-dark(oklch(0.81 0.013 245), oklch(0.335 0.022 255));
