@@ -4,15 +4,23 @@ Looks after your web apps with your own AI: it repairs and updates them, fixes t
 
 ## Start
 
-One of these, then open the link it prints:
+One of these, from a copy of this repository. Then open the link it prints.
 
 ```sh
 nix run . -- start
-bun install && bun run build && ./dist/maintain start
-docker build -f Containerfile -t maintain . && docker run -p 127.0.0.1:4680:4680 -v maintain-data:/data --security-opt seccomp=unconfined --security-opt systempaths=unconfined maintain
 ```
 
-Outside the container it needs `git`, and `bubblewrap` to change anything. `gh`, `gitleaks` and `osv-scanner` add GitHub, the password check and known security holes.
+```sh
+bun install && bun run build && ./dist/maintain start
+```
+
+```sh
+docker build -f Containerfile -t maintain .
+docker run -d --name maintain --restart unless-stopped -p 127.0.0.1:4680:4680 -v maintain-data:/data --security-opt seccomp=unconfined --security-opt systempaths=unconfined maintain
+docker logs maintain    # the link is in there
+```
+
+The container starts again with the machine and after a failure. Outside it, you need `git`, and `bubblewrap` to change anything. Pictures of your apps need Chromium or Google Chrome. `gh`, `gitleaks` and `osv-scanner` add GitHub, the password check and known security holes.
 
 On the page, choose an app: one of your GitHub repositories, the address of any git repository, or a folder of this computer. An address is copied under the tool's own data directory, and the work happens on that copy. A folder stays where it is, and your files in it are never touched. The app's web address is guessed from the repository and can be corrected.
 
@@ -25,6 +33,8 @@ tokenCommand = "get-a-token"   # or tokenFile
 ```
 
 The command prints a token, or `{"token": "...", "expires_at": "..."}`, and is asked again when it expires. The token is for github.com, and is never written into a copy or a log.
+
+An app that does not start is said so, and repaired when its job allows it. One that only lacks a setting (an environment variable) is named with it: give the value on the app's page. It stays on your machine and is never shown to the AI.
 
 ## Your AI, and who pays
 
@@ -66,7 +76,7 @@ The image holds everything, Claude Code and Codex as their vendors publish them,
 
 The two `--security-opt` options are what the sandbox inside needs: Docker's default filter refuses to create user namespaces, and its masked `/proc` refuses a fresh one. They loosen the container's own walls, so give it a machine or a virtual machine you trust it with. On a host that restricts user namespaces through AppArmor (Ubuntu), add `--security-opt apparmor=unconfined`.
 
-Sign in once, inside the container (name it with `--name maintain`):
+Sign in once, inside the container, to the AI you use and to GitHub:
 
 ```sh
 docker exec -it maintain claude auth login      # or: codex login --device-auth
