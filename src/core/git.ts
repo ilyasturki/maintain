@@ -28,8 +28,10 @@ const SAFE_CONFIG: [string, string][] = [
     ['protocol.ext.allow', 'never'],
 ]
 
+export const GITHUB_HELPER_KEY = 'credential.https://github.com.helper'
+
 const GITHUB_CREDENTIALS: [string, string] = [
-    'credential.https://github.com.helper',
+    GITHUB_HELPER_KEY,
     '!gh auth git-credential',
 ]
 

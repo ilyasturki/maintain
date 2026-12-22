@@ -3,6 +3,7 @@ import { createInterface } from 'node:readline/promises'
 import pkg from '../package.json' with { type: 'json' }
 import { holdSecrets } from './agent/credentials.ts'
 import { runCli } from './cli/run.ts'
+import { withGitAccess } from './core/access.ts'
 import { realCtx } from './core/ctx.ts'
 import { configDir, homeDir } from './core/db.ts'
 import { join } from 'node:path'
@@ -11,14 +12,17 @@ holdSecrets(process.env)
 
 const code = await runCli(process.argv.slice(2), {
     env: process.env,
-    ctx: realCtx({
-        cacheDir: join(homeDir(process.env), 'cache'),
-        configDir: configDir(process.env),
-        load:
-            process.env.MAINTAIN_FAKE_MACHINE ?
-                () => ({ load1: 0, cpus: 4 })
-            :   undefined,
-    }),
+    ctx: withGitAccess(
+        realCtx({
+            cacheDir: join(homeDir(process.env), 'cache'),
+            configDir: configDir(process.env),
+            load:
+                process.env.MAINTAIN_FAKE_MACHINE ?
+                    () => ({ load1: 0, cpus: 4 })
+                :   undefined,
+        }),
+        { configDir: configDir(process.env), env: process.env },
+    ),
     out: (text) => process.stdout.write(text),
     err: (text) => process.stderr.write(text),
     color: Boolean(process.stdout.isTTY) && !process.env.NO_COLOR,

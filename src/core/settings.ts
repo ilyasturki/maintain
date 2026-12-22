@@ -32,6 +32,7 @@ export const GLOBAL_SECTIONS = [
     'prod',
     'review',
     'ai',
+    'git',
 ] as const
 export const REPO_SECTIONS = [
     'schedule',
