@@ -85,7 +85,7 @@
         </div>
         <p>
             {spent >= ai.dailyUsd ?
-                `It reached the ${usd(ai.dailyUsd)} it may cost in a day, and goes on tomorrow.`
+                `It reached the ${usd(ai.dailyUsd)} it may cost in a day and stopped.`
             :   `It stops for the day at ${usd(ai.dailyUsd)}.`}
         </p>
         <form class="field daily" onsubmit={setDaily}>

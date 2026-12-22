@@ -12,6 +12,7 @@ import { DEFAULT_POLICY, resolvePolicy } from '../core/policy.ts'
 import { type Effective, effective, loadAppSettings } from '../core/settings.ts'
 import { loadGlobalSettings } from '../daemon/global.ts'
 import type { Runner } from '../daemon/runner.ts'
+import type { Clock } from './when.ts'
 import { type App, listApps } from '../core/registry.ts'
 import {
     ACTIVE_STATES,
@@ -46,6 +47,8 @@ export type QueryEnv = {
         | null
     detectors?: Detector[]
     erase?: () => void
+    // How the reader's device writes an hour; this computer's own when nobody said.
+    clock?: Clock
 }
 
 function emptyCounts(): SeverityCounts {

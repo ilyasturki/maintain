@@ -29,7 +29,9 @@ import {
     goesOn,
     holdWords,
     loadOutlook,
+    whenIn,
 } from './outlook.ts'
+import { ended, headlineOf } from './headline.ts'
 import type {
     AppState,
     ChangeSummary,
@@ -340,8 +342,11 @@ function restingLine(env: QueryEnv, outlook: Outlook, app: App): string {
         return `Waits until ${outlook.separation?.waits}`
     const held = soonest(holdsOf(queue)) ?? partHold(env, app)
     if (held) return holdWords(env, outlook, held)
-    if (kindsFor(app.focus).length > 0 && !outlook.ai.connected)
-        return `Waits until you ${outlook.signIn}`
+    if (kindsFor(app.focus).length > 0) {
+        if (!outlook.ai.connected) return `Waits until you ${outlook.signIn}`
+        const stopped = aiHold(env)
+        if (stopped) return holdWords(env, outlook, stopped)
+    }
     if (!looked(env, app.id))
         return getMeta(env.db, SCANS_WAITING_KEY) ?
                 'Not looked at yet: this computer is busy'
@@ -354,6 +359,35 @@ function restingLine(env: QueryEnv, outlook: Outlook, app: App): string {
         .get(app.id)
     if (found) return 'Nothing it can do by itself right now'
     return emptyLook(env, app) ?? 'Nothing to do right now'
+}
+
+const RUNS_DRY = new Set([
+    'Nothing to do right now',
+    'Nothing it can do by itself right now',
+])
+
+function saysOf(
+    env: QueryEnv,
+    outlook: Outlook,
+    app: App,
+    now: NowItem | null,
+    look: string | undefined,
+): string | null {
+    const time = env.ctx.now().getTime()
+    if (isGloballyPaused(env.db)) return 'It goes on once you resume.'
+    if (app.paused)
+        return app.pausedAt ?
+                `Paused by you ${whenIn(env).since(app.pausedAt, time)}.`
+            :   'Paused by you.'
+    if (!app.focus) return null
+    if (!outlook.running) return `It goes on once ${BRAND} is started.`
+    if (now) return ended(now.what)
+    const trouble = notStarted(env, app) ?? broken(env, app)
+    if (trouble) return ended(trouble)
+    const line = restingLine(env, outlook, app)
+    return look && RUNS_DRY.has(line) ?
+            `Resting. It looks again ${whenIn(env).at(look, time)}.`
+        :   ended(line)
 }
 
 function cardOf(
@@ -515,9 +549,10 @@ function statusOf(
     const now = nowItems(env)
     const stop = stopOf(env, outlook, apps, now, looks)
     const limit = aiHold(env)
-    const upcoming = apps.flatMap(
-        (app) => nextOf(env, outlook, app, looks) ?? [],
-    )
+    const busy = new Set(now.map((item) => item.projectId))
+    const upcoming = apps
+        .filter((app) => !busy.has(app.id))
+        .flatMap((app) => nextOf(env, outlook, app, looks) ?? [])
     const next =
         !outlook.running ? null
         : stop.reason === 'limit' && limit?.until ?
@@ -529,10 +564,30 @@ function statusOf(
         :   (upcoming.toSorted((a, b) =>
                 (a.at ?? '').localeCompare(b.at ?? ''),
             )[0] ?? null)
+    const running = outlook.running
+    const paused = isGloballyPaused(env.db)
+    const sentence = statusSentence(env, outlook, stop, now)
     return {
-        running: outlook.running,
-        paused: isGloballyPaused(env.db),
-        sentence: statusSentence(env, outlook, stop, now),
+        ...headlineOf(
+            {
+                running,
+                paused,
+                reason: stop.reason,
+                sentence,
+                next,
+                nextApp:
+                    apps.find((app) => app.id === next?.projectId)?.name
+                    ?? null,
+                ai: outlook.ai,
+                engine: outlook.engine,
+                separation: outlook.separation,
+            },
+            whenIn(env),
+            env.ctx.now().getTime(),
+        ),
+        running,
+        paused,
+        sentence,
         now,
         next,
         stoppedBecause: stop.reason,
@@ -627,6 +682,7 @@ export async function projectOf(env: QueryEnv, id: string): Promise<Project> {
     const needsYou = needsYouOf(env, outlook, app)
     return {
         ...cardOf(env, outlook, app, now, needsYou),
+        says: saysOf(env, outlook, app, now, looks.get(app.id)),
         rules: app.rules ?? [],
         pausedAt: app.pausedAt ?? null,
         startedAt: app.startedAt ?? null,

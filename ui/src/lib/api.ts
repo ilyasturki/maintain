@@ -1,4 +1,6 @@
 import type { PostRoutes, ProductError } from '../../../src/api/product.ts'
+import { CLOCK_HEADER, clockHeader } from '../../../src/api/when.ts'
+import { CLOCK } from './words.ts'
 
 export class Refused extends Error {
     status: number
@@ -19,6 +21,7 @@ async function send<T>(
     try {
         response = await fetch(path, {
             ...init,
+            headers: { ...init?.headers, [CLOCK_HEADER]: clockHeader(CLOCK) },
             signal: AbortSignal.timeout(seconds * 1000),
         })
     } catch {

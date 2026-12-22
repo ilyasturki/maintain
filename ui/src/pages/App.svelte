@@ -17,11 +17,9 @@
     import {
         FREEDOMS,
         JOBS,
-        at,
         capital,
         day,
         lasting,
-        moment,
         stop,
     } from '../lib/words.ts'
     import Back from '../parts/Back.svelte'
@@ -92,12 +90,13 @@
         const text = wish.trim()
         if (!text) return
         void askAct.run(async () => {
-            asked = await post<'/api/projects/:id/ask'>(
+            const change = await post<'/api/projects/:id/ask'>(
                 `/api/projects/${on(id)}/ask`,
                 { text },
             )
             wish = ''
             await Promise.all([loadHome(), loadProject(id)])
+            asked = change
         })
     }
     function saveAddress(event: SubmitEvent): void {
@@ -153,26 +152,8 @@
     }
     const focused = (node: HTMLElement) => node.focus()
 
-    let lookAt = $derived(
-        project?.next?.sentence.startsWith('Look over ') ?
-            project.next.at
-        :   null,
-    )
-    let line = $derived(
-        !card ? ''
-        : everything && card.state === 'paused' ? 'Everything is paused.'
-        : paused && project?.pausedAt ?
-            `Paused by you since ${moment(project.pausedAt, store.now)}.`
-        : card.state === 'new' ? 'Nobody looks after it yet.'
-        : works ? stop(project?.now?.what ?? card.line)
-        : project?.trouble ? stop(project.trouble)
-        : !store.alive ? ''
-        : lookAt ? `Resting. It looks again ${at(lookAt, store.now)}.`
-        : project?.next && !project.next.at ?
-            stop(project.next.sentence.replace(/^Next for .*?: /, 'Next: '))
-        : card.state === 'calling' ? 'Resting.'
-        : stop(card.line),
-    )
+    let inLine = $derived(coming.find((change) => change.id === asked?.id))
+    let line = $derived(store.lost ? '' : (project?.says ?? ''))
     let open = $derived(router.route.open)
 </script>
 
@@ -304,7 +285,9 @@
                     </div>
                     <p class="small q">
                         {JOBS.find((choice) => choice.id === job)?.line
-                            ?? 'Nothing happens until you choose a job.'}
+                            ?? (card.focus ?
+                                'Choose a job to go on.'
+                            :   'Nothing happens until you choose a job.')}
                     </p>
                     {#if jobAct.error}
                         <p class="wrong" role="alert">{stop(jobAct.error)}</p>
@@ -331,7 +314,9 @@
                             {#if askAct.error}
                                 <span class="wrong">{stop(askAct.error)}</span>
                             {:else if asked}
-                                Added to Coming up.
+                                {store.lost ? '' : (
+                                    (inLine?.next ?? 'It has started.')
+                                )}
                                 <a class="lnk" href="#/changes/{on(asked.id)}">
                                     Follow it
                                 </a>
@@ -412,13 +397,8 @@
                     </li>
                 {/each}
             </ul>
-            {#if lookAt}
-                <p class="item q">
-                    {capital(at(lookAt, store.now))}, it looks over {card.name}
-                    again.
-                </p>
-            {:else if project.next?.at}
-                <p class="item q">{stop(card.line)}</p>
+            {#if project.says && !works && !store.lost}
+                <p class="item q">{project.says}</p>
             {:else if coming.length + ideas.length === 0}
                 <p class="q">Nothing planned.</p>
             {/if}

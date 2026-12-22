@@ -1,52 +1,49 @@
 import { expect, test } from 'bun:test'
-import type { Home, Status } from '../src/api/product.ts'
-import { headline, outage, visit } from '../ui/src/lib/headline.ts'
+import { type Told, headlineOf } from '../src/api/headline.ts'
+import type { Ai } from '../src/api/product.ts'
+import { whenOf } from '../src/api/when.ts'
+import { outage, visit } from '../ui/src/lib/headline.ts'
 import { posterOf } from '../ui/src/lib/poster.ts'
-import {
-    at,
-    day,
-    lasting,
-    needing,
-    small,
-    stop,
-    until,
-} from '../ui/src/lib/words.ts'
+import { at, day, lasting, needing, small, stop } from '../ui/src/lib/words.ts'
 
 const NOW = new Date(2026, 2, 11, 12, 0).getTime()
 const from = (days: number, hours = 0): string =>
     new Date(2026, 2, 11 + days, 12 + hours).toISOString()
 
-const homeWith = (status: Partial<Status>, ai: Partial<Home['ai']> = {}) =>
-    ({
-        now: from(0),
-        status: {
-            running: true,
-            paused: false,
-            sentence: 'Running, nothing to do right now',
-            now: [],
-            next: null,
-            stoppedBecause: null,
-            ...status,
-        },
-        ai: {
-            engine: 'claude',
-            connected: true,
-            usedPercent: 10,
-            stopAtPercent: 60,
-            dailyUsd: null,
-            resetsAt: null,
-            problem: null,
-            ...ai,
-        },
-        needsYou: [],
-        apps: [{ id: 'shop', name: 'Shop' }],
-        done: [],
-        doneSince: from(0),
-    }) as unknown as Home
+const ai: Ai = {
+    engine: 'claude',
+    model: 'sonnet',
+    connected: true,
+    billing: 'plan',
+    plan: 'max',
+    account: null,
+    usedPercent: 10,
+    stopAtPercent: 60,
+    dailyUsd: null,
+    spentTodayUsd: null,
+    resetsAt: null,
+    problem: null,
+    note: null,
+}
 
 test('the headline never says running when it is not', () => {
-    const said = (status: Partial<Status>, ai: Partial<Home['ai']> = {}) =>
-        headline(homeWith(status, ai), NOW)
+    const said = (told: Partial<Told>, about: Partial<Ai> = {}) =>
+        headlineOf(
+            {
+                running: true,
+                paused: false,
+                reason: null,
+                sentence: 'Running, nothing to do right now',
+                next: null,
+                nextApp: null,
+                engine: 'Claude',
+                separation: null,
+                ...told,
+                ai: { ...ai, ...about },
+            },
+            whenOf({ twelve: false }),
+            NOW,
+        )
     expect(said({}).head).toBe('Running.')
     expect(said({ running: false, paused: true })).toMatchObject({
         head: 'Stopped.',
@@ -54,11 +51,11 @@ test('the headline never says running when it is not', () => {
     })
     expect(said({ paused: true })).toMatchObject({
         head: 'Paused by you.',
-        resume: true,
+        command: null,
     })
     expect(
         said(
-            { stoppedBecause: 'limit' },
+            { reason: 'limit' },
             { dailyUsd: 5, spentTodayUsd: 5.2, resetsAt: from(1, -12) },
         ),
     ).toMatchObject({
@@ -67,37 +64,36 @@ test('the headline never says running when it is not', () => {
     })
     expect(
         said({
-            stoppedBecause: 'spent',
+            reason: 'spent',
             sentence: "Today's tries are used up, goes on tomorrow at 00:00",
         }),
     ).toMatchObject({
         head: 'Running.',
         line: "Today's tries are used up, goes on tomorrow at 00:00.",
     })
-    expect(said({ stoppedBecause: 'blocked' }).head).toBe(
-        'No change can be made yet.',
-    )
+    expect(said({ reason: 'blocked' }).head).toBe('No change can be made yet.')
     expect(
-        said({ stoppedBecause: 'no-ai' }, {
-            connected: false,
-            problem: {
-                sentence: 'Claude is signed out',
-                command: 'claude auth login',
+        said(
+            { reason: 'no-ai' },
+            {
+                connected: false,
+                problem: {
+                    sentence: 'Claude is signed out',
+                    command: 'claude auth login',
+                },
             },
-        } as Partial<Home['ai']>),
+        ),
     ).toMatchObject({
         head: 'Claude is not connected.',
         command: 'claude auth login',
     })
     const next = { at: from(2), projectId: null, sentence: 'Claude goes on' }
-    expect(
-        said({ stoppedBecause: 'limit', next }, { usedPercent: 60 }),
-    ).toMatchObject({
+    expect(said({ reason: 'limit', next }, { usedPercent: 60 })).toMatchObject({
         head: 'Claude is stopped until Friday.',
         line: 'It used the 60% of your week you allow. Your apps stay online.',
     })
     expect(
-        said({ stoppedBecause: 'limit', next }, { usedPercent: 40 }).line,
+        said({ reason: 'limit', next }, { usedPercent: 40 }).line,
     ).toStartWith('It reached the limit of your account.')
     expect(
         said({
@@ -106,6 +102,7 @@ test('the headline never says running when it is not', () => {
                 projectId: 'shop',
                 sentence: 'Look over Shop',
             },
+            nextApp: 'Shop',
         }).line,
     ).toMatch(/^Next, Shop tomorrow at 12:00/)
 })
@@ -128,7 +125,7 @@ test('moments read the way people say them', () => {
     expect(day(from(3), NOW)).toBe('Saturday')
     expect(day(from(30), NOW)).toBe('10 Apr')
     expect(at(from(0), NOW)).toBe('in a moment')
-    expect(until(from(2), NOW)).toBe('until Friday')
+    expect(whenOf({ twelve: false }).until(from(2), NOW)).toBe('until Friday')
     expect(visit(from(-1), NOW)).toBe('Done since yesterday')
     expect(lasting(from(0), NOW)).toBe('just started')
     expect(lasting(from(0, -3), NOW + 5 * 60_000)).toBe('3 h 5 min')

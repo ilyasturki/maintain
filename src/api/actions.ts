@@ -16,6 +16,7 @@ import {
     setIntent,
     transition,
 } from '../core/finding.ts'
+import { recordRunEvent } from '../core/live.ts'
 import { setGlobalPause } from '../core/meta.ts'
 import {
     type App,
@@ -111,6 +112,15 @@ const PROJECT: Record<string, ProjectAction> = {
     resume: (env, app) => void setPaused(env.db, env.ctx, app, false),
 }
 
+// Every open page reads again as soon as one of them changes something.
+const tell = (env: QueryEnv, appId: string | null, sentence: string): void =>
+    void recordRunEvent(env.db, {
+        ts: env.ctx.now().toISOString(),
+        appId,
+        kind: 'state',
+        sentence,
+    })
+
 export async function actOnProject(
     env: QueryEnv,
     id: string,
@@ -130,6 +140,7 @@ export async function actOnProject(
     const run = Object.hasOwn(PROJECT, action) ? PROJECT[action] : undefined
     if (!run) return null
     run(env, app, body)
+    tell(env, app.id, 'Changed by you')
     env.runner?.nudge(app.id)
     return projectOf(env, app.id)
 }
@@ -248,18 +259,21 @@ export async function actOnChange(
 
 export async function pauseAll(env: QueryEnv, paused: boolean): Promise<Home> {
     setGlobalPause(env.db, paused, env.ctx.now())
+    tell(env, null, paused ? 'Paused by you' : 'Going on')
     env.runner?.nudge()
     return homeOf(env)
 }
 
 export async function setDaily(env: QueryEnv, body: Body): Promise<Home> {
     await setDailyUsd(env, body.usd)
+    tell(env, null, 'Changed by you')
     env.runner?.nudge()
     return homeOf(env)
 }
 
 export async function setStop(env: QueryEnv, body: Body): Promise<Home> {
     setStopPercent(env.db, body.percent)
+    tell(env, null, 'Changed by you')
     env.runner?.nudge()
     return homeOf(env)
 }

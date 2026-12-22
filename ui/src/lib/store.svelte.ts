@@ -29,8 +29,8 @@ class Store {
 
     card(id: string): ProjectCard | null {
         return (
-            (this.project?.id === id ? this.project : null)
-            ?? this.home?.apps.find((app) => app.id === id)
+            this.home?.apps.find((app) => app.id === id)
+            ?? (this.project?.id === id ? this.project : null)
             ?? null
         )
     }
@@ -154,11 +154,11 @@ export function follow(): () => void {
     void check()
     listen()
     const clock = setInterval(() => {
+        if (store.lost) return
         store.tick = Date.now()
-        if (document.visibilityState === 'visible' && !store.lost) reloadSoon()
+        if (document.visibilityState === 'visible') reloadSoon()
     }, 30_000)
     const back = (): void => {
-        store.tick = Date.now()
         if (document.visibilityState === 'visible') void check()
     }
     document.addEventListener('visibilitychange', back)

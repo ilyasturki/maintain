@@ -239,7 +239,8 @@
                 </div>
                 <p class="small q note">
                     Nothing goes online without your yes.
-                    {ai.connected ?
+                    {plan?.waits ? plan.waits
+                    : ai.connected ?
                         plan?.share && ai.dailyUsd === null ?
                             `${engine} spends at most ${plan.share}% of your week on it.`
                         :   `${engine} ${limitLine(ai)}.`

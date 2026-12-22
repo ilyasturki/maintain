@@ -1,6 +1,7 @@
 import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, isAbsolute } from 'node:path'
+import { BRAND } from '../core/brand.ts'
 import { UsageError, UserError } from '../core/errors.ts'
 import { appShare } from '../core/allowance.ts'
 import { type Db, openDb } from '../core/db.ts'
@@ -9,6 +10,7 @@ import type { Finding } from '../core/finding.ts'
 import { type Lane, laneOf } from '../core/focus.ts'
 import { addCopy, guessAddress, isAddress } from '../core/copies.ts'
 import { safeGitOut } from '../core/git.ts'
+import { isGloballyPaused } from '../core/meta.ts'
 import {
     type App,
     addApp,
@@ -27,7 +29,9 @@ import { findRepos } from '../daemon/discover.ts'
 import { DETECTORS } from '../detectors/index.ts'
 import { type Body, focusOf, freedomOf, textOf } from './actions.ts'
 import { aiOf, enginesOf } from './ai.ts'
+import { ended } from './headline.ts'
 import { projectOf, requireProject } from './home.ts'
+import { aiHold, holdWords, loadOutlook } from './outlook.ts'
 import type { FoundApp, Plan, PlanSentence, Project, Setup } from './product.ts'
 import type { QueryEnv } from './queries.ts'
 
@@ -244,10 +248,12 @@ export async function planOf(
     )
         throw new UsageError(NO_HISTORY)
     const app = findApp(env.db, real)
-    const [seen, stacks] = await Promise.all([
+    const [seen, stacks, outlook] = await Promise.all([
         lookAt(env, real),
         detectStacks(env.ctx, real),
+        loadOutlook(env),
     ])
+    const stopped = aiHold(env)
     const joining = app?.focus && !app.paused ? 0 : 1
     return {
         projectId: app?.id ?? null,
@@ -255,6 +261,12 @@ export async function planOf(
         focus,
         sentences: sentencesFor(focus, seen, stacks.length > 0).slice(0, 5),
         share: Math.round(appShare(env.db, joining)),
+        waits:
+            isGloballyPaused(env.db) ?
+                'Everything is paused. It starts once you resume.'
+            : !outlook.running ? `It starts once ${BRAND} is started.`
+            : stopped ? ended(holdWords(env, outlook, stopped))
+            : null,
     }
 }
 

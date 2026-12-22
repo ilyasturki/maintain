@@ -1,14 +1,14 @@
 <script lang="ts">
     import type { Home } from '../../../src/api/product.ts'
-    import { post } from '../lib/api.ts'
-    import { headline, outage, visit } from '../lib/headline.ts'
+    import { outage, visit } from '../lib/headline.ts'
     import { openSheet, router } from '../lib/router.svelte.ts'
-    import { Action, putHome, store } from '../lib/store.svelte.ts'
-    import { needing, stop } from '../lib/words.ts'
+    import { store } from '../lib/store.svelte.ts'
+    import { needing } from '../lib/words.ts'
     import Command from '../parts/Command.svelte'
     import Done from '../parts/Done.svelte'
     import How from '../parts/How.svelte'
     import Need from '../parts/Need.svelte'
+    import Resume from '../parts/Resume.svelte'
     import Sheet from '../parts/Sheet.svelte'
     import Win from '../parts/Win.svelte'
 
@@ -17,7 +17,7 @@
     let said = $derived(
         store.lost ?
             outage(store.lost, store.answeredAt, store.now)
-        :   headline(home, store.now),
+        :   home.status,
     )
     let needs = $derived(home.needsYou)
     let shown = $state<string | null>(null)
@@ -49,7 +49,6 @@
         : home.apps.length <= 9 ? 'some'
         : 'many',
     )
-    const resume = new Action()
     let calls = $derived(
         !store.lost
             && (needs.length > 0
@@ -78,26 +77,8 @@
             <Command command={said.command} />
             {@render since()}
         {/if}
-        {#if said.resume}
-            <button
-                class="btn solid"
-                disabled={resume.busy}
-                onclick={() =>
-                    resume.run(async () =>
-                        putHome(
-                            await post<'/api/home/resume'>(
-                                '/api/home/resume',
-                                null,
-                            ),
-                        ),
-                    )}
-            >
-                Resume
-            </button>
-            {#if resume.error}
-                <p class="wrong" role="alert">{stop(resume.error)}</p>
-            {/if}
-        {/if}
+        {#if !store.lost && home.status.running && home.status.paused}<Resume
+            />{/if}
     </div>
     <section class="wall {size}" aria-label="Your apps">
         {#each home.apps as app (app.id)}

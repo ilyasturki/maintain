@@ -8,14 +8,19 @@ import {
     getChange,
     lastQuestion,
 } from '../core/changes.ts'
+import { BRAND } from '../core/brand.ts'
 import type { Db } from '../core/db.ts'
 import { UserError } from '../core/errors.ts'
 import { type Finding, getFinding, mergeStillLive } from '../core/finding.ts'
 import { kindOf } from '../core/focus.ts'
+import { isGloballyPaused } from '../core/meta.ts'
+import { requireApp } from '../core/registry.ts'
 import type { ChangeState } from '../core/types.ts'
 import { ENDINGS } from '../fix/endings.ts'
 import { isLocked } from '../fix/lock.ts'
-import { type Outlook, loadOutlook } from './outlook.ts'
+import { nextCandidates } from '../fix/queue.ts'
+import { ended } from './headline.ts'
+import { type Outlook, holdWords, loadOutlook, whenIn } from './outlook.ts'
 import type { Change, ChangeSummary, Failure, Question } from './product.ts'
 import type { QueryEnv } from './queries.ts'
 import {
@@ -105,6 +110,7 @@ function lastMoved(db: Db, finding: Finding): string {
 
 // What the program will do with a failed change without being asked, null when nothing.
 function onItsOwn(
+    env: QueryEnv,
     outlook: Outlook,
     finding: Finding,
 ): Pick<Failure, 'next' | 'retryAt'> | null {
@@ -112,7 +118,14 @@ function onItsOwn(
     const next = outlook.look(finding)
     const again = 'It will try again by itself.'
     if (next.will === 'run') return { next: again, retryAt: null }
-    if (next.will === 'later') return { next: again, retryAt: next.until }
+    if (next.will === 'later')
+        return {
+            next:
+                next.until ?
+                    `It will try again by itself ${whenIn(env).at(next.until, env.ctx.now().getTime())}.`
+                :   again,
+            retryAt: next.until,
+        }
     if (next.will === 'never' || next.waitFor === 'answer') return null
     const waiting = {
         paused: 'It waits while this is paused.',
@@ -133,8 +146,44 @@ export function failureFor(
         state,
         change,
         listAttempts(env.db, finding.id).at(-1) ?? null,
-        state === 'failed' ? onItsOwn(outlook, finding) : null,
+        state === 'failed' ? onItsOwn(env, outlook, finding) : null,
     )
+}
+
+// What a change that has not started waits for, null once it has.
+function nextFor(
+    env: QueryEnv,
+    outlook: Outlook,
+    finding: Finding,
+    change: ChangeRow,
+    state: ChangeState,
+): string | null {
+    if (state !== 'planned') return null
+    if (isIdea(finding, change)) return 'An idea, waiting for your yes.'
+    if (!requireApp(env.db, finding.appId).focus)
+        return 'It waits until you choose a job for the app.'
+    const next = outlook.look(finding)
+    if (next.will === 'never') return 'It is not part of the job you chose.'
+    if (next.will === 'wait' && next.waitFor === 'paused')
+        return isGloballyPaused(env.db) ?
+                'In line. It starts once you resume.'
+            :   'In line. It starts once its app is no longer paused.'
+    if (!outlook.running) return `In line. It starts once ${BRAND} is started.`
+    if (next.will === 'wait')
+        return {
+            answer: 'It waits for your answer.',
+            'sign-in': `In line. It starts once you sign in to ${outlook.engine}.`,
+            sandbox: `In line. It starts once ${outlook.separation?.waits}.`,
+        }[next.waitFor as 'answer' | 'sign-in' | 'sandbox']
+    if (next.will === 'later') return ended(holdWords(env, outlook, next))
+    const [first] = nextCandidates(env.db, { app: finding.appId, orders: true })
+    return (
+            first === finding.id
+                && outlook.free
+                && !isWorkedOn(env, finding.appId)
+        ) ?
+            'It starts in a moment.'
+        :   'In line. It starts when its turn comes.'
 }
 
 export function summaryOf(
@@ -155,6 +204,7 @@ export function summaryOf(
         asked: change.asked !== null,
         canUndo: canUndo(env.db, finding, state, env.ctx.now()),
         failure: failureFor(env, finding, change, state, outlook),
+        next: nextFor(env, outlook, finding, change, state),
     }
 }
 

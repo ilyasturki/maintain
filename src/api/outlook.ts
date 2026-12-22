@@ -17,6 +17,7 @@ import { aiOf, engineName, spareEngine } from './ai.ts'
 import { daemonState } from './now.ts'
 import type { Ai } from './product.ts'
 import type { QueryEnv } from './queries.ts'
+import { type When, whenOf } from './when.ts'
 
 export type Later = Extract<Next, { will: 'later' }>
 
@@ -25,6 +26,8 @@ export type Outlook = {
     // Null when the app's code can be kept apart from the owner's files.
     separation: Separation | null
     running: boolean
+    // Whether one more app could be worked on right now.
+    free: boolean
     engine: string
     // What to do while the AI is signed out, said after "Waits until you".
     signIn: string
@@ -72,6 +75,7 @@ export async function loadOutlook(env: QueryEnv): Promise<Outlook> {
         signIn,
         separation,
         running: daemonState(env).running,
+        free: (env.runner?.working().length ?? 0) < settings.appsAtOnce,
         engine,
         freedomOf: (app) =>
             app.focus ?
@@ -101,26 +105,14 @@ export async function loadOutlook(env: QueryEnv): Promise<Outlook> {
     }
 }
 
-const pad = (n: number): string => String(n).padStart(2, '0')
+export const whenIn = (env: QueryEnv): When =>
+    whenOf(env.clock ?? { twelve: false })
 
-const dayOf = (at: Date): number =>
-    new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime()
-
-export function whenWords(iso: string, now: Date): string {
-    const at = new Date(iso)
-    const time = `at ${pad(at.getHours())}:${pad(at.getMinutes())}`
-    const days = Math.round((dayOf(at) - dayOf(now)) / 86_400_000)
-    if (days <= 0) return time
-    if (days === 1) return `tomorrow ${time}`
-    const day = at.toLocaleDateString(
-        'en-GB',
-        days < 7 ? { weekday: 'long' } : { day: 'numeric', month: 'long' },
-    )
-    return `${day} ${time}`
-}
+const whenWords = (env: QueryEnv, iso: string): string =>
+    whenIn(env).at(iso, env.ctx.now().getTime()).replace(/^on /, '')
 
 export function goesOn(env: QueryEnv, until: string | null): string {
-    const when = until && whenWords(until, env.ctx.now())
+    const when = until && whenWords(env, until)
     return when ? `goes on ${when}` : 'goes on as soon as it can'
 }
 
@@ -130,7 +122,7 @@ export function holdWords(
     held: Later,
 ): string {
     const { engine } = outlook
-    const when = held.until && whenWords(held.until, env.ctx.now())
+    const when = held.until && whenWords(env, held.until)
     const resumes = goesOn(env, held.until)
     switch (held.hold) {
         case 'tries':

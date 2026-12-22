@@ -86,7 +86,9 @@ test('a newcomer goes from nothing to an undone change, first run by keyboard al
     await page.getByRole('button', { name: 'Ask', exact: true }).click()
     await page.getByRole('link', { name: 'Follow it' }).click()
     await expect(heading(page, 'A list of what to water')).toBeVisible()
-    await expect(page.getByText('In line.')).toBeVisible()
+    await expect(
+        page.getByText(/^In line\.|^It starts in a moment\./),
+    ).toBeVisible()
 
     const project = await api<Project>(served, `/api/projects/${app?.id}`)
     const id = project.coming[0]?.id as string

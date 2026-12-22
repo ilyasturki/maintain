@@ -21,6 +21,7 @@ import type { QueryEnv } from './queries.ts'
 import { isPlain } from './sentences.ts'
 import { repositoriesOf } from './repositories.ts'
 import { addProject, setupOf, startSetup } from './setup.ts'
+import { CLOCK_HEADER, readClock } from './when.ts'
 
 const json = (body: unknown, status = 200): Response =>
     Response.json(body, { status, headers: { 'cache-control': 'no-store' } })
@@ -171,12 +172,16 @@ const HEADS = new Set([
 
 // Resolves to null when the address is not one of the product's.
 export async function productApi(
-    env: QueryEnv,
+    asked: QueryEnv,
     request: Request,
     url: URL,
     parts: string[],
 ): Promise<Response | null> {
     if (!HEADS.has(parts[0] ?? '')) return null
+    const env = {
+        ...asked,
+        clock: readClock(request.headers.get(CLOCK_HEADER)),
+    }
     try {
         const decoded = parts.map(decodeURIComponent)
         const response =

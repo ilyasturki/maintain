@@ -738,3 +738,66 @@ test('an unhealthy deploy is still online: it says so and can be undone, not ref
     expect((await s.send(`/changes/${id}/refuse`)).ok).toBe(false)
     expect((await s.send(`/changes/${id}/undo`)).ok).toBe(true)
 })
+
+test('an hour is written the way the reader’s device writes it, the same in every sentence', async () => {
+    const { db, base, post } = setup()
+    const { id } = await post<Change>('/projects/lunchbox/ask', {
+        text: 'Add a search box',
+    })
+    recordAllowance(db, {
+        engine: 'claude',
+        span: 'week',
+        usedPercent: 70,
+        spentUsd: null,
+        resetsAt: '2026-03-10T21:30:00.000Z',
+        readAt: NOW.toISOString(),
+    })
+    const says = async (clock: string): Promise<string[]> => {
+        const read = async <T>(path: string) =>
+            (await (
+                await fetch(`${base}/api${path}`, {
+                    headers: { 'x-clock': clock },
+                })
+            ).json()) as T
+        const { status } = await read<Home>('/home')
+        const project = await read<Project>('/projects/lunchbox')
+        const change = await read<Change>(`/changes/${id}`)
+        return [status.head, project.says ?? '', change.next ?? '']
+    }
+    for (const text of await says('12 America/New_York'))
+        expect(text).toMatch(/5:30 pm/)
+    for (const text of await says('24 Europe/Paris'))
+        expect(text).toContain('22:30')
+})
+
+test('pausing, resuming and changing an app are told to every open page', async () => {
+    const { db, post } = setup([update])
+    const told = () =>
+        db
+            .query<{ kind: string; app_id: string | null }, []>(
+                'SELECT kind, app_id FROM run_events ORDER BY id DESC LIMIT 1',
+            )
+            .get()
+    await post('/home/pause')
+    expect(told()).toEqual({ kind: 'state', app_id: null })
+    await post('/projects/lunchbox/pause')
+    expect(told()).toEqual({ kind: 'state', app_id: 'lunchbox' })
+})
+
+test('what is being worked on is never announced as next', async () => {
+    const { get, state } = setup([{ ...update, state: 'fixing' }, update])
+    const lock = acquireLock(join(state, 'work', 'lunchbox.lock'), NOW)
+    cleanups.push(() => lock?.release())
+    const { status } = await get<Home>('/home')
+    expect(status.next?.projectId).not.toBe('lunchbox')
+})
+
+test('a title typed by the owner stays while the work is done', async () => {
+    const { db, get, post } = setup()
+    const { id } = await post<Change>('/projects/lunchbox/ask', {
+        text: 'Add a search box',
+    })
+    db.query("UPDATE changes SET what = 'Search across menus'").run()
+    db.query("UPDATE findings SET state = 'fixing' WHERE id = ?").run(id)
+    expect((await get<Change>(`/changes/${id}`)).what).toBe('Add a search box')
+})

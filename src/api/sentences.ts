@@ -38,6 +38,9 @@ const firstSentence = (text: string): string =>
     /^.*?[.!?](?=\s|$)/s.exec(text.trim())?.[0].replace(/\s+/g, ' ') ?? ''
 
 export function whatOf(finding: Finding, change: ChangeRow): string {
+    // A title does not change under the eyes of who follows the work.
+    if (change.asked && ['open', 'queued', 'fixing'].includes(finding.state))
+        return finding.title
     if (change.what) return change.what
     if (change.asked) return finding.title
     return isPlain(finding.title) ? finding.title : WHAT[laneOf(finding)]

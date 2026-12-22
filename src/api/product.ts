@@ -31,7 +31,14 @@ export type NextItem = {
     sentence: string
 }
 
-export type Status = {
+// What a page says about the whole, with the command to run when there is one.
+export type Headline = {
+    head: string
+    line: string | null
+    command: string | null
+}
+
+export type Status = Headline & {
     running: boolean
     // Everything at once, not each app on its own.
     paused: boolean
@@ -116,6 +123,8 @@ export type ChangeSummary = {
     asked: boolean
     canUndo: boolean
     failure: Failure | null
+    // One sentence on what comes next, or what it waits for; null when nothing does.
+    next: string | null
 }
 
 export type Home = {
@@ -129,6 +138,8 @@ export type Home = {
 }
 
 export type Project = ProjectCard & {
+    // One sentence on what it does now, or what it waits for; null without a job.
+    says: string | null
     rules: string[]
     pausedAt: Iso | null
     startedAt: Iso | null
@@ -211,6 +222,8 @@ export type Plan = {
     focus: Focus
     sentences: PlanSentence[]
     share: number | null
+    // Why nothing would start right away, null when it would.
+    waits: string | null
 }
 
 export type FoundApp = {

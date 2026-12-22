@@ -297,6 +297,36 @@ test.each(
         if (condition === 'limit with no reset time')
             expect(home.ai.resetsAt).toBeNull()
 
+        // Whatever stands in the way is said by every page, with nothing promised before it.
+        const says = shown.next ?? ''
+        if (condition === 'all paused') {
+            expect(home.status.head).toBe('Paused by you.')
+            expect(project.says).toBe('It goes on once you resume.')
+            if (state === 'planned') expect(says).toContain('once you resume')
+        }
+        if (condition === 'app paused') {
+            expect(project.says).toStartWith('Paused by you')
+            if (state === 'planned')
+                expect(says).toContain('once its app is no longer paused')
+        }
+        if (condition === 'signed out') {
+            expect(home.status.head).toBe('Claude is not connected.')
+            if (state === 'planned') {
+                expect(project.says).toBe('Waits until you sign in to Claude.')
+                expect(says).toContain('once you sign in to Claude')
+            }
+        }
+        if (words && state === 'planned')
+            for (const text of [project.says, says]) expect(text).toMatch(words)
+        if (/reset|limit|share/.test(condition)) {
+            expect(home.status.head).toStartWith('Claude is stopped')
+            if (state === 'refused')
+                expect(project.says).toMatch(/Claude reached/)
+        }
+        if (shown.state !== 'planned') expect(shown.next).toBeNull()
+        if (condition === 'no job' && state === 'planned')
+            expect(says).toBe('It waits until you choose a job for the app.')
+
         const coming = project.coming.some((c) => c.id === w.id)
         const now = await w.takes(NOW)
         if (condition === 'no job' && !orders.has(state)) {
@@ -305,6 +335,7 @@ test.each(
         }
         if (orders.has(state)) expect(now).toBe(true)
         if (card?.line === 'Nothing to do right now') expect(now).toBe(false)
+        if (/in a moment/.test(says)) expect(now).toBe(true)
         let taken = now
         for (const time of new Set(promises))
             if (time === null) {

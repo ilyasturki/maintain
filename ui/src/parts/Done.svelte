@@ -2,7 +2,7 @@
     import type { ChangeSummary } from '../../../src/api/product.ts'
     import { on, post } from '../lib/api.ts'
     import { Action, reload, store } from '../lib/store.svelte.ts'
-    import { ENDED, at, capital, moment, stop } from '../lib/words.ts'
+    import { ENDED, capital, moment, stop } from '../lib/words.ts'
 
     type Props = { change: ChangeSummary; name?: string | null }
     let { change, name = null }: Props = $props()
@@ -27,9 +27,7 @@
     {#if change.failure}
         <p class="small q">
             {stop(change.failure.sentence)}
-            {change.failure.retryAt ?
-                `It will try again ${at(change.failure.retryAt, store.now)}.`
-            :   ''}
+            {change.failure.retryAt ? change.failure.next : ''}
         </p>
     {:else if ENDED[change.state]}
         <p class="small q">{ENDED[change.state]}.</p>

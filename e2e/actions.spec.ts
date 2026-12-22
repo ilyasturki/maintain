@@ -252,7 +252,9 @@ test('asking, refusing an idea and reading what was done', async ({
     await page.goto(`${served.url}${lunchbox}`)
     await page.getByLabel('Ask for something').fill('Print the week')
     await page.getByLabel('Ask for something').press('Enter')
-    await expect(page.getByText('Added to Coming up.')).toBeVisible()
+    await expect(
+        page.getByText(/^In line\.|^It starts in a moment\./),
+    ).toBeVisible()
     expect((await project('lunchbox')).coming.map((c) => c.what)).toContain(
         'Print the week',
     )
@@ -292,7 +294,9 @@ test('a change that did not work can be tried again', async ({
     await page.goto(`${served.url}/#/changes/${served.ids.tried}`)
     await expect(page.getByText('Nothing was changed.')).toBeVisible()
     await page.getByRole('button', { name: 'Try again' }).click()
-    await expect(page.getByText('In line.')).toBeVisible()
+    await expect(
+        page.getByText(/^In line\.|^It starts in a moment\./),
+    ).toBeVisible()
     expect(
         (await api<Change>(served, `/api/changes/${served.ids.tried}`)).failure,
     ).toBeNull()
@@ -454,7 +458,9 @@ test('a container that cannot keep the work apart gets its options to copy', asy
                 status: {
                     ...body.status,
                     stoppedBecause: 'blocked',
-                    sentence: `No change can be made yet: this container is not allowed to keep the work away from your files. Create it again with these options of docker run: ${options}`,
+                    head: 'No change can be made yet.',
+                    line: 'This container is not allowed to keep the work away from your files. Create it again with these options of docker run:',
+                    command: options,
                 },
             },
         })

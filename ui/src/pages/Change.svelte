@@ -5,7 +5,6 @@
     import { Action, isIdea, loadHome, store } from '../lib/store.svelte.ts'
     import {
         STEPS,
-        at,
         capital,
         lasting,
         moment,
@@ -84,7 +83,8 @@
     )
     let proven = $derived((change?.checks ?? []).map(small).join(', '))
     let headline = $derived.by((): string => {
-        if (!change) return ''
+        if (!change || (store.lost && (moving || change.state === 'planned')))
+            return ''
         const now = store.now
         if (change.delivery && change.state !== 'failed')
             return change.delivery.state === 'failed' && change.failure ?
@@ -92,9 +92,7 @@
                 :   change.delivery.sentence
         switch (change.state) {
             case 'planned':
-                return idea ?
-                        'An idea, waiting for your yes.'
-                    :   'In line. It starts when its turn comes.'
+                return change.next ?? ''
             case 'question':
                 return change.question?.text ?? ''
             case 'going-online':
@@ -183,7 +181,7 @@
                                             , done
                                         </span>{/if}
                                 </span>
-                                {#if place === current && change.stepStartedAt}
+                                {#if place === current && change.stepStartedAt && making}
                                     <span class="small q">
                                         {lasting(
                                             change.stepStartedAt,
@@ -200,9 +198,9 @@
                             </li>{/each}
                     </ul>
                 {:else}
-                    <p role="status" class:ask={change.state === 'question'}>
-                        {headline}
-                    </p>
+                    {#if change.state !== 'question' || store.lost}
+                        <p role="status">{headline}</p>
+                    {/if}
                     {#if change.failure}
                         <p class="q">
                             {(
@@ -212,9 +210,7 @@
                             ) ?
                                 stop(change.failure.sentence)
                             :   ''}
-                            {change.failure.retryAt ?
-                                `It will try again by itself ${at(change.failure.retryAt, store.now)}.`
-                            :   stop(change.failure.next)}
+                            {store.lost ? '' : stop(change.failure.next)}
                         </p>
                     {:else if change.delivery?.note}
                         <p class="q">{stop(change.delivery.note)}</p>
@@ -239,6 +235,7 @@
                 {#if !store.lost && !moving}
                     <div class="decide">
                         {#if change.state === 'question' && change.question}
+                            <p class="ask" role="status">{headline}</p>
                             <div class="answers">
                                 {#each change.question.options as option (option)}
                                     <button
@@ -528,6 +525,10 @@
         background: var(--raised);
         box-shadow: 0 -1px 0 var(--line);
     }
+    .decide:has(.ask) {
+        max-height: 75dvh;
+        overflow-y: auto;
+    }
     .acts {
         display: flex;
         gap: 10px;
@@ -606,7 +607,9 @@
             grid-column: 2;
             grid-row: 3;
         }
-        .decide {
+        .decide,
+        .decide:has(.ask) {
+            max-height: none;
             position: static;
             margin: 0;
             padding: 0;

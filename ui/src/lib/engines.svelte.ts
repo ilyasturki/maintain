@@ -1,6 +1,6 @@
 import type { EngineChoice } from '../../../src/api/product.ts'
 import { get, post } from './api.ts'
-import { Action, loadHome } from './store.svelte.ts'
+import { Action, loadHome, store } from './store.svelte.ts'
 
 const EVERY_MS = 3000
 
@@ -9,13 +9,15 @@ export class Engines {
     readonly choosing = new Action()
 
     watch(): () => void {
-        const read = (): void =>
-            void get<EngineChoice[]>('/api/ai').then(
-                (list) => (this.list = list),
-                () => {},
-            )
-        read()
-        const timer = setInterval(read, EVERY_MS)
+        const read = async (): Promise<void> => {
+            this.list = await get<EngineChoice[]>('/api/ai')
+            const ai = store.home?.ai
+            const now = this.list.find((one) => one.engine === ai?.engine)
+            if (now && now.connected !== ai?.connected) await loadHome()
+        }
+        const look = (): void => void read().catch(() => {})
+        look()
+        const timer = setInterval(look, EVERY_MS)
         return () => clearInterval(timer)
     }
 

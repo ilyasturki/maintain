@@ -243,3 +243,104 @@ test('no page speaks of the inside', async ({ page, start }) => {
         expect(await page.locator('body').innerText()).not.toMatch(words)
     }
 })
+
+const LIMIT = /Claude reached the 60% you allow, goes on \w+day at \d+:\d+/
+const TRUE_EVERYWHERE: [string, World, RegExp | null, RegExp, RegExp][] = [
+    [
+        'stopped at the allowance',
+        { allowance: allowance(64), working: [] },
+        null,
+        LIMIT,
+        LIMIT,
+    ],
+    [
+        'signed out',
+        { ai: 'out', working: [] },
+        /Claude is not connected\..*claude auth login/s,
+        /Waits until you sign in to Claude\./,
+        /It starts once you sign in to Claude\./,
+    ],
+    [
+        'paused',
+        { paused: true, working: [] },
+        /Paused by you\..*Resume/s,
+        /It goes on once you resume\./,
+        /It starts once you resume\./,
+    ],
+    [
+        'the service stopped',
+        { running: false, working: [] },
+        /Stopped\..*maintain start/s,
+        /It goes on once maintain is started\./,
+        /It starts once maintain is started\./,
+    ],
+]
+for (const [name, world, notice, onApp, onChange] of TRUE_EVERYWHERE)
+    test(`an app and a change tell the same truth as home: ${name}`, async ({
+        page,
+        start,
+    }) => {
+        const served = await start(house(world))
+        const response = await page.request.post(
+            `${served.url}/api/projects/lunchbox/ask`,
+            {
+                headers: { 'x-maintain': '1', origin: served.url },
+                data: { text: 'Print the week' },
+            },
+        )
+        const { id } = (await response.json()) as { id: string }
+        for (const [path, says] of [
+            ['apps/lunchbox', onApp],
+            [`changes/${id}`, onChange],
+        ] as const) {
+            await page.goto('about:blank')
+            await page.goto(`${served.url}/#/${path}`)
+            await expect(page.getByRole('main')).toContainText(says)
+            const told = page.locator('.notice')
+            if (notice) await expect(told).toContainText(notice)
+            else await expect(told).toHaveCount(0)
+            await noSideways(page)
+        }
+    })
+
+test('clocks stop when nobody answers any more', async ({ page, start }) => {
+    const served = await start(house())
+    await page.goto(`${served.url}/#/changes/${served.ids.working}`)
+    const current = page.locator('[aria-current=step]')
+    await expect(current).toContainText('min')
+    await served.stopServer()
+    await expect(page.locator('.notice')).toContainText('no longer answers')
+    await expect(current).not.toContainText('min')
+    await page.goto('about:blank')
+})
+
+test('on the smallest phone a question is on screen with its answers', async ({
+    page,
+    start,
+}) => {
+    const served = await start(house())
+    await page.setViewportSize({ width: 320, height: 640 })
+    await page.goto(`${served.url}/#/changes/${served.ids.question}`)
+    await expect(page.locator('.ask')).toBeInViewport({ ratio: 1 })
+    await expect(
+        page.getByRole('button', { name: 'Refuse it' }),
+    ).toBeInViewport({ ratio: 1 })
+})
+
+test('resuming from another window opens the shutter of an app page', async ({
+    page,
+    start,
+}) => {
+    const served = await start(house({ paused: true, working: [] }))
+    await page.goto(`${served.url}/#/apps/lunchbox`)
+    await expect(page.locator('.window')).toHaveAttribute('data-look', 'closed')
+    await page.request.post(`${served.url}/api/home/resume`, {
+        headers: { 'x-maintain': '1', origin: served.url },
+    })
+    await expect(page.locator('.window')).toHaveAttribute(
+        'data-look',
+        'dimmed',
+        { timeout: 5000 },
+    )
+    await expect(page.locator('.notice')).toHaveCount(0)
+})

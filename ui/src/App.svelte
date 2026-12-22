@@ -1,7 +1,7 @@
 <script lang="ts">
     import { onMount, tick } from 'svelte'
     import { BRAND } from '../../src/core/brand.ts'
-    import { headline, outage } from './lib/headline.ts'
+    import { outage } from './lib/headline.ts'
     import { openSheet, replace, router, watch } from './lib/router.svelte.ts'
     import { follow, store } from './lib/store.svelte.ts'
     import { engineName, planName } from './lib/words.ts'
@@ -11,6 +11,7 @@
     import Start from './pages/Start.svelte'
     import AiSheet from './parts/AiSheet.svelte'
     import Command from './parts/Command.svelte'
+    import Resume from './parts/Resume.svelte'
 
     onMount(() => {
         const stops = [follow(), watch()]
@@ -26,12 +27,20 @@
     let home = $derived(store.home)
     let empty = $derived(home?.status.stoppedBecause === 'no-app')
     let waiting = $derived(home?.needsYou.length ?? 0)
+    // What stops everything is said on every page; the first run asks for the sign-in itself.
+    let stopped = $derived(
+        home !== null
+            && (home.status.paused
+                || !home.status.running
+                || home.status.stoppedBecause === 'blocked'
+                || (home.status.stoppedBecause === 'no-ai'
+                    && route.page !== 'start')),
+    )
     let notice = $derived(
         store.lost ?
             outage(store.lost, home ? store.answeredAt : null, store.now)
-        : home && (!home.status.running || home.status.paused) ?
-            headline(home, store.now)
-        :   null,
+        : stopped && home ? home.status
+        : null,
     )
 
     $effect(() => {
@@ -77,7 +86,11 @@
     {#if notice && route.page !== 'home'}
         <div class="notice" role="status">
             <p><b>{notice.head}</b> {notice.line}</p>
-            {#if notice.command}<Command command={notice.command} />{/if}
+            {#if notice.command}
+                <Command command={notice.command} />
+            {:else if !store.lost && home.status.running && home.status.paused}
+                <Resume />
+            {/if}
         </div>
     {/if}
     {#if route.page === 'app'}
