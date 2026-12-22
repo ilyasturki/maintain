@@ -7,9 +7,13 @@ const DOCKER =
     '--security-opt seccomp=unconfined --security-opt systempaths=unconfined'
 const APPARMOR = '--security-opt apparmor=unconfined'
 
+// The kernel refuses some of these files to a read (EINVAL without AppArmor).
+const textOf = (ctx: Ctx, path: string): Promise<string | null> =>
+    ctx.readFile(path).catch(() => null)
+
 const inContainer = async (ctx: Ctx): Promise<boolean> =>
-    (await ctx.readFile('/.dockerenv')) !== null
-    || (await ctx.readFile('/run/.containerenv')) !== null
+    (await textOf(ctx, '/.dockerenv')) !== null
+    || (await textOf(ctx, '/run/.containerenv')) !== null
 
 export async function separationTrouble(ctx: Ctx): Promise<Separation> {
     const installed = await ctx
@@ -23,7 +27,7 @@ export async function separationTrouble(ctx: Ctx): Promise<Separation> {
         }
     if (await inContainer(ctx)) {
         const armored = /docker-default|containers-default/.test(
-            (await ctx.readFile('/proc/self/attr/current')) ?? '',
+            (await textOf(ctx, '/proc/self/attr/current')) ?? '',
         )
         return {
             now: `this container is not allowed to keep the work away from your files. Create it again with these options of docker run: ${DOCKER}${armored ? ` ${APPARMOR}` : ''}`,
@@ -32,7 +36,8 @@ export async function separationTrouble(ctx: Ctx): Promise<Separation> {
     }
     const restricted =
         (
-            await ctx.readFile(
+            await textOf(
+                ctx,
                 '/proc/sys/kernel/apparmor_restrict_unprivileged_userns',
             )
         )?.trim() === '1'

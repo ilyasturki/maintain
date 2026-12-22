@@ -34,6 +34,17 @@ test('in a container the exact options are named, AppArmor’s where it holds', 
     ).toEndWith(`${options} --security-opt apparmor=unconfined`)
 })
 
+test('a system file the kernel refuses to read is no error', async () => {
+    const refusing: Ctx = {
+        ...machine(true),
+        readFile: async (path) => {
+            if (path === '/.dockerenv') return ''
+            throw new Error('EINVAL: invalid argument, read')
+        },
+    }
+    expect(await said(refusing)).toContain('docker run')
+})
+
 test('on a computer that restricts it, the command that allows it is given', async () => {
     expect(
         await said(
