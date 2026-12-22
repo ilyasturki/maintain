@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import type { Ctx } from './ctx.ts'
+import { keepInside } from './inside.ts'
 
 // Homepage fields often point at the code or the package, not at the running app.
 const NOT_THE_APP =
@@ -19,7 +20,8 @@ export async function guessUrl(
     root: string,
     homepage?: string | null,
 ): Promise<string | null> {
-    const read = (file: string) => ctx.readFile(join(root, file))
+    const read = (file: string) =>
+        keepInside(ctx, root).readFile(join(root, file))
     const given = webAddress(homepage)
     if (given) return given
     for (const file of [

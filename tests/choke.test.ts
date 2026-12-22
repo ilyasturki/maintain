@@ -1,10 +1,11 @@
 import { afterEach, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, symlinkSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { untrusted } from '../src/agent/untrusted.ts'
 import { fixPrompt } from '../src/agent/prompt.ts'
-import { isRepoPath, resolveInside } from '../src/core/inside.ts'
+import { realCtx } from '../src/core/ctx.ts'
+import { isRepoPath, keepInside, resolveInside } from '../src/core/inside.ts'
 import {
     isBranchName,
     isFlakeInput,
@@ -136,6 +137,23 @@ test('paths are checked in one place, and a link out of the clone is refused', (
     expect(resolveInside(root, 'src/new.ts')).toContain('/src/new.ts')
     expect(resolveInside(root, 'link/new.ts')).toBeNull()
     expect(resolveInside(root, '../x')).toBeNull()
+})
+
+test('a link that a change brought in never opens a file outside the app', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'choke-root-'))
+    const outside = mkdtempSync(join(tmpdir(), 'choke-out-'))
+    writeFileSync(join(outside, 'token'), 'CANARY')
+    mkdirSync(join(root, 'docs'))
+    writeFileSync(join(root, 'docs', 'a.md'), 'inside')
+    symlinkSync(join(outside, 'token'), join(root, 'package.json'))
+    symlinkSync(outside, join(root, 'src'))
+    symlinkSync('docs/a.md', join(root, 'README.md'))
+    const ctx = keepInside(realCtx({ quiet: true }), root)
+    const read = (file: string) => ctx.readFile(join(root, file))
+    expect(await read('package.json')).toBeNull()
+    expect(await read('src/token')).toBeNull()
+    expect(await read('gone')).toBeNull()
+    expect(await read('README.md')).toBe('inside')
 })
 
 test('one secret module redacts, detects and recognises secret file names', () => {

@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import type { Ctx } from './ctx.ts'
 import { GLOBAL_SECTIONS, REPO_SECTIONS, parseSections } from './settings.ts'
 import { fail, isTable, parseToml, rejectUnknown } from './toml.ts'
+import { keepInside } from './inside.ts'
 import type { App } from './registry.ts'
 import { clampDeps, clampFix, clampPolicy } from './ceiling.ts'
 import { freedomOfMode } from './focus.ts'
@@ -344,7 +345,7 @@ export async function loadConfigs(
     const globalFile = join(configDirectory, 'config.toml')
     const globalText = await ctx.readFile(globalFile)
     const repoFile = join(app.path, '.maintain.toml')
-    const repoText = await ctx.readFile(repoFile)
+    const repoText = await keepInside(ctx, app.path).readFile(repoFile)
     const global =
         globalText === null ?
             { policy: {}, fix: {} }

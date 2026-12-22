@@ -9,6 +9,7 @@ import {
     upsertDetected,
 } from './finding.ts'
 import { safeGit } from './git.ts'
+import { keepInside } from './inside.ts'
 import type { App } from './registry.ts'
 import { FIXES, SEVERITIES, type Watcher } from './types.ts'
 
@@ -91,6 +92,7 @@ export async function scan(
 ): Promise<RunSummary[]> {
     const summaries: RunSummary[] = []
     for (const app of apps) {
+        const inApp = keepInside(ctx, app.path)
         let quiet: boolean | undefined
         for (const detector of options.detectors) {
             if (
@@ -99,7 +101,7 @@ export async function scan(
             )
                 continue
             if (!detector.applies(app)) continue
-            if (detector.active && !(await detector.active(app, ctx))) {
+            if (detector.active && !(await detector.active(app, inApp))) {
                 resolveMissing(db, app.id, detector.id, new Set(), ctx.now())
                 continue
             }
@@ -147,7 +149,7 @@ async function runDetector(
     }
     try {
         const reported = await withTimeout(
-            detector.run(app, ctx, knownFor(db, app)),
+            detector.run(app, keepInside(ctx, app.path), knownFor(db, app)),
             timeoutMs,
             detector.id,
         )
