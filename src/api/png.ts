@@ -46,7 +46,8 @@ function decode(bytes: Buffer): Image | null {
         const height = bytes.readUInt32BE(20)
         const size = CHANNELS[bytes[25] as number]
         const plain = bytes[24] === 8 && bytes[28] === 0
-        if (!size || !plain || width * height > MAX_PIXELS) return null
+        const pixels = width * height
+        if (!size || !plain || !pixels || pixels > MAX_PIXELS) return null
         const parts: Buffer[] = []
         for (let at = 8; at + 8 <= bytes.length;) {
             const length = bytes.readUInt32BE(at)

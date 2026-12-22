@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { deflateSync } from 'node:zlib'
 import { seenOf } from '../src/api/pictures.ts'
 import { changedIn } from '../src/api/png.ts'
 import { type Shape, drawn } from './drawn.ts'
@@ -85,4 +86,22 @@ test('pictures that cannot be read or compared are shown whole', () => {
     const cut = page(button).subarray(0, 200)
     expect(seen(cut, page())).toMatchObject({ spot: null, same: false })
     expect(seenOf('/nowhere', 'a.png', 'b.png').before).not.toBeNull()
+})
+
+test('a picture that claims no width is never unpacked', () => {
+    const empty = (height: number) => {
+        const picture = Buffer.from(page())
+        picture.writeUInt32BE(0, 16)
+        picture.writeUInt32BE(height, 20)
+        const packed = deflateSync(Buffer.alloc(height))
+        const chunk = Buffer.alloc(packed.length + 12)
+        chunk.writeUInt32BE(packed.length, 0)
+        chunk.write('IDAT', 4, 'latin1')
+        packed.copy(chunk, 8)
+        return Buffer.concat([picture.subarray(0, 33), chunk])
+    }
+    expect(changedIn(empty(500), empty(500))).toBe('same')
+    expect(changedIn(empty(500), empty(501))).toBeNull()
+    const other = Buffer.concat([empty(500), Buffer.alloc(1)])
+    expect(changedIn(empty(500), other)).toBeNull()
 })
