@@ -1,3 +1,4 @@
+import type { Separation } from '../fix/separation.ts'
 import { aiStop, stopPercent } from '../core/allowance.ts'
 import { ConfigError } from '../core/errors.ts'
 import type { Finding } from '../core/finding.ts'
@@ -20,7 +21,8 @@ export type Later = Extract<Next, { will: 'later' }>
 
 export type Outlook = {
     ai: Ai
-    sandboxed: boolean
+    // Null when the app's code can be kept apart from the owner's files.
+    separation: Separation | null
     running: boolean
     engine: string
     look(finding: Finding): Next
@@ -31,7 +33,7 @@ export type Outlook = {
 type Terms = { app: App; policy: Policy; limits: FixLimits }
 
 export async function loadOutlook(env: QueryEnv): Promise<Outlook> {
-    const [{ ai, sandboxed }, settings] = await Promise.all([
+    const [{ ai, separation }, settings] = await Promise.all([
         aiOf(env),
         loadGlobalSettings(env.ctx, env.configDir),
     ])
@@ -58,7 +60,7 @@ export async function loadOutlook(env: QueryEnv): Promise<Outlook> {
     )
     return {
         ai,
-        sandboxed,
+        separation,
         running: daemonState(env).running,
         engine: engineName(ai.engine),
         freedomOf: (app) =>
@@ -82,7 +84,7 @@ export async function loadOutlook(env: QueryEnv): Promise<Outlook> {
                     force: finding.intent === 'fix',
                     review: settings.review,
                     signedIn: ai.connected,
-                    sandboxed,
+                    sandboxed: separation === null,
                 },
             )
         },

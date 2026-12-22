@@ -31,6 +31,12 @@ if (!key) throw new Error('SHOP_API_KEY is not set')
 console.log('key', key)
 ${SERVER}`
 
+const write = (content: string) =>
+    scriptedEngine(async (_, hand) => {
+        await hand('write', { path: 'server.js', content })
+        return {}
+    })
+
 async function shop(server: string): Promise<World> {
     const w = await makeWorld({
         detectors: [],
@@ -72,11 +78,6 @@ sandboxed(
             'It does not start: there is a mistake in its code.',
         )
 
-        const write = (content: string) =>
-            scriptedEngine(async (_, hand) => {
-                await hand('write', { path: 'server.js', content })
-                return {}
-            })
         w.env.engine = write(`${SERVER}// still broken\n}}`)
         expect((await attemptFix(w.env, finding!.id)).status).not.toBe(
             'proposed',

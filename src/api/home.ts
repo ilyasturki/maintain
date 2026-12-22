@@ -337,7 +337,8 @@ function restingLine(env: QueryEnv, outlook: Outlook, app: App): string {
     if (first) return `Next: ${first.what}`
     if (waitsFor(queue, 'sign-in'))
         return `Waits until you sign in to ${outlook.engine}`
-    if (waitsFor(queue, 'sandbox')) return 'Waits until bubblewrap is installed'
+    if (waitsFor(queue, 'sandbox'))
+        return `Waits until ${outlook.separation?.waits}`
     const held = soonest(holdsOf(queue)) ?? partHold(env, app)
     if (held) return holdWords(env, outlook, held)
     if (kindsFor(app.focus).length > 0 && !outlook.ai.connected)
@@ -443,7 +444,7 @@ function stopOf(
     const reason: StoppedBecause | null =
         started.length === 0 ? 'no-app'
         : awake.length === 0 ? 'paused'
-        : !outlook.sandboxed ? 'blocked'
+        : outlook.separation ? 'blocked'
         : !outlook.ai.connected ? 'no-ai'
         : aiHold(env) ? 'limit'
         : idle && (found.daily || found.part) ? 'spent'
@@ -472,7 +473,7 @@ function statusSentence(
                 'Paused by you. Your last order is being carried out'
             :   'Paused by you'
     if (stop.reason === 'blocked')
-        return 'No change can be made yet: install bubblewrap, which keeps the work away from your files'
+        return `No change can be made yet: ${outlook.separation?.now}`
     if (now.length > 0) {
         const apps = new Set(now.map((item) => item.projectId)).size
         const working = `Working on ${count(apps, 'app', 'apps')}`

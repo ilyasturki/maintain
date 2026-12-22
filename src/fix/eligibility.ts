@@ -265,7 +265,7 @@ export function nextStep(
             reason: 'this app has used its share of the week',
         })
     if (conditions.sandboxed === false)
-        return waits('sandbox', 'bubblewrap is missing')
+        return waits('sandbox', 'bubblewrap cannot be used here')
     if (usesAi(finding) && conditions.signedIn === false)
         return waits('sign-in', 'the AI is not signed in')
     // The one that ends last decides when the work goes on.

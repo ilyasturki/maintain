@@ -19,6 +19,7 @@ import { UsageError } from '../core/errors.ts'
 import { AGENT_MODEL } from '../fix/attempt.ts'
 import { loadGlobalSettings } from '../daemon/global.ts'
 import { sandboxRefusal } from '../fix/sandbox.ts'
+import { type Separation, separationTrouble } from '../fix/separation.ts'
 import { fixEnv } from './now.ts'
 import type { Body } from './actions.ts'
 import type { Ai, EngineChoice } from './product.ts'
@@ -26,16 +27,21 @@ import type { QueryEnv } from './queries.ts'
 
 const FRESH_MS = 60_000
 
-const sandboxes = new WeakMap<Db, { at: number; refused: Promise<boolean> }>()
+const separations = new WeakMap<
+    Db,
+    { at: number; found: Promise<Separation | null> }
+>()
 
-function sandboxed(env: QueryEnv): Promise<boolean> {
+function separation(env: QueryEnv): Promise<Separation | null> {
     const now = env.ctx.now().getTime()
-    const known = sandboxes.get(env.db)
-    if (known && now - known.at < FRESH_MS) return known.refused
-    const refused = sandboxRefusal(fixEnv(env)).then((why) => why === null)
-    sandboxes.set(env.db, { at: now, refused })
-    refused.catch(() => sandboxes.delete(env.db))
-    return refused
+    const known = separations.get(env.db)
+    if (known && now - known.at < FRESH_MS) return known.found
+    const found = sandboxRefusal(fixEnv(env)).then((why) =>
+        why === null ? null : separationTrouble(env.ctx),
+    )
+    separations.set(env.db, { at: now, found })
+    found.catch(() => separations.delete(env.db))
+    return found
 }
 
 const engineEnv = (env: QueryEnv): EngineEnv => ({
@@ -73,13 +79,13 @@ export async function enginesOf(env: QueryEnv): Promise<EngineChoice[]> {
 
 export async function aiOf(
     env: QueryEnv,
-): Promise<{ ai: Ai; sandboxed: boolean }> {
+): Promise<{ ai: Ai; separation: Separation | null }> {
     const asked = engineEnv(env)
     const id = await chosenId(asked)
-    const [status, engine, safe] = await Promise.all([
+    const [status, engine, apart] = await Promise.all([
         statusOf(asked, id),
         engineNamed(asked, id),
-        sandboxed(env),
+        separation(env),
     ])
     const now = env.ctx.now()
     const week = readAllowance(env.db, 'week', now, id)
@@ -87,7 +93,7 @@ export async function aiOf(
     const keyed = status.billing === 'key'
     const { ai } = await loadGlobalSettings(env.ctx, env.configDir)
     return {
-        sandboxed: safe,
+        separation: apart,
         ai: {
             ...describe(status),
             model: engine.model?.(AGENT_MODEL) ?? AGENT_MODEL,

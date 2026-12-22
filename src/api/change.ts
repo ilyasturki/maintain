@@ -114,7 +114,7 @@ function onItsOwn(
     const waiting = {
         paused: 'It waits while this is paused.',
         'sign-in': `Sign in to ${outlook.engine}, and it goes on by itself.`,
-        sandbox: 'It waits until bubblewrap is installed.',
+        sandbox: `It waits until ${outlook.separation?.waits}.`,
     }
     return { next: waiting[next.waitFor], retryAt: null }
 }
