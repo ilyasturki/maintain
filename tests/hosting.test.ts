@@ -10,14 +10,52 @@ afterEach(async () => {
     for (const clean of cleanups.splice(0).toReversed()) await clean()
 })
 
-const FAKE_AI = `#!/bin/sh
-case "$1 $2" in
-  "--version "*) echo "2.1.0 (Claude Code)";;
-  "auth status") echo '{"loggedIn":true,"authMethod":"claude.ai"}';;
-  "-p /usage") echo '{}';;
-  *) echo "hello from the build" > greeting.txt
-     echo '{"type":"result","is_error":false,"session_id":"s","total_cost_usd":0.01,"structured_output":{"status":"fixed","summary":"The greeting says more.","filesChanged":["greeting.txt"],"commandsRun":[]}}';;
-esac
+const FAKE_AI = `
+const args = process.argv.slice(2)
+const say = (answer) => console.log(JSON.stringify(answer))
+const text = 'hello from the build\\n'
+const at = args.indexOf('--mcp-config')
+const given = at < 0 ? '{}' : args[at + 1]
+if (args[0] === '--version') console.log('2.1.0 (Claude Code)')
+else if (args[0] === 'auth') say({ loggedIn: true, authMethod: 'claude.ai' })
+else if (args[1] === '/usage') say({})
+else {
+    const server = Object.values(JSON.parse(given).mcpServers ?? {})[0]
+    if (server)
+        await fetch(server.url, {
+            method: 'POST',
+            headers: {
+                'content-type': 'application/json',
+                accept: 'application/json, text/event-stream',
+                authorization: server.headers.Authorization.replace(
+                    /\\$\\{(\\w+)\\}/,
+                    (_, name) => process.env[name],
+                ),
+            },
+            body: JSON.stringify({
+                jsonrpc: '2.0',
+                id: 1,
+                method: 'tools/call',
+                params: {
+                    name: 'write',
+                    arguments: { path: 'greeting.txt', content: text },
+                },
+            }),
+        })
+    else await Bun.write('greeting.txt', text)
+    say({
+        type: 'result',
+        is_error: false,
+        session_id: 's',
+        total_cost_usd: 0.01,
+        structured_output: {
+            status: 'fixed',
+            summary: 'The greeting says more.',
+            filesChanged: ['greeting.txt'],
+            commandsRun: [],
+        },
+    })
+}
 `
 
 async function eventually<T>(read: () => Promise<T | null>): Promise<T> {
@@ -46,7 +84,11 @@ test('one program: an app added by its address, built on, put online, then moved
     )
     const remote = repo.remotePath as string
     const bin = join(data, 'claude')
-    writeFileSync(bin, FAKE_AI)
+    writeFileSync(join(data, 'ai.js'), FAKE_AI)
+    writeFileSync(
+        bin,
+        `#!/bin/sh\nexec '${process.execPath}' '${join(data, 'ai.js')}' "$@"\n`,
+    )
     chmodSync(bin, 0o755)
     mkdirSync(join(data, 'config/maintain'), { recursive: true })
     writeFileSync(
