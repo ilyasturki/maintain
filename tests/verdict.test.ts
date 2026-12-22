@@ -53,8 +53,9 @@ test('they agree on a recipe fix whose proof is weak: both say it only waits', a
     expect(summaryAlone).toEqual({})
 })
 
-test('they agree that a fix written by an agent never merges alone', async () => {
+test('they agree that a fix written by an agent waits when agentAutoMerge is off', async () => {
     const w = await world({
+        globalConfig: '[policy]\nagentAutoMerge = false\n',
         detectors: [staleVersion(undefined, 'agent'), noLicense],
     })
     const { dryRunAlone, summaryAlone, outcomes } = await perKind(w)

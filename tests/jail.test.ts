@@ -213,8 +213,11 @@ function bunLock(): string {
     return readFileSync(join(dir, 'bun.lock'), 'utf8')
 }
 
+const PROPOSE_AGENT_WORK = '[policy]\nagentAutoMerge = false\n'
+
 const manifestWorld = (): Promise<World> =>
     setup({
+        globalConfig: PROPOSE_AGENT_WORK,
         detectors: [staleVersion(VERSION_RECIPE, 'agent'), noLicense],
         files: {
             'package.json': pkg('dep-a'),
@@ -266,6 +269,7 @@ test('an agent edit that touches no manifest runs no install', async () => {
 
 test('an agent build that only adds test files passes the test-integrity gate and says so', async () => {
     const w = await setup({
+        globalConfig: PROPOSE_AGENT_WORK,
         detectors: [staleVersion(VERSION_RECIPE, 'agent'), noLicense],
     })
     w.stub.mode(
