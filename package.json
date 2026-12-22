@@ -2,8 +2,9 @@
     "name": "maintain",
     "type": "module",
     "private": true,
+    "license": "AGPL-3.0-only",
     "version": "0.1.0",
-    "description": "A deterministic findings engine that keeps a solo developer's apps maintained.",
+    "description": "Looks after your web apps, improves them and watches them online, with your own AI.",
     "bin": {
         "maintain": "src/cli.ts"
     },

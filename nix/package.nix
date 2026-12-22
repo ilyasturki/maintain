@@ -100,6 +100,7 @@ stdenv.mkDerivation {
 
   meta = {
     description = packageJSON.description;
+    license = lib.licenses.agpl3Only;
     mainProgram = "maintain";
     platforms = [ "x86_64-linux" ];
   };
