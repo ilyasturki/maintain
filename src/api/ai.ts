@@ -14,6 +14,7 @@ import {
     spentToday,
     stopPercent,
 } from '../core/allowance.ts'
+import { writeConfigKeys } from '../core/config-write.ts'
 import type { Db } from '../core/db.ts'
 import { UsageError } from '../core/errors.ts'
 import { AGENT_MODEL } from '../fix/attempt.ts'
@@ -105,6 +106,15 @@ export async function aiOf(
             spentTodayUsd: keyed ? spentToday(env.db, id, now) : null,
         },
     }
+}
+
+export async function setDailyUsd(env: QueryEnv, usd: unknown): Promise<void> {
+    if (typeof usd !== 'number' || !(usd >= 0 && usd <= 10_000))
+        throw new UsageError('Write an amount in dollars, from 0 to 10000')
+    writeConfigKeys(env.configDir, ['ai'], {
+        dailyUsd: Math.round(usd * 100) / 100,
+    })
+    await tryRefresh(engineEnv(env), IDLE_REFRESH_MS)
 }
 
 export async function pickEngine(env: QueryEnv, body: Body): Promise<Ai> {

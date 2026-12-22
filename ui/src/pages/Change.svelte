@@ -229,6 +229,13 @@
                     {/if}
                 {/if}
 
+                {#if change.notOpened && change.state !== 'working'}
+                    <p class="proof q">{change.notOpened}</p>
+                {/if}
+                {#if change.warning}
+                    <p class="proof">{change.warning}</p>
+                {/if}
+
                 {#if !store.lost && !moving}
                     <div class="decide">
                         {#if change.state === 'question' && change.question}
@@ -543,7 +550,7 @@
         }
         .change {
             align-content: start;
-            grid-template-rows: repeat(8, auto) 1fr;
+            grid-template-rows: repeat(10, auto) 1fr;
             gap: 0;
         }
         .change > :global(*),
@@ -559,11 +566,11 @@
         }
         .change > .more {
             margin-bottom: 8px;
-            order: 8;
+            order: 10;
         }
         .verdict > .decide {
-            order: 9;
-            grid-row: 9;
+            order: 11;
+            grid-row: 11;
             align-self: end;
             margin-bottom: 0;
         }

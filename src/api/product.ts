@@ -134,6 +134,8 @@ export type Project = ProjectCard & {
     startedAt: Iso | null
     // The setting it cannot start without, and the names of those already given. Values are never sent back.
     needsSetting: string | null
+    // Why it does not work as it is, when something else than a setting is wrong.
+    trouble: string | null
     settings: string[]
     needsYou: NeedsYou[]
     now: NowItem | null
@@ -286,6 +288,10 @@ export type PostRoutes = {
         answer: Project
     }
     '/api/projects/:id/url': { body: { url: string | null }; answer: Project }
+    '/api/projects/:id/setting': {
+        body: { name: string; value: string }
+        answer: Project
+    }
     '/api/work': { body: null; answer: Idle }
     '/api/delete': {
         body: { confirm: 'delete everything' }
@@ -308,6 +314,7 @@ export type PostRoutes = {
     '/api/changes/:id/undo': { body: { reason?: string }; answer: Change }
     '/api/changes/:id/retry': { body: null; answer: Change }
     '/api/ai/stop': { body: { percent: number }; answer: Home }
+    '/api/ai/daily': { body: { usd: number }; answer: Home }
     '/api/home/pause': { body: null; answer: Home }
     '/api/home/resume': { body: null; answer: Home }
 }

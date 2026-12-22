@@ -1,6 +1,15 @@
 import type { Home } from '../../../src/api/product.ts'
 import { BRAND } from '../../../src/core/brand.ts'
-import { at, day, engineName, moment, stop, until, usd } from './words.ts'
+import {
+    at,
+    capital,
+    day,
+    engineName,
+    moment,
+    stop,
+    until,
+    usd,
+} from './words.ts'
 
 export type Headline = {
     head: string
@@ -62,11 +71,13 @@ export function headline(home: Home, now: number): Headline {
     switch (status.stoppedBecause) {
         case 'paused':
             return say('Paused by you.', 'Open an app to give it its job back.')
-        case 'blocked':
-            return say(
-                'No change can be made yet.',
-                'Install bubblewrap on this computer: it keeps the work away from your files.',
-            )
+        case 'blocked': {
+            const why = capital(status.sentence.replace(/^.*?: /, ''))
+            const [, told, command] = /^(.*:) (--.+|sudo .+)$/.exec(why) ?? []
+            return told && command ?
+                    { ...say('No change can be made yet.', told), command }
+                :   say('No change can be made yet.', stop(why))
+        }
         case 'no-ai':
             return {
                 ...say(

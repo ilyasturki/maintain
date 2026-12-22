@@ -57,6 +57,9 @@
     const ruleAct = new Action()
     const freeAct = new Action()
     const addressAct = new Action()
+    const settingAct = new Action()
+    let given = $state('')
+    let changing = $state<string | null>(null)
     let wish = $state('')
     let address = $derived(card?.url ?? '')
     let rule = $state('')
@@ -108,6 +111,21 @@
             closeSheet()
         })
     }
+    const setSetting = (name: string, value: string) =>
+        settingAct.run(async () => {
+            await put(
+                post<'/api/projects/:id/setting'>(
+                    `/api/projects/${on(id)}/setting`,
+                    { name, value },
+                ),
+            )
+            given = ''
+            changing = null
+        })
+    const saveSetting = (event: SubmitEvent, name: string) => {
+        event.preventDefault()
+        if (given.trim()) void setSetting(name, given)
+    }
     const setRules = (rules: string[]) =>
         ruleAct.run(() =>
             put(
@@ -142,6 +160,7 @@
             `Paused by you since ${moment(project.pausedAt, store.now)}.`
         : card.state === 'new' ? 'Nobody looks after it yet.'
         : works ? stop(project?.now?.what ?? card.line)
+        : project?.trouble ? stop(project.trouble)
         : !store.alive ? ''
         : project?.next?.at ?
             `Resting. It looks again ${at(project.next.at, store.now)}.`
@@ -220,6 +239,41 @@
                 </p>
             </div>
             <div class="side">
+                {#if project?.needsSetting && !store.lost}
+                    {@const name = project.needsSetting}
+                    <form
+                        class="note"
+                        onsubmit={(event) => saveSetting(event, name)}
+                    >
+                        <p class="lacks">
+                            It cannot start until {name} is set.
+                        </p>
+                        <div class="field">
+                            <input
+                                type="password"
+                                aria-label="Value of {name}"
+                                placeholder="Its value"
+                                autocomplete="off"
+                                enterkeyhint="done"
+                                bind:value={given}
+                            />
+                            <button
+                                class="btn solid"
+                                disabled={settingAct.busy}
+                            >
+                                Save
+                            </button>
+                        </div>
+                        <p class="small q">
+                            Kept on this computer. The AI never sees it.
+                        </p>
+                        {#if settingAct.error}
+                            <p class="wrong" role="alert">
+                                {stop(settingAct.error)}
+                            </p>
+                        {/if}
+                    </form>
+                {/if}
                 {#if urgent && !store.lost}
                     <div class="note">
                         {#key urgent.changeId}
@@ -301,6 +355,13 @@
                                 {project ? project.rules.length || 'None' : ''}
                             </span>
                         </button>
+                        {#if project?.settings.length}
+                            <button onclick={() => openSheet('settings')}>
+                                <span>Its settings</span><span>
+                                    {project.settings.length}
+                                </span>
+                            </button>
+                        {/if}
                         <button onclick={() => openSheet('free')}>
                             <span>Before going online</span><span>
                                 {FREEDOMS.find((f) => f.id === card.freedom)
@@ -427,6 +488,67 @@
                 <p class="wrong" role="alert">{stop(ruleAct.error)}</p>
             {/if}
         </Sheet>
+    {:else if project && open === 'settings'}
+        <Sheet title="Its settings">
+            <p class="q intro">
+                What {card.name} needs to start. Kept on this computer: the AI never
+                sees them.
+            </p>
+            {#each project.settings as name (name)}
+                <div class="item">
+                    <p>{name}</p>
+                    {#if changing === name}
+                        <form
+                            class="field"
+                            onsubmit={(event) => saveSetting(event, name)}
+                        >
+                            <input
+                                type="password"
+                                aria-label="New value of {name}"
+                                placeholder="Its new value"
+                                autocomplete="off"
+                                enterkeyhint="done"
+                                bind:value={given}
+                                {@attach focused}
+                            />
+                            <button
+                                class="btn solid"
+                                disabled={settingAct.busy}
+                            >
+                                Save
+                            </button>
+                        </form>
+                    {:else}
+                        <div class="tools">
+                            <button
+                                class="lnk"
+                                aria-label="Change {name}"
+                                onclick={() => {
+                                    given = ''
+                                    changing = name
+                                }}
+                            >
+                                Change
+                            </button>
+                            <button
+                                class="lnk"
+                                aria-label="Remove {name}"
+                                disabled={settingAct.busy}
+                                onclick={() => setSetting(name, '')}
+                            >
+                                Remove
+                            </button>
+                        </div>
+                    {/if}
+                </div>
+            {/each}
+            {#if project.settings.length === 0}
+                <p class="q">None.</p>
+            {/if}
+            {#if settingAct.error}
+                <p class="wrong" role="alert">{stop(settingAct.error)}</p>
+            {/if}
+        </Sheet>
     {:else if open === 'address'}
         <Sheet title="Its web address">
             <p class="q intro">
@@ -516,6 +638,14 @@
     }
     .side {
         display: contents;
+    }
+    .lacks,
+    .item > p {
+        overflow-wrap: anywhere;
+    }
+    form.note {
+        display: grid;
+        gap: 10px;
     }
     .window {
         width: 100%;

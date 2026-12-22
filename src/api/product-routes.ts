@@ -9,6 +9,7 @@ import {
     actOnChange,
     actOnProject,
     pauseAll,
+    setDaily,
     setStop,
 } from './actions.ts'
 import { enginesOf, pickEngine } from './ai.ts'
@@ -131,6 +132,8 @@ async function post(
             answer = await pauseAll(env, id === 'pause')
         else if (head === 'ai' && id === 'stop')
             answer = await setStop(env, body)
+        else if (head === 'ai' && id === 'daily')
+            answer = await setDaily(env, body)
         else if (head === 'ai' && id === 'engine')
             answer = await pickEngine(env, body)
     } else if (length === 3 && id && action) {

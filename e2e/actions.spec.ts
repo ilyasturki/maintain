@@ -1,6 +1,15 @@
 import type { Page } from '@playwright/test'
 import type { Change, Home, Project } from '../src/api/product.ts'
-import { api, expect, house, noSideways, test } from './support.ts'
+import {
+    APPS,
+    FINDINGS,
+    api,
+    expect,
+    house,
+    noSideways,
+    passed,
+    test,
+} from './support.ts'
 
 const sheet = (page: Page) => page.getByRole('dialog')
 const lunchbox = '/#/apps/lunchbox'
@@ -126,6 +135,18 @@ test('the work goes to the other AI, or to a key with its daily limit', async ({
     await expect(sheet(page)).toContainText('$0 spent today.')
     await expect(sheet(page)).toContainText('It stops for the day at $5.')
     await expect(page.getByRole('slider')).toHaveCount(0)
+    const limit = page.getByRole('textbox', {
+        name: 'Most it may cost in a day, in dollars',
+    })
+    await limit.fill('a lot')
+    await page.getByRole('button', { name: 'Change limit' }).click()
+    await expect(sheet(page).getByRole('alert')).toContainText(
+        'Write an amount in dollars',
+    )
+    await limit.fill('7,50')
+    await limit.press('Enter')
+    await expect(sheet(page)).toContainText('It stops for the day at $7.50.')
+    expect((await api<Home>(served, '/api/home')).ai.dailyUsd).toBe(7.5)
     expect((await api<Home>(served, '/api/home')).ai).toMatchObject({
         engine: 'codex',
         billing: 'key',
@@ -295,4 +316,115 @@ test('a change shows its pictures large and its technical details closed', async
     await expect(sheet(page).getByRole('img')).toHaveCount(2)
     await page.goBack()
     await expect(sheet(page)).toHaveCount(0)
+})
+
+test('a setting an app lacks is given on its page, then changed or removed', async ({
+    page,
+    start,
+}) => {
+    const served = await start({
+        ...house(),
+        meta: {
+            'start:clubcalendar': JSON.stringify({
+                at: new Date().toISOString(),
+                key: 'seed',
+                trouble: { why: null, setting: 'BOOKING_API_KEY' },
+            }),
+        },
+    })
+    const stored = async () =>
+        (await api<Project>(served, '/api/projects/clubcalendar')).settings
+    await page.goto(`${served.url}/#/apps/clubcalendar`)
+    await expect(
+        page.getByText('It cannot start until BOOKING_API_KEY is set.'),
+    ).toBeVisible()
+    await page.getByLabel('Value of BOOKING_API_KEY').fill('TEST-value-123')
+    await page.getByRole('button', { name: 'Save' }).click()
+    await expect(page.getByText('It cannot start until')).toHaveCount(0)
+    expect(await stored()).toEqual(['BOOKING_API_KEY'])
+    await page.getByRole('button', { name: 'Its settings 1' }).click()
+    await expect(sheet(page)).not.toContainText('TEST-value-123')
+    await page.getByRole('button', { name: 'Change BOOKING_API_KEY' }).click()
+    await page.getByLabel('New value of BOOKING_API_KEY').fill('TEST-other')
+    await page.getByLabel('New value of BOOKING_API_KEY').press('Enter')
+    await expect(
+        page.getByRole('button', { name: 'Change BOOKING_API_KEY' }),
+    ).toBeVisible()
+    await page.getByRole('button', { name: 'Remove BOOKING_API_KEY' }).click()
+    await expect.poll(stored).toEqual([])
+})
+
+test('a change says it could not be opened, and that the app gave orders', async ({
+    page,
+    start,
+}) => {
+    const unopened =
+        "It could not be opened to be looked at until MAPS_API_KEY is set, which you can add on the app's page."
+    const served = await start({
+        apps: APPS,
+        findings: {
+            ready: {
+                ...FINDINGS.ready,
+                attempts: [
+                    {
+                        how: 'agent',
+                        outcome: 'proposed',
+                        proofs: [
+                            ...passed(3),
+                            {
+                                name: 'start:unopened',
+                                ok: true,
+                                level: 'not-run',
+                                detail: unopened,
+                                durationMs: 0,
+                            },
+                            {
+                                name: 'planted',
+                                ok: true,
+                                level: 'not-run',
+                                detail: '',
+                                durationMs: 0,
+                            },
+                        ],
+                    },
+                ],
+            },
+        },
+    })
+    await page.goto(`${served.url}/#/changes/${served.ids.ready}`)
+    await expect(page.getByText(unopened)).toBeVisible()
+    await expect(
+        page.getByText('tried to give the AI orders of its own'),
+    ).toBeVisible()
+    await expect(
+        page.getByRole('button', { name: 'Put it online' }),
+    ).toBeInViewport()
+})
+
+test('a container that cannot keep the work apart gets its options to copy', async ({
+    page,
+    start,
+}) => {
+    const served = await start(house())
+    const options =
+        '--security-opt seccomp=unconfined --security-opt systempaths=unconfined'
+    await page.route('**/api/home', async (route) => {
+        const body = (await (await route.fetch()).json()) as Home
+        await route.fulfill({
+            json: {
+                ...body,
+                status: {
+                    ...body.status,
+                    stoppedBecause: 'blocked',
+                    sentence: `No change can be made yet: this container is not allowed to keep the work away from your files. Create it again with these options of docker run: ${options}`,
+                },
+            },
+        })
+    })
+    await page.goto(served.url)
+    await expect(page.getByRole('heading', { level: 1 })).toContainText(
+        'No change can be made yet.',
+    )
+    await expect(page.locator('code')).toHaveText(options)
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
 })

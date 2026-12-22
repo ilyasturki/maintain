@@ -28,6 +28,17 @@
     }
     const setStop = () =>
         moving.run(() => sendStop().finally(() => (picked = null)))
+    const capping = new Action()
+    let amount = $derived(ai.dailyUsd === null ? '' : String(ai.dailyUsd))
+    const setDaily = (event: SubmitEvent) => {
+        event.preventDefault()
+        const typed = Number(amount.trim().replace(',', '.') || Number.NaN)
+        void capping.run(async () =>
+            putHome(
+                await post<'/api/ai/daily'>('/api/ai/daily', { usd: typed }),
+            ),
+        )
+    }
     const pause = () =>
         pausing.run(async () =>
             putHome(
@@ -77,6 +88,19 @@
                 `It reached the ${usd(ai.dailyUsd)} it may cost in a day, and goes on tomorrow.`
             :   `It stops for the day at ${usd(ai.dailyUsd)}.`}
         </p>
+        <form class="field daily" onsubmit={setDaily}>
+            <input
+                aria-label="Most it may cost in a day, in dollars"
+                inputmode="decimal"
+                autocomplete="off"
+                enterkeyhint="done"
+                bind:value={amount}
+            />
+            <button class="btn" disabled={capping.busy}>Change limit</button>
+        </form>
+        {#if capping.error}
+            <p class="wrong" role="alert">{stop(capping.error)}</p>
+        {/if}
     {:else if ai.connected}
         <p>
             {ai.usedPercent === null ?
@@ -169,6 +193,9 @@
     }
     .gap {
         margin: 12px 0 8px;
+    }
+    .daily {
+        margin-top: 10px;
     }
     .gauge {
         position: relative;

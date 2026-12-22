@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from 'bun:test'
-import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { EngineStatus } from '../src/agent/engine.ts'
 import type { Change, Home, Plan, Project, Setup } from '../src/api/product.ts'
+import { startAgentRun } from '../src/agent/record.ts'
 import { isPlain } from '../src/api/sentences.ts'
 import { startServer } from '../src/api/server.ts'
 import { recordAllowance } from '../src/core/allowance.ts'
@@ -234,6 +235,32 @@ test('the share of the week the owner allows stops the AI until the week ends', 
     })
     for (const percent of [0, 101, 'all', null])
         expect((await s.send('/ai/stop', { percent })).status).toBe(400)
+})
+
+test('the daily amount of a key is written to the config and applies at once', async () => {
+    const s = setup([update], { ai: { billing: 'key' } })
+    startAgentRun(s.db, {
+        engine: 'claude',
+        purpose: 'fix',
+        appId: 'lunchbox',
+        model: 'TEST-model',
+        at: NOW.toISOString(),
+    })
+    s.db.query('UPDATE agent_runs SET cost_usd = 2').run()
+    const low = await s.post<Home>('/ai/daily', { usd: 1.5 })
+    expect(low.ai.dailyUsd).toBe(1.5)
+    expect(low.status.stoppedBecause).toBe('limit')
+    const high = await s.post<Home>('/ai/daily', { usd: 7.256 })
+    expect(high.ai.dailyUsd).toBe(7.26)
+    expect(high.status.stoppedBecause).toBeNull()
+    const config = readFileSync(
+        join(s.home.env.XDG_CONFIG_HOME as string, 'config.toml'),
+        'utf8',
+    )
+    expect(config).toContain('allowUnsandboxed = true')
+    expect(config).toContain('dailyUsd = 7.26')
+    for (const usd of [-1, 10_001, '5', null])
+        expect((await s.send('/ai/daily', { usd })).status).toBe(400)
 })
 
 test('pausing everything and resuming answer the new home', async () => {

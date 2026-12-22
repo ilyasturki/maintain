@@ -642,6 +642,10 @@ export async function projectOf(env: QueryEnv, id: string): Promise<Project> {
                 ),
             ),
         needsSetting: startState(env.db, app.id)?.trouble?.setting ?? null,
+        trouble:
+            startState(env.db, app.id)?.trouble?.setting ?
+                null
+            :   (notStarted(env, app) ?? broken(env, app)),
         settings: Object.keys(settingsOf(env.home, app.id)),
         done: doneSince(env, outlook, '', app.id),
         next: nextOf(env, outlook, app, looks),

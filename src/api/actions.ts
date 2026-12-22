@@ -39,6 +39,7 @@ import {
     requireChange,
     shownState,
 } from './change.ts'
+import { setDailyUsd } from './ai.ts'
 import { homeOf, projectOf, requireProject } from './home.ts'
 import { actNow } from './now.ts'
 import type { Change, Home, Project } from './product.ts'
@@ -247,6 +248,12 @@ export async function actOnChange(
 
 export async function pauseAll(env: QueryEnv, paused: boolean): Promise<Home> {
     setGlobalPause(env.db, paused, env.ctx.now())
+    env.runner?.nudge()
+    return homeOf(env)
+}
+
+export async function setDaily(env: QueryEnv, body: Body): Promise<Home> {
+    await setDailyUsd(env, body.usd)
     env.runner?.nudge()
     return homeOf(env)
 }
