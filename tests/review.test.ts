@@ -598,8 +598,8 @@ test('an approved idea is built on its own branch and ends proposed, never merge
     expect(listAttempts(w.db, id)[0]?.how).toBe('agent')
     const args = readFileSync(join(w.stub.dir, 'last-args'), 'utf8')
     expect(args).toContain('--max-budget-usd 5')
-    expect(args).toContain('Keep the diff small')
-    expect(args).toContain('needs a decision')
+    expect(args).toContain('Do the smallest version')
+    expect(args).toContain('Ask only when the owner has to choose')
     const body = w.db
         .query<{ detail: string }, [string]>(
             "SELECT detail FROM events WHERE finding_id = ? AND action = 'proposal_body'",

@@ -1,3 +1,4 @@
+import { INSIDE_PORT } from '../src/fix/outside.ts'
 import { afterEach, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -500,26 +501,17 @@ test.skipIf(!hasBwrap)(
     async () => {
         const w = await setup()
         w.env.sandbox = true
-        const server = Bun.serve({
-            port: 0,
-            hostname: '127.0.0.1',
-            fetch: () => new Response('up'),
-        })
-        const probe = `fetch('http://127.0.0.1:${server.port}').then(() => { console.log('[{"subject":"net","title":"The network answered","severity":"low"}]'); process.exit(1) }, () => process.exit(0))`
-        try {
-            for (const network of [false, true]) {
-                const name = network ? 'net-on' : 'net-off'
-                writeJob(
-                    w,
-                    name,
-                    `kind = "check"\napps = ["${w.app.id}"]\nevery = "1h"\nrun = [${JSON.stringify(process.execPath)}, "-e", ${JSON.stringify(probe)}]\nnetwork = ${network}\n`,
-                )
-                const outcome = await run(w, name)
-                expect(outcome.reason).toBeNull()
-                expect(outcome.status).toBe(network ? 'findings' : 'green')
-            }
-        } finally {
-            void server.stop(true)
+        const probe = `fetch('http://127.0.0.1:${INSIDE_PORT}').then(() => { console.log('[{"subject":"net","title":"The network answered","severity":"low"}]'); process.exit(1) }, () => process.exit(0))`
+        for (const network of [false, true]) {
+            const name = network ? 'net-on' : 'net-off'
+            writeJob(
+                w,
+                name,
+                `kind = "check"\napps = ["${w.app.id}"]\nevery = "1h"\nrun = [${JSON.stringify(process.execPath)}, "-e", ${JSON.stringify(probe)}]\nnetwork = ${network}\n`,
+            )
+            const outcome = await run(w, name)
+            expect(outcome.reason).toBeNull()
+            expect(outcome.status).toBe(network ? 'findings' : 'green')
         }
     },
 )

@@ -1,0 +1,121 @@
+import type { Proof } from '../core/attempts.ts'
+import type { Installed } from './install.ts'
+import { type ProofRun, missingIn } from './proof.ts'
+import { RULE_GATE, brokenRule } from './rules.ts'
+
+export type Ending = { failure: string; failureNext?: string }
+
+const say = (failure: string, failureNext?: string): Ending => ({
+    failure,
+    ...(failureNext ? { failureNext } : {}),
+})
+
+const AGAIN = 'Ask it to try again, or say no to it.'
+
+export const ENDINGS = {
+    checks: say('The checks failed after the change, so nothing was changed.'),
+    start: say(
+        'The app no longer opened after the change, so nothing was changed.',
+    ),
+    alreadyFailing: say(
+        'The checks of your app were already failing before this change, so nothing was changed.',
+        'Ask for those checks to be repaired first, then ask it to try again.',
+    ),
+    install: say(
+        'Your app could not be installed on this computer to check the change, so nothing was changed.',
+        AGAIN,
+    ),
+    nothing: say('The AI found nothing to change. Your app is as it was.'),
+    paths: say(
+        'The change touched files it should leave alone, so nothing was changed.',
+        'Ask for something smaller, or say no to it.',
+    ),
+    tests: say(
+        'The change weakened the checks that protect your app, so nothing was changed.',
+    ),
+    secret: say(
+        'The change would have left a password readable, so nothing was changed.',
+    ),
+    problemLeft: say(
+        'The problem was still there after the change, so nothing was changed.',
+    ),
+    newProblem: say('The change made a new problem, so nothing was changed.'),
+    packages: say(
+        'The new building blocks did not fit together, so nothing was changed.',
+    ),
+    noVersion: say(
+        'No safe version exists yet without a bigger change, so nothing was changed.',
+        'Wait for a new version, or say no to it.',
+    ),
+    recipe: say('The update did not go through, so nothing was changed.'),
+    impossible: say(
+        'The AI looked and could not do this safely. Nothing was changed.',
+        'Ask for it in another way, or say no to it.',
+    ),
+    slow: say('It took too long, so it was stopped. Nothing was changed.'),
+    ai: say('The AI did not finish the work. Nothing was changed.'),
+    signedOut: say(
+        'The AI is not signed in on this computer. Nothing was changed.',
+        'Sign in to your AI again, then ask it to try again.',
+    ),
+    allowance: say(
+        'It used all it may spend on one change before it worked. Nothing was changed.',
+        'Ask for something smaller, or say no to it.',
+    ),
+    refused: say(
+        'The place your app is kept refused the change. Nothing was changed.',
+        'Check that this computer may still send changes there, then ask it to try again.',
+    ),
+    stuck: say('Something went wrong on the way. Your app was not changed.'),
+} satisfies Record<string, Ending>
+
+export type EndingName = keyof typeof ENDINGS
+
+export const missingProgram = (name: string): Ending =>
+    say(
+        `Your app needs a program called "${name}" that is not on this computer. Nothing was changed.`,
+        `Install "${name}" here, then ask it to try again.`,
+    )
+
+const GATE_ENDINGS: Record<string, EndingName> = {
+    'gate:paths': 'paths',
+    'gate:tests-kept': 'tests',
+    'gate:test-integrity': 'tests',
+    'gate:no-secret': 'secret',
+    'gate:proof': 'checks',
+    'gate:start': 'start',
+    'gate:detector-clean': 'problemLeft',
+    'gate:bug': 'problemLeft',
+    'gate:no-new-findings': 'newProblem',
+    'gate:lockfile': 'packages',
+}
+
+export function endingOf(red: readonly Proof[]): Ending {
+    const rule = red.find((proof) => proof.name === RULE_GATE)
+    const said = rule && brokenRule(rule)
+    if (said)
+        return say(
+            `The change went against your rule "${said}", so nothing was changed.`,
+            'Change the rule, or say no to it.',
+        )
+    const name = red.map((proof) => GATE_ENDINGS[proof.name]).find(Boolean)
+    return ENDINGS[name ?? 'stuck']
+}
+
+export function baselineEnding(
+    baseline: ProofRun,
+    install: Installed | null,
+): Ending {
+    if (install?.missing) return missingProgram(install.missing)
+    const missing = missingIn(baseline.output)
+    if (missing) return missingProgram(missing)
+    return install?.ok === false ? ENDINGS.install : ENDINGS.alreadyFailing
+}
+
+export function agentEnding(error: string | null): Ending {
+    if (/did not finish within/.test(error ?? '')) return ENDINGS.slow
+    if (/budget/i.test(error ?? '')) return ENDINGS.allowance
+    if (/log(ged)? ?in|sign(ed)? ?in|authenticat/i.test(error ?? ''))
+        return ENDINGS.signedOut
+    return ENDINGS.ai
+}

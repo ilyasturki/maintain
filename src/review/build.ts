@@ -1,5 +1,5 @@
 import { untrusted } from '../agent/untrusted.ts'
-import { type Answered, answerBlock } from '../agent/prompt.ts'
+import { type Situation, situation } from '../agent/prompt.ts'
 import { render } from '../agent/run.ts'
 import type { Finding } from '../core/finding.ts'
 import type { FixLimits } from '../core/policy.ts'
@@ -24,13 +24,13 @@ type Evidence = {
     size?: string
 }
 
-export function buildPrompt(input: {
-    finding: Finding
-    asked?: string | null
-    answered?: Answered | null
-    dossier: string
-    paths: string[]
-}): string {
+export function buildPrompt(
+    input: Situation & {
+        finding: Finding
+        asked?: string | null
+        dossier: string
+    },
+): string {
     const { finding } = input
     const evidence = (finding.evidence ?? {}) as Evidence
     const why = input.asked ?? finding.detail.split('\n\n')[0] ?? finding.detail
@@ -45,8 +45,7 @@ export function buildPrompt(input: {
             400,
         ),
         size: untrusted(evidence.size ?? 'unknown', 100),
-        answered: answerBlock(input.answered),
         dossier: untrusted(input.dossier, 80_000),
-        paths: untrusted(input.paths.join(', '), 2000),
+        ...situation(input),
     })
 }

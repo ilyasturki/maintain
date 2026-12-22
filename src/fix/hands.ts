@@ -2,6 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Hands } from '../agent/engine.ts'
+import { isPlain } from '../api/sentences.ts'
 import type { Ctx } from '../core/ctx.ts'
 import type { FixEnv } from './env.ts'
 import { CI_ENV } from './env.ts'
@@ -48,7 +49,12 @@ function middleCut(output: string): string {
     return `${output.slice(0, half)}\n[… ${output.length - OUTPUT_LIMIT} characters left out …]\n${output.slice(-half)}`
 }
 
-function toolsFor(ctx: Ctx, dir: string, deadline: number) {
+function toolsFor(
+    ctx: Ctx,
+    dir: string,
+    deadline: number,
+    onPlan?: (sentence: string) => void,
+) {
     const left = (): number => Math.max(1000, deadline - ctx.now().getTime())
     const inside = (
         script: string,
@@ -179,7 +185,34 @@ function toolsFor(ctx: Ctx, dir: string, deadline: number) {
             },
         },
     }
+    if (onPlan)
+        tools.plan = {
+            description:
+                'Tell the owner what you are going to do, before you change anything.',
+            properties: {
+                sentence: {
+                    type: 'string',
+                    description:
+                        'one plain sentence, at most 20 words, no file name and no technical word',
+                },
+            },
+            required: ['sentence'],
+            async call(input) {
+                const plan = planOf(text(input, 'sentence'))
+                if (!plan)
+                    throw new Error(
+                        'the owner is not technical: say what changes for the people who use the app, in one short sentence without technical words',
+                    )
+                onPlan(plan)
+                return { text: 'the owner sees it' }
+            },
+        }
     return tools
+}
+
+export function planOf(said: string | undefined): string | null {
+    const plan = said?.trim().replace(/\s+/g, ' ').replace(/\.$/, '') ?? ''
+    return plan && plan.length <= 160 && isPlain(plan) ? plan : null
 }
 
 type Rpc = { id?: number | string; method?: string; params?: Input }
@@ -220,7 +253,12 @@ const digest = (value: string): Buffer =>
 
 export function openHands(
     env: FixEnv,
-    options: { dir: string; scratch?: string; timeoutMs: number },
+    options: {
+        dir: string
+        scratch?: string
+        timeoutMs: number
+        onPlan?: (sentence: string) => void
+    },
 ): OpenHands {
     const ctx = cloneCtx(env, {
         network: true,
@@ -232,6 +270,7 @@ export function openHands(
         ctx,
         options.dir,
         env.ctx.now().getTime() + options.timeoutMs,
+        options.onPlan,
     )
     const key = randomBytes(32).toString('hex')
     const expected = digest(`Bearer ${key}`)

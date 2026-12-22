@@ -1,9 +1,10 @@
 import { rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { Ctx } from '../core/ctx.ts'
 import type { FixEnv } from './env.ts'
 import { git, gitOut } from './git.ts'
-import { type ProofRun, runProof, tail } from './proof.ts'
+import { installDependencies } from './install.ts'
+import { type ProofRun, appFolder, inFolder, runProof, tail } from './proof.ts'
 
 export type LockfileCheck = { ok: boolean; detail: string; durationMs: number }
 
@@ -86,7 +87,10 @@ export async function refreshAfterAgent(
         [...MANIFESTS, ...LOCKFILES].includes(file.split('/').pop() ?? ''),
     )
     if (touched.length === 0) return null
-    const nested = touched.filter((file) => file.includes('/'))
+    const folder = await appFolder(env.ctx, dir)
+    const root = join(dir, folder)
+    const inside = (name: string): string => join(folder, name)
+    const nested = touched.filter((file) => dirname(file) !== (folder || '.'))
     if (nested.length > 0)
         return {
             ok: false,
@@ -94,31 +98,44 @@ export async function refreshAfterAgent(
             durationMs: 0,
         }
     const started = env.ctx.now().getTime()
-    for (const lock of LOCKFILES.filter((name) => changed.includes(name))) {
-        const known = await git(env, dir, ['cat-file', '-e', `HEAD:${lock}`])
+    for (const lock of LOCKFILES.filter((name) =>
+        changed.includes(inside(name)),
+    )) {
+        const known = await git(env, dir, [
+            'cat-file',
+            '-e',
+            `HEAD:${inside(lock)}`,
+        ])
         if (known.code === 0)
-            await gitOut(env, dir, ['checkout', 'HEAD', '--', lock])
-        else rmSync(join(dir, lock), { force: true })
+            await gitOut(env, dir, ['checkout', 'HEAD', '--', inside(lock)])
+        else rmSync(join(root, lock), { force: true })
     }
     const present = new Set(
-        (
-            await env.ctx.glob(
-                '{package.json,Cargo.toml,Cargo.lock,go.mod,go.sum,pyproject.toml,*lock*}',
-                dir,
-            )
-        ).map((file) => file),
+        await env.ctx.glob(
+            '{package.json,Cargo.toml,Cargo.lock,go.mod,go.sum,pyproject.toml,*lock*}',
+            root,
+        ),
     )
     const plan = planFor(present)
-    if (!plan)
+    if (!plan) {
+        const install = await installDependencies(ctx, dir, timeoutMs)
         return {
-            ok: false,
-            detail: 'a manifest changed and the tool has no install command to refresh its lockfile',
-            durationMs: 0,
+            ok: install?.ok ?? true,
+            detail:
+                install && !install.ok ?
+                    `installing failed after the change:\n${failed(install)}`
+                :   'installed again after the change',
+            durationMs: env.ctx.now().getTime() - started,
         }
+    }
     const take = (argv: string[]): Promise<ProofRun> =>
         runProof(
             ctx,
-            { argv, strength: 'none', source: 'detected' },
+            {
+                argv: inFolder(folder, argv),
+                strength: 'none',
+                source: 'detected',
+            },
             dir,
             timeoutMs,
         )

@@ -1,0 +1,219 @@
+import { randomUUID } from 'node:crypto'
+import {
+    lstatSync,
+    mkdirSync,
+    readFileSync,
+    realpathSync,
+    rmSync,
+    writeFileSync,
+} from 'node:fs'
+import { join } from 'node:path'
+import type { Ctx } from '../core/ctx.ts'
+import type { Proof } from '../core/attempts.ts'
+import type { App } from '../core/registry.ts'
+import type { FixEnv } from './env.ts'
+import { INSIDE_DIR, INSIDE_PORT } from './outside.ts'
+import { appFolder, tail, usesBun } from './proof.ts'
+import { cloneCtx, scratchDir } from './sandbox.ts'
+
+export type Start = { ways: string[]; folder: string }
+
+export type Look = {
+    opens: boolean
+    status: number | null
+    picture: Buffer | null
+    output: string
+}
+
+const LOOK_SECONDS = 120
+const PICTURE_LIMIT = 8_000_000
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47])
+
+const STATIC = ['', 'public', 'dist', 'docs', 'site']
+
+export async function startOf(
+    ctx: Ctx,
+    dir: string,
+    stacks: readonly string[] = [],
+): Promise<Start | null> {
+    const folder = await appFolder(ctx, dir)
+    const root = join(dir, folder)
+    let scripts: Record<string, string> = {}
+    try {
+        const pkg = JSON.parse(
+            (await ctx.readFile(join(root, 'package.json'))) ?? '{}',
+        ) as { scripts?: Record<string, string> }
+        scripts = pkg.scripts ?? {}
+    } catch {}
+    const run = (await usesBun(ctx, root, stacks)) ? 'bun run' : 'npm run'
+    const build = scripts.build ? `${run} build && ` : ''
+    const ways = [
+        ...['start', 'serve', 'preview']
+            .filter((name) => scripts[name])
+            .slice(0, 1)
+            .map((name) => `${build}exec ${run} ${name}`),
+        ...(scripts.dev ? [`exec ${run} dev`] : []),
+    ]
+    if (ways.length > 0) return { ways, folder }
+    for (const place of STATIC)
+        if ((await ctx.readFile(join(root, place, 'index.html'))) !== null)
+            return { ways: ['files'], folder: join(folder, place) }
+    return null
+}
+
+const BROWSERS = [
+    'chromium',
+    'chromium-browser',
+    'google-chrome',
+    'google-chrome-stable',
+]
+
+export function findBrowser(env: FixEnv): string | null {
+    if (env.browser !== undefined) return env.browser
+    for (const name of BROWSERS) {
+        const found = Bun.which(name)
+        if (found) return realpathSync(found)
+    }
+    return null
+}
+
+// The app could have put anything at this path: a link, a pipe, another format.
+function takePicture(path: string): Buffer | null {
+    try {
+        const stat = lstatSync(path)
+        if (!stat.isFile() || stat.size > PICTURE_LIMIT) return null
+        const bytes = readFileSync(path)
+        return bytes.subarray(0, 4).equals(PNG) ? bytes : null
+    } catch {
+        return null
+    } finally {
+        rmSync(path, { force: true, recursive: true })
+    }
+}
+
+export async function look(
+    env: FixEnv,
+    options: { dir: string; start: Start | null; page: string },
+): Promise<Look> {
+    const { dir, start, page } = options
+    const scratch = scratchDir(env.home, dir)
+    mkdirSync(scratch, { recursive: true })
+    const picture = join(scratch, `${randomUUID()}.png`)
+    const ctx = cloneCtx(env, { network: true, sandbox: true, scratch })
+    const result = await ctx.exec(
+        'env',
+        [
+            'BUN_BE_BUN=1',
+            '/tmp/.maintain-run',
+            `${INSIDE_DIR}/look.js`,
+            JSON.stringify({
+                ...(start ?? { ways: [], folder: '' }),
+                page,
+                picture,
+                chrome: findBrowser(env),
+                proxyPort: INSIDE_PORT,
+                seconds: LOOK_SECONDS,
+            }),
+        ],
+        { cwd: dir, timeoutMs: (LOOK_SECONDS + 90) * 1000, group: true },
+    )
+    const bytes = takePicture(picture)
+    let said: { status: number | null; output: string } = {
+        status: null,
+        output: result.stderr,
+    }
+    try {
+        said = JSON.parse(result.stdout.trim().split('\n').pop() ?? '') as {
+            status: number | null
+            output: string
+        }
+    } catch {}
+    const opens =
+        said.status !== null
+        && (said.status < 400 || said.status === 401 || said.status === 403)
+    return {
+        opens,
+        status: said.status,
+        picture: opens ? bytes : null,
+        output: said.output,
+    }
+}
+
+export function keepPicture(home: string, bytes: Buffer): string {
+    const name = `${randomUUID()}.png`
+    const dir = join(home, 'pictures')
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    writeFileSync(join(dir, name), bytes, { mode: 0o600 })
+    return name
+}
+
+export function dropPicture(
+    home: string,
+    name: string | null | undefined,
+): void {
+    if (name && /^[\w-]+\.png$/.test(name))
+        rmSync(join(home, 'pictures', name), { force: true })
+}
+
+const VISIBLE =
+    /\.(?:svelte|vue|[jt]sx|astro|html?|css|s[ac]ss|less|svg|png|jpe?g|webp|gif|ico|ejs|hbs|erb|jinja2?|twig|liquid|mdx)$/i
+
+export const isVisible = (paths: readonly string[]): boolean =>
+    paths.some((path) => VISIBLE.test(path))
+
+export function pageOf(said: string | undefined): string {
+    const page = said?.trim() ?? ''
+    return /^\/(?!\/)[\w\-./%?=&~+@:,[\]]*$/.test(page) ? page : '/'
+}
+
+export type Opening = {
+    opens: boolean
+    before: Look | null
+    after: Look | null
+    page: string
+    check(page: string): Promise<Omit<Proof, 'name'> | null>
+}
+
+export async function openingOf(
+    env: FixEnv,
+    app: Pick<App, 'stacks'>,
+    dir: string,
+): Promise<Opening> {
+    const see = async (page: string): Promise<Look | null> => {
+        const start = await startOf(env.ctx, dir, app.stacks)
+        return start && (await look(env, { dir, start, page }))
+    }
+    const before = await see('/')
+    const opening: Opening = {
+        opens: before?.opens ?? false,
+        before,
+        after: null,
+        page: '/',
+        async check(page) {
+            const started = env.ctx.now().getTime()
+            let after = await see(page)
+            if (after && !after.opens && page !== '/') {
+                page = '/'
+                after = await see(page)
+            }
+            Object.assign(opening, { after, page })
+            const durationMs = env.ctx.now().getTime() - started
+            if (after?.opens)
+                return {
+                    ok: true,
+                    detail: `the app installs, builds and starts, and ${page === '/' ? 'its first page' : `its page ${page}`} answers`,
+                    durationMs,
+                }
+            if (!opening.opens) return null
+            return {
+                ok: false,
+                detail:
+                    after?.status ?
+                        `the app starts but its first page answers ${after.status}:\n${tail(after.output, 30)}`
+                    :   `the app does not start any more:\n${tail(after?.output ?? '', 30)}`,
+                durationMs,
+            }
+        },
+    }
+    return opening
+}

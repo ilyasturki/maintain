@@ -107,6 +107,9 @@ function checkWords(proof: Proof): string | null {
         )
     }
     if (proof.name === 'gate:bug') return 'The bug no longer happens'
+    if (proof.name === 'gate:start')
+        return 'The app installs, builds and starts, and its page opens'
+    if (proof.name === 'gate:rules') return 'Your rules are respected'
     if (proof.name === 'gate:no-secret') return 'No password was left inside'
     if (proof.name === 'gate:detector-clean')
         return /has no detector/.test(proof.detail) ? null : (

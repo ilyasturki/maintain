@@ -21,9 +21,10 @@ import { acquireLock } from '../src/fix/lock.ts'
 import {
     countWarnings,
     detectProof,
-    installDependencies,
+    missingIn,
     parseCounts,
 } from '../src/fix/proof.ts'
+import { installDependencies } from '../src/fix/install.ts'
 import { attemptFix } from '../src/fix/index.ts'
 import {
     TransitionError,
@@ -240,7 +241,7 @@ test('the proof command is read from config or detected by stack, with its stren
             ctx,
             temp({ 'pyproject.toml': '', 'tests/test_a.py': '' }),
         ),
-    ).toMatchObject({ argv: ['pytest'] })
+    ).toMatchObject({ argv: ['sh', '-c', expect.stringContaining('pytest')] })
     expect(
         await detectProof(ctx, temp({ 'flake.nix': '{ checks = {}; }' })),
     ).toMatchObject({ argv: ['nix', 'flake', 'check'], strength: 'strong' })
@@ -543,11 +544,21 @@ test('a gave_up finding comes back only through the fix path', () => {
     ).toBe('open')
 })
 
-test('dependencies are installed from the lockfile in the clone, and only when there is one', async () => {
+const gone = (name: string) => ({
+    code: 1,
+    stderr: `bwrap: execvp ${name}: No such file or directory`,
+})
+
+test('dependencies are installed from the lockfile, or without one when the app has some', async () => {
     const dir = '/clone'
-    const installed = async (files: string[], exec = {}) => {
+    const installed = async (files: string[], exec = {}, manifest = '') => {
         const ctx = fakeCtx({
-            files: Object.fromEntries(files.map((f) => [`${dir}/${f}`, ''])),
+            files: Object.fromEntries(
+                files.map((f) => [
+                    `${dir}/${f}`,
+                    f === 'package.json' ? manifest : '',
+                ]),
+            ),
             exec,
         })
         return { run: await installDependencies(ctx, dir, 60_000), ctx }
@@ -564,8 +575,29 @@ test('dependencies are installed from the lockfile in the clone, and only when t
             code: 1,
             stderr: 'lockfile changed',
         },
+        'bun install --no-save': { stdout: 'installed' },
     })
-    expect(bun.run?.ok).toBe(false)
+    expect(bun.run?.ok).toBe(true)
+    const loose = 'npm install --no-package-lock --no-audit --no-fund'
+    const some = '{"dependencies":{"left":"1"}}'
+    const free = await installed(['package.json'], { [loose]: {} }, some)
+    expect(free.run).toMatchObject({ ok: true, missing: null })
+    const none = await installed(
+        ['package.json'],
+        { [loose]: gone('npm'), 'bun install --no-save': gone('bun') },
+        some,
+    )
+    expect(none.run).toMatchObject({ ok: false, missing: 'npm' })
+    const broken = await installed(
+        ['package.json'],
+        {
+            [loose]: { code: 1, stderr: 'no such version' },
+            'bun install --no-save': gone('bun'),
+        },
+        some,
+    )
+    expect(broken.run).toMatchObject({ ok: false, missing: null })
+    expect(broken.run?.output).toContain('no such version')
 })
 
 test('a tool that is not installed is a failed run naming it, never a throw', async () => {
@@ -579,6 +611,7 @@ test('a tool that is not installed is a failed run naming it, never a throw', as
         timedOut: false,
     })
     expect(result.stderr).toContain('maintain-no-such-tool')
+    expect(missingIn(result.stderr)).toBe('maintain-no-such-tool')
     const run = await installDependencies(
         {
             ...fakeCtx({ files: { '/c/package.json': '', '/c/bun.lock': '' } }),

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { isCopy, refreshCopy } from '../core/copies.ts'
 import type { Finding } from '../core/finding.ts'
@@ -14,6 +14,8 @@ export function targetApp(app: App, finding: Finding): App {
             { ...app, defaultBranch: branch }
         :   app
 }
+
+const INSTALLED = 'node_modules/\n.venv/\n__pycache__/\n.pytest_cache/\n'
 
 export type Prepared = { dir: string; base: string; baseRef: string }
 
@@ -83,6 +85,8 @@ export async function prepareClone(
         )
     await git(env, dir, ['reset', '--hard', '-q'])
     await git(env, dir, ['clean', '-fdxq'])
+    mkdirSync(join(dir, '.git', 'info'), { recursive: true })
+    writeFileSync(join(dir, '.git', 'info', 'exclude'), INSTALLED)
     await gitOut(env, dir, ['checkout', '-q', '--detach', base])
     const stale = (
         await gitOut(env, dir, [

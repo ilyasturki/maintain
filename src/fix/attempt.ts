@@ -2,14 +2,12 @@ import { isCopy } from '../core/copies.ts'
 import { resolveInside } from '../core/inside.ts'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import { runRecorded } from '../agent/record.ts'
 import {
     NIX_HASH_SCRIPT_STEP,
     NIX_HASH_STEP,
 } from '../detectors/deps/nix-hash.ts'
 import { refreshNixHashes, runHashScript } from './nix-hash.ts'
-import { fixPrompt } from '../agent/prompt.ts'
-import { FIX_SCHEMA, type FixVerdict } from '../agent/schema.ts'
+import type { FixVerdict } from '../agent/schema.ts'
 import {
     type DiffSummary,
     type Proof,
@@ -17,8 +15,8 @@ import {
     updateAttempt,
 } from '../core/attempts.ts'
 import {
+    REQUEST_DETECTOR,
     askQuestion,
-    lastQuestion,
     getChange,
     patchChange,
     recordState,
@@ -45,14 +43,31 @@ import {
 import { type App, listApps } from '../core/registry.ts'
 import type { FindingState, Outcome, Policy, Tier } from '../core/types.ts'
 import { commitMessage, prBody } from './body.ts'
-import { branchFor, discardBranch, prepareClone, targetApp } from './clone.ts'
+import {
+    branchFor,
+    discardBranch,
+    prepareClone,
+    targetApp,
+    workDir,
+} from './clone.ts'
+import { deadlineOf, questionOf, runAgentStep } from './agent-step.ts'
+import {
+    ENDINGS,
+    type Ending,
+    agentEnding,
+    baselineEnding,
+    endingOf,
+} from './endings.ts'
+import { installDependencies } from './install.ts'
+import { type Opening, openingOf, pageOf } from './look.ts'
+import { forgetWork, rescueWork, restoreWork, saveWork } from './work.ts'
 import { checkEligibility, isPaused, tierDefaults } from './eligibility.ts'
 import { CI_ENV, FixError, type FixEnv } from './env.ts'
 import { cloneCtx, sandboxActive, sandboxRefusal } from './sandbox.ts'
 import { decide } from './verdict.ts'
 import { vulnerableNames } from '../detectors/security/vuln.ts'
 import { detectorsFor } from '../jobs/detector.ts'
-import { gateWords, runGates } from './verify.ts'
+import { START_GATE, gateWords, runGates } from './verify.ts'
 import {
     type Diff,
     type ScanResult,
@@ -69,7 +84,6 @@ import {
     failsBefore,
     proofFocus,
     displayCommand,
-    installDependencies,
     runProof,
     tail,
 } from './proof.ts'
@@ -91,7 +105,7 @@ import { runMergePr } from './merge-pr.ts'
 import { type LockfileCheck, refreshAfterAgent } from './reinstall.ts'
 import { tryRepairs } from './repairs.ts'
 import { loadGlobalSettings } from '../daemon/global.ts'
-import { buildLimits, buildPrompt } from '../review/build.ts'
+import { buildLimits } from '../review/build.ts'
 import { buildDossier } from '../review/dossier.ts'
 
 export type AttemptResult = {
@@ -120,7 +134,20 @@ class Parked extends Error {
 
 class Concluded extends Error {}
 
-export const AGENT_MODEL = 'sonnet'
+type Problem = {
+    reason: string
+    ending: Ending
+    output: string
+    broken: boolean
+}
+
+const isOpen = (proof: Proof): boolean => proof.name === START_GATE && proof.ok
+
+export { AGENT_MODEL } from './agent-step.ts'
+
+const MAX_RETURNS = 3
+const LAST_CENTS = 0.02
+
 const DAY = 24 * 60 * 60 * 1000
 
 export function parkedUntil(env: FixEnv): string | null {
@@ -349,6 +376,7 @@ async function runLocked(
     let base = ''
     let headSha: string | null = null
     let prepared = false
+    let agentTouched = false
 
     const save = (): void =>
         updateAttempt(db, finding.id, n, {
@@ -390,10 +418,14 @@ async function runLocked(
         detail: {
             reason?: string
             error?: string
-            hold?: boolean
+            ending?: Ending
             patch?: Parameters<typeof transition>[3]['patch']
         } = {},
     ): Promise<AttemptResult> => {
+        const goesOn = outcome === 'question' || outcome === 'parked'
+        if (goesOn && how === 'agent') {
+            if (agentTouched) await saveWork(env, dir, base, finding.id)
+        } else forgetWork(env, finding.id)
         if (prepared && outcome !== 'merged' && outcome !== 'proposed')
             await discardBranch(env, dir, branch, base)
         const counted = outcome !== 'parked' && outcome !== 'question'
@@ -427,6 +459,8 @@ async function runLocked(
             },
             patch: { attempts, ...detail.patch },
         })
+        if (['failed_gate', 'agent_failed', 'error'].includes(outcome))
+            patchChange(db, finding.id, detail.ending ?? ENDINGS.stuck)
         if (state === 'open' && counted)
             patchChange(db, finding.id, {
                 retryAt: new Date(
@@ -453,6 +487,9 @@ async function runLocked(
 
     try {
         checkPause()
+        await rescueWork(env, workDir(env, app)).catch((error: Error) =>
+            ctx.log('warn', `interrupted work was lost: ${error.message}`),
+        )
         const prep = await prepareClone(env, app, branch)
         dir = prep.dir
         base = prep.base
@@ -474,7 +511,12 @@ async function runLocked(
         const verifyText = displayCommand(command.argv)
         const timeout = limits.proofTimeoutMinutes * 60_000
 
-        const install = await installDependencies(installCtx, dir, timeout)
+        const install = await installDependencies(
+            installCtx,
+            dir,
+            timeout,
+            app.stacks,
+        )
         checkPause()
         if (install)
             add({
@@ -513,9 +555,15 @@ async function runLocked(
                 && command.strength === 'strong'
             )
                 command.strength = 'weak'
-            if (!baseline.ok && !failsBefore(finding.detector))
+            if (
+                !baseline.ok
+                && !failsBefore(finding.detector)
+                && (finding.detector !== REQUEST_DETECTOR
+                    || install?.ok === false)
+            )
                 return await conclude('failed_gate', 'needs_you', {
                     reason: 'the app is already failing its own checks',
+                    ending: baselineEnding(baseline, install),
                 })
         }
         let mergeBlocked: string | null = null
@@ -531,12 +579,29 @@ async function runLocked(
                 durationMs: 0,
             })
         }
+        const settle = async (): Promise<void> => {
+            await gitOut(env, dir, ['checkout', '-q', '--', '.'])
+            await gitOut(env, dir, ['clean', '-fdq'])
+        }
+        const opening: Opening | null =
+            sandbox && (how === 'agent' || command.strength !== 'strong') ?
+                await openingOf(env, app, dir)
+            :   null
+        checkPause()
+        if (opening?.opens)
+            add({
+                name: 'baseline:start',
+                ok: true,
+                detail: 'the app starts and its first page answers',
+                durationMs: 0,
+            })
         const bug =
             finding.watcher === 'review' ?
                 (finding.evidence as { check?: Check } | null)?.check
             :   undefined
         const bugSeen =
             bug !== undefined && (await runCheck(env, dir, bug)) === 'seen'
+        let bugProven = false
         await gitOut(env, dir, ['reset', '--hard', '-q'])
         await gitOut(env, dir, ['clean', '-fdq'])
         const detectors = await detectorsFor(env, finding)
@@ -544,7 +609,6 @@ async function runLocked(
         checkPause()
 
         const extraPaths: string[] = []
-        let agentTouched = how === 'agent'
         let summary: string | null = null
         const dossierText =
             finding.fix === 'feature' ?
@@ -574,48 +638,40 @@ async function runLocked(
                 durationMs: result.durationMs,
             })
         }
-        const runAgentStep = async (
+        let continued = false
+        let page = '/'
+        let deadline = 0
+        const agentRound = async (
             failure?: string,
-        ): Promise<'ok' | AttemptResult> => {
-            const prior = await previousReason(env, finding.id)
-            agentTouched = true
-            const pathPolicy = pathPolicyFor(finding, how, extraPaths)
-            const question = lastQuestion(db, finding.id)
-            const answered = question?.answer ? question : null
+        ): Promise<AttemptResult | null> => {
+            const refused = await previousReason(env, finding.id)
+            const failing =
+                baseline && !baseline.ok ?
+                    `the checks already fail before any change, and must pass after yours:\n${tail(baseline.output, 40)}`
+                :   null
+            if (!agentTouched) {
+                agentTouched = true
+                deadline = deadlineOf(env, finding)
+            }
             enter('changing')
-            const result = await runRecorded<FixVerdict>(
-                env,
-                {
-                    appId: app.id,
-                    changeId: finding.id,
-                    purpose: finding.fix === 'feature' ? 'build' : 'fix',
-                },
-                {
-                    cwd: dir,
-                    prompt:
-                        finding.fix === 'feature' ?
-                            buildPrompt({
-                                finding,
-                                asked: getChange(db, finding.id).asked,
-                                answered,
-                                dossier: dossierText,
-                                paths: pathPolicy.allowed,
-                            })
-                        :   fixPrompt({
-                                finding,
-                                paths: pathPolicy.allowed,
-                                failure,
-                                previous: prior ?? undefined,
-                                answered,
-                            }),
-                    schema: FIX_SCHEMA,
-                    budgetUsd: Math.max(0.01, budgetUsd - cost),
-                    timeoutMs: env.agentTimeoutMs ?? 15 * 60_000,
-                    access: 'edit',
-                    model: AGENT_MODEL,
-                },
-            )
-            cost += result.costUsd
+            const { result, costUsd, calls } = await runAgentStep(env, {
+                app,
+                finding,
+                dir,
+                shell: sandbox,
+                paths: pathPolicyFor(finding, how, extraPaths).allowed,
+                check: verifyText,
+                failure,
+                previous:
+                    [refused, failing].filter(Boolean).join('\n\n')
+                    || undefined,
+                continued,
+                dossier: dossierText,
+                budgetUsd: budgetUsd - cost,
+                deadline,
+            })
+            continued = true
+            cost += costUsd
             session = result.sessionId ?? session
             note(
                 env,
@@ -625,8 +681,8 @@ async function runLocked(
                     attempt: n,
                     ok: result.ok,
                     limited: result.limited,
-                    costUsd: result.costUsd,
-                    denials: result.permissionDenials.length,
+                    costUsd,
+                    calls: calls.length,
                     status: result.structured?.status ?? null,
                 },
                 'agent',
@@ -651,32 +707,36 @@ async function runLocked(
                 })
                 return await conclude('agent_failed', 'open', {
                     reason: result.error ?? 'the agent failed',
+                    ending: agentEnding(result.error),
                 })
             }
             const verdict = result.structured as FixVerdict
             summary = verdict.summary
+            page = pageOf(verdict.page)
             add({
                 name: 'agent',
                 ok: verdict.status === 'fixed',
-                detail: `${verdict.status}: ${verdict.summary} (${result.permissionDenials.length} denied calls, ${result.costUsd.toFixed(2)} $)`,
+                detail: `${verdict.status}: ${verdict.summary} (${calls.length} calls, ${costUsd.toFixed(2)} $)`,
                 durationMs: 0,
             })
             if (verdict.status === 'needs_human') {
                 const asked = await conclude('question', 'needs_you', {
                     reason: `the agent asks: ${verdict.summary}`,
                 })
-                askQuestion(db, finding.id, verdict.summary, [], ctx.now())
+                const { text, answers } = questionOf(verdict)
+                askQuestion(db, finding.id, text, answers, ctx.now())
                 return asked
             }
             if (verdict.status !== 'fixed')
                 return await conclude('agent_failed', 'open', {
                     reason: `the agent says ${verdict.status}: ${verdict.summary}`,
+                    ending: ENDINGS.impossible,
                 })
             await refreshManifests()
-            return 'ok'
+            return null
         }
 
-        if (how === 'recipe') {
+        const recipeRound = async (): Promise<AttemptResult | null> => {
             enter('changing')
             for (const { path, content } of finding.recipe?.writes ?? []) {
                 const target = resolveInside(dir, path)
@@ -731,6 +791,7 @@ async function runLocked(
                         if (step.ok) continue
                         return await conclude('failed_gate', 'open', {
                             reason: 'the nix hash could not be refreshed',
+                            ending: ENDINGS.recipe,
                         })
                     }
                     const run = await recipeCtx.exec(
@@ -753,6 +814,7 @@ async function runLocked(
                         })
                         return await conclude('failed_gate', 'open', {
                             reason: `the recipe command ${argv[0]} failed`,
+                            ending: ENDINGS.recipe,
                         })
                     }
                 }
@@ -789,6 +851,7 @@ async function runLocked(
                     if (!left.recipe || (await remaining()))
                         return await conclude('failed_gate', 'open', {
                             reason: `no clean version of ${names} within this major`,
+                            ending: ENDINGS.noVersion,
                         })
                 }
             }
@@ -800,11 +863,8 @@ async function runLocked(
             })
             if (finding.detector.startsWith('security/vuln'))
                 await refreshManifests()
-        } else {
-            const made = await runAgentStep()
-            if (made !== 'ok') return made
+            return null
         }
-        checkPause()
 
         const stage = async (): Promise<Diff> => {
             const head = (
@@ -816,112 +876,12 @@ async function runLocked(
             await gitOut(env, dir, ['add', '-A'])
             return computeDiff(env, dir, base)
         }
-        let diff: Diff
-        try {
-            diff = await stage()
-        } catch (error) {
-            add({
-                name: 'apply',
-                ok: false,
-                detail: (error as Error).message,
-                durationMs: 0,
-            })
-            return await conclude('failed_gate', 'open', {
-                reason: (error as Error).message,
-            })
+        const nothing = (reason: string, ending: Ending): Problem => {
+            add({ name: 'apply', ok: false, detail: reason, durationMs: 0 })
+            return { reason, ending, output: reason, broken: false }
         }
-        if (diff.changes.length === 0) {
-            add({
-                name: 'apply',
-                ok: false,
-                detail: 'the fix changed nothing',
-                durationMs: 0,
-            })
-            return await conclude('failed_gate', 'open', {
-                reason: 'the fix changed nothing',
-            })
-        }
-
-        enter('checking')
-        let after: ProofRun | null = null
-        if (command.strength !== 'none') {
-            after = await prove(proofCtx, command, dir, timeout)
-            let repairs = 0
-            let agentRepaired = false
-            while (!after.ok && !after.timedOut) {
-                const repair =
-                    repairs < 3 ?
-                        await tryRepairs(env, after.output, dir)
-                    :   null
-                if (repair) {
-                    repairs++
-                    extraPaths.push(...repair.files)
-                    add({
-                        name: `repair:${repair.rule}`,
-                        ok: true,
-                        detail: repair.detail,
-                        durationMs: 0,
-                    })
-                    await gitOut(env, dir, ['add', '-A'])
-                    after = await prove(proofCtx, command, dir, timeout)
-                    continue
-                }
-                if (
-                    how === 'recipe'
-                    && !agentRepaired
-                    && budgetUsd > 0
-                    && !parkedUntil(env)
-                ) {
-                    agentRepaired = true
-                    const made = await runAgentStep(tail(after.output, 40))
-                    if (made !== 'ok') return made
-                    enter('checking')
-                    diff = await stage()
-                    after = await prove(proofCtx, command, dir, timeout)
-                    continue
-                }
-                break
-            }
-            diff = await computeDiff(env, dir, base)
-        }
-        diffSummary = diff.summary
-        checkPause()
-
-        const green = await runGates({
-            env,
-            finding,
-            app,
-            dir,
-            base,
-            diff,
-            how,
-            agentTouched,
-            extraPaths,
-            limits,
-            verifyText,
-            command,
-            baseline,
-            after,
-            before,
-            scanAfter: () => scanClone(ctx, detectors, app, dir),
-            add,
-            lockfile,
-        })
-        if (!green) {
-            const red = proofs
-                .filter(
-                    (p) =>
-                        p.name.startsWith('gate:')
-                        && !p.ok
-                        && p.level !== 'not-run',
-                )
-                .map((p) => p.name)
-            return await conclude('failed_gate', 'open', {
-                reason: red.map(gateWords).join('; '),
-            })
-        }
-        let bugProven = false
-        if (bug && bugSeen) {
+        const bugIsGone = async (): Promise<boolean> => {
+            if (!bug || !bugSeen) return true
             const result = await runCheck(env, dir, bug)
             bugProven = result === 'absent'
             add({
@@ -937,11 +897,132 @@ async function runLocked(
                     { level: 'not-run' as const }
                 :   {}),
             })
-            if (result === 'seen')
-                return await conclude('failed_gate', 'open', {
-                    reason: gateWords('gate:bug'),
-                })
+            return result !== 'seen'
         }
+        const checkRound = async (): Promise<Problem | Diff> => {
+            let diff: Diff
+            try {
+                diff = await stage()
+            } catch (error) {
+                return nothing((error as Error).message, ENDINGS.stuck)
+            }
+            if (diff.changes.length === 0)
+                return nothing('the fix changed nothing', ENDINGS.nothing)
+            enter('checking')
+            let after: ProofRun | null = null
+            if (command.strength !== 'none') {
+                after = await prove(proofCtx, command, dir, timeout)
+                for (
+                    let repairs = 0;
+                    repairs < 3 && !after.ok && !after.timedOut;
+                    repairs++
+                ) {
+                    const repair = await tryRepairs(env, after.output, dir)
+                    if (!repair) break
+                    extraPaths.push(...repair.files)
+                    add({
+                        name: `repair:${repair.rule}`,
+                        ok: true,
+                        detail: repair.detail,
+                        durationMs: 0,
+                    })
+                    await gitOut(env, dir, ['add', '--', ...repair.files])
+                    after = await prove(proofCtx, command, dir, timeout)
+                }
+                diff = await computeDiff(env, dir, base)
+            }
+            diffSummary = diff.summary
+            checkPause()
+            const green = await runGates({
+                env,
+                finding,
+                app,
+                dir,
+                base,
+                diff,
+                how,
+                agentTouched,
+                extraPaths,
+                limits,
+                verifyText,
+                command,
+                baseline,
+                after,
+                before,
+                scanAfter: () => scanClone(ctx, detectors, app, dir),
+                add,
+                lockfile,
+                ...(opening ? { opens: () => opening.check(page) } : {}),
+            })
+            checkPause()
+            if (green && (await bugIsGone())) return diff
+            const red = proofs.filter(
+                (p) =>
+                    p.name.startsWith('gate:')
+                    && !p.ok
+                    && p.level !== 'not-run',
+            )
+            const failed = after && !after.ok ? after : null
+            return {
+                reason: red.map((p) => gateWords(p.name)).join('; '),
+                ending: endingOf(red),
+                output: [
+                    ...red.map((p) => `${gateWords(p.name)}: ${p.detail}`),
+                    ...(failed ? [tail(failed.output, 60)] : []),
+                ].join('\n\n'),
+                broken: failed !== null && !failed.timedOut,
+            }
+        }
+        const mayReturn = (problem: Problem): boolean =>
+            (agentTouched || problem.broken)
+            && budgetUsd - cost > LAST_CENTS
+            && (!agentTouched || deadline - ctx.now().getTime() > 60_000)
+            && !parkedUntil(env)
+
+        if (how === 'agent')
+            continued =
+                (await restoreWork(env, dir, finding.id))
+                || getChange(db, finding.id).resume !== null
+        let diff: Diff
+        let failure: string | undefined
+        for (let returns = 0; ; returns++) {
+            const made =
+                how === 'recipe' && returns === 0 ?
+                    await recipeRound()
+                :   await agentRound(failure)
+            if (made) return made
+            checkPause()
+            const checked = await checkRound()
+            if (!('reason' in checked)) {
+                diff = checked
+                break
+            }
+            if (returns >= MAX_RETURNS || !mayReturn(checked))
+                return await conclude(
+                    'failed_gate',
+                    agentTouched ? 'gave_up' : 'open',
+                    { reason: checked.reason, ending: checked.ending },
+                )
+            failure = checked.output
+            await settle()
+            proofs.splice(
+                0,
+                proofs.length,
+                ...proofs.filter(
+                    (p) => p.ok && !/^(gate:|reinstall$|agent$)/.test(p.name),
+                ),
+            )
+            add({
+                name: 'try-again',
+                ok: true,
+                detail: `sent back to the agent: ${checked.reason}`,
+                durationMs: 0,
+            })
+        }
+        const proofStrength =
+            command.strength !== 'strong' && proofs.some(isOpen) ?
+                'started'
+            :   command.strength
         checkPause()
 
         const workflow = await hasWorkflow(env, dir)
@@ -954,7 +1035,7 @@ async function runLocked(
             finding,
             policy,
             modeChosen: true,
-            proofStrength: command.strength,
+            proofStrength,
             ...(command.note ? { proofNote: command.note } : {}),
             agentTouched,
             bugProven,

@@ -17,6 +17,7 @@ import {
     pathPolicyFor,
 } from './gates.ts'
 import { type ProofCommand, type ProofRun, tail } from './proof.ts'
+import { gateRules } from './rules.ts'
 import type { LockfileCheck } from './reinstall.ts'
 
 export const GATE_WORDS: Record<string, string> = {
@@ -28,8 +29,12 @@ export const GATE_WORDS: Record<string, string> = {
     'gate:detector-clean': 'the problem is still reported after the change',
     'gate:no-new-findings': 'the change creates a new problem',
     'gate:test-integrity': 'the agent weakened the tests',
+    'gate:start': 'the app no longer opens after the change',
+    'gate:rules': 'it breaks a rule of the owner',
     'gate:lockfile': 'the lockfile and the manifest disagree after the change',
 }
+
+export const START_GATE = 'gate:start'
 
 export const gateWords = (name: string): string => GATE_WORDS[name] ?? name
 
@@ -52,6 +57,7 @@ export type GateInput = {
     scanAfter: () => Promise<ScanResult>
     add: (proof: Proof) => Proof
     lockfile?: LockfileCheck | null
+    opens?: () => Promise<Omit<Proof, 'name'> | null>
 }
 
 async function ciCheck(ctx: Ctx, input: GateInput): Promise<CiCheck | null> {
@@ -119,7 +125,9 @@ export async function runGates(input: GateInput): Promise<boolean> {
         gates.push(proof)
         return add(proof)
     }
+    const rules = await gateRules(env, dir, base, diff, app.rules ?? [])
     const statics = [
+        ...(rules ? [record(rules)] : []),
         record(
             gatePaths(
                 diff,
@@ -189,6 +197,8 @@ export async function runGates(input: GateInput): Promise<boolean> {
         durationMs: after?.durationMs ?? 0,
         ...(notRun ? { level: 'not-run' as const } : {}),
     })
+    const opened = proofOk ? await input.opens?.() : null
+    if (opened) record({ name: START_GATE, ...opened })
     const afterScan = await input.scanAfter()
     const fixedKey = fingerprint(
         app.id,

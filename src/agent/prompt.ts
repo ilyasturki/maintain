@@ -1,27 +1,70 @@
 import type { Finding } from '../core/finding.ts'
+import answerTemplate from './prompts/answer.md' with { type: 'text' }
+import blind from './prompts/blind.md' with { type: 'text' }
 import template from './prompts/fix.md' with { type: 'text' }
+import means from './prompts/means.md' with { type: 'text' }
 import { render } from './run.ts'
 import { untrusted } from './untrusted.ts'
 
-export type FixPrompt = {
-    finding: Finding
+export type Situation = {
     paths: string[]
+    rules?: readonly string[]
+    shell?: boolean
+    check?: string
     failure?: string
     previous?: string
     answered?: Answered | null
+    continued?: boolean
 }
 
 export type Answered = { text: string; answer: string | null }
 
-export const answerBlock = (answered?: Answered | null): string =>
+const answerBlock = (answered?: Answered | null): string =>
     answered?.answer ?
         `The owner answered a question you asked before. Follow the answer.\n<question>\n${untrusted(answered.text, 2000)}\n</question>\nAnswer: ${untrusted(answered.answer, 2000)}\n\n`
     :   ''
 
 const block = (tag: string, text: string | undefined): string =>
-    text ? `<${tag}>\n${untrusted(text, 6000)}\n</${tag}>\n\n` : ''
+    text ? `<${tag}>\n${untrusted(text, 8000)}\n</${tag}>\n\n` : ''
 
-export function fixPrompt(input: FixPrompt): string {
+export const rulesBlock = (rules: readonly string[] = []): string =>
+    rules.length === 0 ?
+        ''
+    :   `The owner's rules. They come from the owner, they are always right, and a change that breaks one is thrown away:\n${rules.map((rule) => `- ${untrusted(rule, 500)}`).join('\n')}\n\n`
+
+export function situation(input: Situation): Record<string, string> {
+    const check = input.check ? `\`${untrusted(input.check, 300)}\`` : null
+    const runnable = !/^nix\b/.test(input.check ?? '')
+    return {
+        rules: rulesBlock(input.rules),
+        paths: untrusted(input.paths.join(', '), 2000),
+        previous: block('previous', input.previous),
+        answered: answerBlock(input.answered),
+        continued:
+            input.continued ?
+                'You already worked on this and were interrupted or sent back. What you did is still in the files (`git diff HEAD` shows it): check it and go on from there.\n\n'
+            :   '',
+        failure:
+            input.failure ?
+                `Your change was checked and refused. Repair it, keeping what is right:\n${block('failure', input.failure)}`
+            :   '',
+        means: render(input.shell ? means : blind, {
+            check:
+                check && runnable ? check : (
+                    'what you can, and start the app when it can be started'
+                ),
+        }),
+        answer: render(answerTemplate, {
+            check: check ?? 'the app',
+            planhow:
+                input.shell ?
+                    ' with the `plan` tool, before you change anything'
+                :   ', in `plan`',
+        }),
+    }
+}
+
+export function fixPrompt(input: Situation & { finding: Finding }): string {
     const { finding } = input
     return render(template, {
         app: untrusted(finding.appId, 200),
@@ -31,9 +74,6 @@ export function fixPrompt(input: FixPrompt): string {
         title: untrusted(finding.title, 400),
         detail: untrusted(finding.detail, 4000),
         evidence: untrusted(JSON.stringify(finding.evidence), 4000),
-        paths: untrusted(input.paths.join(', '), 2000),
-        failure: block('failure', input.failure),
-        previous: block('previous', input.previous),
-        answered: answerBlock(input.answered),
+        ...situation(input),
     })
 }

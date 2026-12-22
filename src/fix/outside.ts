@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import type { Ctx } from '../core/ctx.ts'
 import { isPrivateHost } from '../detectors/prod/net.ts'
 import inner from './inner.txt' with { type: 'text' }
+import look from './look.txt' with { type: 'text' }
 
 const PORTS = new Set([80, 443])
 const HEAD_LIMIT = 64 * 1024
@@ -167,6 +168,7 @@ function serve(client: Socket, options: OutsideOptions): void {
 export async function openOutside(options: OutsideOptions): Promise<Outside> {
     const dir = mkdtempSync(join(tmpdir(), 'maintain-net-'))
     writeFileSync(join(dir, 'inner.js'), inner)
+    writeFileSync(join(dir, 'look.js'), look)
     const server: Server = createServer((client) => serve(client, options))
     await new Promise<void>((resolve, reject) => {
         server.once('error', reject)

@@ -19,6 +19,7 @@ export type FixEnv = {
     allowUnsandboxed?: boolean
     signal?: AbortSignal
     engine?: Engine
+    browser?: string | null
 }
 
 export class FixError extends Error {}

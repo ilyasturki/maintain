@@ -11,9 +11,10 @@ import {
     failsBefore,
     proofFocus,
     displayCommand,
-    installDependencies,
     runProof,
 } from './proof.ts'
+import { installDependencies } from './install.ts'
+import { openingOf } from './look.ts'
 import { cloneCtx, sandboxActive, sandboxRefusal } from './sandbox.ts'
 import { detectorsFor } from '../jobs/detector.ts'
 import { runGates } from './verify.ts'
@@ -61,7 +62,7 @@ export async function reprove(
             app.stacks,
             proofFocus(finding),
         )
-        await installDependencies(installCtx, dir, timeout)
+        await installDependencies(installCtx, dir, timeout, app.stacks)
         let baseline: ProofRun | null = null
         if (command.strength !== 'none') {
             baseline = await runProof(proofCtx, command, dir, timeout)
@@ -72,10 +73,14 @@ export async function reprove(
                     proofs,
                 }
         }
+        const opening =
+            sandbox && command.strength !== 'strong' ?
+                await openingOf(env, app, dir)
+            :   null
         const detectors = await detectorsFor(env, finding)
         const before = await scanClone(ctx, detectors, app, dir)
         await checkout(branch)
-        await installDependencies(installCtx, dir, timeout)
+        await installDependencies(installCtx, dir, timeout, app.stacks)
         await gitOut(env, dir, ['reset', '--soft', base])
         await gitOut(env, dir, ['add', '-A'])
         const diff = await computeDiff(env, dir, base)
@@ -102,6 +107,7 @@ export async function reprove(
             after,
             before,
             scanAfter: () => scanClone(ctx, detectors, app, dir),
+            ...(opening ? { opens: () => opening.check('/') } : {}),
             add: (proof) => {
                 proofs.push(proof)
                 return proof

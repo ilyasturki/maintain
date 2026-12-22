@@ -15,13 +15,8 @@ import type { FixEnv } from '../fix/env.ts'
 import { git, gitOut } from '../fix/git.ts'
 import { parkedUntil } from '../fix/attempt.ts'
 import { acquireLock } from '../fix/lock.ts'
-import {
-    detectProof,
-    displayCommand,
-    installDependencies,
-    runProof,
-    tail,
-} from '../fix/proof.ts'
+import { installDependencies } from '../fix/install.ts'
+import { detectProof, displayCommand, runProof, tail } from '../fix/proof.ts'
 import { cloneCtx, sandboxActive, sandboxRefusal } from '../fix/sandbox.ts'
 import { runCheck } from './check.ts'
 import { type Candidate, dedupe, detectorOf } from './dedupe.ts'
@@ -186,6 +181,7 @@ async function ownErrors(env: FixEnv, app: App, dir: string): Promise<string> {
         cloneCtx(env, { network: true, sandbox }),
         dir,
         timeout,
+        app.stacks,
     )
     if (command.strength === 'none') return ''
     const run = await runProof(

@@ -153,7 +153,7 @@ A repo may propose jobs in `.maintain/jobs/*.toml`. They stay idle until you run
 **The contract of a check job** (plain code, no model):
 
 1. `run` is a list: the program and its arguments, never a shell string. `{dir}` stands for the folder of the job file.
-2. It runs in a clean copy of the repo (`cwd = "repo"`) or in an empty folder (`cwd = "none"`), under the same sandbox as fix proofs: read-only repo, no access to your logins, no network unless `network = true`. `$MAINTAIN_STATE` is a folder that survives between runs, for a baseline.
+2. It runs in a clean copy of the repo (`cwd = "repo"`) or in an empty folder (`cwd = "none"`), under the same sandbox as fix proofs: read-only repo, no access to your logins, no network unless `network = true`, which opens public http and https addresses only. `$MAINTAIN_STATE` is a folder that survives between runs, for a baseline.
 3. Exit 0 means all is well and every finding of the job resolves.
 4. Exit 1 with a JSON list on stdout, `[{"subject", "title", "severity", "detail"?, "evidence"?}]`, means findings. `subject` says which thing is wrong: the same subject is the same finding next time.
 5. Any other exit, a timeout, a change to the repo or output that is not that list means the job itself is broken. It is shown as "job <name> is broken: <reason>", run less often, never reported as a problem of the app, and switched off after three failures in a row until `maintain jobs retry <name>`.
@@ -330,10 +330,11 @@ A fix runs a stranger's install scripts and tests beside your tokens, so the too
 
 What the code inside can see and do:
 
-- **Hidden:** your whole home folder (`.ssh`, `.config/gh`, `.npmrc`, `.local/state`, your other repositories), `$MAINTAIN_HOME` (the tool's database and other clones), `/run/user`, `/mnt`, `/media` and `/srv`. A scratch home next to the clone and an empty `/tmp` stand in for them.
+- **Hidden:** your whole home folder (`.ssh`, `.config/gh`, `.npmrc`, `.local/state`, your other repositories), `$MAINTAIN_HOME` (the tool's database and other clones), the folders where Claude, Codex, `gh`, `ssh` and `gpg` keep their sign-ins wherever they are, the sockets of `/run` (Docker, Podman, your session), `/mnt`, `/media` and `/srv`. A scratch home next to the clone and an empty `/tmp` stand in for them.
 - **Visible, read-only:** the rest of the system, including `/nix`, and the toolchain folders found on the daemon's `PATH` or in the usual places (`~/.bun`, `~/.cargo`, `~/.rustup`, `~/.volta`, `~/.nvm`, `~/.asdf`, `~/.pyenv`).
 - **Writable:** the clone and its scratch home. `.git` inside the clone is read-only, so the code cannot plant a hook or change the clone's git settings.
-- **Network:** off, unless the recipe says `network = true` (dependency recipes do) or it is the install step.
+- **Network:** off, unless the recipe says `network = true` (dependency recipes do), it is the install step, or the agent runs it. Even then the code has no network of its own: its only way out is a filter run by the tool, which lets http and https (ports 80 and 443) through to public addresses and refuses this computer, your home network and any name that leads there, checked at the moment of connecting.
+- **Nix:** the socket of the nix daemon is there only for the checks of an app that has a `flake.nix`, never for the agent.
 
 Every `git` command the tool runs in a clone goes through one wrapper: no hooks (`core.hooksPath=/dev/null`), no fsmonitor, no pager, no system or global git config, no credential helper from the repository. The wrapper also refuses to run when the clone's `.git/config` gained a key since the clone was made.
 
@@ -344,7 +345,22 @@ Without a working `bwrap` the tool does not run the repository's code: a check j
 allowUnsandboxed = true
 ```
 
-What the sandbox does not cover: the agent. It runs on your machine, not inside the sandbox, with `Read`, `Edit`, `Write`, `Glob` and `Grep` limited to the clone (`.git` denied) and no shell. Hostile text from a repository, advisory, pull request or log reaches it only escaped (tags turned into plain text), capped in length and with secret-looking values redacted.
+### What the agent can and cannot reach
+
+The AI needs its sign-in to work, and the code of an app must never see that sign-in. So the two never share a place. The AI's program (`claude` or `codex`) runs outside the sandbox, in an empty folder made for the change, with all its own tools turned off: it cannot read a file or run a command by itself, and your settings, plugins, hooks and MCP servers are left out. The only tools it gets are five of ours: `run`, `read`, `write`, `edit` and `plan`. The first four act inside the sandbox described above, on the clone. They listen on this computer only, behind a key drawn for each run.
+
+So the agent installs packages, runs the checks, starts the app and reads the history like a developer would, and an install script or a test that goes looking for a sign-in finds an empty home and no way to reach the program that holds it.
+
+The limits of this arrangement:
+
+- The code of the app reaches the public internet while the agent works: it can send away what is in the app's own repository.
+- Packages from a private registry, or from an address on your home network, cannot be installed.
+- System files that every user of the computer can read stay readable, and so do the toolchain folders listed above.
+- What the code prints is read by the AI, so a hostile app can try to talk it into something. It can then only do what the sandbox allows, and its change still has to pass every check below.
+- Codex still reads your own global `AGENTS.md`.
+- With `allowUnsandboxed = true` and no `bwrap`, the agent gets no shell: only its program's file tools (`Read`, `Edit`, `Write`, `Glob`, `Grep`), limited to the clone, `.git` denied.
+
+Text from a repository, advisory, pull request or log reaches the agent escaped (tags turned into plain text), capped in length and with secret-looking values redacted. Your own rules for an app are given to it apart from that text, as orders.
 
 ## How a fix is proven
 
@@ -352,22 +368,23 @@ A fix never runs in your checkout. The tool works in its own clone at `$MAINTAIN
 
 Before anything runs, the code checks, in this order: the policy mode (`report` does nothing), the app and global pause, `maxAttempts`, `maxFixesPerDay`, the daily agent budget and attempt cap, that no other attempt runs on the app (a lock file; a stale one is taken over), and the backoff since the last attempt. `maintain fix <finding>` queues past the daily cap but never past a pause.
 
-The proof command is `[verify] command` from `.maintain.toml`, else detected by stack (`bun run check`, `bun run test` or `bun test` for a Bun project with test files, `nix flake check`, `go test ./...`, `cargo test`, `pytest`). Its strength is `strong` when it ran at least one test, `weak` for build or lint only, `none` when nothing was found. Only `strong` can be merged without you. A step that could not run shows as `not run` in the attempt, the pull request and the web app, and is never counted as passed.
+The proof command is `[verify] command` from `.maintain.toml`, else detected by stack (`bun run check`, `bun run test` or `bun test` for a Bun project with test files, `nix flake check`, `go test ./...`, `cargo test`, `pytest`). Its strength is `strong` when it ran at least one test, `weak` for build or lint only, `none` when nothing was found. An app with no strong command that installs, builds, starts and whose page answers counts as `started`. Only `strong` can be merged without you, and `started` when you gave full freedom. A step that could not run shows as `not run` in the attempt, the pull request and the web app, and is never counted as passed.
 
 Every command run in a clone (install, baseline, recipe, proof, repair) gets a cleaned environment: `PATH`, locale, `TZ`, `TMPDIR`, the certificate and nix variables, `CI=1` and a `HOME` that is a scratch directory inside `$MAINTAIN_HOME`. `GH_TOKEN`, `ANTHROPIC_*` and everything else in the daemon's environment are left out; the tool's own `gh` and `git push` keep what they need. Proofs, recipes, repairs and the install step also run in a sandbox when `bwrap` (bubblewrap) is on `PATH`, and a fix that runs repository code does not run at all without one: see [The sandbox](#the-sandbox).
 
 The steps, each one an audit event, each gate a row of the attempt's proofs:
 
-1. Baseline: the proof command on the untouched base. A red baseline stops the fix: the finding goes to `needs_you` ("the app is already failing its own checks"), no branch is made, and `maintain fix` exits 3 (unless the finding is a CI one). With a GitHub remote, a red default-branch CI stops it too.
-2. Apply: the recipe's commands (deterministic fix) or one headless `claude -p` run (agent fix). When the agent or a `security/vuln` recipe changed `package.json`, `Cargo.toml`, `go.mod`, `pyproject.toml` or a lockfile, the tool puts the lockfiles back to the base's, reruns the install in the sandbox (network on for that one command) and keeps the lockfile it writes in the diff. If that install fails, or the lockfile and the manifest still disagree, the fix is refused with "the lockfile and the manifest disagree after the change" (`gate:lockfile`). The agent runs with `--safe-mode` (the repository's `CLAUDE.md`, hooks, settings and MCP servers are not loaded), a clean environment, and only `Read`, `Edit`, `Write`, `Glob` and `Grep`, each limited to the clone (`./**`). It has no shell, so it cannot run the repository's code: the proof runs after it answers. A read outside the clone is denied and counted in the attempt. A nix `hash mismatch` is repaired by a table rule before the agent is asked; the rule may only edit tracked files that hold the exact hash, never `.git`, `.github`, `.maintain.toml` or a secret file name. When the proof fails after a recipe, one agent repair step may follow, limited to the recipe's paths plus the files the repair rule edited.
+1. Baseline: the proof command on the untouched base. A red baseline stops the fix: the finding goes to `needs_you` ("the app is already failing its own checks"), no branch is made, and `maintain fix` exits 3 (unless the finding is a CI one, or something you asked for: then the checks must pass afterwards). When the install failed too, or a program is missing on this computer, that is what the change says. An app without a lockfile is installed without writing one. When the checks are not strong, or the agent does the work, the tool also starts the app in the sandbox and opens its first page. With a GitHub remote, a red default-branch CI stops it too.
+2. Apply: the recipe's commands (deterministic fix) or the agent (agent fix), told your rules for the app. When the agent or a `security/vuln` recipe changed `package.json`, `Cargo.toml`, `go.mod`, `pyproject.toml` or a lockfile, the tool puts the lockfiles back to the base's, reruns the install in the sandbox (network on for that one command) and keeps the lockfile it writes in the diff. If that install fails, or the lockfile and the manifest still disagree, the fix is refused with "the lockfile and the manifest disagree after the change" (`gate:lockfile`). What the agent can reach is described in [the sandbox](#what-the-agent-can-and-cannot-reach). A nix `hash mismatch` is repaired by a table rule before the agent is asked; the rule may only edit tracked files that hold the exact hash, never `.git`, `.github`, `.maintain.toml` or a secret file name. When a check or a gate refuses the agent's work, its output goes back to the agent, up to three times, inside the time of the change (20 to 60 minutes, by its kind) and its budget; then the change ends as `gave_up`. When the proof fails after a recipe, the agent takes over the same way, limited to the recipe's paths plus the files the repair rule edited.
 3. Gates, all required, in this order:
     1. `gate:paths`: the diff stays under the size cap and inside the paths allowed for the finding. A recipe fix may touch what the recipe lists. An agent fix may touch the manifests, lockfiles and source files of a deps or security finding, the workflow files and source of a CI finding, `README*` and `docs/` for a missing README. Nobody may touch `.git`, `.maintain.toml`, a secret file name or a path outside the repository, and a workflow file is only allowed for a CI finding;
     2. `gate:tests-kept`: no test file deleted, no test newly skipped;
     3. `gate:no-secret`: no secret pattern in the added lines;
     4. `gate:test-integrity`, only when an agent wrote any part of the diff: it counts `expect(`, `assert` and `t.Error`/`t.Fatal` per test file before and after. A modified test file or snapshot is flagged amber ("the agent changed 2 test files"); a deleted test file, fewer assertions or a changed snapshot is red, unless the finding is a red CI run naming that file, which stays amber;
-    5. `gate:proof`: the proof passes, with at least as many passing tests as the baseline;
-    6. `gate:detector-clean`: the finding's own detector no longer reports it on the clone. For a red CI run it reruns the proof command; for a missing workflow it checks that a workflow file exists and parses with a trigger and jobs;
-    7. `gate:no-new-findings`: a scan of the clone by every detector shows no new finding at medium or higher than a scan of the base (a missing-workflow fix on an app with no GitHub remote does not count its own "workflows can never run" finding).
+    5. `gate:rules`: a rule you wrote that code can check (never touch a file or a folder, never add a package) holds in the diff;
+    6. `gate:proof`: the proof passes, with at least as many passing tests as the baseline, and `gate:start`: an app that opened before the change still opens;
+    7. `gate:detector-clean`: the finding's own detector no longer reports it on the clone. For a red CI run it reruns the proof command; for a missing workflow it checks that a workflow file exists and parses with a trigger and jobs;
+    8. `gate:no-new-findings`: a scan of the clone by every detector shows no new finding at medium or higher than a scan of the base (a missing-workflow fix on an app with no GitHub remote does not count its own "workflows can never run" finding).
 4. A gate after a red one shows `not run`. Any red gate deletes the branch and records `failed_gate` with the failing proofs; the finding goes back to `open`, or to `gave_up` once the attempts are used up. `maintain fix` says `fix refused: <the gate in plain words>` and exits 1.
 5. All green: one Conventional Commit naming the finding, with the commit it proved recorded as the attempt's `head_sha`.
 

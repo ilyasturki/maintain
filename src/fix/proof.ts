@@ -83,18 +83,71 @@ async function importsBunTest(ctx: Ctx, root: string): Promise<boolean> {
     return false
 }
 
-export async function detectProof(
+const ROOTS =
+    '{package.json,flake.nix,go.mod,Cargo.toml,pyproject.toml,requirements.txt,index.html}'
+
+export async function appFolder(ctx: Ctx, root: string): Promise<string> {
+    if ((await ctx.glob(ROOTS, root)).length > 0) return ''
+    const nested = await ctx.glob(`*/${ROOTS}`, root)
+    const folders = new Set(nested.map((file) => file.split('/')[0] as string))
+    return folders.size === 1 ? ([...folders][0] as string) : ''
+}
+
+export async function usesBun(
     ctx: Ctx,
     root: string,
+    stacks: readonly string[] = [],
+): Promise<boolean> {
+    const present = new Set(
+        await ctx.glob('{bunfig.toml,*lock*,npm-shrinkwrap.json}', root),
+    )
+    if (present.has('bun.lock') || present.has('bun.lockb')) return true
+    if (
+        present.has('package-lock.json')
+        || present.has('pnpm-lock.yaml')
+        || present.has('yarn.lock')
+    )
+        return false
+    const text = await ctx.readFile(join(root, 'package.json'))
+    return (
+        stacks.includes('bun')
+        || present.has('bunfig.toml')
+        || /\bbun\b/.test(text ?? '')
+        || (await importsBunTest(ctx, root))
+    )
+}
+
+const PYTEST = [
+    'sh',
+    '-c',
+    'if [ -x .venv/bin/python ]; then exec .venv/bin/python -m pytest; else exec pytest; fi',
+]
+
+export async function detectProof(
+    ctx: Ctx,
+    dir: string,
     configured?: string[],
     stacks: readonly string[] = [],
     focus?: 'nix',
 ): Promise<ProofCommand> {
     if (configured)
         return { argv: configured, source: 'config', strength: 'strong' }
+    const folder = await appFolder(ctx, dir)
+    const found = await proofIn(ctx, join(dir, folder), stacks, focus)
+    return found.argv.length > 0 ?
+            { ...found, argv: inFolder(folder, found.argv) }
+        :   found
+}
+
+async function proofIn(
+    ctx: Ctx,
+    root: string,
+    stacks: readonly string[],
+    focus?: 'nix',
+): Promise<ProofCommand> {
     const present = new Set(
         await ctx.glob(
-            '{package.json,bun.lock,bun.lockb,bunfig.toml,package-lock.json,pnpm-lock.yaml,yarn.lock,flake.nix,go.mod,Cargo.toml,pyproject.toml,pytest.ini,setup.cfg}',
+            '{package.json,flake.nix,go.mod,Cargo.toml,pyproject.toml,pytest.ini,setup.cfg,requirements.txt}',
             root,
         ),
     )
@@ -119,18 +172,7 @@ export async function detectProof(
             pkg = JSON.parse(text ?? '{}') as Pkg
         } catch {}
         const scripts = pkg.scripts ?? {}
-        const otherLock =
-            present.has('package-lock.json')
-            || present.has('pnpm-lock.yaml')
-            || present.has('yarn.lock')
-        const bun =
-            present.has('bun.lock')
-            || present.has('bun.lockb')
-            || (!otherLock
-                && (stacks.includes('bun')
-                    || present.has('bunfig.toml')
-                    || /\bbun\b/.test(text ?? '')
-                    || (tests && (await importsBunTest(ctx, root)))))
+        const bun = await usesBun(ctx, root, stacks)
         const run = bun ? ['bun', 'run'] : ['npm', 'run']
         if (scripts.check)
             detected(
@@ -179,8 +221,9 @@ export async function detectProof(
         present.has('pyproject.toml')
         || present.has('pytest.ini')
         || present.has('setup.cfg')
+        || present.has('requirements.txt')
     )
-        if (tests) detected(['pytest'], 'strong')
+        if (tests) detected(PYTEST, 'strong')
     const nix = candidates.find((c) => c.argv[0] === 'nix')
     if (focus === 'nix' && nix) return nix
     return (
@@ -246,32 +289,22 @@ export async function runProof(
     }
 }
 
+const IN_FOLDER = 'cd "$0" && exec "$@"'
+
+export const inFolder = (folder: string, argv: string[]): string[] =>
+    folder ? ['sh', '-c', IN_FOLDER, folder, ...argv] : argv
+
 export function displayCommand(argv: string[]): string {
+    if (argv[2] === IN_FOLDER) return displayCommand(argv.slice(4))
     return argv[0] === 'sh' && argv[1] === '-c' && argv.length === 3 ?
             (argv[2] as string)
         :   argv.join(' ')
 }
 
-const INSTALLS: { lock: string; argv: string[] }[] = [
-    { lock: 'bun.lock', argv: ['bun', 'install', '--frozen-lockfile'] },
-    { lock: 'bun.lockb', argv: ['bun', 'install', '--frozen-lockfile'] },
-    { lock: 'pnpm-lock.yaml', argv: ['pnpm', 'install', '--frozen-lockfile'] },
-    { lock: 'package-lock.json', argv: ['npm', 'ci'] },
-]
+const NO_PROGRAM =
+    /execvp ([\w.+-]+): No such file|(?:^|[\s:])([\w.+-]+): (?:command )?not found\s*$|Executable not found in \$PATH: "([\w.+-]+)"/m
 
-export async function installDependencies(
-    ctx: Ctx,
-    cwd: string,
-    timeoutMs: number,
-): Promise<ProofRun | null> {
-    const present = new Set(await ctx.glob('{package.json,*lock*}', cwd))
-    if (!present.has('package.json')) return null
-    const install = INSTALLS.find((entry) => present.has(entry.lock))
-    if (!install) return null
-    return runProof(
-        ctx,
-        { argv: install.argv, strength: 'none', source: 'detected' },
-        cwd,
-        timeoutMs,
-    )
+export function missingIn(output: string): string | null {
+    const found = NO_PROGRAM.exec(output)
+    return found?.[1] ?? found?.[2] ?? found?.[3] ?? null
 }

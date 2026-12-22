@@ -48,6 +48,7 @@ export const KIND_PATHS: Record<string, Row> = {
     'hygiene/no-readme': { allow: ['README*', 'docs/**'], deny: [] },
     hygiene: { allow: SOURCE, deny: [...WORKFLOW_LIKE, ...LOCKFILES] },
     review: { allow: SOURCE, deny: [...WORKFLOW_LIKE, ...LOCKFILES] },
+    'user/request': { allow: ['**'], deny: WORKFLOW_LIKE },
     release: { allow: VERSION_FILES, deny: WORKFLOW_LIKE },
 }
 

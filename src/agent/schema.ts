@@ -44,6 +44,10 @@ export type FixVerdict = {
     summary: string
     filesChanged: string[]
     commandsRun: string[]
+    plan?: string
+    question?: string
+    answers?: string[]
+    page?: string
 }
 
 export const FIX_SCHEMA: JsonSchema = {
@@ -58,5 +62,9 @@ export const FIX_SCHEMA: JsonSchema = {
         summary: { type: 'string' },
         filesChanged: { type: 'array', items: { type: 'string' } },
         commandsRun: { type: 'array', items: { type: 'string' } },
+        plan: { type: 'string' },
+        question: { type: 'string' },
+        answers: { type: 'array', items: { type: 'string' } },
+        page: { type: 'string' },
     },
 }

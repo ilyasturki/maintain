@@ -1,0 +1,186 @@
+// Runs inside the sandbox, by the tool's own executable: starts the app, opens a page, takes its picture.
+import { spawn } from 'node:child_process'
+import { existsSync, readFileSync, statSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { extname, join, normalize } from 'node:path'
+
+const { ways, folder, page, picture, chrome, proxyPort, seconds } = JSON.parse(
+    process.argv[2],
+)
+const env = { ...process.env, PORT: '4173', BROWSER: 'none' }
+delete env.BUN_BE_BUN
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const end = Date.now() + seconds * 1000
+let output = ''
+
+const TYPES = {
+    '.html': 'text/html; charset=utf-8',
+    '.css': 'text/css',
+    '.js': 'text/javascript',
+    '.mjs': 'text/javascript',
+    '.svg': 'image/svg+xml',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.webp': 'image/webp',
+    '.json': 'application/json',
+}
+
+function serveFiles(root) {
+    createServer((request, response) => {
+        const path = decodeURIComponent(
+            new URL(request.url, 'http://x').pathname,
+        )
+        const file = [path, `${path}.html`, join(path, 'index.html')]
+            .map((name) => join(root, normalize(join('/', name))))
+            .find((name) => existsSync(name) && statSync(name).isFile())
+        if (!file) return response.writeHead(404).end('not found')
+        response
+            .writeHead(200, {
+                'content-type':
+                    TYPES[extname(file)] ?? 'application/octet-stream',
+            })
+            .end(readFileSync(file))
+    }).listen(4173, '127.0.0.1')
+}
+
+function listening() {
+    const ports = new Set()
+    for (const file of ['/proc/net/tcp', '/proc/net/tcp6']) {
+        if (!existsSync(file)) continue
+        for (const line of readFileSync(file, 'utf8').split('\n').slice(1)) {
+            const cells = line.trim().split(/\s+/)
+            if (cells[3] === '0A')
+                ports.add(parseInt(cells[1].split(':').pop(), 16))
+        }
+    }
+    ports.delete(proxyPort)
+    return [...ports].toSorted((a, b) => a - b)
+}
+
+async function ask(url) {
+    try {
+        const response = await fetch(url, {
+            signal: AbortSignal.timeout(20_000),
+            headers: { accept: 'text/html' },
+            proxy: undefined,
+        })
+        const text = await response.text()
+        return {
+            status: response.status,
+            html:
+                /html/.test(response.headers.get('content-type') ?? '')
+                || /^\s*<(!doctype|html)/i.test(text),
+        }
+    } catch {
+        return null
+    }
+}
+
+async function findPage(until, gone) {
+    while (Date.now() < until) {
+        const stopped = gone()
+        let other = null
+        for (const port of listening())
+            for (const host of ['127.0.0.1', '[::1]']) {
+                const base = `http://${host}:${port}`
+                const answer = await ask(base + page)
+                if (!answer) continue
+                const found = { base, status: answer.status }
+                if (answer.html && answer.status < 400) return found
+                other ??= found
+            }
+        if (other && Date.now() > until - 1000) return other
+        if (other) {
+            await sleep(3000)
+            if (gone()) return null
+            const again = await ask(other.base + page)
+            if (again) return { base: other.base, status: again.status }
+        }
+        if (stopped) return null
+        await sleep(300)
+    }
+    return null
+}
+
+const run = (command, args, options) =>
+    new Promise((resolve) => {
+        const child = spawn(command, args, options)
+        const timer = setTimeout(() => child.kill('SIGKILL'), 45_000)
+        child.on('error', () => resolve(1))
+        child.on('exit', (code) => {
+            clearTimeout(timer)
+            resolve(code ?? 1)
+        })
+    })
+
+async function shoot(url) {
+    await run(
+        chrome,
+        [
+            '--headless=new',
+            '--no-sandbox',
+            '--disable-gpu',
+            '--disable-dev-shm-usage',
+            '--no-first-run',
+            '--hide-scrollbars',
+            '--force-color-profile=srgb',
+            '--window-size=1280,800',
+            '--virtual-time-budget=6000',
+            '--user-data-dir=/tmp/browser',
+            ...(proxyPort ?
+                [
+                    `--proxy-server=http://127.0.0.1:${proxyPort}`,
+                    '--proxy-bypass-list=127.0.0.1;[::1];localhost',
+                ]
+            :   []),
+            `--screenshot=${picture}`,
+            url,
+        ],
+        { env: { ...env, HOME: '/tmp' }, stdio: 'ignore' },
+    )
+    return existsSync(picture)
+}
+
+let found = null
+if (/^https?:/.test(page)) {
+    const answer = await ask(page)
+    found = answer && { base: '', status: answer.status }
+} else
+    for (const way of ways) {
+        let gone = false
+        let child = null
+        if (way === 'files') serveFiles(join(process.cwd(), folder))
+        else {
+            child = spawn('sh', ['-c', way], {
+                cwd: join(process.cwd(), folder),
+                env,
+                detached: true,
+                stdio: ['ignore', 'pipe', 'pipe'],
+            })
+            const keep = (chunk) => {
+                output = (output + chunk).slice(-6000)
+            }
+            child.stdout.on('data', keep)
+            child.stderr.on('data', keep)
+            child.on('exit', () => {
+                gone = true
+            })
+        }
+        found = await findPage(end, () => gone)
+        if (found) break
+        if (child && !gone)
+            try {
+                process.kill(-child.pid, 'SIGKILL')
+            } catch {}
+        if (Date.now() >= end) break
+    }
+
+const drawn =
+    found !== null
+    && Boolean(chrome)
+    && found.status < 400
+    && (await shoot(found.base + page))
+process.stdout.write(
+    `\n${JSON.stringify({ status: found?.status ?? null, drawn, output })}\n`,
+)
+process.exit(0)

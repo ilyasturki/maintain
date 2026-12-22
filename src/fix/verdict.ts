@@ -19,6 +19,16 @@ export type Verdict = {
     reasons: string[]
 }
 
+export const BIG_JUMP =
+    'This update changes more than usual, so it waits for you.'
+
+export function isBigJump(
+    finding: Pick<Finding, 'kind' | 'evidence'>,
+): boolean {
+    const evidence = finding.evidence as { class?: unknown } | null
+    return /(^|-)major($|-)/.test(finding.kind) || evidence?.class === 'major'
+}
+
 export function modeOf(policy: { mode: Mode }, chosen: boolean): string {
     return chosen ? `the policy mode is ${policy.mode}` : 'no mode chosen yet'
 }
@@ -33,10 +43,14 @@ export function decide(input: VerdictInput): Verdict {
     const freedom = policy.freedom ?? freedomOfMode(policy.mode)
     if (finding.fix === 'feature' && freedom !== 'everything')
         reasons.push('something new goes online alone only with full freedom')
+    if (freedom === 'small' && isBigJump(finding)) reasons.push(BIG_JUMP)
     if (policy.mode !== 'auto') reasons.push(modeOf(policy, input.modeChosen))
     if (!matchesAutoMerge(policy.autoMerge, finding))
         reasons.push('the kind is not in autoMerge')
-    if (input.proofStrength !== 'strong')
+    if (
+        input.proofStrength !== 'strong'
+        && !(input.proofStrength === 'started' && freedom === 'everything')
+    )
         reasons.push(
             `the proof is ${input.proofStrength}${input.proofNote ? ` (${input.proofNote})` : ''}`,
         )
