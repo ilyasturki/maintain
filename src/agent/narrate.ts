@@ -23,7 +23,7 @@ function words(path: string): { words: string; test: boolean } {
     const parts = path.split('/').filter((part) => part && part !== '..')
     const file = parts.pop() ?? ''
     const test =
-        /\.(test|spec)\.|^test_|_test\./.test(file)
+        /\.(test|spec)\.|^tests?\.|^test_|_test\./.test(file)
         || parts.some((part) => /^(tests?|specs?|__tests__|e2e)$/.test(part))
     let name = file.replace(/(?!^)\..*$/, '').replace(/^test_|_test$/, '')
     while (NAMELESS.test(name) && parts.length > 0)
@@ -54,7 +54,10 @@ export function thingAt(path: string): string {
     if (/^(README|CHANGELOG|LICENSE)\b|\.mdx?$/i.test(file))
         return 'the notes of the app'
     const { words: name, test } = words(path)
-    if (test) return name ? `the ${name} checks` : 'the checks'
+    if (test)
+        return name && !/^tests?$/.test(name) ?
+                `the ${name} checks`
+            :   'the checks'
     if (/\.(json|ya?ml|toml|ini|env)$|\.config\.|^\./.test(file))
         return 'the settings'
     if (/\.(s?css|less)$/.test(file)) return 'the look of the app'

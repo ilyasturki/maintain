@@ -30,6 +30,7 @@ import {
 } from '../src/agent/select.ts'
 import { narrator, sentenceOf } from '../src/agent/narrate.ts'
 import { aiStop, noteActive, recordAllowance } from '../src/core/allowance.ts'
+import { pickEngine } from '../src/api/ai.ts'
 import { openDb } from '../src/core/db.ts'
 import { runEventsAfter } from '../src/core/live.ts'
 import { DEFAULT_AI } from '../src/core/settings.ts'
@@ -42,6 +43,7 @@ import {
 } from '../src/core/ctx.ts'
 import { JOB_SCHEMA } from '../src/jobs/agent.ts'
 import { REVIEW_SCHEMA } from '../src/review/prompts.ts'
+import { stubEngine } from './stub-engine.ts'
 
 const fixture = (name: string): string =>
     readFileSync(join(import.meta.dir, 'fixtures', 'agent', name), 'utf8')
@@ -398,6 +400,7 @@ test('every tool is said in a few plain words from what it touches', () => {
     expect(saidOf('mcp__hands__run', 'bun test tests/cart.test.ts')).toBe(
         'Running the checks',
     )
+    expect(saidOf('Read', 'test.sh')).toBe('Reading the checks')
     expect(saidOf('run', 'npm ci')).toBe('Installing what the app needs')
     expect(saidOf('mcp__hands__read', 'src/shoppingCart.ts')).toBe(
         'Reading the shopping cart part',
@@ -477,4 +480,22 @@ test('a key stops at its amount in dollars for the day', () => {
         reason: 'daily',
         until: new Date(2026, 0, 3).toISOString(),
     })
+})
+
+test('choosing the other AI applies its own allowance at once', async () => {
+    const db = openDb(':memory:')
+    const ctx = fakeCtx({ now: '2026-01-02T10:00:00Z' })
+    noteActive(db, { engine: 'codex', billing: 'plan', dailyUsd: 5 })
+    recordAllowance(db, {
+        engine: 'claude',
+        span: 'week',
+        usedPercent: 80,
+        spentUsd: null,
+        resetsAt: '2026-01-05T00:00:00.000Z',
+        readAt: ctx.now().toISOString(),
+    })
+    expect(aiStop(db, ctx.now())).toBeNull()
+    const env = { db, ctx, home: '/h', configDir: '/c', version: '1' }
+    await pickEngine({ ...env, engine: stubEngine() }, { engine: 'claude' })
+    expect(aiStop(db, ctx.now())?.reason).toBe('share')
 })

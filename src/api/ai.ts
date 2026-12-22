@@ -1,4 +1,5 @@
 import { ENGINES, type EngineId, type EngineStatus } from '../agent/engine.ts'
+import { IDLE_REFRESH_MS, tryRefresh } from '../agent/allowance.ts'
 import {
     type EngineEnv,
     chooseEngine,
@@ -103,5 +104,6 @@ export async function pickEngine(env: QueryEnv, body: Body): Promise<Ai> {
     const id = ENGINES.find((known) => known === body.engine)
     if (!id) throw new UsageError('Choose Claude or Codex')
     chooseEngine(env.db, id)
+    await tryRefresh(engineEnv(env), IDLE_REFRESH_MS)
     return (await aiOf(env)).ai
 }
