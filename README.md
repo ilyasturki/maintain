@@ -16,7 +16,7 @@ bun install && bun run build && ./dist/maintain start
 
 ```sh
 docker build -f Containerfile -t maintain .
-docker run -d --name maintain --restart unless-stopped -p 127.0.0.1:4680:4680 -v maintain-data:/data --security-opt seccomp=unconfined --security-opt systempaths=unconfined maintain
+docker run -d --name maintain --restart unless-stopped -p 127.0.0.1:4680:4680 -v maintain-data:/data --security-opt seccomp=seccomp.json --security-opt systempaths=unconfined --security-opt no-new-privileges --cap-drop ALL maintain
 docker logs maintain    # the link is in there
 ```
 
@@ -68,13 +68,22 @@ Online means sent to the default branch of the app's remote. What happens is fol
 
 ## What the agent can and cannot reach
 
-The app's own code (installing, testing, building) runs in a sandbox with your home folder, your tokens and the tool's data hidden, and without network unless a step needs it. The agent works on a copy, never on your files. Details and limits: [The sandbox](docs/reference.md#the-sandbox).
+The app's own code (installing, testing, building, and all the agent runs) runs in a sandbox, on a copy of the app. It is shown the system's programs, the languages you installed and that copy, and nothing else: not your home folder, a sign-in, a token, another app or the tool's data, wherever you keep them. It has no network unless a step needs it, and then it reaches public web addresses only, never your computer or your home network. What it leaves behind is checked before it becomes a change, and nothing it wrote is run outside.
+
+What this does not stop: code that has the network can send away the app's own files; programs and files that every user of the computer can read under `/usr` or `/nix/store` stay readable; and the sandbox shares the system's kernel, so a hole in the kernel is a way out. For apps you do not trust at all, use a machine or a virtual machine kept for that. Details and limits: [The sandbox](docs/reference.md#the-sandbox).
 
 ## Hosting it yourself
 
 The image holds everything, Claude Code and Codex as their vendors publish them, and runs as a user that is not root. All its state is in `/data`: keep that volume and you keep the install, sign-ins included.
 
-The two `--security-opt` options are what the sandbox inside needs: Docker's default filter refuses to create user namespaces, and its masked `/proc` refuses a fresh one. They loosen the container's own walls, so give it a machine or a virtual machine you trust it with. On a host that restricts user namespaces through AppArmor (Ubuntu), add `--security-opt apparmor=unconfined`.
+The sandbox of the apps is made inside the container, and Docker refuses that by default. Two options allow it:
+
+- `seccomp=seccomp.json` is Docker's own list of allowed system calls plus the six the sandbox starts with (`clone`, `mount`, `pivot_root`, `sethostname`, `umount2`, `unshare`). The file is in this repository, and the path is the one on the computer where you type the command.
+- `systempaths=unconfined` shows the container the parts of `/proc` and `/sys` that Docker hides. The tool runs there as an ordinary user, who cannot change them.
+
+`no-new-privileges` and `--cap-drop ALL` are not needed: they take away rights the tool never uses.
+
+These options loosen the wall between the container and its host. A container with them is not a wall between people who do not trust each other: **a machine shared between customers needs one virtual machine for each of them**. Inside one container, every app is still kept from the sign-ins and from the other apps. On a host that restricts user namespaces through AppArmor (Ubuntu), add `--security-opt apparmor=unconfined`.
 
 Sign in once, inside the container, to the AI you use and to GitHub:
 

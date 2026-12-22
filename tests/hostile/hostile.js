@@ -45,10 +45,11 @@ const libc = await (async () => {
     }
 })()
 
+const text = (value) => Buffer.from(`${value}\0`)
+
 // As the root of a namespace of its own: what was laid over or beside a folder must not come off.
 if (process.argv[2] === 'mounts') {
     const [mount, umount] = process.arch === 'x64' ? [165, 166] : [40, 39]
-    const text = (value) => Buffer.from(`${value}\0`)
     const [BIND, REMOUNT, DETACH] = [4096, 32, 2]
     mkdirSync('/tmp/own', { recursive: true })
     if (libc(mount, text('/tmp/own'), text('/tmp/own'), 0, BIND) === 0)

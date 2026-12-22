@@ -175,6 +175,7 @@ async function hostileWorld(
     options: Parameters<typeof makeWorld>[0] = {},
 ) {
     const place = mkdtempSync(join(tmpdir(), 'hostile-ran-'))
+    undo.push(() => discard(place))
     const ran = join(place, 'ran')
     const w = await makeWorld({
         ...options,
@@ -349,4 +350,31 @@ test('what an app prints cannot drive the terminal of the owner', () => {
             '\x1b]52;c;cGFzdGU=\x07\x1b[2J\x1b[1A\x1b[31mred\x1b[0m\ta\rb\x9b2J\n',
         ),
     ).toBe(']52;c;cGFzdGU=[2J[1A\x1b[31mred\x1b[0m\tab2J\n')
+})
+
+const shipped = (file: string) =>
+    readFileSync(join(import.meta.dir, '..', file), 'utf8')
+
+test('the system calls of the image are the default ones and what the README names', () => {
+    const { defaultAction, syscalls } = JSON.parse(shipped('seccomp.json')) as {
+        defaultAction: string
+        syscalls: { names: string[]; includes?: unknown; args?: unknown }[]
+    }
+    expect(defaultAction).toBe('SCMP_ACT_ERRNO')
+    const added = syscalls.at(-1)?.names ?? []
+    expect(shipped('README.md')).toContain(
+        `(${added.map((name) => `\`${name}\``).join(', ')})`,
+    )
+    const always = syscalls
+        .slice(0, -1)
+        .filter((rule) => !rule.includes && !rule.args)
+        .flatMap((rule) => rule.names)
+    for (const name of [
+        ...added,
+        'bpf',
+        'keyctl',
+        'setns',
+        'open_by_handle_at',
+    ])
+        expect(always).not.toContain(name)
 })
