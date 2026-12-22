@@ -37,6 +37,7 @@ test('the headline never says running when it is not', () => {
                 next: null,
                 nextApp: null,
                 engine: 'Claude',
+                spare: null,
                 separation: null,
                 ...told,
                 ai: { ...ai, ...about },
@@ -45,6 +46,19 @@ test('the headline never says running when it is not', () => {
             NOW,
         )
     expect(said({}).head).toBe('Running.')
+    expect(
+        said(
+            { reason: 'no-ai', spare: 'Codex' },
+            {
+                problem: {
+                    sentence: 'Signed out',
+                    command: 'claude auth login',
+                },
+            },
+        ).line,
+    ).toBe(
+        'What needs an AI waits. Switch to Codex, or run this in a terminal:',
+    )
     expect(said({ running: false, paused: true })).toMatchObject({
         head: 'Stopped.',
         command: 'maintain start',

@@ -582,6 +582,7 @@ function statusOf(
                     ?? null,
                 ai: outlook.ai,
                 engine: outlook.engine,
+                spare: outlook.spare,
                 separation: outlook.separation,
             },
             whenIn(env),

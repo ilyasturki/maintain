@@ -129,7 +129,7 @@ function onItsOwn(
     if (next.will === 'never' || next.waitFor === 'answer') return null
     const waiting = {
         paused: 'It waits while this is paused.',
-        'sign-in': `Sign in to ${outlook.engine}, and it goes on by itself.`,
+        'sign-in': `Once you ${outlook.signIn}, it goes on by itself.`,
         sandbox: `It waits until ${outlook.separation?.waits}.`,
     }
     return { next: waiting[next.waitFor], retryAt: null }
@@ -172,7 +172,7 @@ function nextFor(
     if (next.will === 'wait')
         return {
             answer: 'It waits for your answer.',
-            'sign-in': `In line. It starts once you sign in to ${outlook.engine}.`,
+            'sign-in': `In line. It starts once you ${outlook.signIn}.`,
             sandbox: `In line. It starts once ${outlook.separation?.waits}.`,
         }[next.waitFor as 'answer' | 'sign-in' | 'sandbox']
     if (next.will === 'later') return ended(holdWords(env, outlook, next))

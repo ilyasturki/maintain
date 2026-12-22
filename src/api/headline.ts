@@ -12,6 +12,7 @@ export type Told = {
     nextApp: string | null
     ai: Ai
     engine: string
+    spare: string | null
     separation: Separation | null
 }
 
@@ -57,7 +58,7 @@ export function headlineOf(told: Told, when: When, now: number): Headline {
             return say(
                 `${engine} is not connected.`,
                 ai.problem?.command ?
-                    'What needs an AI waits. Run this in a terminal:'
+                    `What needs an AI waits. ${told.spare ? `Switch to ${told.spare}, or run` : 'Run'} this in a terminal:`
                 :   `What needs an AI waits. ${ended(ai.problem?.sentence ?? `Sign in to ${engine}`)}`,
                 ai.problem?.command ?? null,
             )

@@ -31,6 +31,8 @@ export type Outlook = {
     engine: string
     // What to do while the AI is signed out, said after "Waits until you".
     signIn: string
+    // Another AI that is signed in, while the one in use is not.
+    spare: string | null
     look(finding: Finding): Next
     // What a config file lowered it to, when one did.
     freedomOf(app: App): Freedom
@@ -73,6 +75,7 @@ export async function loadOutlook(env: QueryEnv): Promise<Outlook> {
     return {
         ai,
         signIn,
+        spare: other && engineName(other),
         separation,
         running: daemonState(env).running,
         free: (env.runner?.working().length ?? 0) < settings.appsAtOnce,
