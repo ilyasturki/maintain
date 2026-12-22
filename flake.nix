@@ -43,7 +43,7 @@
             };
             inherit (evaluated.config.systemd.user.services.maintain) Service;
           in
-          assert nixpkgs.lib.hasSuffix "/bin/maintain daemon" Service.ExecStart;
+          assert nixpkgs.lib.hasSuffix "/bin/maintain start" Service.ExecStart;
           assert Service.NoNewPrivileges;
           assert nixpkgs.lib.any (nixpkgs.lib.hasInfix "-gh-") Service.Environment;
           assert nixpkgs.lib.any (nixpkgs.lib.hasInfix "/run/current-system/sw/bin") Service.Environment;
