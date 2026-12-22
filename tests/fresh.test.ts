@@ -206,13 +206,20 @@ test('out of reach: the last copy is looked at, nothing is sent, the line says w
 
 test('the switch brings nothing back: repaired online is closed, open keeps its history', async () => {
     const w = await world({ detectors: [staleVersion(), notes, noLicense] })
+    w.repo.git('rm', '-q', 'LICENSE')
+    w.repo.commit('chore: no licence yet')
+    w.repo.git('push', '-q', 'origin', 'main')
     await w.scanAll()
     const before = listFindings(w.db, { state: 'all' })
     const stale = before.find((f) => f.detector === 'deps/outdated')!
     const open = before.find((f) => f.detector === 'deps/notes')!
-    elsewhere(w, { VERSION: '1.0.1\n' })
+    const licence = before.find((f) => f.detector === 'hygiene/no-license')!
+    elsewhere(w, { VERSION: '1.0.1\n', LICENSE: 'MIT\n' })
 
     await look(w)
+
+    // Repaired online only: the folder still lacks it.
+    expect(getFinding(w.db, licence.id)?.state).toBe('resolved')
 
     expect(getFinding(w.db, stale.id)?.state).toBe('resolved')
     const kept = getFinding(w.db, open.id)!

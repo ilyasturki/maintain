@@ -122,7 +122,6 @@ export async function scan(
     for (const given of apps) {
         const app = await seenApp(db, ctx, options, given)
         if (!app) continue
-        // What is about the folder someone works in is asked of that folder.
         const own = ownFolder(db, app.id) ?? given.path
         const inApp = keepInside(ctx, app.path)
         let quiet: boolean | undefined
@@ -142,9 +141,7 @@ export async function scan(
                 await runDetector(
                     db,
                     ctx,
-                    detector.watcher === 'hygiene' ?
-                        { ...app, path: own }
-                    :   app,
+                    detector.ofFolder ? { ...app, path: own } : app,
                     detector,
                     options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
                     quiet,

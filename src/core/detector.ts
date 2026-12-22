@@ -11,6 +11,8 @@ export type Detector = {
     id: string
     watcher: Watcher
     title: string
+    // It reports on the folder someone works in, not on the app: it is run there.
+    ofFolder?: boolean
     applies(app: App): boolean
     active?(app: App, ctx: Ctx): Promise<boolean>
     run(app: App, ctx: Ctx, known?: Known): Promise<RawFinding[]>

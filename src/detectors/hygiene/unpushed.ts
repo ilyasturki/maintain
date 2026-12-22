@@ -7,6 +7,7 @@ export const UNPUSHED_DAYS = 3
 export const unpushed: Detector = {
     id: 'hygiene/unpushed',
     watcher: 'hygiene',
+    ofFolder: true,
     title: 'Commits reach the remote',
     applies: (app) => app.remote !== null,
     async run(app, ctx) {

@@ -48,6 +48,7 @@ async function mtimes(
 export const dirty: Detector = {
     id: 'hygiene/dirty',
     watcher: 'hygiene',
+    ofFolder: true,
     title: 'Working tree is committed',
     applies: () => true,
     async run(app, ctx) {

@@ -5,6 +5,7 @@ import { hasOrigin } from './git.ts'
 export const noRemote: Detector = {
     id: 'hygiene/no-remote',
     watcher: 'hygiene',
+    ofFolder: true,
     title: 'Repository has an origin remote',
     applies: () => true,
     async run(app, ctx) {
