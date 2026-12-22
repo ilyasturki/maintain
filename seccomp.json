@@ -1055,7 +1055,14 @@
             }
         },
         {
-            "names": ["clone", "mount", "pivot_root", "sethostname", "umount2", "unshare"],
+            "names": [
+                "clone",
+                "mount",
+                "pivot_root",
+                "sethostname",
+                "umount2",
+                "unshare"
+            ],
             "action": "SCMP_ACT_ALLOW",
             "comment": "What bubblewrap needs to start the sandbox; the rest is Docker's default profile (moby/profiles, Apache-2.0)."
         }
