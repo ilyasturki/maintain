@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { isCopy, refreshCopy } from '../core/copies.ts'
 import type { Finding } from '../core/finding.ts'
+import { outputPatterns } from '../core/outputs.ts'
 import type { App } from '../core/registry.ts'
 import { ENDINGS } from './endings.ts'
 import { FixError, type FixEnv } from './env.ts'
@@ -102,6 +103,16 @@ async function withSaved(env: FixEnv, app: App, dir: string): Promise<string> {
     return commit.stdout.trim()
 }
 
+// What installing or building writes there is never part of a change, with or without a .gitignore.
+async function excludeOutputs(env: FixEnv, dir: string): Promise<void> {
+    const tracked = (await gitOut(env, dir, ['ls-files', '-z'])).split('\0')
+    mkdirSync(join(dir, '.git', 'info'), { recursive: true })
+    writeFileSync(
+        join(dir, '.git', 'info', 'exclude'),
+        `${outputPatterns(tracked.filter(Boolean)).join('\n')}\n`,
+    )
+}
+
 export async function syncClone(
     env: FixEnv,
     app: App,
@@ -135,11 +146,15 @@ export async function syncClone(
                 ENDINGS.unreachable,
             )
         const online = `upstream/${app.defaultBranch}`
-        if (await commitOf(env, dir, online)) return { dir, baseRef: online }
+        if (await commitOf(env, dir, online)) {
+            await excludeOutputs(env, dir)
+            return { dir, baseRef: online }
+        }
     } else if (have.code === 0) {
         await gitOut(env, dir, ['remote', 'remove', 'upstream'])
         snapshotConfig(dir)
     }
+    await excludeOutputs(env, dir)
     return { dir, baseRef: await withSaved(env, app, dir) }
 }
 
@@ -170,6 +185,7 @@ export async function prepareClone(
         .filter(Boolean)
     for (const name of stale) await git(env, dir, ['branch', '-D', name])
     await gitOut(env, dir, ['checkout', '-q', '-b', branch, base])
+    await excludeOutputs(env, dir)
     return { dir, base, baseRef }
 }
 

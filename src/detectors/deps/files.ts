@@ -17,7 +17,10 @@ export async function repoFiles(ctx: Ctx, app: App): Promise<string[]> {
     })
     if (result.code !== 0)
         throw new Error(`git ls-files failed: ${result.stderr.trim()}`)
-    return result.stdout.split('\0').filter(Boolean).toSorted()
+    return result.stdout
+        .split('\0')
+        .filter((path) => path && !/(^|\/)(node_modules|\.venv)\//.test(path))
+        .toSorted()
 }
 
 export function filesNamed(files: string[], name: string): string[] {

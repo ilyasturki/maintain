@@ -1,5 +1,6 @@
 import type { Ctx } from '../../core/ctx.ts'
 import type { Detector } from '../../core/detector.ts'
+import { isOutput } from '../../core/outputs.ts'
 import { DAY_MS } from '../ci/gh.ts'
 import { git } from './git.ts'
 
@@ -62,9 +63,16 @@ export const dirty: Detector = {
             return []
         }
         const entries = status.split('\0').filter((e) => e.length > 3)
+        const output = isOutput(
+            ((await git(ctx, app, ['ls-files', '-z'])) ?? '').split('\0'),
+        )
         const files: string[] = []
         for (const entry of entries)
-            if (!entry.startsWith(' D') && !entry.startsWith('D '))
+            if (
+                !entry.startsWith(' D')
+                && !entry.startsWith('D ')
+                && !(entry.startsWith('?? ') && output(entry.slice(3)))
+            )
                 files.push(entry.slice(3))
         if (files.length === 0) {
             await markClean(ctx, key)
