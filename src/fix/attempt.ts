@@ -23,10 +23,12 @@ import {
     recordState,
     setStep,
 } from '../core/changes.ts'
+import type { Db } from '../core/db.ts'
 import { recordEvent } from '../core/events.ts'
 import {
     type Finding,
     getFinding,
+    setIntent,
     transition,
     waitsForOwner,
 } from '../core/finding.ts'
@@ -144,6 +146,13 @@ export function note(
     })
 }
 
+// Starting the work consumed the owner's retry: a stop or pause must not lose it.
+export function keepRetry(env: FixEnv, id: string): void {
+    const now = env.ctx.now()
+    setIntent(env.db, id, 'fix', { actor: 'runner', now })
+    recordState(env.db, id, now)
+}
+
 function moveToFixing(env: FixEnv, finding: Finding): Finding {
     const now = env.ctx.now()
     let current = finding
@@ -162,6 +171,11 @@ function moveToFixing(env: FixEnv, finding: Finding): Finding {
     step('fixing')
     return current
 }
+
+// Agent budget held by running attempts, so two apps cannot both spend what is left.
+const promised = new WeakMap<Db, number>()
+const promise = (db: Db, usd: number): void =>
+    void promised.set(db, (promised.get(db) ?? 0) + usd)
 
 export async function attemptFix(
     env: FixEnv,
@@ -199,8 +213,45 @@ export async function attemptFix(
         limits,
         options.force ?? false,
         review,
+        promised.get(db),
     )
     if (!eligible.ok) return skipped(eligible.reason)
+    const held =
+        finding.fix === 'agent' || finding.fix === 'feature' ?
+            eligible.budgetUsd
+        :   0
+    promise(db, held)
+    try {
+        return await startAttempt(
+            env,
+            finding,
+            app,
+            policy,
+            tier,
+            limits,
+            eligible.budgetUsd,
+        )
+    } finally {
+        promise(db, -held)
+    }
+}
+
+async function startAttempt(
+    env: FixEnv,
+    finding: Finding,
+    app: App,
+    policy: Policy,
+    tier: Tier,
+    limits: FixLimits,
+    budgetUsd: number,
+): Promise<AttemptResult> {
+    const { db, ctx } = env
+    const skipped = (reason: string): AttemptResult => ({
+        findingId: finding.id,
+        status: 'skipped',
+        reason,
+        attempt: null,
+    })
     if (
         (finding.fix === 'agent' || finding.fix === 'feature')
         && parkedUntil(env)
@@ -215,7 +266,7 @@ export async function attemptFix(
     const lock = acquireLock(`${env.home}/work/${app.id}.lock`, ctx.now())
     if (!lock) return skipped('another attempt is running on this app')
     try {
-        const fresh = getFinding(db, findingId)
+        const fresh = getFinding(db, finding.id)
         if (fresh?.state !== finding.state || fresh.intent !== finding.intent)
             return skipped('it changed while it waited its turn')
         if (finding.fix === 'merge-pr') {
@@ -232,7 +283,7 @@ export async function attemptFix(
             policy,
             tier,
             limits,
-            eligible.budgetUsd,
+            budgetUsd,
         )
     } finally {
         lock.release()
@@ -629,6 +680,7 @@ async function runLocked(
                             timeout,
                             CI_ENV,
                         )
+                        checkPause()
                         hashByScript = step.ok
                         add({
                             name: 'apply',
@@ -647,6 +699,7 @@ async function runLocked(
                             timeout,
                             CI_ENV,
                         )
+                        checkPause()
                         add({
                             name: 'apply',
                             ok: step.ok,
@@ -668,6 +721,7 @@ async function runLocked(
                             group: true,
                         },
                     )
+                    checkPause()
                     if (run.code !== 0) {
                         add({
                             name: 'apply',
@@ -1004,8 +1058,13 @@ async function runLocked(
         })
     } catch (error) {
         if (error instanceof Concluded) throw error
-        if (error instanceof Parked)
-            return await conclude('parked', 'open', { reason: error.message })
+        if (error instanceof Parked) {
+            const parked = await conclude('parked', 'open', {
+                reason: error.message,
+            })
+            if (intent === 'fix') keepRetry(env, finding.id)
+            return parked
+        }
         const message = error instanceof Error ? error.message : String(error)
         return await conclude('error', 'open', { error: message })
     }

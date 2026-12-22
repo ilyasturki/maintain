@@ -82,6 +82,9 @@ import { runInit } from './init.ts'
 import { removeUnit, writeUnit } from './unit.ts'
 import { actorLabel, eventLabel, intentExit, intentText } from './words.ts'
 import { describeTick, runTick } from '../daemon/tick.ts'
+import { type TickEnv, fixEnvOf } from '../daemon/types.ts'
+import { daemonLockPath, readLock } from '../daemon/lock.ts'
+import { recoverInterrupted } from '../fix/recover.ts'
 import { listWatchers } from '../daemon/watchers.ts'
 import { channelNames } from '../notify/channels.ts'
 import { flushOutbox, digestFromState, queueDigest } from '../notify/phase.ts'
@@ -933,7 +936,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                 }
                 case 'run': {
                     await lowerPriority(io.ctx)
-                    const report = await runTick({
+                    const tick: TickEnv = {
                         db,
                         ctx: io.ctx,
                         home,
@@ -941,7 +944,10 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                         detectors: DETECTORS,
                         stop: () => false,
                         load: () => io.ctx.load(),
-                    })
+                    }
+                    if (readLock(daemonLockPath(home)).state !== 'held')
+                        recoverInterrupted(fixEnvOf(tick))
+                    const report = await runTick(tick)
                     const lines = describeTick(report)
                     print({ report }, () =>
                         lines.length > 0 ? lines.join('\n') : 'nothing to do',

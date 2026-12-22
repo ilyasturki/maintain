@@ -1,11 +1,21 @@
 import { listAttempts, updateAttempt } from '../core/attempts.ts'
+import type { Db } from '../core/db.ts'
 import { recordState } from '../core/changes.ts'
 import { getFinding, transition } from '../core/finding.ts'
 import { endAgentRun, runningAgents } from '../agent/record.ts'
+import { keepRetry } from './attempt.ts'
 import type { FixEnv } from './env.ts'
 import { isLocked } from './lock.ts'
 
 const REASON = 'the program stopped while it was working on this'
+
+const startedByRetry = (db: Db, id: string, attempt: number): boolean =>
+    db
+        .query(
+            `SELECT 1 FROM events WHERE finding_id = ? AND action = 'fix_started'
+             AND json_extract(detail, '$.attempt') = ? AND json_extract(detail, '$.intent') = 'fix'`,
+        )
+        .get(id, attempt) !== null
 
 export function recoverInterrupted(env: FixEnv): number {
     const { db } = env
@@ -28,14 +38,16 @@ export function recoverInterrupted(env: FixEnv): number {
             action: 'fix_parked',
             detail: { reason: REASON },
         })
-        for (const attempt of listAttempts(db, id))
-            if (!attempt.finishedAt)
-                updateAttempt(db, id, attempt.n, {
-                    finishedAt: at,
-                    outcome: 'parked',
-                    error: REASON,
-                })
-        recordState(db, id, now)
+        const unfinished = listAttempts(db, id).filter((a) => !a.finishedAt)
+        for (const attempt of unfinished)
+            updateAttempt(db, id, attempt.n, {
+                finishedAt: at,
+                outcome: 'parked',
+                error: REASON,
+            })
+        if (unfinished.some((a) => startedByRetry(db, id, a.n)))
+            keepRetry(env, id)
+        else recordState(db, id, now)
     }
     for (const run of runningAgents(db))
         if (!run.appId || !busy(run.appId))

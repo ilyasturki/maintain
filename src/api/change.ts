@@ -10,7 +10,7 @@ import {
 } from '../core/changes.ts'
 import type { Db } from '../core/db.ts'
 import { UserError } from '../core/errors.ts'
-import { type Finding, getFinding } from '../core/finding.ts'
+import { type Finding, getFinding, mergeStillLive } from '../core/finding.ts'
 import { kindOf } from '../core/focus.ts'
 import { isLocked } from '../fix/lock.ts'
 import { daemonState } from './now.ts'
@@ -40,6 +40,17 @@ export function shownState(env: QueryEnv, finding: Finding): ChangeState {
             'planned'
         :   state
 }
+
+export const canUndo = (
+    db: Db,
+    finding: Finding,
+    state: ChangeState,
+): boolean =>
+    mergeStillLive(db, finding) ?
+        state === 'failed'
+    :   state === 'online'
+        && finding.state === 'merged'
+        && finding.mergedSha !== null
 
 export const isIdea = (finding: Finding, change: ChangeRow): boolean =>
     finding.fix === 'feature'
@@ -100,10 +111,7 @@ export function summaryOf(env: QueryEnv, finding: Finding): ChangeSummary {
         state,
         at: lastMoved(env.db, finding),
         asked: change.asked !== null,
-        canUndo:
-            state === 'online'
-            && finding.state === 'merged'
-            && finding.mergedSha !== null,
+        canUndo: canUndo(env.db, finding, state),
         failure: failureFor(env, finding, change, state),
     }
 }
@@ -116,11 +124,10 @@ const sum = (values: (number | null)[]): number | null => {
 export const costShareOf = (db: Db, id: string): number | null =>
     sum(agentRunsOf(db, id).map((run) => run.weekShare))
 
-function ifItGoesWrong(state: ChangeState, canUndo: boolean): string {
+function ifItGoesWrong(state: ChangeState, undoable: boolean): string {
+    if (undoable) return 'Undo puts your app back as it was before this change.'
     if (state === 'online')
-        return canUndo ?
-                'Undo puts your app back as it was before this change.'
-            :   'It has been online for a while. Ask for the opposite change to go back.'
+        return 'It has been online for a while. Ask for the opposite change to go back.'
     if (state === 'undone' || state === 'refused')
         return 'Your app does not have this change.'
     return 'Your app stays as it is until this is online. After that, Undo puts it back as it was.'

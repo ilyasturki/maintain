@@ -516,3 +516,26 @@ test('actions need the page, unknown things are said plainly, and visits are rem
     await s.get('/home')
     expect(getMeta(s.db, 'visit_seen')).toBe(NOW.toISOString())
 })
+
+test('an unhealthy deploy is still online: it says so and can be undone, not refused', async () => {
+    const s = setup([
+        {
+            ...update,
+            state: 'needs_you',
+            mergedSha: 'abc',
+            events: [
+                {
+                    ts: '2026-03-10T08:00:00.000Z',
+                    action: 'needs_you',
+                    detail: { command: 'maintain undo abc' },
+                },
+            ],
+        },
+    ])
+    const id = s.ids[0] as string
+    s.db.query('UPDATE findings SET hold = 1 WHERE id = ?').run(id)
+    const change = await s.get<Change>(`/changes/${id}`)
+    expect(change).toMatchObject({ state: 'failed', canUndo: true })
+    expect((await s.send(`/changes/${id}/refuse`)).ok).toBe(false)
+    expect((await s.send(`/changes/${id}/undo`)).ok).toBe(true)
+})

@@ -210,7 +210,11 @@ async function watchOne(
         },
         patch: { hold: true },
     })
-    patchChange(env.db, finding.id, { undoneAt: now.toISOString() })
+    patchChange(env.db, finding.id, {
+        undoneAt: now.toISOString(),
+        failure: 'It broke the checks after going online, so it was undone.',
+        failureNext: 'Ask it to try again, or say no to it.',
+    })
     recordState(env.db, finding.id, now)
     return {
         findingId: finding.id,

@@ -29,7 +29,13 @@ import {
     type Freedom,
     type Intent,
 } from '../core/types.ts'
-import { changeOf, isIdea, requireChange, shownState } from './change.ts'
+import {
+    canUndo,
+    changeOf,
+    isIdea,
+    requireChange,
+    shownState,
+} from './change.ts'
 import { homeOf, projectOf, requireProject } from './home.ts'
 import { actNow } from './now.ts'
 import type { Change, Home, Project } from './product.ts'
@@ -145,7 +151,10 @@ const CHANGE: Record<string, ChangeAction> = {
             refuseWith(
                 'It is being worked on. Wait until it is ready, or pause this app',
             )
-        if (['online', 'going-online', 'undoing'].includes(state))
+        if (
+            ['online', 'going-online', 'undoing'].includes(state)
+            || canUndo(env.db, finding, state)
+        )
             refuseWith('It is online or on its way. Undo it instead')
         if (state === 'refused') refuseWith('You said no to this already')
         if (finding.state === 'proposed')
@@ -181,7 +190,7 @@ const CHANGE: Record<string, ChangeAction> = {
     },
     undo(env, finding, body) {
         if (finding.intent === 'undo') refuseWith('It is being undone already')
-        if (finding.state !== 'merged' || !finding.mergedSha)
+        if (!canUndo(env.db, finding, shownState(env, finding)))
             refuseWith(
                 'This change cannot be undone here. Ask for the opposite change',
             )

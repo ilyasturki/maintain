@@ -218,6 +218,10 @@ export function transition(
             )
         const ts = options.now.toISOString()
         const patch = options.patch ?? {}
+        if (finding.state === 'needs_you')
+            db.query(
+                'UPDATE questions SET answered_at = ? WHERE change_id = ? AND answered_at IS NULL',
+            ).run(ts, id)
         db.query(
             `UPDATE findings SET
                 state = $to,
@@ -294,6 +298,18 @@ export function intentStates(intent: Intent, fix: Fix): FindingState[] {
     )
 }
 
+// A needs_you finding can still be online: an unhealthy deploy asks for an undo instead of doing it.
+export function mergeStillLive(db: Db, finding: Finding): boolean {
+    if (finding.state !== 'needs_you' || finding.mergedSha === null)
+        return false
+    const last = db
+        .query<{ detail: string }, [string]>(
+            "SELECT detail FROM events WHERE finding_id = ? AND action IN ('needs_you', 'reverted') ORDER BY id DESC LIMIT 1",
+        )
+        .get(finding.id)
+    return last?.detail.includes('"command":"maintain undo') ?? false
+}
+
 export function setIntent(
     db: Db,
     id: string,
@@ -307,14 +323,7 @@ export function setIntent(
         const undoable =
             intent !== 'undo'
             || finding.state !== 'needs_you'
-            || (finding.mergedSha !== null
-                && (
-                    db
-                        .query<{ detail: string }, [string]>(
-                            "SELECT detail FROM events WHERE finding_id = ? AND action = 'needs_you' ORDER BY id DESC LIMIT 1",
-                        )
-                        .get(id)?.detail ?? ''
-                ).includes('"command":"maintain undo'))
+            || mergeStillLive(db, finding)
         if (intent && (!allowed.includes(finding.state) || !undoable))
             throw new TransitionError(
                 `${intent} applies to a ${allowed.map(words).join(' or ')} finding, this one is ${words(finding.state)}`,
@@ -449,7 +458,7 @@ export function resolveSuperseded(
         .query<{ id: string; subject: string }, [string, string, string]>(
             `SELECT id, subject FROM findings
              WHERE app_id = ? AND detector = ? AND kind = ?
-               AND state NOT IN ('dismissed', 'resolved', 'fixing')
+               AND state NOT IN ('dismissed', 'resolved', 'fixing') AND intent IS NULL
              ORDER BY id`,
         )
         .all(appId, detector, rule.kind)
@@ -481,7 +490,7 @@ export function resolveMissing(
     const rows = db
         .query<{ id: string }, [string, string, string]>(
             `SELECT id FROM findings
-             WHERE app_id = ? AND detector = ? AND state NOT IN ('dismissed', 'resolved', 'fixing')
+             WHERE app_id = ? AND detector = ? AND state NOT IN ('dismissed', 'resolved', 'fixing') AND intent IS NULL
                AND NOT (state = 'merged' AND (watch = 'open' OR merged_at >= ?))
              ORDER BY id`,
         )

@@ -460,6 +460,11 @@ export async function processIntent(
             patchChange(env.db, findingId, { refusedAt: at, undoneAt: null })
         if (result.status === 'done' && result.intent === 'undo')
             patchChange(env.db, findingId, { undoneAt: at })
+        if (result.status === 'done' && result.intent !== 'fix')
+            patchChange(env.db, findingId, {
+                failure: null,
+                failureNext: null,
+            })
         if (result.attempt === undefined) recordState(env.db, findingId, now)
     }
     return result

@@ -4,7 +4,7 @@ import type { Change, Home } from '../src/api/product.ts'
 import { createRequest, getChange } from '../src/core/changes.ts'
 import { getFinding } from '../src/core/finding.ts'
 import { runEventsAfter } from '../src/core/live.ts'
-import { getMeta } from '../src/core/meta.ts'
+import { getMeta, setMeta } from '../src/core/meta.ts'
 import {
     addApp,
     setFocus,
@@ -228,4 +228,23 @@ test('an app with no job chosen is never worked on', async () => {
     )
     await Bun.sleep(200)
     expect(b.engine.runs).toHaveLength(0)
+}, 30_000)
+
+test('two apps cannot both spend what is left of the daily budget', async () => {
+    const b = await bench({ globalConfig: '[fix]\ndailyBudgetUsd = 2\n' })
+    await until('an agent runs', () => b.engine.runs.length === 1)
+    await Bun.sleep(200)
+    expect(b.engine.runs).toHaveLength(1)
+}, 30_000)
+
+test('a mode set in the config alone keeps the reviews running', async () => {
+    const b = await bench({
+        started: false,
+        globalConfig: '[policy]\nmode = "propose"\n',
+    })
+    b.engine.release()
+    setMeta(b.world.db, 'review_anchor', '2026-01-01T00:00:00.000Z')
+    await until('a review reads the app', () =>
+        b.engine.runs.some((run) => run.access === 'read'),
+    )
 }, 30_000)

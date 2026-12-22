@@ -82,6 +82,7 @@ export function checkEligibility(
     limits: FixLimits,
     force: boolean,
     review?: ReviewSettings,
+    promisedUsd = 0,
 ): Eligibility {
     const paused = isPaused(db, app.id)
     if (paused) return no(paused)
@@ -150,7 +151,7 @@ export function checkEligibility(
             )
     }
     const spent = spentToday(db, now)
-    const left = limits.dailyBudgetUsd - spent
+    const left = limits.dailyBudgetUsd - spent - promisedUsd
     if ((finding.fix === 'agent' || finding.fix === 'feature') && left <= 0)
         return no(
             `the daily agent budget of ${limits.dailyBudgetUsd} $ is spent`,

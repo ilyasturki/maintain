@@ -1,3 +1,4 @@
+import { patchChange, recordState } from '../core/changes.ts'
 import { ConfigError } from '../core/errors.ts'
 import { recordEvent } from '../core/events.ts'
 import { transition } from '../core/finding.ts'
@@ -208,6 +209,11 @@ export async function watchDeploys(
             detail: { reason, command, problems },
             patch: { hold: true, watch: 'none' },
         })
+        patchChange(env.db, row.id, {
+            failure: 'It is online, but your app does not work properly since.',
+            failureNext: 'Undo it to go back to how it was before.',
+        })
+        recordState(env.db, row.id, now)
         results.push({
             findingId: row.id,
             outcome: 'unhealthy',

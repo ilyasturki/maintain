@@ -7,6 +7,7 @@ import {
     TransitionError,
     fingerprint,
     getFinding,
+    mergeStillLive,
     transition,
 } from './finding.ts'
 import { type StepName, recordRunEvent } from './live.ts'
@@ -154,7 +155,9 @@ export function changeState(db: Db, finding: Finding): ChangeState {
             return 'undone'
         case 'needs_you':
             if (openQuestion(db, finding.id)) return 'question'
-            return finding.hold ? 'undone' : 'failed'
+            return finding.hold && !mergeStillLive(db, finding) ?
+                    'undone'
+                :   'failed'
         case 'gave_up':
             return 'tried'
         case 'dismissed':

@@ -7,13 +7,20 @@ import {
     openQuestion,
     patchChange,
 } from '../src/core/changes.ts'
+import { insertAttempt } from '../src/core/attempts.ts'
 import { openDb } from '../src/core/db.ts'
-import { getFinding, setIntent } from '../src/core/finding.ts'
+import { recordEvent } from '../src/core/events.ts'
+import {
+    getFinding,
+    resolveMissing,
+    setIntent,
+    transition,
+} from '../src/core/finding.ts'
 import { runEventsAfter } from '../src/core/live.ts'
 import { setFocus, setFreedom } from '../src/core/registry.ts'
 import type { Focus, Freedom, Policy } from '../src/core/types.ts'
 import { agentRunsOf, startAgentRun } from '../src/agent/record.ts'
-import { attemptFix, nextCandidates } from '../src/fix/index.ts'
+import { attemptFix, nextCandidates, processIntent } from '../src/fix/index.ts'
 import { giveUpIntent } from '../src/fix/intents.ts'
 import { recoverInterrupted } from '../src/fix/recover.ts'
 import { decide } from '../src/fix/verdict.ts'
@@ -247,4 +254,88 @@ test('an approval that fails is given up once and said plainly', async () => {
         failure: 'It could not go online. Nothing was changed.',
         failureNext: 'Put it online again, or say no to it.',
     })
+})
+
+test('a scan does not resolve a change that is on its way online', () => {
+    const db = openDb(':memory:')
+    const [id = ''] = seedDb(db, {
+        apps: [{ id: 'a' }],
+        findings: [{ app: 'a', state: 'proposed', intent: 'approve' }],
+    })
+    expect(resolveMissing(db, 'a', 'seed/finding', new Set(), at)).toBe(0)
+    expect(getFinding(db, id)?.state).toBe('proposed')
+    db.close()
+})
+
+test('a question closes with the state that asked it', () => {
+    const db = openDb(':memory:')
+    const [id = ''] = seedDb(db, {
+        apps: [{ id: 'a' }],
+        findings: [{ app: 'a', state: 'needs_you' }],
+    })
+    askQuestion(db, id, 'Which?', [], at)
+    transition(db, id, 'open', { actor: 'user', now: at })
+    expect(openQuestion(db, id)).toBeNull()
+    db.close()
+})
+
+test('a stop during a recipe command is not a failed try', async () => {
+    world = await makeWorld({
+        detectors: [
+            staleVersion({
+                commands: [['sh', '-c', 'exit 1']],
+                allowedPaths: ['VERSION'],
+            }),
+            noLicense,
+        ],
+    })
+    await world.scanAll()
+    const id = world.findingId()
+    const stop = new AbortController()
+    world.hooks.afterExec = (_, args) => {
+        if (args.includes('exit 1')) stop.abort()
+    }
+    const result = await attemptFix({ ...world.env, signal: stop.signal }, id)
+    expect(result.status).toBe('parked')
+    expect(getFinding(world.db, id)).toMatchObject({
+        state: 'open',
+        attempts: 0,
+    })
+})
+
+test('a stop does not lose the retry the owner asked for', async () => {
+    const w = await chosen('build', 'ask')
+    const id = createRequest(w.db, w.app.id, 'Add search', w.clock.at)
+    setIntent(w.db, id, 'fix', { actor: 'user', now: w.clock.at })
+    const stop = new AbortController()
+    w.hooks.afterExec = (cmd) => {
+        if (cmd === w.stub.bin) stop.abort()
+    }
+    w.stub.mode('success', FEATURE)
+    await processIntent({ ...w.env, signal: stop.signal }, id)
+    expect(getFinding(w.db, id)).toMatchObject({
+        state: 'open',
+        intent: 'fix',
+    })
+})
+
+test('a crash during the retry the owner asked for keeps it asked', async () => {
+    const w = await chosen('build', 'ask')
+    const id = createRequest(w.db, w.app.id, 'Add search', w.clock.at)
+    w.db.query("UPDATE findings SET state = 'fixing' WHERE id = ?").run(id)
+    const n = insertAttempt(w.db, {
+        findingId: id,
+        how: 'agent',
+        startedAt: w.clock.at.toISOString(),
+    })
+    recordEvent(w.db, {
+        ts: w.clock.at.toISOString(),
+        appId: w.app.id,
+        findingId: id,
+        actor: 'runner',
+        action: 'fix_started',
+        detail: { attempt: n, intent: 'fix' },
+    })
+    recoverInterrupted(w.env)
+    expect(getFinding(w.db, id)?.intent).toBe('fix')
 })

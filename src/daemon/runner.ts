@@ -1,5 +1,7 @@
 import { loadGlobalSettings } from './global.ts'
 import { isGloballyPaused, setMeta } from '../core/meta.ts'
+import { ConfigError } from '../core/errors.ts'
+import { resolvePolicy } from '../core/policy.ts'
 import { type App, listApps } from '../core/registry.ts'
 import { isPaused } from '../fix/eligibility.ts'
 import { describeQueue } from '../fix/phase.ts'
@@ -79,6 +81,16 @@ export function startRunner(options: RunnerOptions): Runner {
     const work = waiter(signal)
     const scans = waiter(signal)
 
+    async function modeInConfig(app: App): Promise<boolean> {
+        try {
+            const policy = await resolvePolicy(env.ctx, app, env.configDir)
+            return policy.modeChosen
+        } catch (error) {
+            if (error instanceof ConfigError) return false
+            throw error
+        }
+    }
+
     // Resolves to whether something was done, so more may be waiting behind it.
     async function pass(app: App, stop: AbortSignal): Promise<boolean> {
         const tick: TickEnv = {
@@ -93,13 +105,15 @@ export function startRunner(options: RunnerOptions): Runner {
             app: app.id,
             max: 1,
         })
-        for (const result of queue.intents)
-            giveUpIntent({ ...fixEnv, ctx }, result)
+        // A shutdown fails what it interrupts: the intent stays for the next start.
+        if (!stop.aborted)
+            for (const result of queue.intents)
+                giveUpIntent({ ...fixEnv, ctx }, result)
         const lines = describeQueue(queue)
         const worked = queue.attempts.some((a) =>
             ['merged', 'proposed', 'needs_you'].includes(a.status),
         )
-        if (!worked && app.focus)
+        if (!worked && (app.focus !== null || (await modeInConfig(app))))
             for (const phase of [reviewPhase, jobsPhase]) {
                 if (stop.aborted) break
                 lines.push(...(await phase.run(tick)).did)

@@ -2,6 +2,8 @@ import { afterEach, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { listAttempts } from '../src/core/attempts.ts'
+import { isPlain } from '../src/api/sentences.ts'
+import { changeState, getChange, patchChange } from '../src/core/changes.ts'
 import { getFinding, setIntent } from '../src/core/finding.ts'
 import { setGlobalPause } from '../src/core/meta.ts'
 import type { Detector } from '../src/core/detector.ts'
@@ -157,9 +159,11 @@ test('a proposed fix waits, and approve merges it through the same checks', asyn
     expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.0')
     const branch = getFinding(w.db, id)?.branch as string
     expect(branches(w.repo.path)).toEqual([branch])
+    patchChange(w.db, id, { failure: 'It could not go online.' })
     setIntent(w.db, id, 'approve', { actor: 'user', now: w.ctx.now() })
     const approved = await processIntent(w.env, id)
     expect(approved.status).toBe('done')
+    expect(getChange(w.db, id).failure).toBeNull()
     expect(getFinding(w.db, id)?.state).toBe('merged')
     expect(getFinding(w.db, id)?.mergedAlone).toBe(false)
     expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.1')
@@ -520,6 +524,9 @@ test('the watch reverts a merge by itself when the default branch CI turns red',
         ),
     ).toBe('1.0.0')
     expect(eventActions(w.db, id)).toContain('reverted_by_watch')
+    expect(changeState(w.db, finding!)).toBe('undone')
+    expect(isPlain(getChange(w.db, id).failure ?? '')).toBe(true)
+    expect(getChange(w.db, id).failure).toContain('it was undone')
 })
 
 test('a cancelled run is not a failure for the watch', async () => {
