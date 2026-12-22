@@ -177,6 +177,8 @@ export type Change = ChangeSummary & {
     checks: string[]
     // One sentence when the app could not be opened with this change in it.
     notOpened: string | null
+    // One sentence when something in the app tried to give the AI orders.
+    warning: string | null
     before: string | null
     after: string | null
     // Percent of the week's allowance; null when the AI does not say.

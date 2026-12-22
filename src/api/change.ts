@@ -46,6 +46,9 @@ export function shownState(env: QueryEnv, finding: Finding): ChangeState {
 
 const UNDO_MS = 7 * 24 * 60 * 60_000
 
+const PLANTED =
+    'Something written in this app tried to give the AI orders of its own. It did not follow them.'
+
 const NO_UNDO = new Set<string>([
     ENDINGS.undoClash.failure,
     ENDINGS.undoBreaks.failure,
@@ -203,6 +206,14 @@ export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
                 && last?.proofs.find((proof) => proof.name === 'start:unopened')
                     ?.detail)
             || null,
+        warning:
+            (
+                attempts.some((attempt) =>
+                    attempt.proofs.some((proof) => proof.name === 'planted'),
+                )
+            ) ?
+                PLANTED
+            :   null,
         before: pictureUrl(change.beforePicture),
         after: pictureUrl(change.afterPicture),
         costShare: sum(runs.map((run) => run.weekShare)),

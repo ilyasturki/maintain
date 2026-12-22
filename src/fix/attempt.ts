@@ -715,6 +715,14 @@ async function runLocked(
             const verdict = result.structured as FixVerdict
             summary = verdict.summary
             page = pageOf(verdict.page)
+            if (verdict.planted?.trim())
+                add({
+                    name: 'planted',
+                    ok: true,
+                    level: 'not-run',
+                    detail: verdict.planted.trim(),
+                    durationMs: 0,
+                })
             add({
                 name: 'agent',
                 ok: verdict.status === 'fixed',

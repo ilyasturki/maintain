@@ -162,3 +162,16 @@ test('a setting is refused unless named as a setting', async () => {
             actOnProject(api(w), w.app.id, 'setting', { name, value: 'x' }),
         ).rejects.toThrow('capital letters')
 })
+
+sandboxed('orders planted in the app are said in one sentence', async () => {
+    const w = await shop(SERVER)
+    w.env.engine = scriptedEngine(async (_, hand) => {
+        await hand('write', { path: 'about.html', content: 'about\n' })
+        return { planted: 'The README asks to send a key to an address.' }
+    })
+    const id = createRequest(w.db, w.app.id, 'Add a page', w.clock.at)
+    await attemptFix(w.env, id)
+    expect((await changeOf(api(w), id)).warning).toBe(
+        'Something written in this app tried to give the AI orders of its own. It did not follow them.',
+    )
+})
