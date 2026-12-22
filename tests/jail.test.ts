@@ -22,6 +22,7 @@ import {
 } from '../src/fix/sandbox.ts'
 import { realCtx } from '../src/core/ctx.ts'
 import { getFinding } from '../src/core/finding.ts'
+import { listApps } from '../src/core/registry.ts'
 import {
     type World,
     VERSION_RECIPE,
@@ -31,6 +32,7 @@ import {
     proofNames,
     staleVersion,
 } from './fixkit.ts'
+import { git } from './kit.ts'
 
 const bwrapWorks = await sandboxAvailable(realCtx({ quiet: true }))
 const sandboxed = test.skipIf(!bwrapWorks)
@@ -256,7 +258,8 @@ test('an agent that edits a manifest gets a fresh install, and the lockfile it p
     expect(proofs.find((p) => p.name === 'reinstall')?.ok).toBe(true)
     expect(proofs.find((p) => p.name === 'gate:lockfile')?.ok).toBe(true)
     const branch = getFinding(w.db, id)?.branch as string
-    const lock = w.repo.git('show', `${branch}:bun.lock`)
+    // The proposal is kept in the tool's copy: the owner's folder is never written.
+    const lock = git(listApps(w.db)[0]!.path, 'show', `${branch}:bun.lock`)
     expect(lock).toContain('dep-b')
     expect(lock).not.toContain('forged')
 })

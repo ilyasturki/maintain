@@ -5,7 +5,6 @@ import {
     readdirSync,
     readlinkSync,
     renameSync,
-    writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
 import { OWN_WAITING, projectOf } from '../src/api/home.ts'
@@ -304,10 +303,24 @@ test('nothing is pushed over, or deleted from, work someone else added', async (
     w.withRemote()
     const remote = { ...app(w), remote: 'TEST/app' }
     // Committed as the tool commits.
+    const tool = (args: string[], input?: string) =>
+        gitOut(w.env, dir, args, { input })
+    const branchAt = (branch: string, sha: string) =>
+        tool(['update-ref', `refs/heads/${branch}`, sha])
     const own = async (text: string) => {
-        git(dir, 'checkout', '-q', '--no-track', '-B', 'maintain/x', baseRef)
-        writeFileSync(join(dir, 'VERSION'), text)
-        await gitOut(w.env, dir, ['commit', '-qam', 'fix: version'])
+        const blob = await tool(['hash-object', '-w', '--stdin'], text)
+        const listed = (await tool(['ls-tree', baseRef]))
+            .split('\n')
+            .map((line) =>
+                line.endsWith('\tVERSION') ?
+                    `100644 blob ${blob}\tVERSION`
+                :   line,
+            )
+        const tree = await tool(['mktree'], `${listed.join('\n')}\n`)
+        await branchAt(
+            'maintain/x',
+            await tool(['commit-tree', tree, '-p', baseRef, '-m', 'fix: it']),
+        )
     }
     const push = () => pushBranch(w.env, remote, dir, 'maintain/x')
     await own('2\n')
@@ -328,7 +341,7 @@ test('nothing is pushed over, or deleted from, work someone else added', async (
         if (added || !args.includes('--format=%ce')) return
         added = elsewhere(w, { 'late.txt': 'TEST\n' }, 'maintain/x-2')
     }
-    git(dir, 'branch', '-f', 'maintain/x-2', 'maintain/x')
+    await branchAt('maintain/x-2', 'refs/heads/maintain/x')
     const last = await pushBranch(w.env, remote, dir, 'maintain/x-2')
     w.hooks.afterExec = undefined
     expect(last).toEqual({ branch: 'maintain/x-2-2' })
