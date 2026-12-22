@@ -326,7 +326,7 @@ function serveUi(uiDir: string | null, pathname: string): Response {
     })
 }
 
-const LONG = /\/(live|setup|add|start|export)$/
+const LONG = /\/(live|setup|choose|add|start|export)$/
 
 export function startServer(options: ServerOptions): Bun.Server<undefined> {
     requireTokenFor(options.host, options.token ?? null)

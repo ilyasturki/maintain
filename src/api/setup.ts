@@ -8,7 +8,13 @@ import { type Db, openDb } from '../core/db.ts'
 import { NO_SCANNER, noScanner } from './sentences.ts'
 import type { Finding } from '../core/finding.ts'
 import { type Lane, laneOf } from '../core/focus.ts'
-import { addCopy, guessAddress, isAddress } from '../core/copies.ts'
+import {
+    addCopy,
+    copyToChoose,
+    forgetChosen,
+    guessAddress,
+    isAddress,
+} from '../core/copies.ts'
 import { safeGitOut } from '../core/git.ts'
 import { isGloballyPaused } from '../core/meta.ts'
 import {
@@ -27,12 +33,19 @@ import { scan } from '../core/scan.ts'
 import { FOCUSES, type Focus, type Watcher } from '../core/types.ts'
 import { findRepos } from '../daemon/discover.ts'
 import { DETECTORS } from '../detectors/index.ts'
-import { type Body, focusOf, freedomOf, textOf } from './actions.ts'
+import { type Body, focusOf, freedomOf, mustOpen, textOf } from './actions.ts'
 import { aiOf, enginesOf } from './ai.ts'
 import { ended } from './headline.ts'
 import { projectOf, requireProject } from './home.ts'
 import { aiHold, holdWords, loadOutlook } from './outlook.ts'
-import type { FoundApp, Plan, PlanSentence, Project, Setup } from './product.ts'
+import type {
+    Chosen,
+    FoundApp,
+    Plan,
+    PlanSentence,
+    Project,
+    Setup,
+} from './product.ts'
 import type { QueryEnv } from './queries.ts'
 
 const DEPTH = 3
@@ -42,13 +55,15 @@ async function foundApps(env: QueryEnv, dirs: string[]): Promise<FoundApp[]> {
     const roots = dirs.length > 0 ? dirs : [homedir()]
     const paths = findRepos(roots, DEPTH, { hidden: dirs.length > 0 })
     const found = await Promise.all(
-        paths.map(async (path): Promise<FoundApp> => {
+        paths.map(async (path): Promise<FoundApp | null> => {
             const last = await safeGitOut(
                 env.ctx,
                 path,
                 ['log', '-1', '--format=%cI'],
                 15_000,
             )
+            if (!last && (await topOf(env, path)) !== realpathSync(path))
+                return null
             return {
                 path,
                 name: basename(path),
@@ -58,6 +73,7 @@ async function foundApps(env: QueryEnv, dirs: string[]): Promise<FoundApp[]> {
         }),
     )
     return found
+        .filter((app) => app !== null)
         .toSorted((a, b) =>
             (b.lastTouchedAt ?? '').localeCompare(a.lastTouchedAt ?? ''),
         )
@@ -242,11 +258,7 @@ export async function planOf(
     focus: Focus,
 ): Promise<Plan> {
     const real = appFolder(path)
-    if (
-        (await safeGitOut(env.ctx, real, ['rev-parse', '--git-dir'], 15_000))
-        === null
-    )
-        throw new UsageError(NO_HISTORY)
+    if (!(await topOf(env, real))) throw new UsageError(NO_HISTORY)
     const app = findApp(env.db, real)
     const [seen, stacks, outlook] = await Promise.all([
         lookAt(env, real),
@@ -271,7 +283,33 @@ export async function planOf(
 }
 
 const NO_HISTORY =
-    'This folder keeps no history of its changes, so nothing could be undone. Ask your AI tool to turn it into a git project first'
+    'This folder keeps no history of its changes, so nothing done there could be undone. Choose another one, or ask the AI tool that made this app to start that history'
+
+const topOf = (env: QueryEnv, path: string): Promise<string | null> =>
+    safeGitOut(env.ctx, path, ['rev-parse', '--show-toplevel'], 15_000)
+
+const fromHome = (path: string): string => path.replace(/^~(?=\/|$)/, homedir())
+
+const urlOf = ({ url }: Body): string | null => {
+    if (url !== undefined && url !== null && typeof url !== 'string')
+        throw new UsageError('This is not a web address')
+    return webAddress(url ?? null)
+}
+
+export async function chooseApp(env: QueryEnv, body: Body): Promise<Chosen> {
+    const { db, ctx, home } = env
+    const address = fromHome(
+        textOf(body, 'address', 'Paste the address of your app'),
+    )
+    const url = urlOf(body)
+    if (url && body.sure !== true) await mustOpen(ctx, url)
+    if (isAddress(address))
+        return { ...(await copyToChoose(db, ctx, home, address)), address }
+    const top = await topOf(env, appFolder(address))
+    if (!top) throw new UsageError(NO_HISTORY)
+    await forgetChosen(home)
+    return { path: top, address: '', name: basename(top) }
+}
 
 function appFolder(path: string): string {
     if (!isAbsolute(path))
@@ -285,13 +323,12 @@ function appFolder(path: string): string {
 
 export async function addProject(env: QueryEnv, body: Body): Promise<Project> {
     const { db, ctx, home } = env
-    const address = textOf(body, 'address', 'Paste the address of your app')
+    const address = fromHome(
+        textOf(body, 'address', 'Paste the address of your app'),
+    )
     const focus = body.focus === undefined ? null : focusOf(body)
     const freedom = body.freedom === undefined ? null : freedomOf(body)
-    const url =
-        body.url === undefined || body.url === null || body.url === '' ?
-            null
-        :   webAddress(textOf(body, 'url', 'This is not a web address'))
+    const url = urlOf(body)
     let app: App
     if (isAddress(address)) app = (await addCopy(db, ctx, home, address)).app
     else {

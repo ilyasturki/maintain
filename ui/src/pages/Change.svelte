@@ -67,6 +67,17 @@
         return () => source.close()
     })
 
+    let stopped = false
+    $effect(() => {
+        if (change?.stopping) stopped = true
+        else if (stopped && change) {
+            stopped = false
+            document
+                .querySelector<HTMLElement>('h1')
+                ?.focus({ preventScroll: true })
+        }
+    })
+
     let current = $derived(
         STEPS.findIndex(
             (step) => step.id === (change?.step ?? 'understanding'),
@@ -195,6 +206,18 @@
                                 {line.sentence}
                             </li>{/each}
                     </ul>
+                    {#if making}
+                        <button
+                            class="btn"
+                            disabled={act.busy || change.stopping}
+                            onclick={() => send('stop', null)}
+                        >
+                            {change.stopping ? 'Stopping' : 'Stop this change'}
+                        </button>
+                        {#if act.error}
+                            <p class="wrong" role="alert">{stop(act.error)}</p>
+                        {/if}
+                    {/if}
                 {:else}
                     {#if change.state !== 'question' || store.lost}
                         <p role="status">{headline}</p>

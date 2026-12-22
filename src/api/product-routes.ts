@@ -9,6 +9,7 @@ import {
     actOnChange,
     actOnProject,
     pauseAll,
+    removeProject,
     setDaily,
     setStop,
 } from './actions.ts'
@@ -20,7 +21,7 @@ import { liveResponse } from './live.ts'
 import type { QueryEnv } from './queries.ts'
 import { isPlain } from './sentences.ts'
 import { repositoriesOf } from './repositories.ts'
-import { addProject, setupOf, startSetup } from './setup.ts'
+import { addProject, chooseApp, setupOf, startSetup } from './setup.ts'
 import { CLOCK_HEADER, readClock } from './when.ts'
 
 const json = (body: unknown, status = 200): Response =>
@@ -127,6 +128,8 @@ async function post(
     } else if (length === 2) {
         if (head === 'projects' && id === 'add')
             answer = await addProject(env, body)
+        else if (head === 'setup' && id === 'choose')
+            answer = await chooseApp(env, body)
         else if (head === 'setup' && id === 'start')
             answer = await startSetup(env, body)
         else if (head === 'home' && (id === 'pause' || id === 'resume'))
@@ -138,7 +141,9 @@ async function post(
         else if (head === 'ai' && id === 'engine')
             answer = await pickEngine(env, body)
     } else if (length === 3 && id && action) {
-        if (head === 'projects')
+        if (head === 'projects' && action === 'remove')
+            answer = await removeProject(env, id)
+        else if (head === 'projects')
             answer = await actOnProject(env, id, action, body)
         else if (head === 'changes')
             answer = await actOnChange(env, id, action, body)

@@ -188,6 +188,8 @@ export type Technical = {
 export type Change = ChangeSummary & {
     step: Step | null
     stepStartedAt: Iso | null
+    // You stopped it, and the work is ending.
+    stopping: boolean
     // What was checked, in a sentence or two; null when nothing could be.
     proof: string | null
     // One sentence when the app could not be opened with this change in it.
@@ -223,6 +225,9 @@ export type LiveEvent = {
     step: Step | null
     state: ChangeState | null
 }
+
+// `address` is empty when the app is a folder of this computer.
+export type Chosen = { path: string; address: string; name: string }
 
 export type PlanSentence = { sentence: string; kind: ChangeKind | 'look' }
 
@@ -301,6 +306,11 @@ export type PostRoutes = {
         )
         answer: Project
     }
+    // Looks at an app without looking after it: nothing is kept until it starts.
+    '/api/setup/choose': {
+        body: { address: string; url?: string; sure?: boolean }
+        answer: Chosen
+    }
     '/api/projects/add': {
         body: {
             address: string
@@ -310,7 +320,12 @@ export type PostRoutes = {
         }
         answer: Project
     }
-    '/api/projects/:id/url': { body: { url: string | null }; answer: Project }
+    // `sure` keeps an address that could not be opened, refused with a 409 without it.
+    '/api/projects/:id/url': {
+        body: { url: string | null; sure?: boolean }
+        answer: Project
+    }
+    '/api/projects/:id/remove': { body: null; answer: { removed: true } }
     '/api/projects/:id/setting': {
         body: { name: string; value: string }
         answer: Project
@@ -333,6 +348,7 @@ export type PostRoutes = {
         body: { questionId: number; answer: string }
         answer: Change
     }
+    '/api/changes/:id/stop': { body: null; answer: Change }
     '/api/changes/:id/online': { body: null; answer: Change }
     '/api/changes/:id/undo': { body: { reason?: string }; answer: Change }
     '/api/changes/:id/retry': { body: null; answer: Change }

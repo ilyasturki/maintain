@@ -295,3 +295,54 @@ test('put online and undo are carried out at once while everything is paused', a
     expect(await post(`/changes/${id}/undo`)).toBe(200)
     await until('it is undone', async () => (await state()) === 'undone')
 }, 60_000)
+
+const posting =
+    (base: string) =>
+    async (path: string): Promise<number> =>
+        (
+            await fetch(`${base}/api${path}`, {
+                method: 'POST',
+                headers: { 'x-maintain': '1', origin: base },
+            })
+        ).status
+
+test('a change being made is stopped from its page, set aside, and brought back', async () => {
+    const b = await bench()
+    const base = serve(b)
+    const post = posting(base)
+    await until('both agents run', () => b.engine.runs.length === 2)
+    const { id } = b.world.db
+        .query<{ id: string }, [string]>(
+            "SELECT id FROM findings WHERE app_id = ? AND state = 'fixing'",
+        )
+        .get(b.world.app.id) as { id: string }
+    const read = async () =>
+        (await (await fetch(`${base}/api/changes/${id}`)).json()) as Change
+    expect(await read()).toMatchObject({ state: 'working', stopping: false })
+    expect(await post(`/changes/${id}/refuse`)).toBe(409)
+    expect(await post(`/changes/${id}/stop`)).toBe(200)
+    await until(
+        'it is set aside',
+        async () => (await read()).state === 'refused',
+    )
+    expect(await read()).toMatchObject({ stopping: false, failure: null })
+    expect(b.runner.working()).toEqual([b.second.app.id])
+    await Bun.sleep(100)
+    expect(b.engine.runs).toHaveLength(2)
+    expect(await post(`/changes/${id}/stop`)).toBe(409)
+
+    b.engine.release()
+    expect(await post(`/changes/${id}/retry`)).toBe(200)
+    await until('it is made', async () => (await read()).state === 'ready')
+}, 30_000)
+
+test('an app being worked on is removed once its work has ended', async () => {
+    const b = await bench()
+    const post = posting(serve(b))
+    await until('both agents run', () => b.engine.runs.length === 2)
+    expect(await post(`/projects/${b.world.app.id}/remove`)).toBe(200)
+    expect(b.runner.working()).toEqual([b.second.app.id])
+    expect(b.world.db.query('SELECT id FROM apps').all()).toEqual([
+        { id: b.second.app.id },
+    ])
+}, 30_000)

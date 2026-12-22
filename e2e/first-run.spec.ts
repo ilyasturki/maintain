@@ -1,3 +1,5 @@
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Locator, Page } from '@playwright/test'
 import type { Home, Project } from '../src/api/product.ts'
 import {
@@ -53,9 +55,17 @@ test('a newcomer goes from nothing to an undone change, first run by keyboard al
     await expect(heading(page, 'Which app should it look after?')).toBeVisible()
     await press(page, page.getByRole('button', { name: /^garden-diary/ }))
     await tabTo(page, page.getByLabel('Its web address, if it has one'))
-    await page.keyboard.type('garden.example')
+    await page.keyboard.type('http://localhost:1')
     await noSideways(page)
     await press(page, page.getByRole('button', { name: 'Choose garden-diary' }))
+    await expect(
+        page.getByText(/^localhost:1 could not be opened\./),
+    ).toBeVisible()
+    await noSideways(page)
+    await press(
+        page,
+        page.getByRole('button', { name: 'Keep it, and choose garden-diary' }),
+    )
 
     await expect(heading(page, 'What is its job?')).toBeVisible()
     await press(page, page.getByRole('button', { name: /^Build/ }))
@@ -79,7 +89,7 @@ test('a newcomer goes from nothing to an undone change, first run by keyboard al
         focus: 'build',
         freedom: 'ask',
     })
-    expect(app?.url).toContain('garden.example')
+    expect(app?.url).toContain('localhost:1')
 
     await page.getByRole('link', { name: /^garden-diary/ }).click()
     await page.getByLabel('Ask for something').fill('A list of what to water')
@@ -194,10 +204,25 @@ test('no app found and a wrong folder both say what to do', async ({
     await expect(
         page.getByText('This folder does not exist on this computer.'),
     ).toBeVisible()
-    const { path } = makeFolder(served, 'recipe-box')
+    const empty = join(served.home.path, 'empty')
+    mkdirSync(join(empty, '.git'), { recursive: true })
+    for (const folder of ['/tmp', empty]) {
+        await page
+            .getByLabel('Or paste its folder, or its GitHub address')
+            .fill(folder)
+        await page.getByRole('button', { name: 'Use it' }).click()
+        await expect(
+            page.getByText(/^This folder keeps no history of its changes/),
+        ).toBeVisible()
+        await expect(
+            heading(page, 'Which app should it look after?'),
+        ).toBeVisible()
+    }
+    await noSideways(page)
+    makeFolder(served, 'recipe-box')
     await page
         .getByLabel('Or paste its folder, or its GitHub address')
-        .fill(path)
+        .fill('~/recipe-box')
     await page.getByRole('button', { name: 'Use it' }).click()
     await expect(heading(page, 'What is its job?')).toBeVisible()
 })
@@ -229,9 +254,13 @@ test('an app comes from GitHub, once signed in, and nothing starts before Start'
     )
     await page.getByRole('button', { name: 'Choose plant-diary' }).click()
     await expect(heading(page, 'What is its job?')).toBeVisible()
-    expect((await api<Home>(served, '/api/home')).apps).toMatchObject([
-        { name: 'plant-diary', focus: null },
-    ])
+    expect((await api<Home>(served, '/api/home')).apps).toEqual([])
+    await page.goto(`${served.url}/#/start/app`)
+    await page
+        .getByRole('group', { name: 'Your apps' })
+        .getByRole('button', { name: /^plant-diary/ })
+        .click()
+    await page.getByRole('button', { name: 'Choose plant-diary' }).click()
     await page.getByRole('button', { name: /^Fix/ }).click()
     await page.getByRole('link', { name: 'See the plan' }).click()
     await page
@@ -311,4 +340,21 @@ test('a plan that takes long says so, and only the last job chosen counts', asyn
     await expect(page.getByRole('listitem').first()).not.toHaveText(
         'Do what you ask for before anything else',
     )
+})
+
+test('the app to choose is only ever one of the list', async ({
+    page,
+    start,
+}) => {
+    const served = await start({})
+    makeFolder(served, 'garden-diary')
+    onGithub(served, 'plant-diary')
+    served.github(true)
+    await page.goto(`${served.url}/#/start/app`)
+    await page.getByRole('button', { name: /^garden-diary/ }).click()
+    const choose = page.getByRole('button', { name: /^Choose/ })
+    await expect(choose).toHaveText(/garden-diary/)
+    await page.getByRole('button', { name: 'GitHub', exact: true }).click()
+    await expect(page.getByRole('button', { name: /^bus-times/ })).toBeVisible()
+    await expect(choose).toHaveCount(0)
 })

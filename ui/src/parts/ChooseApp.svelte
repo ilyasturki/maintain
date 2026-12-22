@@ -5,9 +5,9 @@
         Repositories,
         Setup,
     } from '../../../src/api/product.ts'
-    import { get, post } from '../lib/api.ts'
+    import { Refused, get, post } from '../lib/api.ts'
     import { go } from '../lib/router.svelte.ts'
-    import { Action, loadHome } from '../lib/store.svelte.ts'
+    import { Action } from '../lib/store.svelte.ts'
     import type { Picked } from '../lib/picked.ts'
     import { day, stop } from '../lib/words.ts'
     import Command from './Command.svelte'
@@ -65,14 +65,18 @@
             app.name.toLowerCase().includes(filter.trim().toLowerCase()),
         ),
     )
-    let listed = $derived(all || filter ? matching : matching.slice(0, FEW))
+    const isPicked = (app: Item): boolean =>
+        app.address ?
+            picked.address === app.address
+        :   picked.address === '' && picked.path === app.path
+    let listed = $derived(
+        all || filter ? matching : (
+            matching.filter((app, i) => i < FEW || isPicked(app))
+        ),
+    )
     const twice = (app: Item): boolean =>
         (items ?? []).filter(({ name }) => name === app.name).length > 1
-    let chosen = $derived(
-        source === 'github' ?
-            picked.address !== ''
-        :   picked.address === '' && picked.path !== '',
-    )
+    let chosen = $derived(listed.find(isPicked))
 
     $effect(() => {
         void search.run(async () => {
@@ -96,55 +100,42 @@
         all = false
     }
 
-    async function add(address: string, url: string): Promise<void> {
-        const { id, name, ...project } = await post<'/api/projects/add'>(
-            '/api/projects/add',
-            { address, ...(url.trim() ? { url: url.trim() } : {}) },
-            COPY_SECONDS,
-        )
-        picked = {
-            ...picked,
-            path: '',
-            address,
-            project: id,
-            name,
-            url: project.url ?? '',
-        }
-        await loadHome()
-        go('#/start/job')
-    }
+    let unopened = $state<string | null>(null)
+    let url = $derived(picked.url.trim())
 
-    const choose = (): void => {
-        if (picked.address)
-            void adding.run(() => add(picked.address, picked.url))
-        else go('#/start/job')
-    }
+    const choose = (given: string, name: string, at: string, known: string) =>
+        adding.run(async () => {
+            const sure = at === '' || at === known || at === unopened
+            try {
+                const app = await post<'/api/setup/choose'>(
+                    '/api/setup/choose',
+                    { address: given, url: at, sure },
+                    COPY_SECONDS,
+                )
+                picked = { ...picked, ...app, name: name || app.name, url: at }
+                go('#/start/job')
+            } catch (error) {
+                if (error instanceof Refused && error.status === 409)
+                    unopened = at
+                throw error
+            }
+        })
 
     function useOther(event: SubmitEvent): void {
         event.preventDefault()
         const given = other.trim()
-        if (!given) return
-        void adding.run(async () => {
-            if (!given.startsWith('/')) return add(given, '')
-            const path = given.replace(/(?<=.)\/+$/, '')
-            const query = new URLSearchParams({ dir: path })
-            const { apps } = await get<Setup>(`/api/setup?${query}`)
-            if (!apps.some((app) => app.path === path)) {
-                query.set('path', path)
-                await get<Setup>(`/api/setup?${query}`, LOOK_SECONDS)
-            }
-            picked = {
-                ...picked,
-                path,
-                address: '',
-                project: '',
-                name: path.split('/').at(-1) ?? path,
-                url: '',
-            }
-            go('#/start/job')
-        })
+        if (given) void choose(given, '', '', '')
     }
 </script>
+
+{#snippet told()}
+    <p class="told" class:wrong={adding.error} role="status">
+        {adding.error ? stop(adding.error)
+        : adding.busy ?
+            'Getting it ready. A copy from GitHub can take a few minutes.'
+        :   ''}
+    </p>
+{/snippet}
 
 <div class="seg from" role="group" aria-label="Where to look">
     <button aria-pressed={source === 'here'} onclick={() => show('here')}>
@@ -167,12 +158,12 @@
 <div class="opt" role="group" aria-label="Your apps">
     {#each listed as app (app.path || app.address)}
         <button
-            aria-pressed={picked.path === app.path
-                && picked.address === app.address}
+            aria-pressed={isPicked(app)}
             disabled={adding.busy}
             onclick={() => {
                 const { path, address, name, url } = app
-                picked = { ...picked, path, address, name, url, project: '' }
+                picked = { ...picked, path, address, name, url }
+                unopened = null
             }}
         >
             {app.name}<small>
@@ -228,9 +219,16 @@
             bind:value={picked.url}
         />
     </label>
-    <button class="btn solid" disabled={adding.busy} onclick={choose}>
-        Choose {picked.name}
+    <button
+        class="btn solid"
+        disabled={adding.busy}
+        onclick={() =>
+            choose(chosen.address || chosen.path, chosen.name, url, chosen.url)}
+    >
+        {url && url === unopened ? 'Keep it, and choose' : 'Choose'}
+        {chosen.name}
     </button>
+    {@render told()}
 {/if}
 <form class="other" onsubmit={useOther}>
     <label for="other" class="small">
@@ -247,12 +245,7 @@
         <button class="btn" disabled={adding.busy}>Use it</button>
     </div>
 </form>
-<p class="told" class:wrong={adding.error} role="status">
-    {adding.error ? stop(adding.error)
-    : adding.busy ?
-        'Getting it ready. A copy from GitHub can take a few minutes.'
-    :   ''}
-</p>
+{#if !chosen}{@render told()}{/if}
 
 <style>
     .from {

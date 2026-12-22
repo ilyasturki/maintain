@@ -6,6 +6,7 @@ import {
     type QuestionRow,
     changeState,
     getChange,
+    isStopping,
     lastQuestion,
 } from '../core/changes.ts'
 import { BRAND } from '../core/brand.ts'
@@ -250,6 +251,7 @@ export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
         ...summary,
         step: moving ? change.step : null,
         stepStartedAt: moving ? change.stepStartedAt : null,
+        stopping: summary.state === 'working' && isStopping(db, id),
         proof: proven && last ? proofOf(last.proofs, seen.same) : null,
         notOpened:
             (proven

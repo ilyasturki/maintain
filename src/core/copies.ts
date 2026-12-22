@@ -18,6 +18,8 @@ import { guessUrl } from './web-address.ts'
 
 const CLONE_MS = 15 * 60_000
 
+const choosingDir = (home: string): string => join(home, 'choosing')
+
 export const copiesDir = (home: string): string => join(home, 'apps')
 
 const real = (path: string): string => {
@@ -143,6 +145,47 @@ async function clone(
     await rename(partial, target)
 }
 
+const slugOf = (address: Address): string =>
+    address.name.replace(/[^\w.-]+/g, '-')
+
+async function chosenCopy(
+    ctx: Ctx,
+    home: string,
+    address: Address,
+): Promise<string | null> {
+    const path = join(real(choosingDir(home)), slugOf(address))
+    return existsSync(path) && (await originOf(ctx, path)) === address.url ?
+            path
+        :   null
+}
+
+export const forgetChosen = (home: string): Promise<void> =>
+    inTurn(copiesDir(home), () =>
+        rm(choosingDir(home), { recursive: true, force: true }),
+    )
+
+// Only the last app looked at is kept, and `addCopy` takes it over.
+export async function copyToChoose(
+    db: Db,
+    ctx: Ctx,
+    home: string,
+    given: string,
+): Promise<{ path: string; name: string }> {
+    const address = parseAddress(given)
+    return inTurn(copiesDir(home), async () => {
+        const known = await existing(db, ctx, home, address)
+        if (known) return { path: known.path, name: known.name }
+        const { name } = address
+        const chosen = await chosenCopy(ctx, home, address)
+        if (chosen) return { path: chosen, name }
+        await rm(choosingDir(home), { recursive: true, force: true })
+        mkdirSync(choosingDir(home), { recursive: true })
+        const path = join(real(choosingDir(home)), slugOf(address))
+        await clone(ctx, address, path)
+        return { path, name }
+    })
+}
+
 export async function addCopy(
     db: Db,
     ctx: Ctx,
@@ -154,13 +197,15 @@ export async function addCopy(
     return inTurn(copiesDir(home), async () => {
         const known = await existing(db, ctx, home, address)
         if (known) return { app: known, created: false }
-        const slug = address.name.replace(/[^\w.-]+/g, '-')
+        const slug = slugOf(address)
         let target = join(real(copiesDir(home)), slug)
         for (let n = 2; findApp(db, target); n++)
             target = join(real(copiesDir(home)), `${slug}-${n}`)
         // Left behind by an app removed since: it is the tool's own copy.
         await rm(target, { recursive: true, force: true })
-        await clone(ctx, address, target)
+        const chosen = await chosenCopy(ctx, home, address)
+        if (chosen) await rename(chosen, target)
+        else await clone(ctx, address, target)
         const added = await addApp(db, ctx, target, {
             name: address.name,
             remote: address.github,

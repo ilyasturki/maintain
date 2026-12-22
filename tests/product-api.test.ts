@@ -834,3 +834,81 @@ test('the proof of a change says first what matters to its user', () => {
         proofOf([proof('gate:proof', '', 'not-run'), rules], true),
     ).toBeNull()
 })
+
+test('a folder without history and an address that answers nothing are said when chosen', async () => {
+    const s = setup([], { focus: null })
+    const root = join(s.home.path, 'code')
+    const app = makeRepo({
+        parent: root,
+        name: 'TEST-menu',
+        files: { 'index.js': '1\n' },
+    })
+    mkdirSync(join(root, 'notes'))
+    mkdirSync(join(root, 'hollow', '.git'), { recursive: true })
+    const found = await s.get<Setup>(
+        `/setup?${new URLSearchParams({ dir: root })}`,
+    )
+    expect(found.apps.map((a) => a.name)).toEqual(['TEST-menu'])
+    for (const name of ['notes', 'hollow']) {
+        const refused = await s.send('/setup/choose', {
+            address: join(root, name),
+        })
+        expect(refused.status).toBe(400)
+        const { error } = (await refused.json()) as { error: string }
+        expect(error).toMatch(/^This folder keeps no history/)
+        expect(isPlain(error)).toBe(true)
+    }
+    const site = Bun.serve({
+        port: 0,
+        fetch: () => new Response('', { status: 500 }),
+    })
+    const open = `http://localhost:${site.port}`
+    const choose = (url: string, sure = false) =>
+        s.send('/setup/choose', {
+            address: join(app.path, '.git/..'),
+            url,
+            sure,
+        })
+    const chosen = await choose(open)
+    expect(await chosen.json()).toEqual({
+        path: realpathSync(app.path),
+        address: '',
+        name: 'TEST-menu',
+    })
+    await site.stop(true)
+    const silent = await choose(open)
+    expect(silent.status).toBe(409)
+    expect(await silent.text()).toContain(
+        `${new URL(open).host} could not be opened`,
+    )
+    expect((await choose(open, true)).status).toBe(200)
+    expect(listApps(s.db)).toHaveLength(2)
+
+    const save = (sure: boolean) =>
+        s.send('/projects/lunchbox/url', { url: open, sure })
+    expect((await save(false)).status).toBe(409)
+    expect(requireApp(s.db, 'lunchbox').url).toBeNull()
+    expect((await save(true)).status).toBe(200)
+    expect(requireApp(s.db, 'lunchbox').url).toBe(`${open}/`)
+})
+
+test('an app is removed, its files left alone, and can be chosen again', async () => {
+    const s = setup([], { focus: null })
+    const { path } = makeRepo({
+        parent: join(s.home.path, 'code'),
+        name: 'TEST-menu',
+        files: { 'index.js': '1\n' },
+    })
+    const begin = () =>
+        s.post<Project>('/setup/start', { path, focus: 'maintain' })
+    const { id } = await begin()
+    await s.post(`/projects/${id}/setting`, { name: 'API_URL', value: 'x' })
+    await s.post(`/projects/${id}/ask`, { text: 'Add search' })
+    expect(await s.post(`/projects/${id}/remove`)).toEqual({ removed: true })
+    expect(listApps(s.db).map((a) => a.id)).toEqual(['fern', 'lunchbox'])
+    expect(readFileSync(join(path, 'index.js'), 'utf8')).toBe('1\n')
+    expect((await s.send(`/projects/${id}/remove`)).status).toBe(404)
+    const again = await begin()
+    expect(again.settings).toEqual([])
+    expect(again.coming).toEqual([])
+})

@@ -3,7 +3,6 @@ import type { Focus } from '../../../src/api/product.ts'
 export type Picked = {
     path: string
     address: string
-    project: string
     name: string
     url: string
     focus: Focus | null
@@ -14,7 +13,6 @@ const KEPT = 'start'
 export const NOTHING: Picked = {
     path: '',
     address: '',
-    project: '',
     name: '',
     url: '',
     focus: null,

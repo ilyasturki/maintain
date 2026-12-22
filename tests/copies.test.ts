@@ -1,9 +1,15 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'bun:test'
-import { addCopy, parseAddress, refreshCopy } from '../src/core/copies.ts'
+import {
+    addCopy,
+    copyToChoose,
+    parseAddress,
+    refreshCopy,
+} from '../src/core/copies.ts'
 import { realCtx } from '../src/core/ctx.ts'
 import { openDb } from '../src/core/db.ts'
+import { listApps } from '../src/core/registry.ts'
 import { guessUrl } from '../src/core/web-address.ts'
 import { fakeCtx, git, makeHome, makeRepo } from './kit.ts'
 
@@ -66,6 +72,37 @@ test('adding an address makes one copy of the tool, kept up to date', async () =
     await refreshCopy(ctx, first.app)
     expect(readFileSync(join(first.app.path, 'more.txt'), 'utf8')).toBe('more')
     expect(git(first.app.path, 'status', '--porcelain')).toBe('')
+})
+
+test('an app only looked at is no app yet, and starting takes that copy over', async () => {
+    const home = makeHome()
+    const [one, two] = [makeRepo({ remote: true }), makeRepo({ remote: true })]
+    cleanups.push(
+        () => home.cleanup(),
+        () => one.cleanup(),
+        () => two.cleanup(),
+    )
+    const db = openDb(':memory:')
+    const ctx = realCtx({ quiet: true })
+    const look = (address: string | null) =>
+        copyToChoose(db, ctx, home.path, address as string)
+
+    await look(two.remotePath)
+    const seen = await look(one.remotePath)
+    expect(listApps(db)).toEqual([])
+    expect(readdirSync(join(home.path, 'choosing'))).toEqual(['origin'])
+    expect(git(seen.path, 'rev-parse', 'HEAD')).toBe(
+        one.git('rev-parse', 'HEAD'),
+    )
+    writeFileSync(join(seen.path, 'kept.txt'), 'the same copy')
+
+    const { app } = await addCopy(db, ctx, home.path, one.remotePath as string)
+    expect(existsSync(seen.path)).toBe(false)
+    expect(existsSync(join(app.path, 'kept.txt'))).toBe(true)
+    expect(await look(one.remotePath)).toEqual({
+        path: app.path,
+        name: app.name,
+    })
 })
 
 const guess = (files: Record<string, string>) =>

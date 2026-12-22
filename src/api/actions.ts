@@ -1,4 +1,4 @@
-import { SETTING_NAME, setSetting } from '../fix/settings.ts'
+import { SETTING_NAME, dropSettings, setSetting } from '../fix/settings.ts'
 import { lookAgain } from '../fix/starts.ts'
 import { setStopPercent } from '../core/allowance.ts'
 import {
@@ -9,6 +9,7 @@ import {
     patchChange,
     recordState,
 } from '../core/changes.ts'
+import type { Ctx } from '../core/ctx.ts'
 import { UsageError } from '../core/errors.ts'
 import {
     type Finding,
@@ -24,7 +25,9 @@ import {
     setFreedom,
     setPaused,
     setRules,
+    removeApp,
     setUrl,
+    webAddress,
 } from '../core/registry.ts'
 import {
     FOCUSES,
@@ -37,6 +40,7 @@ import {
     canUndo,
     changeOf,
     isIdea,
+    isWorkedOn,
     requireChange,
     shownState,
 } from './change.ts'
@@ -45,6 +49,22 @@ import { homeOf, projectOf, requireProject } from './home.ts'
 import { actNow } from './now.ts'
 import type { Change, Home, Project } from './product.ts'
 import type { QueryEnv } from './queries.ts'
+
+const OPENING_MS = 8000
+
+export async function mustOpen(ctx: Ctx, url: string): Promise<void> {
+    try {
+        const response = await ctx.fetch(url, {
+            redirect: 'manual',
+            signal: AbortSignal.timeout(OPENING_MS),
+        })
+        await response.body?.cancel()
+    } catch {
+        throw new TransitionError(
+            `${new URL(url).host} could not be opened. Correct it, or keep it as it is`,
+        )
+    }
+}
 
 export type Body = Record<string, unknown>
 
@@ -77,7 +97,11 @@ export function freedomOf(body: Body): Freedom {
     return body.freedom as Freedom
 }
 
-type ProjectAction = (env: QueryEnv, app: App, body: Body) => void
+type ProjectAction = (
+    env: QueryEnv,
+    app: App,
+    body: Body,
+) => void | Promise<void>
 
 const PROJECT: Record<string, ProjectAction> = {
     start(env, app, body) {
@@ -93,10 +117,12 @@ const PROJECT: Record<string, ProjectAction> = {
             throw new UsageError('Write one rule per line')
         setRules(env.db, env.ctx, app, rules as string[])
     },
-    url(env, app, { url }) {
+    async url(env, app, { url, sure }) {
         if (url !== null && typeof url !== 'string')
             throw new UsageError('This is not a web address')
-        setUrl(env.db, app, url)
+        const given = webAddress(url)
+        if (given && sure !== true) await mustOpen(env.ctx, given)
+        setUrl(env.db, app, given)
     },
     setting(env, app, { name, value }) {
         if (typeof name !== 'string' || !SETTING_NAME.test(name))
@@ -139,10 +165,35 @@ export async function actOnProject(
     }
     const run = Object.hasOwn(PROJECT, action) ? PROJECT[action] : undefined
     if (!run) return null
-    run(env, app, body)
+    await run(env, app, body)
     tell(env, app.id, 'Changed by you')
     env.runner?.nudge(app.id)
     return projectOf(env, app.id)
+}
+
+const ENDING_MS = 20_000
+
+export async function removeProject(
+    env: QueryEnv,
+    id: string,
+): Promise<{ removed: true }> {
+    const app = requireProject(env, id)
+    if (isWorkedOn(env, app.id)) {
+        setPaused(env.db, env.ctx, app, true)
+        env.runner?.nudge(app.id)
+        const until = Date.now() + ENDING_MS
+        while (isWorkedOn(env, app.id) && Date.now() < until)
+            await Bun.sleep(100)
+        if (isWorkedOn(env, app.id))
+            throw new TransitionError(
+                `${app.name} is paused, and its work is still ending. Remove it again in a minute`,
+            )
+    }
+    removeApp(env.db, env.ctx, app)
+    dropSettings(env.home, app.id)
+    tell(env, null, 'Changed by you')
+    env.runner?.nudge()
+    return { removed: true }
 }
 
 const refuseWith = (message: string): never => {
@@ -179,9 +230,7 @@ const CHANGE: Record<string, ChangeAction> = {
         const reason = reasonOf(body)
         const state = shownState(env, finding)
         if (state === 'working')
-            refuseWith(
-                'It is being worked on. Wait until it is ready, or pause this app',
-            )
+            refuseWith('It is being worked on. Stop it first')
         if (
             ['online', 'going-online', 'undoing'].includes(state)
             || canUndo(env.db, finding, state, env.ctx.now())
@@ -198,6 +247,15 @@ const CHANGE: Record<string, ChangeAction> = {
         })
         patchChange(env.db, finding.id, { refusedAt: now.toISOString() })
         recordState(env.db, finding.id, now)
+    },
+    stop(env, finding) {
+        if (shownState(env, finding) !== 'working')
+            refuseWith('Nobody is working on it right now')
+        patchChange(env.db, finding.id, {
+            refusedAt: env.ctx.now().toISOString(),
+        })
+        tell(env, finding.appId, 'Stopped by you')
+        env.runner?.nudge(finding.appId)
     },
     answer(env, finding, body) {
         if (!Number.isInteger(body.questionId))

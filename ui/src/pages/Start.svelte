@@ -26,6 +26,7 @@
         plan: 'The plan',
     }
     const PLAN_SECONDS = 120
+    const COPY_SECONDS = 15 * 60
     let picked = $state<Picked>(kept())
     $effect(() => keep(picked))
 
@@ -49,16 +50,14 @@
     let planError = $state('')
     let slow = $state(false)
     $effect(() => {
-        const { path, project, focus } = picked
-        if (step !== 'plan' || !(path || project) || !focus) return
+        const { path, focus } = picked
+        if (step !== 'plan' || !path || !focus) return
         plan = null
         planError = ''
         slow = false
         let left = false
         const timer = setTimeout(() => (slow = true), 300)
-        const query = new URLSearchParams(
-            project ? { project, focus } : { dir: path, path, focus },
-        )
+        const query = new URLSearchParams({ dir: path, path, focus })
         const look = async (): Promise<void> => {
             try {
                 const setup = await get<Setup>(
@@ -82,25 +81,20 @@
     const starting = new Action()
     const start = () =>
         starting.run(async () => {
-            const { path, project: added, focus, url } = picked
+            const { path, address, focus, url } = picked
             if (!focus) return
-            const { id } = await (added ?
-                post<'/api/projects/:id/start'>(
-                    `/api/projects/${on(added)}/start`,
-                    { focus },
-                )
-            :   post<'/api/setup/start'>('/api/setup/start', {
-                    path,
-                    focus,
-                    ...(url.trim() ? { url: url.trim() } : {}),
-                }))
+            const { id } = await post<'/api/setup/start'>(
+                '/api/setup/start',
+                { address: address || path, focus, url },
+                COPY_SECONDS,
+            )
             forget()
             await loadHome()
             go(home.apps.length > 1 ? `#/apps/${on(id)}` : '#/')
         })
 
     let reach = $derived(
-        !(picked.path || picked.project) ? 1
+        !picked.path ? 1
         : !picked.focus ? 2
         : 3,
     )
@@ -131,10 +125,9 @@
                 {#if fresh}
                     <h1 tabindex="-1">An AI looks after your apps.</h1>
                     <p class="q lead">
-                        It works on this computer: it repairs them, keeps them
-                        up to date and builds what you ask. It checks each
-                        change before showing it to you. Nothing goes online
-                        without your yes, unless you allow it.
+                        It repairs them, keeps them up to date and builds what
+                        you ask. Nothing goes online without your yes, unless
+                        you allow it.
                     </p>
                     <h2 class="question">Which AI does the work?</h2>
                 {:else}
@@ -218,13 +211,18 @@
                 {/if}
             {:else}
                 <h1 tabindex="-1">Nothing has started yet.</h1>
-                <p class="q lead">
-                    Once you press Start, this happens on {picked.name}, in this
-                    order:
-                </p>
+                {#if !planError}
+                    <p class="q lead">
+                        Once you press Start, this happens on {picked.name}, in
+                        this order:
+                    </p>
+                {/if}
                 <div class="plan">
                     {#if planError}
                         <p class="wrong" role="alert">{stop(planError)}</p>
+                        <a class="btn solid other" href="#/start/app">
+                            Choose another app
+                        </a>
                     {:else if !plan && slow}
                         <p class="q" role="status">
                             Looking at {picked.name} to write this list. It can take
@@ -237,22 +235,24 @@
                         {/each}
                     </ol>
                 </div>
-                <p class="small q note">
-                    Nothing goes online without your yes.
-                    {plan?.waits ? plan.waits
-                    : ai.connected ?
-                        plan?.share && ai.dailyUsd === null ?
-                            `${engine} spends at most ${plan.share}% of your week on it.`
-                        :   `${engine} ${limitLine(ai)}.`
-                    :   `${engine} is not connected yet, so only what needs no AI is done.`}
-                </p>
-                <button
-                    class="btn solid"
-                    disabled={starting.busy || !plan}
-                    onclick={start}
-                >
-                    Start looking after {picked.name}
-                </button>
+                {#if !planError}
+                    <p class="small q note">
+                        Nothing goes online without your yes.
+                        {plan?.waits ? plan.waits
+                        : ai.connected ?
+                            plan?.share && ai.dailyUsd === null ?
+                                `${engine} spends at most ${plan.share}% of your week on it.`
+                            :   `${engine} ${limitLine(ai)}.`
+                        :   `${engine} is not connected yet, so only what needs no AI is done.`}
+                    </p>
+                    <button
+                        class="btn solid"
+                        disabled={starting.busy || !plan}
+                        onclick={start}
+                    >
+                        Start looking after {picked.name}
+                    </button>
+                {/if}
                 {#if starting.error}
                     <p class="wrong lead" role="alert">
                         {stop(starting.error)}
@@ -270,7 +270,7 @@
         {:else if picked.name && shown !== 'ai'}
             <div class="window">
                 <Glass name={picked.name} picture={null} look="dimmed" />
-                <p class="small q">{picked.name}. Nobody looks after it yet.</p>
+                <p class="small q">{picked.name}</p>
             </div>
         {/if}
     </div>
@@ -336,6 +336,9 @@
     }
     .btn.solid {
         width: 100%;
+    }
+    .other {
+        margin-top: 18px;
     }
     .later {
         margin-top: 18px;

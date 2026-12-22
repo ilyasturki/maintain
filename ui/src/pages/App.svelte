@@ -1,11 +1,17 @@
 <script lang="ts">
+    import { tick } from 'svelte'
     import type {
         ChangeSummary,
         Focus,
         Project,
     } from '../../../src/api/product.ts'
-    import { on, post } from '../lib/api.ts'
-    import { closeSheet, openSheet, router } from '../lib/router.svelte.ts'
+    import { Refused, on, post } from '../lib/api.ts'
+    import {
+        closeSheet,
+        openSheet,
+        replace,
+        router,
+    } from '../lib/router.svelte.ts'
     import {
         Action,
         isIdea,
@@ -27,6 +33,8 @@
     import Glass from '../parts/Glass.svelte'
     import Need from '../parts/Need.svelte'
     import Sheet from '../parts/Sheet.svelte'
+
+    const REMOVE_SECONDS = 40
 
     let { id }: { id: string } = $props()
 
@@ -56,10 +64,12 @@
     const freeAct = new Action()
     const addressAct = new Action()
     const settingAct = new Action()
+    const removeAct = new Action()
     let given = $state('')
     let changing = $state<string | null>(null)
     let wish = $state('')
     let address = $derived(card?.url ?? '')
+    let unopened = $state<string | null>(null)
     let rule = $state('')
     let editing = $state<number | null>(null)
     let edited = $state('')
@@ -102,11 +112,19 @@
     function saveAddress(event: SubmitEvent): void {
         event.preventDefault()
         void addressAct.run(async () => {
-            await put(
-                post<'/api/projects/:id/url'>(`/api/projects/${on(id)}/url`, {
-                    url: address.trim() || null,
-                }),
-            )
+            const url = address.trim() || null
+            try {
+                await put(
+                    post<'/api/projects/:id/url'>(
+                        `/api/projects/${on(id)}/url`,
+                        { url, sure: url === unopened },
+                    ),
+                )
+            } catch (error) {
+                if (error instanceof Refused && error.status === 409)
+                    unopened = url
+                throw error
+            }
             closeSheet()
         })
     }
@@ -121,9 +139,21 @@
             given = ''
             changing = null
         })
-    const saveSetting = (event: SubmitEvent, name: string) => {
+    const settingTool = (at: number): void =>
+        void focusOn(
+            () =>
+                toolOf(document.body, at, 'change')
+                ?? document.querySelector('dialog button'),
+        )
+    const removeSetting = async (name: string) => {
+        const at = project?.settings.indexOf(name) ?? 0
+        if (await setSetting(name, '')) settingTool(at)
+    }
+    const saveSetting = async (event: SubmitEvent, name: string) => {
         event.preventDefault()
-        if (given.trim()) void setSetting(name, given)
+        if (!given.trim()) return
+        const at = project?.settings.indexOf(name) ?? -1
+        if ((await setSetting(name, given)) && at >= 0) settingTool(at)
     }
     const setRules = (rules: string[]) =>
         ruleAct.run(() =>
@@ -134,6 +164,39 @@
                 ),
             ),
         )
+    const remove = () =>
+        removeAct.run(async () => {
+            await post<'/api/projects/:id/remove'>(
+                `/api/projects/${on(id)}/remove`,
+                null,
+                REMOVE_SECONDS,
+            )
+            replace('#/')
+            await loadHome()
+        })
+    async function focusOn(find: () => HTMLElement | null): Promise<void> {
+        await tick()
+        find()?.focus()
+    }
+    const toolOf = (list: HTMLElement | undefined, at: number, tool: string) =>
+        list?.querySelectorAll<HTMLElement>(`[data-tool="${tool}"]`)[at] ?? null
+    let list = $state<HTMLElement>()
+    const removeRule = async (index: number) => {
+        if (!project) return
+        const rest = project.rules.filter((_, i) => i !== index)
+        if (!(await setRules(rest))) return
+        const at = Math.min(index, rest.length - 1)
+        void focusOn(
+            () =>
+                toolOf(list, at, 'remove')
+                ?? list?.querySelector('.new input')
+                ?? null,
+        )
+    }
+    const stopEditing = (index: number): void => {
+        editing = null
+        void focusOn(() => toolOf(list, index, 'edit'))
+    }
     const addRule = async (event: SubmitEvent) => {
         event.preventDefault()
         if (!rule.trim() || !project) return
@@ -142,8 +205,14 @@
     const saveRule = async (event: SubmitEvent, index: number) => {
         event.preventDefault()
         if (!project) return
+        if (!edited.trim()) {
+            ruleAct.error =
+                'A rule cannot be empty, so it stays as it was. Remove takes it away'
+            stopEditing(index)
+            return
+        }
         const rules = project.rules.map((r, i) => (i === index ? edited : r))
-        if (await setRules(rules)) editing = null
+        if (await setRules(rules)) stopEditing(index)
     }
     const sending = (event: KeyboardEvent) => {
         if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return
@@ -359,6 +428,9 @@
                         </button>
                     </div>
                 {/if}
+                <button class="lnk gone" onclick={() => openSheet('remove')}>
+                    Remove this app
+                </button>
             </div>
         </div>
     </main>
@@ -405,74 +477,81 @@
         </Sheet>
     {:else if project && open === 'rules'}
         <Sheet title="Your rules">
-            <p class="q intro">Every change to {card.name} keeps to them.</p>
-            {#each project.rules as text, index (`${index}${text}`)}
-                <div class="item">
-                    {#if editing === index}
-                        <form
-                            class="field"
-                            onsubmit={(event) => saveRule(event, index)}
-                        >
-                            <input
-                                aria-label="Rule"
-                                maxlength="300"
-                                autocomplete="off"
-                                bind:value={edited}
-                                {@attach focused}
-                                onkeydown={(event) => {
-                                    if (event.key !== 'Escape') return
-                                    event.preventDefault()
-                                    editing = null
-                                }}
-                            />
-                            <button class="btn solid" disabled={ruleAct.busy}>
-                                Save
-                            </button>
-                        </form>
-                    {:else}
-                        <p>{text}</p>
-                        <div class="tools">
-                            <button
-                                class="lnk"
-                                aria-label="Edit: {text}"
-                                onclick={() => {
-                                    edited = text
-                                    editing = index
-                                }}
+            <div bind:this={list}>
+                <p class="q intro">
+                    Every change to {card.name} keeps to them.
+                </p>
+                {#each project.rules as text, index (`${index}${text}`)}
+                    <div class="item">
+                        {#if editing === index}
+                            <form
+                                class="field"
+                                onsubmit={(event) => saveRule(event, index)}
                             >
-                                Edit
-                            </button>
-                            <button
-                                class="lnk"
-                                aria-label="Remove: {text}"
-                                disabled={ruleAct.busy}
-                                onclick={() =>
-                                    setRules(
-                                        project.rules.filter(
-                                            (_, i) => i !== index,
-                                        ),
-                                    )}
-                            >
-                                Remove
-                            </button>
-                        </div>
-                    {/if}
-                </div>
-            {/each}
-            <form class="field new" onsubmit={addRule}>
-                <input
-                    aria-label="New rule"
-                    placeholder="Never change the logo"
-                    maxlength="300"
-                    autocomplete="off"
-                    enterkeyhint="done"
-                    bind:value={rule}
-                />
-                <button class="btn solid" disabled={ruleAct.busy}>Add</button>
-            </form>
-            {#if ruleAct.error}
-                <p class="wrong" role="alert">{stop(ruleAct.error)}</p>
-            {/if}
+                                <input
+                                    aria-label="Rule"
+                                    maxlength="300"
+                                    autocomplete="off"
+                                    bind:value={edited}
+                                    {@attach focused}
+                                    onkeydown={(event) => {
+                                        if (event.key !== 'Escape') return
+                                        event.preventDefault()
+                                        ruleAct.error = null
+                                        stopEditing(index)
+                                    }}
+                                />
+                                <button
+                                    class="btn solid"
+                                    disabled={ruleAct.busy}
+                                >
+                                    Save
+                                </button>
+                            </form>
+                        {:else}
+                            <p>{text}</p>
+                            <div class="tools">
+                                <button
+                                    class="lnk"
+                                    data-tool="edit"
+                                    aria-label="Edit: {text}"
+                                    onclick={() => {
+                                        edited = text
+                                        editing = index
+                                    }}
+                                >
+                                    Edit
+                                </button>
+                                <button
+                                    class="lnk"
+                                    data-tool="remove"
+                                    aria-label="Remove: {text}"
+                                    disabled={ruleAct.busy}
+                                    onclick={() => removeRule(index)}
+                                >
+                                    Remove
+                                </button>
+                            </div>
+                        {/if}
+                    </div>
+                {/each}
+                <form class="field new" onsubmit={addRule}>
+                    <input
+                        aria-label="New rule"
+                        placeholder="Never change the logo"
+                        maxlength="300"
+                        autocomplete="off"
+                        enterkeyhint="done"
+                        bind:value={rule}
+                    />
+                    <button class="btn solid" disabled={ruleAct.busy}>
+                        Add
+                    </button>
+                </form>
+                {#if ruleAct.error}
+                    <p class="wrong" role="alert">{stop(ruleAct.error)}</p>
+                {/if}
+            </div>
         </Sheet>
     {:else if project && open === 'settings'}
         <Sheet title="Its settings">
@@ -508,6 +587,7 @@
                         <div class="tools">
                             <button
                                 class="lnk"
+                                data-tool="change"
                                 aria-label="Change {name}"
                                 onclick={() => {
                                     given = ''
@@ -520,7 +600,7 @@
                                 class="lnk"
                                 aria-label="Remove {name}"
                                 disabled={settingAct.busy}
-                                onclick={() => setSetting(name, '')}
+                                onclick={() => removeSetting(name)}
                             >
                                 Remove
                             </button>
@@ -553,11 +633,36 @@
                     bind:value={address}
                 />
                 <button class="btn solid" disabled={addressAct.busy}>
-                    Save
+                    {unopened && address.trim() === unopened ?
+                        'Keep it'
+                    :   'Save'}
                 </button>
             </form>
             {#if addressAct.error}
                 <p class="wrong" role="alert">{stop(addressAct.error)}</p>
+            {/if}
+        </Sheet>
+    {:else if open === 'remove'}
+        <Sheet title="Remove {card.name}?">
+            <p class="q intro">
+                Nobody looks after it any more, and what was done here is
+                forgotten. The app itself, its files and what is online stay as
+                they are.
+            </p>
+            <div class="acts">
+                <button
+                    class="btn solid"
+                    disabled={removeAct.busy}
+                    onclick={remove}
+                >
+                    Remove it
+                </button>
+                <button class="btn" data-first onclick={closeSheet}>
+                    Keep it
+                </button>
+            </div>
+            {#if removeAct.error}
+                <p class="wrong" role="alert">{stop(removeAct.error)}</p>
             {/if}
         </Sheet>
     {:else if open === 'free'}
@@ -693,6 +798,19 @@
     }
     .intro {
         margin-bottom: 14px;
+    }
+    .gone {
+        justify-self: start;
+        min-height: 44px;
+        color: var(--ink-2);
+        font-size: 0.8125rem;
+    }
+    .acts {
+        display: flex;
+        gap: 10px;
+    }
+    .acts .btn {
+        flex: 1;
     }
     .tools {
         display: flex;

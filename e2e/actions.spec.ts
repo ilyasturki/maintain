@@ -171,10 +171,15 @@ test('the web address of an app is corrected or removed', async ({
     await field.fill('not an address')
     await field.press('Enter')
     await expect(sheet(page)).toContainText('This is not a web address.')
-    await field.fill('lunch.example')
+    const before = await url()
+    await field.fill('http://localhost:1')
     await field.press('Enter')
+    await expect(sheet(page)).toContainText('localhost:1 could not be opened.')
+    expect(await url()).toBe(before)
+    await noSideways(page)
+    await page.getByRole('button', { name: 'Keep it' }).click()
     await expect(sheet(page)).toHaveCount(0)
-    expect(await url()).toContain('lunch.example')
+    expect(await url()).toContain('localhost:1')
     await page.getByRole('button', { name: 'Edit its web address' }).click()
     await field.fill('')
     await field.press('Enter')
@@ -223,12 +228,28 @@ test('an app changes job, rules and what goes online alone', async ({
     await expect
         .poll(async () => (await project()).rules[0])
         .toBe('The week starts on Sunday')
+    const edit = page.getByRole('button', {
+        name: 'Edit: The week starts on Sunday',
+    })
+    await expect(edit).toBeFocused()
+    await edit.click()
+    await page.getByLabel('Rule', { exact: true }).fill(' ')
+    await page.getByRole('button', { name: 'Save' }).click()
+    await expect(sheet(page)).toContainText('A rule cannot be empty')
+    await expect(edit).toBeFocused()
+    expect((await project()).rules).toHaveLength(2)
     await page
         .getByRole('button', { name: 'Remove: Never change the logo' })
         .click()
     await expect
         .poll(async () => (await project()).rules)
         .toEqual(['The week starts on Sunday'])
+    const last = page.getByRole('button', {
+        name: 'Remove: The week starts on Sunday',
+    })
+    await expect(last).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(page.getByLabel('New rule')).toBeFocused()
     await page.keyboard.press('Escape')
 
     await page.getByRole('button', { name: /^Before going online/ }).click()
@@ -524,4 +545,43 @@ test('a container that cannot keep the work apart gets its options to copy', asy
     )
     await expect(page.locator('code')).toHaveText(options)
     await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test('a change being made is stopped from its page', async ({
+    page,
+    start,
+}) => {
+    const served = await start(house())
+    const id = served.ids.working as string
+    await page.goto(`${served.url}/#/changes/${id}`)
+    await page.getByRole('button', { name: 'Stop this change' }).click()
+    await expect(page.getByRole('button', { name: 'Stopping' })).toBeDisabled()
+    await noSideways(page)
+    served.move(id, { state: 'dismissed' })
+    await expect(
+        page.getByRole('button', { name: 'Bring it back' }),
+    ).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1 })).toBeFocused()
+})
+
+test('an app is removed from its page after one question', async ({
+    page,
+    start,
+}) => {
+    const served = await start(house())
+    await page.goto(`${served.url}/#/apps/tidyinvoice`)
+    const remove = page.getByRole('button', { name: 'Remove this app' })
+    await remove.click()
+    await expect(sheet(page)).toContainText('its files')
+    await expect(page.getByRole('button', { name: 'Keep it' })).toBeFocused()
+    await noSideways(page)
+    await page.keyboard.press('Enter')
+    await expect(sheet(page)).toHaveCount(0)
+    await expect(remove).toBeFocused()
+    await remove.click()
+    await page.getByRole('button', { name: 'Remove it' }).click()
+    await expect(page.locator('[data-app]')).toHaveCount(3)
+    await expect(page.locator('[data-app=tidyinvoice]')).toHaveCount(0)
+    await page.goBack()
+    await expect(page.locator('body')).not.toContainText('undefined')
 })
