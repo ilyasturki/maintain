@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test'
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { EngineStatus } from '../src/agent/engine.ts'
-import type { Change, Home, Project, Setup } from '../src/api/product.ts'
+import type { Change, Home, Plan, Project, Setup } from '../src/api/product.ts'
 import { isPlain } from '../src/api/sentences.ts'
 import { startServer } from '../src/api/server.ts'
 import { recordAllowance } from '../src/core/allowance.ts'
@@ -14,7 +14,8 @@ import {
 } from '../src/core/changes.ts'
 import { realCtx } from '../src/core/ctx.ts'
 import { type Db, openDb } from '../src/core/db.ts'
-import { getFinding } from '../src/core/finding.ts'
+import type { Detector } from '../src/core/detector.ts'
+import { type RawFinding, getFinding } from '../src/core/finding.ts'
 import { getMeta } from '../src/core/meta.ts'
 import { acquireLock } from '../src/fix/lock.ts'
 import { requireApp } from '../src/core/registry.ts'
@@ -35,6 +36,7 @@ type Options = {
     freedom?: Freedom
     ai?: Partial<EngineStatus>
     running?: boolean
+    detectors?: Detector[]
 }
 
 function setup(findings: SeedFinding[] = [], options: Options = {}) {
@@ -64,6 +66,7 @@ function setup(findings: SeedFinding[] = [], options: Options = {}) {
             home: state,
             version: '1',
             engine: stubEngine(options.ai),
+            detectors: options.detectors ?? [],
             runner: { nudge: (id) => nudged.push(id), working: () => [] },
         },
         port: 0,
@@ -445,6 +448,88 @@ test('setup finds the apps of this machine and plans without starting anything',
         expect(
             (await s.send('/setup/start', { path, focus: 'fix' })).status,
         ).toBe(400)
+})
+
+const reports = (
+    watcher: Detector['watcher'],
+    found: Partial<RawFinding>[],
+): Detector => ({
+    id: `${watcher}/stub`,
+    watcher,
+    title: 'TEST check',
+    applies: () => true,
+    run: async () =>
+        found.map((raw, n) => ({
+            kind: 'stub',
+            subject: String(n),
+            severity: 'high',
+            title: 'Something is wrong',
+            fix: 'agent',
+            detail: '',
+            evidence: {},
+            ...raw,
+        })),
+})
+
+const said = (plan: Plan): string[] => plan.sentences.map((s) => s.sentence)
+
+test('the plan names what the job will do with what a first look found', async () => {
+    const detectors = [
+        reports('security', [{}, {}, { fix: 'manual' }]),
+        reports('deps', [{ title: 'Update 11 building blocks' }]),
+    ]
+    const s = setup([], { focus: null, detectors })
+    const app = makeRepo({
+        parent: s.home.path,
+        name: 'TEST-menu',
+        files: { 'package.json': '{"name":"menu"}' },
+    })
+    const planFor = async (focus: string) => {
+        const query = new URLSearchParams({
+            path: app.path,
+            focus,
+            dir: app.path,
+        })
+        return (await s.get<Setup>(`/setup?${query}`)).plan!
+    }
+
+    const maintain = await planFor('maintain')
+    expect(said(maintain)).toEqual([
+        'Close 2 security holes',
+        'Repair whatever stops working',
+        'Update 11 building blocks',
+        'Show you what to do about 1 problem only you can solve',
+    ])
+    expect(maintain.share).toBe(60)
+    const fix = await planFor('fix')
+    expect(said(fix).join()).toContain('Leave 2 security holes as found')
+    expect(said(fix).join()).not.toContain('building blocks')
+    const build = await planFor('build')
+    expect(said(build)[1]).toContain('small ideas')
+    for (const plan of [maintain, fix, build]) {
+        expect(plan.sentences.length).toBeGreaterThanOrEqual(3)
+        expect(plan.sentences.length).toBeLessThanOrEqual(5)
+        expect(said(plan).every(isPlain)).toBe(true)
+    }
+    expect(s.db.query('SELECT count(*) AS n FROM apps').get()).toEqual({ n: 2 })
+})
+
+test('the plan does not clear an app it could not check', async () => {
+    const broken: Detector = {
+        ...reports('security', []),
+        run: async () => {
+            throw new Error('the list of holes could not be read')
+        },
+    }
+    const s = setup([], { focus: null, detectors: [broken] })
+    const app = makeRepo({
+        parent: s.home.path,
+        name: 'TEST-menu',
+        files: { 'index.js': '1\n' },
+    })
+    const query = new URLSearchParams({ path: app.path, dir: app.path })
+    const { plan } = await s.get<Setup>(`/setup?${query}`)
+    expect(said(plan!)[0]).toContain('could not be done')
 })
 
 async function readEvents(

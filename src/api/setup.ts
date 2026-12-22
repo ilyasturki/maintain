@@ -2,7 +2,10 @@ import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, isAbsolute } from 'node:path'
 import { UsageError, UserError } from '../core/errors.ts'
-import { kindOf, laneRank } from '../core/focus.ts'
+import { appShare } from '../core/allowance.ts'
+import { type Db, openDb } from '../core/db.ts'
+import type { Finding } from '../core/finding.ts'
+import { type Lane, laneOf } from '../core/focus.ts'
 import { safeGitOut } from '../core/git.ts'
 import {
     addApp,
@@ -14,9 +17,10 @@ import {
     setPaused,
     setUrl,
 } from '../core/registry.ts'
-import { getFinding } from '../core/finding.ts'
-import { FOCUSES, type Focus } from '../core/types.ts'
+import { scan } from '../core/scan.ts'
+import { FOCUSES, type Focus, type Watcher } from '../core/types.ts'
 import { findRepos } from '../daemon/discover.ts'
+import { DETECTORS } from '../detectors/index.ts'
 import { type Body, focusOf, freedomOf, textOf } from './actions.ts'
 import { aiOf } from './ai.ts'
 import { projectOf } from './home.ts'
@@ -52,27 +56,152 @@ async function foundApps(env: QueryEnv, dirs: string[]): Promise<FoundApp[]> {
         .slice(0, MOST)
 }
 
-const FIRST: Record<Focus, PlanSentence[]> = {
-    maintain: [
-        { sentence: 'Look for security holes and close them', kind: 'repair' },
-        { sentence: 'Repair what stopped working', kind: 'repair' },
-        { sentence: 'Update its building blocks', kind: 'update' },
-    ],
-    fix: [
-        { sentence: 'Look for what is broken', kind: 'look' },
-        { sentence: 'Repair it, and add nothing new', kind: 'repair' },
-    ],
-    build: [
-        { sentence: 'Develop what you ask for', kind: 'new' },
-        { sentence: 'Suggest ideas, and wait for your yes', kind: 'look' },
-        { sentence: 'Repair what stopped working', kind: 'repair' },
-    ],
+const PLANNED: Watcher[] = ['security', 'deps', 'ci']
+
+type Seen = {
+    lanes: Partial<Record<Lane, string[]>>
+    yours: number
+    securityChecked: boolean
 }
 
-const WAITING: Record<'update' | 'repair' | 'new', [string, string]> = {
-    repair: ['1 repair is waiting already', 'repairs are waiting already'],
-    update: ['1 update is waiting already', 'updates are waiting already'],
-    new: ['1 new thing is waiting already', 'new things are waiting already'],
+// A folder nobody looked at yet is scanned into a database that is thrown away.
+async function lookAt(env: QueryEnv, path: string): Promise<Seen> {
+    const app = findApp(env.db, path)
+    const known =
+        app
+        && env.db
+            .query(
+                "SELECT 1 FROM runs WHERE app_id = ? AND watcher = 'security'",
+            )
+            .get(app.id)
+    if (app && known) return seenIn(env.db, app.id)
+    const db = openDb(':memory:')
+    try {
+        const ctx = { ...env.ctx, log: () => {} }
+        const { app: fresh } = await addApp(db, ctx, path)
+        await scan(db, ctx, [fresh], {
+            detectors: env.detectors ?? DETECTORS,
+            watchers: PLANNED,
+            timeoutMs: 60_000,
+        })
+        return seenIn(db, fresh.id)
+    } finally {
+        db.close()
+    }
+}
+
+function seenIn(db: Db, appId: string): Seen {
+    const rows = db
+        .query<
+            Pick<Finding, 'watcher' | 'detector' | 'kind' | 'fix' | 'title'>,
+            [string]
+        >(
+            `SELECT watcher, detector, kind, fix, title FROM findings
+             WHERE app_id = ? AND hold = 0
+                AND state IN ('open', 'queued', 'fixing', 'proposed', 'needs_you')
+             ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1
+                WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END, first_seen`,
+        )
+        .all(appId)
+    const lanes: Seen['lanes'] = {}
+    let yours = 0
+    for (const row of rows) {
+        const lane = laneOf(row)
+        if (row.fix === 'manual' && lane !== 'other') yours++
+        else if (['deterministic', 'agent', 'merge-pr'].includes(row.fix))
+            (lanes[lane] ??= []).push(row.title)
+    }
+    const unchecked = db
+        .query(
+            `SELECT 1 FROM runs WHERE watcher = 'security' AND (ok = 0 OR error IS NOT NULL)
+                AND id IN (SELECT MAX(id) FROM runs WHERE app_id = ? GROUP BY detector)`,
+        )
+        .get(appId)
+    return { lanes, yours, securityChecked: !unchecked }
+}
+
+const many = (n: number, one: string, more: string): string =>
+    n === 1 ? `1 ${one}` : `${n} ${more}`
+
+const say = (kind: PlanSentence['kind'], sentence: string): PlanSentence => ({
+    kind,
+    sentence,
+})
+
+function sentencesFor(
+    focus: Focus,
+    { lanes, yours, securityChecked }: Seen,
+    hasBlocks: boolean,
+): PlanSentence[] {
+    const holes = lanes.security?.length ?? 0
+    const broken = lanes.breakage?.length ?? 0
+    const updates = lanes.update ?? []
+    const close = say(
+        'repair',
+        `Close ${many(holes, 'security hole', 'security holes')}`,
+    )
+    const repair = say(
+        'repair',
+        broken ?
+            `Repair ${many(broken, 'thing that stopped working', 'things that stopped working')}`
+        :   'Repair whatever stops working',
+    )
+    const asked = say('new', 'Do what you ask for before anything else')
+    const needsYou =
+        yours ?
+            [
+                say(
+                    'look',
+                    `Show you what to do about ${many(yours, 'problem', 'problems')} only you can solve`,
+                ),
+            ]
+        :   []
+    if (focus === 'fix')
+        return [
+            repair,
+            say(
+                'look',
+                'Read the app and look for up to 5 bugs, the ones its users would feel first',
+            ),
+            say('repair', 'Repair them, and add nothing new'),
+            ...(holes ?
+                [
+                    say(
+                        'look',
+                        `Leave ${many(holes, 'security hole', 'security holes')} as found: the Maintain job closes them`,
+                    ),
+                ]
+            :   []),
+            ...needsYou,
+        ]
+    if (focus === 'build')
+        return [
+            asked,
+            say(
+                'look',
+                'Read the app and suggest up to 3 small ideas, starting none without your yes',
+            ),
+            ...(holes ? [close] : []),
+            repair,
+            ...needsYou,
+        ]
+    return [
+        holes ? close
+        : securityChecked ?
+            say('look', 'Watch for security holes: none found today')
+        :   say(
+                'look',
+                'Check for security holes, which could not be done just now',
+            ),
+        repair,
+        ...(updates.length === 1 ? [say('update', updates[0] as string)]
+        : updates.length > 1 ?
+            [say('update', `Make ${updates.length} updates, one at a time`)]
+        : hasBlocks ? [say('update', 'Keep its building blocks up to date')]
+        : []),
+        ...needsYou,
+        ...(needsYou.length && hasBlocks ? [] : [asked]),
+    ]
 }
 
 export async function planOf(
@@ -87,32 +216,17 @@ export async function planOf(
     )
         throw new UsageError(NO_HISTORY)
     const app = findApp(env.db, real)
-    const counts = new Map<'update' | 'repair' | 'new', number>()
-    if (app)
-        for (const { id } of env.db
-            .query<{ id: string }, [string]>(
-                "SELECT id FROM findings WHERE app_id = ? AND state = 'open' AND hold = 0 AND fix IN ('deterministic', 'agent', 'merge-pr')",
-            )
-            .all(app.id)) {
-            const finding = getFinding(env.db, id)
-            if (!finding || laneRank(focus, finding) === null) continue
-            const kind = kindOf(finding)
-            counts.set(kind, (counts.get(kind) ?? 0) + 1)
-        }
-    const known = [...counts].map(([kind, n]): PlanSentence => ({
-        sentence: n === 1 ? WAITING[kind][0] : `${n} ${WAITING[kind][1]}`,
-        kind,
-    }))
-    const hasBlocks = (await detectStacks(env.ctx, real)).length > 0
+    const [seen, stacks] = await Promise.all([
+        lookAt(env, real),
+        detectStacks(env.ctx, real),
+    ])
+    const joining = app?.focus && !app.paused ? 0 : 1
     return {
         projectId: app?.id ?? null,
         path: real,
         focus,
-        sentences: [
-            ...known,
-            ...FIRST[focus].filter((s) => hasBlocks || s.kind !== 'update'),
-        ],
-        share: null,
+        sentences: sentencesFor(focus, seen, stacks.length > 0).slice(0, 5),
+        share: Math.round(appShare(env.db, joining)),
     }
 }
 

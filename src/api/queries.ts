@@ -1,4 +1,5 @@
 import { loadProdConfig } from '../core/prod-config.ts'
+import type { Detector } from '../core/detector.ts'
 import { listAttempts } from '../core/attempts.ts'
 import type { Engine } from '../agent/engine.ts'
 import type { Ctx } from '../core/ctx.ts'
@@ -55,6 +56,7 @@ export type QueryEnv = {
     home: string
     engine?: Engine
     runner?: Pick<Runner, 'nudge' | 'working'> | null
+    detectors?: Detector[]
 }
 
 export function emptyCounts(): SeverityCounts {
