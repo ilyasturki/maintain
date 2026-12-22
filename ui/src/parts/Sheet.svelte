@@ -9,6 +9,7 @@
     $effect(() => {
         const opener = document.activeElement
         dialog?.showModal()
+        dialog?.querySelector<HTMLElement>('[data-first]')?.focus()
         return () => {
             if (opener instanceof HTMLElement)
                 opener.focus({ preventScroll: true })

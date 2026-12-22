@@ -502,7 +502,7 @@ export const FINDINGS = {
             what: 'Update the payment page',
             why: 'A newer version keeps payments safe.',
             failure:
-                'The payment page did not open any more. Nothing was changed.',
+                'In the test, the payment page did not open. Nothing was changed.',
         },
         attempts: [
             { how: 'agent', outcome: 'failed_gate', finishedAt: ago(700) },

@@ -72,8 +72,8 @@ export function headline(home: Home, now: number): Headline {
                 ...say(
                     `${engine} is not connected.`,
                     ai.problem?.command ?
-                        'Only what needs no AI goes on. Run this in a terminal:'
-                    :   'Only what needs no AI goes on.',
+                        'What needs an AI waits. Run this in a terminal:'
+                    :   'What needs an AI waits.',
                 ),
                 command: ai.problem?.command ?? null,
             }
@@ -86,7 +86,7 @@ export function headline(home: Home, now: number): Headline {
                 ai.dailyUsd !== null ?
                     `It reached today’s ${usd(ai.dailyUsd)} limit for your key. Your apps stay online.`
                 : own ?
-                    `It reached your ${ai.stopAtPercent}% limit. Your apps stay online.`
+                    `It used the ${ai.stopAtPercent}% of your week you allow. Your apps stay online.`
                 :   'It reached the limit of your account. Your apps stay online.',
             )
         }

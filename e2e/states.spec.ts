@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test'
 import {
     E2E_TOKEN,
     type World,
+    ago,
     allowance,
     expect,
     house,
@@ -34,7 +35,7 @@ const WHOLE: [string, World, RegExp, RegExp][] = [
         'stopped at the allowance',
         { allowance: allowance(64), working: [] },
         /Claude is stopped until \w+day/,
-        /It reached your 60% limit\. Your apps stay online\./,
+        /It used the 60% of your week you allow\. Your apps stay online\./,
     ],
     [
         'paused by the user',
@@ -128,6 +129,41 @@ test('the page follows the work by itself, without a reload or a jump', async ({
     expect(await icon.getAttribute('href')).not.toBe(calm)
     expect(await place()).toEqual(before)
     expect(await page.evaluate(() => 'same' in window)).toBe(true)
+})
+
+test('a change says where it was sent, and what the site answers', async ({
+    page,
+    start,
+}) => {
+    const served = await start(house())
+    const id = served.ids.online as string
+    const sent = (change: object) =>
+        served.move(id, { change: { deliveryAt: ago(4), ...change } })
+    sent({
+        delivery: 'saved',
+        deliveryNote:
+            'It is kept beside your own copy, which was left as it was.',
+    })
+    await page.goto(`${served.url}/#/changes/${id}`)
+    await expect(page.getByText('Saved on this computer.')).toBeVisible()
+    await expect(
+        page.getByText('It is kept beside your own copy'),
+    ).toBeVisible()
+    await expect(page.getByText(/^Online since/)).toHaveCount(0)
+    sent({ delivery: 'live', deliveryNote: null })
+    await expect(page.getByText('Sent, and your site answers.')).toBeVisible()
+    sent({
+        delivery: 'failed',
+        failure: 'It was sent, but your site does not answer.',
+        failureNext: 'Undo it to go back to how it was before.',
+    })
+    await expect(
+        page.getByText('It was sent, but your site does not answer.'),
+    ).toBeVisible()
+    await expect(
+        page.getByText('Undo it to go back to how it was before.'),
+    ).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Undo' })).toBeVisible()
 })
 
 test('a visitor without the key gets one door, and it opens', async ({

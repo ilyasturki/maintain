@@ -49,6 +49,11 @@
         : 'many',
     )
     const resume = new Action()
+    let calls = $derived(
+        !store.lost
+            && (needs.length > 0
+                || (!said.command && home.status.stoppedBecause !== 'blocked')),
+    )
 </script>
 
 {#snippet since()}
@@ -62,7 +67,7 @@
 <main>
     <div class="say">
         <h1 tabindex="-1" aria-live="polite">
-            {said.head}<br />{needing(needs.length)}
+            {said.head}{#if calls}<br />{needing(needs.length)}{/if}
         </h1>
         <p class="q">
             {said.line ?? ''}

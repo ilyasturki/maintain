@@ -3,7 +3,16 @@
     import { on, post } from '../lib/api.ts'
     import { openSheet, router } from '../lib/router.svelte.ts'
     import { Action, isIdea, loadHome, store } from '../lib/store.svelte.ts'
-    import { STEPS, at, lasting, since, small, stop } from '../lib/words.ts'
+    import {
+        STEPS,
+        at,
+        capital,
+        lasting,
+        moment,
+        since,
+        small,
+        stop,
+    } from '../lib/words.ts'
     import Back from '../parts/Back.svelte'
     import Glass from '../parts/Glass.svelte'
     import Sheet from '../parts/Sheet.svelte'
@@ -77,6 +86,10 @@
     let headline = $derived.by((): string => {
         if (!change) return ''
         const now = store.now
+        if (change.delivery && change.state !== 'failed')
+            return change.delivery.state === 'failed' && change.failure ?
+                    stop(change.failure.sentence)
+                :   change.delivery.sentence
         switch (change.state) {
             case 'planned':
                 return idea ?
@@ -137,8 +150,8 @@
                 <div class="alone">
                     <Glass
                         {name}
-                        picture={app?.picture ?? null}
-                        look={making ? 'bright'
+                        picture={change.after ?? app?.picture ?? null}
+                        look={making || change.after ? 'bright'
                         : app?.state === 'paused' ? 'closed'
                         : 'dimmed'}
                         calls={stage === 'ready' || stage === 'question'}
@@ -192,12 +205,27 @@
                     </p>
                     {#if change.failure}
                         <p class="q">
+                            {(
+                                change.delivery
+                                && change.delivery.state !== 'failed'
+                                && change.state !== 'failed'
+                            ) ?
+                                stop(change.failure.sentence)
+                            :   ''}
                             {change.failure.retryAt ?
                                 `It will try again by itself ${at(change.failure.retryAt, store.now)}.`
                             :   stop(change.failure.next)}
                         </p>
-                    {:else if change.state === 'online' && proven}
-                        <p class="q small">Proven: {proven}.</p>
+                    {:else if change.delivery?.note}
+                        <p class="q">{stop(change.delivery.note)}</p>
+                    {/if}
+                    {#if change.state === 'online' && (change.delivery || proven)}
+                        <p class="q small">
+                            {change.delivery ?
+                                `${capital(moment(change.delivery.at, store.now))}.`
+                            :   ''}
+                            {proven ? `Proven: ${proven}.` : ''}
+                        </p>
                     {/if}
                 {/if}
 

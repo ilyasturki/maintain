@@ -270,7 +270,7 @@ test('without an AI the plan says so, and still starts', async ({
     await page.getByRole('link', { name: 'See the plan' }).click()
     await expect(page.getByText('Claude is not connected yet')).toBeVisible()
     await page.getByRole('button', { name: /^Start looking after/ }).click()
-    await expect(heading(page, /Claude is not connected/)).toBeVisible()
+    await expect(heading(page, 'Claude is not connected.')).toBeVisible()
 })
 
 test('a plan that takes long says so, and only the last job chosen counts', async ({

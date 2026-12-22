@@ -85,7 +85,7 @@ test('the headline never says running when it is not', () => {
         said({ stoppedBecause: 'limit', next }, { usedPercent: 60 }),
     ).toMatchObject({
         head: 'Claude is stopped until Friday.',
-        line: 'It reached your 60% limit. Your apps stay online.',
+        line: 'It used the 60% of your week you allow. Your apps stay online.',
     })
     expect(
         said({ stoppedBecause: 'limit', next }, { usedPercent: 40 }).line,
