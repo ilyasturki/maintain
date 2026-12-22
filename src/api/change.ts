@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { agentRunsOf } from '../agent/record.ts'
 import { listAttempts } from '../core/attempts.ts'
 import {
@@ -189,6 +190,10 @@ export function changeOf(env: QueryEnv, id: string): Change {
                             cached: run.cachedTokens ?? 0,
                         },
                 costUsd: run.costUsd,
+                rawUrl:
+                    run.rawPath && existsSync(run.rawPath) ?
+                        `/api/changes/${id}/runs/${run.id}`
+                    :   null,
                 weekShare: run.weekShare,
                 resumeAt: run.resumeAt,
             })),

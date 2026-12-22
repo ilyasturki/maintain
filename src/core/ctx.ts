@@ -13,6 +13,9 @@ export type ExecOptions = {
     group?: boolean
     graceMs?: number
     signal?: AbortSignal
+    onLine?: (line: string) => void
+    // stdin stays open after `input` until a stdout line satisfies this.
+    closeInputOn?: (line: string) => boolean
 }
 
 export type ExecResult = {
@@ -57,6 +60,24 @@ export type Ctx = {
 }
 
 const DEFAULT_TIMEOUT_MS = 60_000
+
+async function readLines(
+    stream: ReadableStream<Uint8Array>,
+    onLine: (line: string) => void,
+): Promise<string> {
+    const decoder = new TextDecoder()
+    let all = ''
+    let rest = ''
+    for await (const chunk of stream) {
+        const text = decoder.decode(chunk, { stream: true })
+        all += text
+        const lines = (rest + text).split('\n')
+        rest = lines.pop() ?? ''
+        for (const line of lines) onLine(line)
+    }
+    if (rest) onLine(rest)
+    return all
+}
 
 export function realCtx(
     options: {
@@ -140,9 +161,9 @@ export function realCtx(
                         : opts.env ? { ...process.env, ...opts.env }
                         : process.env,
                     stdin:
-                        opts.input === undefined ?
-                            'ignore'
-                        :   new Blob([opts.input]),
+                        opts.input === undefined ? 'ignore'
+                        : opts.closeInputOn ? 'pipe'
+                        : new Blob([opts.input]),
                     stdout: 'pipe',
                     stderr: 'pipe',
                     detached: opts.group === true,
@@ -178,6 +199,19 @@ export function realCtx(
                     )
                 } else signal('SIGKILL')
             }
+            const sink =
+                opts.closeInputOn && opts.input !== undefined ?
+                    (proc.stdin as import('bun').FileSink)
+                :   null
+            sink?.write(opts.input as string)
+            void sink?.flush()
+            const onLine =
+                sink ?
+                    (line: string): void => {
+                        opts.onLine?.(line)
+                        if (opts.closeInputOn?.(line)) void sink.end()
+                    }
+                :   opts.onLine
             const timer = setTimeout(() => {
                 timedOut = true
                 stop()
@@ -186,7 +220,9 @@ export function realCtx(
             else opts.signal?.addEventListener('abort', stop, { once: true })
             try {
                 const [stdout, stderr, code] = await Promise.all([
-                    new Response(proc.stdout).text(),
+                    onLine ?
+                        readLines(proc.stdout, onLine)
+                    :   new Response(proc.stdout).text(),
                     new Response(proc.stderr).text(),
                     proc.exited,
                 ])
@@ -318,6 +354,9 @@ export function fakeCtx(options: FakeCtxOptions = {}): FakeCtx {
                 )
             const result =
                 typeof handler === 'function' ? handler(args, opts) : handler
+            if (opts?.onLine && result.stdout)
+                for (const line of result.stdout.split('\n'))
+                    if (line) opts.onLine(line)
             return {
                 code: 0,
                 stdout: '',

@@ -4,6 +4,7 @@ export type JsonSchema = {
     required?: readonly string[]
     properties?: Record<string, JsonSchema>
     items?: JsonSchema
+    additionalProperties?: false
 }
 
 export function validate(
@@ -46,9 +47,13 @@ export type FixVerdict = {
 
 export const FIX_SCHEMA: JsonSchema = {
     type: 'object',
+    additionalProperties: false,
     required: ['status', 'summary', 'filesChanged', 'commandsRun'],
     properties: {
-        status: { enum: ['fixed', 'cannot_fix', 'needs_human'] },
+        status: {
+            type: 'string',
+            enum: ['fixed', 'cannot_fix', 'needs_human'],
+        },
         summary: { type: 'string' },
         filesChanged: { type: 'array', items: { type: 'string' } },
         commandsRun: { type: 'array', items: { type: 'string' } },

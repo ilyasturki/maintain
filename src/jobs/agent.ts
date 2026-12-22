@@ -22,12 +22,14 @@ export type JobDrops = Record<string, number>
 
 export const JOB_SCHEMA: JsonSchema = {
     type: 'object',
+    additionalProperties: false,
     required: ['items'],
     properties: {
         items: {
             type: 'array',
             items: {
                 type: 'object',
+                additionalProperties: false,
                 required: [
                     'title',
                     'why',
@@ -44,7 +46,7 @@ export const JOB_SCHEMA: JsonSchema = {
                     lineStart: { type: 'number' },
                     lineEnd: { type: 'number' },
                     quote: { type: 'string' },
-                    severity: { enum: ITEM_SEVERITIES },
+                    severity: { type: 'string', enum: ITEM_SEVERITIES },
                 },
             },
         },

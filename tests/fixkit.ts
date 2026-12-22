@@ -221,7 +221,7 @@ cat "$d/$mode.json"
         'invalid',
         'needs_human_denied',
     ])
-        writeFileSync(join(stubDir, `${name}.json`), fixture(`${name}.json`))
+        writeFileSync(join(stubDir, `${name}.json`), fixture(`${name}.jsonl`))
     const detectors = options.detectors ?? [staleVersion(), noLicense]
     const world: World = {
         home,

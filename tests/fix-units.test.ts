@@ -73,7 +73,7 @@ const fixture = (name: string): string =>
 test('runAgent returns the validated structured answer of a real run', async () => {
     const result = await runAgent(
         realCtx({ quiet: true }),
-        request(stub(`cat ${fixture('success.json')}`)),
+        request(stub(`cat ${fixture('success.jsonl')}`)),
     )
     expect(result.ok).toBe(true)
     expect(result.structured).toMatchObject({ status: 'fixed' })
@@ -86,12 +86,12 @@ test('runAgent reports a real cannot_fix answer and keeps the denials of a denie
     const ctx = realCtx({ quiet: true })
     const cannot = await runAgent(
         ctx,
-        request(stub(`cat ${fixture('cannot_fix.json')}`)),
+        request(stub(`cat ${fixture('cannot_fix.jsonl')}`)),
     )
     expect(cannot.structured).toMatchObject({ status: 'cannot_fix' })
     const denied = await runAgent(
         ctx,
-        request(stub(`cat ${fixture('needs_human_denied.json')}`)),
+        request(stub(`cat ${fixture('needs_human_denied.jsonl')}`)),
     )
     expect(denied.permissionDenials.length).toBeGreaterThan(0)
 })
@@ -99,7 +99,7 @@ test('runAgent reports a real cannot_fix answer and keeps the denials of a denie
 test('runAgent turns a usage limit into limited, with the reset time', async () => {
     const result = await runAgent(
         realCtx({ quiet: true }),
-        request(stub(`cat ${fixture('limited.json')}; exit 1`)),
+        request(stub(`cat ${fixture('limited.jsonl')}; exit 1`)),
     )
     expect(result.ok).toBe(false)
     expect(result.limited).toBe(true)
@@ -110,13 +110,13 @@ test('runAgent refuses an answer without structured output and non json output',
     const ctx = realCtx({ quiet: true })
     const invalid = await runAgent(
         ctx,
-        request(stub(`cat ${fixture('invalid.json')}`)),
+        request(stub(`cat ${fixture('invalid.jsonl')}`)),
     )
     expect(invalid.ok).toBe(false)
     expect(invalid.error).toBeTruthy()
     const text = await runAgent(ctx, request(stub('echo not json')))
     expect(text.ok).toBe(false)
-    expect(text.error).toContain('JSON')
+    expect(text.error).toContain('no answer')
 })
 
 test(

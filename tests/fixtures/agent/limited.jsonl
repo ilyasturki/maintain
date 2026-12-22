@@ -1,0 +1,1 @@
+{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"You've hit your session limit · resets 11pm (Europe/Paris)","session_id":"00000000-0000-4000-8000-000000000001","total_cost_usd":0,"permission_denials":[],"constructed":"not a real capture: a limit answer cannot be triggered on demand"}

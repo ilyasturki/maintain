@@ -129,6 +129,8 @@ export type AgentRun = {
     costUsd: number | null
     weekShare: number | null
     resumeAt: Iso | null
+    // What the engine printed, one JSON value a line.
+    rawUrl: string | null
 }
 
 // The only part of the API that may hold technical words.

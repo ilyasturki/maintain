@@ -1,5 +1,6 @@
-import { statSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { agentRunsOf } from '../agent/record.ts'
 import { UsageError, UserError } from '../core/errors.ts'
 import { TransitionError } from '../core/finding.ts'
 import {
@@ -39,6 +40,20 @@ function picture(env: QueryEnv, name: string): Response {
     })
 }
 
+function rawRun(env: QueryEnv, id: string, run: string): Response {
+    requireChange(env.db, id)
+    const found = agentRunsOf(env.db, id).find((row) => String(row.id) === run)
+    if (!found?.rawPath || !existsSync(found.rawPath))
+        throw new UserError('This record no longer exists')
+    return new Response(Bun.file(found.rawPath), {
+        headers: {
+            'content-type': 'text/plain; charset=utf-8',
+            'x-content-type-options': 'nosniff',
+            'cache-control': 'no-store',
+        },
+    })
+}
+
 async function bodyOf(request: Request): Promise<Body> {
     const text = await request.text()
     if (!text) return {}
@@ -54,7 +69,7 @@ async function get(
     env: QueryEnv,
     request: Request,
     url: URL,
-    [head, id, last]: string[],
+    [head, id, last, run]: string[],
     length: number,
 ): Promise<Response | null> {
     if (length === 1) {
@@ -71,6 +86,8 @@ async function get(
         requireChange(env.db, id)
         return liveResponse(env, request, url, id)
     }
+    if (length === 4 && head === 'changes' && id && last === 'runs' && run)
+        return rawRun(env, id, run)
     return null
 }
 

@@ -1,3 +1,5 @@
+import { appendFileSync, mkdirSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Db } from '../core/db.ts'
 import type { FixEnv } from '../fix/env.ts'
 import { claudeEngine } from './claude.ts'
@@ -105,6 +107,23 @@ export function endAgentRun(
     )
 }
 
+export const RAW_CAP = 2_000_000
+
+export const rawPathOf = (home: string, id: number): string =>
+    join(home, 'runs', `${id}.jsonl`)
+
+function rawLog(path: string): (line: string) => void {
+    mkdirSync(join(path, '..'), { recursive: true, mode: 0o700 })
+    let size = 0
+    return (line) => {
+        if (size >= RAW_CAP) return
+        const text =
+            size + line.length < RAW_CAP ? `${line}\n` : '{"cut":true}\n'
+        size = text.startsWith(line) ? size + text.length : RAW_CAP
+        appendFileSync(path, text, { mode: 0o600 })
+    }
+}
+
 export async function runRecorded<T>(
     env: FixEnv,
     subject: RunSubject,
@@ -115,14 +134,24 @@ export async function runRecorded<T>(
     const id = startAgentRun(db, {
         ...subject,
         engine: engine.id,
-        model: request.model,
+        model: engine.model?.(request.model) ?? request.model,
         at: ctx.now().toISOString(),
     })
     const now = (): string => ctx.now().toISOString()
+    const rawPath = rawPathOf(env.home, id)
     try {
+        const onRaw = rawLog(rawPath)
+        db.query('UPDATE agent_runs SET raw_path = ? WHERE id = ?').run(
+            rawPath,
+            id,
+        )
         const result = await runAgent<T>(
             ctx,
-            { ...(env.signal ? { signal: env.signal } : {}), ...request },
+            {
+                ...(env.signal ? { signal: env.signal } : {}),
+                ...request,
+                onRaw,
+            },
             engine,
         )
         endAgentRun(db, id, {

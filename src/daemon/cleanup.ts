@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { DAY_MS } from '../core/settings.ts'
 import { isLocked } from '../fix/lock.ts'
 
-export const RETAINED_DIRS = ['clones', 'logs']
+export const RETAINED_DIRS = ['clones', 'logs', 'runs']
 
 export function cleanOld(
     home: string,

@@ -19,6 +19,7 @@ export type RunRequest = {
     bin?: string
     graceMs?: number
     signal?: AbortSignal
+    onRaw?: (line: string) => void
 }
 
 export type Tokens = { input: number; output: number; cached: number }
@@ -35,6 +36,13 @@ export type DoneEvent = {
     denials: unknown[]
     error: string | null
     raw: string
+    failure?: 'no-session' | 'signed-out'
+}
+
+export type WindowReading = {
+    window: LimitWindow
+    usedPercent: number
+    resetsAt: string | null
 }
 
 export type EngineEvent =
@@ -61,12 +69,16 @@ export type EngineStatus = {
     billing: 'plan' | 'key' | null
     models: string[]
     expiresAt: string | null
+    note?: string | null
     problem: { sentence: string; command: string | null } | null
 }
 
 export type Engine = {
     id: EngineId
+    // What the engine calls a model asked for by its Claude name.
+    model?(name: string): string
     // The stream always ends with exactly one `done`.
     run(request: RunRequest): AsyncIterable<EngineEvent>
     status(): Promise<EngineStatus>
+    allowance?(): Promise<WindowReading[]>
 }

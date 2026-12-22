@@ -1,13 +1,27 @@
-import type { Ctx } from '../core/ctx.ts'
+import { relative } from 'node:path'
+import type { Ctx, ExecResult } from '../core/ctx.ts'
 import type {
     DoneEvent,
     Engine,
     EngineEvent,
     EngineStatus,
+    LimitWindow,
     RunRequest,
     Tokens,
+    WindowReading,
 } from './engine.ts'
 import { validate } from './schema.ts'
+import {
+    DONE,
+    LIMIT,
+    type SourceEnv,
+    allowedEnv,
+    execLines,
+    parseLine,
+    stopped,
+} from './stream.ts'
+
+export type ClaudeSecrets = { apiKey?: string; setupToken?: string }
 
 const ENV_ALLOW = [
     'PATH',
@@ -19,14 +33,17 @@ const ENV_ALLOW = [
 ]
 
 export function agentEnv(
-    source: Record<string, string | undefined>,
+    source: SourceEnv,
+    secrets: ClaudeSecrets = {},
 ): Record<string, string> {
-    const env: Record<string, string> = { CI: '1' }
-    for (const key of ENV_ALLOW) {
-        const value = source[key]
-        if (value !== undefined) env[key] = value
+    return {
+        CI: '1',
+        ...allowedEnv(source, ENV_ALLOW),
+        ...(secrets.apiKey ? { ANTHROPIC_API_KEY: secrets.apiKey } : {}),
+        ...(secrets.setupToken ?
+            { CLAUDE_CODE_OAUTH_TOKEN: secrets.setupToken }
+        :   {}),
     }
-    return env
 }
 
 const NEVER_TOOLS = [
@@ -59,7 +76,8 @@ export function agentArgs(request: RunRequest): string[] {
         '-p',
         request.prompt,
         '--output-format',
-        'json',
+        'stream-json',
+        '--verbose',
         '--json-schema',
         JSON.stringify(request.schema),
         '--permission-mode',
@@ -77,14 +95,11 @@ export function agentArgs(request: RunRequest): string[] {
         '--model',
         request.model,
         ...(request.resume ? ['--resume', request.resume] : []),
-        '--no-session-persistence',
+        ...(request.access === 'read' ? ['--no-session-persistence'] : []),
         '--strict-mcp-config',
         '--safe-mode',
     ]
 }
-
-const LIMIT =
-    /usage limit|session limit|rate.?limit|limit reached|hit your .*limit|too many requests|\b429\b|overloaded/i
 
 export function parseReset(text: string, now: Date): string | null {
     const epoch = /\|(\d{10})\b/.exec(text)
@@ -103,13 +118,31 @@ export function parseReset(text: string, now: Date): string | null {
     return at.toISOString()
 }
 
-type Raw = {
+type Block = {
+    type: string
+    text?: string
+    name?: string
+    input?: Record<string, unknown>
+}
+
+type Window = { utilization?: number; resetsAt?: number; status?: string }
+
+type Line = {
+    type?: string
+    subtype?: string
+    session_id?: string
+    error?: string
+    message?: { content?: Block[] | string }
+    rate_limit_info?: Window & {
+        rateLimitType?: string
+        unifiedWindows?: Record<string, Window>
+    }
     is_error?: boolean
     result?: string
-    session_id?: string
     total_cost_usd?: number
     permission_denials?: unknown[]
     structured_output?: unknown
+    startup_failure_reason?: string
     usage?: {
         input_tokens?: number
         output_tokens?: number
@@ -119,76 +152,165 @@ type Raw = {
     api_error_status?: number | null
 }
 
-const tokensOf = (raw: Raw | null): Tokens | null =>
-    raw?.usage ?
+const tokensOf = (line: Line | null): Tokens | null =>
+    line?.usage ?
         {
             input:
-                (raw.usage.input_tokens ?? 0)
-                + (raw.usage.cache_creation_input_tokens ?? 0),
-            output: raw.usage.output_tokens ?? 0,
-            cached: raw.usage.cache_read_input_tokens ?? 0,
+                (line.usage.input_tokens ?? 0)
+                + (line.usage.cache_creation_input_tokens ?? 0),
+            output: line.usage.output_tokens ?? 0,
+            cached: line.usage.cache_read_input_tokens ?? 0,
         }
     :   null
 
-const DONE: DoneEvent = {
-    type: 'done',
-    ok: false,
-    answer: null,
-    costUsd: null,
-    tokens: null,
-    sessionId: null,
-    denials: [],
-    error: null,
-    raw: '',
+const WINDOWS: Record<string, LimitWindow> = {
+    five_hour: 'short',
+    seven_day: 'week',
 }
 
-type SourceEnv = Record<string, string | undefined>
+function limitEvents(
+    info: NonNullable<Line['rate_limit_info']>,
+): EngineEvent[] {
+    const windows = info.unifiedWindows ?? {
+        [info.rateLimitType ?? '']: info,
+    }
+    const events = Object.entries(windows).flatMap(([name, w]) => {
+        const window = WINDOWS[name]
+        if (!window) return []
+        return [
+            {
+                type: 'limit' as const,
+                reached: w.status === 'rejected',
+                window,
+                usedPercent:
+                    w.utilization === undefined ?
+                        null
+                    :   Math.round(w.utilization * 100),
+                resetsAt: epoch(w.resetsAt),
+            },
+        ]
+    })
+    if (info.status !== 'rejected' || events.some((e) => e.reached))
+        return events
+    return [
+        ...events,
+        {
+            type: 'limit',
+            reached: true,
+            window: WINDOWS[info.rateLimitType ?? ''] ?? null,
+            usedPercent: null,
+            resetsAt: epoch(info.resetsAt),
+        },
+    ]
+}
+
+const epoch = (seconds: number | undefined): string | null =>
+    seconds ? new Date(seconds * 1000).toISOString() : null
+
+const targetOf = (
+    input: Record<string, unknown>,
+    cwd: string,
+): string | null => {
+    const path = input.file_path ?? input.path
+    if (typeof path === 'string')
+        return path.startsWith('/') ? relative(cwd, path) : path
+    const other = input.command ?? input.pattern ?? input.url
+    return typeof other === 'string' ? other : null
+}
+
+function blockEvents(line: Line, cwd: string): EngineEvent[] {
+    const content = line.message?.content
+    if (line.type !== 'assistant' || !Array.isArray(content)) return []
+    return content.flatMap((block): EngineEvent[] => {
+        if (block.type === 'text' && block.text && !line.error)
+            return [{ type: 'say', text: block.text }]
+        if (block.type !== 'tool_use' || block.name === 'StructuredOutput')
+            return []
+        return [
+            {
+                type: 'tool',
+                name: block.name ?? '',
+                target: targetOf(block.input ?? {}, cwd),
+            },
+        ]
+    })
+}
 
 async function* runClaude(
     ctx: Ctx,
     request: RunRequest,
-    sourceEnv: SourceEnv,
+    env: Record<string, string>,
 ): AsyncGenerator<EngineEvent> {
     if (request.access === 'shell') {
         yield { ...DONE, error: 'Claude cannot run commands here yet' }
         return
     }
-    const result = await ctx.exec(request.bin ?? 'claude', agentArgs(request), {
+    const stream = execLines(ctx, request.bin ?? 'claude', agentArgs(request), {
         cwd: request.cwd,
-        env: agentEnv(sourceEnv),
+        env,
         cleanEnv: true,
         group: true,
         timeoutMs: request.timeoutMs,
         graceMs: request.graceMs ?? 10_000,
         ...(request.signal ? { signal: request.signal } : {}),
     })
-    const base: DoneEvent = { ...DONE, raw: result.stdout }
-    if (result.missing) {
-        yield { ...base, error: `${result.missing} is not installed` }
+    let sessionId: string | null = null
+    let last: Line | null = null
+    let lastText = ''
+    let signedOut = false
+    let next = await stream.next()
+    for (; !next.done; next = await stream.next()) {
+        request.onRaw?.(next.value)
+        const line = parseLine<Line>(next.value)
+        if (!line) continue
+        if (line.type === 'result') {
+            last = line
+            lastText = next.value
+            continue
+        }
+        if (line.type === 'system' && line.subtype === 'init') {
+            sessionId = line.session_id ?? null
+            yield { type: 'started', sessionId }
+        }
+        if (line.error === 'authentication_failed') signedOut = true
+        if (line.type === 'rate_limit_event' && line.rate_limit_info)
+            yield* limitEvents(line.rate_limit_info)
+        yield* blockEvents(line, request.cwd)
+    }
+    const result = next.value
+    const done: DoneEvent = {
+        ...DONE,
+        raw: lastText || result.stdout,
+        sessionId: last?.session_id ?? sessionId,
+        costUsd: last?.total_cost_usd ?? null,
+        tokens: tokensOf(last),
+        denials: last?.permission_denials ?? [],
+    }
+    const why = stopped(request, result)
+    if (why) {
+        yield { ...done, error: why }
         return
     }
-    if (request.signal?.aborted) {
-        yield { ...base, error: 'the agent was stopped' }
-        return
-    }
-    if (result.timedOut) {
+    if (last?.startup_failure_reason === 'resume_target_not_found') {
         yield {
-            ...base,
-            error: `the agent did not finish within ${Math.max(1, Math.round(request.timeoutMs / 1000))} s and was stopped`,
+            ...done,
+            sessionId: null,
+            failure: 'no-session',
+            error: 'the earlier session is gone',
         }
         return
     }
-    let parsed: Raw | null = null
-    try {
-        parsed = JSON.parse(result.stdout) as Raw
-    } catch {}
-    const costUsd = parsed?.total_cost_usd ?? 0
-    const tokens = tokensOf(parsed)
-    const text = `${parsed?.result ?? ''}\n${result.stderr}\n${result.stdout.slice(0, 2000)}`
-    if (
-        parsed?.api_error_status === 429
-        || ((parsed?.is_error || result.code !== 0) && LIMIT.test(text))
-    ) {
+    if (signedOut) {
+        yield {
+            ...done,
+            failure: 'signed-out',
+            error: 'Claude refused the sign-in',
+        }
+        return
+    }
+    const failed = !last || last.is_error === true || result.code !== 0
+    const text = `${last?.result ?? ''}\n${result.stderr}\n${last ? '' : result.stdout.slice(0, 2000)}`
+    if (last?.api_error_status === 429 || (failed && LIMIT.test(text))) {
         yield {
             type: 'limit',
             reached: true,
@@ -196,49 +318,130 @@ async function* runClaude(
             usedPercent: null,
             resetsAt: parseReset(text, ctx.now()),
         }
-        yield {
-            ...base,
-            costUsd,
-            tokens,
-            error: 'the Claude usage or rate limit was reached',
-        }
+        yield { ...done, error: 'the Claude usage or rate limit was reached' }
         return
     }
-    if (!parsed) {
-        yield {
-            ...base,
-            error: `the agent printed no JSON (exit ${result.code}): ${result.stderr.trim().slice(0, 300)}`,
-        }
-        return
-    }
-    const sessionId = parsed.session_id ?? null
-    yield { type: 'started', sessionId }
-    const done: DoneEvent = {
-        ...base,
-        costUsd,
-        tokens,
-        sessionId,
-        denials: parsed.permission_denials ?? [],
-    }
-    if (parsed.is_error || result.code !== 0) {
+    if (!last) {
         yield {
             ...done,
-            error: `the agent failed (exit ${result.code}): ${(parsed.result ?? '').slice(0, 300)}`,
+            error: `the agent gave no answer (exit ${result.code}): ${result.stderr.trim().slice(0, 300)}`,
+        }
+        return
+    }
+    if (failed) {
+        yield {
+            ...done,
+            error: `the agent failed (exit ${result.code}): ${(last.result ?? '').slice(0, 300)}`,
         }
         return
     }
     const problem =
-        parsed.structured_output === undefined ?
+        last.structured_output === undefined ?
             'the run ended without structured output'
-        :   validate(request.schema, parsed.structured_output)
+        :   validate(request.schema, last.structured_output)
     yield problem ?
         { ...done, error: `invalid agent answer: ${problem}` }
-    :   { ...done, ok: true, answer: parsed.structured_output }
+    :   { ...done, ok: true, answer: last.structured_output }
 }
 
 const LOGIN = 'claude auth login'
 
-async function statusOfClaude(ctx: Ctx, bin: string): Promise<EngineStatus> {
+const MONTHS = 'JanFebMarAprMayJunJulAugSepOctNovDec'
+
+const USAGE =
+    /^Current (session|week \(all models\)): (\d+(?:\.\d+)?)% used(.*)$/gm
+
+const RESET =
+    /resets (?:([A-Z][a-z]{2}) (\d{1,2}),? (?:at )?)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)/i
+
+function usageReset(text: string, now: Date): string | null {
+    const found = RESET.exec(text)
+    if (!found) return null
+    const [, month, day, hour, minute, meridiem] = found
+    const at = new Date(now)
+    if (month) at.setMonth(MONTHS.indexOf(month) / 3, Number(day))
+    at.setHours(
+        (Number(hour) % 12) + (meridiem?.toLowerCase() === 'pm' ? 12 : 0),
+        Number(minute ?? 0),
+        0,
+        0,
+    )
+    if (at <= now) {
+        if (month) at.setFullYear(at.getFullYear() + 1)
+        else at.setDate(at.getDate() + 1)
+    }
+    return at.toISOString()
+}
+
+export function parseUsage(text: string, now: Date): WindowReading[] {
+    return [...text.matchAll(USAGE)].map((found) => ({
+        window: found[1] === 'session' ? 'short' : 'week',
+        usedPercent: Number(found[2]),
+        resetsAt: usageReset(found[3] ?? '', now),
+    }))
+}
+
+async function usageOfClaude(
+    ctx: Ctx,
+    bin: string,
+    env: Record<string, string>,
+): Promise<WindowReading[]> {
+    const result = await ctx.exec(
+        bin,
+        [
+            '-p',
+            '/usage',
+            '--output-format',
+            'json',
+            '--no-session-persistence',
+            '--strict-mcp-config',
+            '--safe-mode',
+        ],
+        { env, cleanEnv: true, timeoutMs: 30_000 },
+    )
+    const line = parseLine<Line>(result.stdout.trim())
+    return parseUsage(line?.result ?? '', ctx.now())
+}
+
+type Auth = {
+    loggedIn?: boolean
+    authMethod?: string
+    apiKeySource?: string
+    subscriptionType?: string
+    email?: string
+    loginExpiresAt?: string
+}
+
+async function overridden(
+    billing: 'plan' | 'key',
+    method: string | undefined,
+    probe: Probe,
+    env: Record<string, string>,
+): Promise<string | null> {
+    const token = method === 'oauth_token'
+    if (billing !== 'key' && !token) return null
+    const {
+        ANTHROPIC_API_KEY: _key,
+        CLAUDE_CODE_OAUTH_TOKEN: _token,
+        ...bare
+    } = env
+    const stored = await probe(['auth', 'status'], bare)
+    if (stored?.code !== 0) return null
+    return token ?
+            'The setup token is used, not the sign-in on this computer.'
+        :   'Your API key pays for this, not your plan.'
+}
+
+type Probe = (
+    args: string[],
+    env?: Record<string, string>,
+) => Promise<ExecResult | null>
+
+async function statusOfClaude(
+    ctx: Ctx,
+    bin: string,
+    env: Record<string, string>,
+): Promise<EngineStatus> {
     const status: EngineStatus = {
         engine: 'claude',
         installed: false,
@@ -251,9 +454,9 @@ async function statusOfClaude(ctx: Ctx, bin: string): Promise<EngineStatus> {
         expiresAt: null,
         problem: null,
     }
-    const probe = (args: string[]) =>
+    const probe: Probe = (args, using = env) =>
         ctx
-            .exec(bin, args, { timeoutMs: 15_000 })
+            .exec(bin, args, { env: using, cleanEnv: true, timeoutMs: 15_000 })
             .then((r) => (r.missing ? null : r))
             .catch(() => null)
     const version = await probe(['--version'])
@@ -268,14 +471,9 @@ async function statusOfClaude(ctx: Ctx, bin: string): Promise<EngineStatus> {
     status.installed = true
     status.version = /\d+\.\d+\.\d+/.exec(version.stdout)?.[0] ?? null
     const auth = await probe(['auth', 'status'])
-    let said: {
-        loggedIn?: boolean
-        authMethod?: string
-        subscriptionType?: string
-        email?: string
-    } = {}
+    let said: Auth = {}
     try {
-        said = JSON.parse(auth?.stdout ?? '') as typeof said
+        said = JSON.parse(auth?.stdout ?? '') as Auth
     } catch {}
     status.signedIn = said.loggedIn ?? auth?.code === 0
     if (!status.signedIn)
@@ -286,26 +484,33 @@ async function statusOfClaude(ctx: Ctx, bin: string): Promise<EngineStatus> {
                 command: LOGIN,
             },
         }
+    const billing = /key/i.test(said.authMethod ?? '') ? 'key' : 'plan'
+    const note = await overridden(billing, said.authMethod, probe, env)
     return {
+        ...(note ? { note } : {}),
         ...status,
         account: said.email ?? null,
         plan: said.subscriptionType ?? null,
-        billing: /key/i.test(said.authMethod ?? '') ? 'key' : 'plan',
+        expiresAt: said.loginExpiresAt ?? null,
+        billing,
     }
 }
 
 export function claudeEngine(
     ctx: Ctx,
-    options: { bin?: string; sourceEnv?: SourceEnv } = {},
+    options: {
+        bin?: string
+        sourceEnv?: SourceEnv
+        secrets?: ClaudeSecrets
+    } = {},
 ): Engine {
+    const env = () =>
+        agentEnv(options.sourceEnv ?? process.env, options.secrets)
     return {
         id: 'claude',
         run: (request) =>
-            runClaude(
-                ctx,
-                { bin: options.bin, ...request },
-                options.sourceEnv ?? process.env,
-            ),
-        status: () => statusOfClaude(ctx, options.bin ?? 'claude'),
+            runClaude(ctx, { bin: options.bin, ...request }, env()),
+        status: () => statusOfClaude(ctx, options.bin ?? 'claude', env()),
+        allowance: () => usageOfClaude(ctx, options.bin ?? 'claude', env()),
     }
 }

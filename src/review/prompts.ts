@@ -45,12 +45,14 @@ export function reviewPrompt(kind: ReviewKind, dossier: string): string {
 
 export const REVIEW_SCHEMA: JsonSchema = {
     type: 'object',
+    additionalProperties: false,
     required: ['items'],
     properties: {
         items: {
             type: 'array',
             items: {
                 type: 'object',
+                additionalProperties: false,
                 required: [
                     'kind',
                     'title',
@@ -63,21 +65,22 @@ export const REVIEW_SCHEMA: JsonSchema = {
                     'size',
                 ],
                 properties: {
-                    kind: { enum: REVIEW_KINDS },
+                    kind: { type: 'string', enum: REVIEW_KINDS },
                     title: { type: 'string' },
                     why: { type: 'string' },
                     file: { type: 'string' },
                     lineStart: { type: 'number' },
                     lineEnd: { type: 'number' },
                     quote: { type: 'string' },
-                    severity: { enum: ITEM_SEVERITIES },
-                    size: { enum: ITEM_SIZES },
+                    severity: { type: 'string', enum: ITEM_SEVERITIES },
+                    size: { type: 'string', enum: ITEM_SIZES },
                     where: { type: 'string' },
                     check: {
                         type: 'object',
+                        additionalProperties: false,
                         required: ['runtime', 'script'],
                         properties: {
-                            runtime: { enum: CHECK_RUNTIMES },
+                            runtime: { type: 'string', enum: CHECK_RUNTIMES },
                             script: { type: 'string' },
                         },
                     },
