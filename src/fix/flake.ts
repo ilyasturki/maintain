@@ -9,6 +9,9 @@ import { flakePlace } from './view.ts'
 
 const PREPARE_MS = 30 * 60_000
 
+// Linux refuses to start a program with a longer one.
+const LONGEST_VALUE = 128_000
+
 const OWN_VARIABLES = new Set([
     'BASHOPTS',
     'BUN_BE_BUN',
@@ -43,6 +46,7 @@ function exported(json: string): Record<string, string> {
                 ([name, { type, value }]) =>
                     type === 'exported'
                     && typeof value === 'string'
+                    && name.length + Buffer.byteLength(value) < LONGEST_VALUE
                     && /^\w+$/.test(name)
                     && !OWN_VARIABLES.has(name)
                     && !/_proxy$/i.test(name),
@@ -88,10 +92,8 @@ export async function prepareFlake(
     if (made.code !== 0) return drop(made.stderr)
     writeFileSync(`${file}.new`, JSON.stringify(exported(made.stdout)))
     renameSync(`${file}.new`, file)
-    const tried = await cloneCtx(env, { network: false, sandbox }).exec(
-        'true',
-        [],
-        { cwd: dir },
-    )
+    const tried = await cloneCtx(env, { network: false, sandbox })
+        .exec('true', [], { cwd: dir })
+        .catch((error: Error) => ({ code: null, stderr: error.message }))
     if (tried.code !== 0) drop(tried.stderr)
 }

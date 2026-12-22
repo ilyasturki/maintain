@@ -4,7 +4,7 @@ import pkg from '../package.json' with { type: 'json' }
 import { holdSecrets } from './agent/credentials.ts'
 import { runCli } from './cli/run.ts'
 import { withGitAccess } from './core/access.ts'
-import { realCtx } from './core/ctx.ts'
+import { forTerminal, realCtx } from './core/ctx.ts'
 import { configDir, homeDir } from './core/db.ts'
 import { join } from 'node:path'
 
@@ -23,8 +23,8 @@ const code = await runCli(process.argv.slice(2), {
         }),
         { configDir: configDir(process.env), env: process.env },
     ),
-    out: (text) => process.stdout.write(text),
-    err: (text) => process.stderr.write(text),
+    out: (text) => process.stdout.write(forTerminal(text)),
+    err: (text) => process.stderr.write(forTerminal(text)),
     color: Boolean(process.stdout.isTTY) && !process.env.NO_COLOR,
     version: pkg.version,
     sourceDir: import.meta.dir,

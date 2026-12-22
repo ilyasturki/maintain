@@ -50,6 +50,12 @@ const ALLOWED = [
     'ionice',
     'bwrap',
     'base64',
+    'mkfifo',
+    'mount',
+    'nohup',
+    'prlimit',
+    'umount',
+    'unshare',
 ]
 
 const bin = mkdtempSync(join(tmpdir(), 'maintain-path-'))

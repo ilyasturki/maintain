@@ -185,6 +185,8 @@ export async function openOutside(options: OutsideOptions): Promise<Outside> {
         server.once('error', reject)
         server.listen(join(dir, 's'), resolve)
     })
+    // An app cannot use up what the tool itself may open.
+    server.maxConnections = 256
     server.unref()
     const clean = (): void => rmSync(dir, { recursive: true, force: true })
     process.once('exit', clean)

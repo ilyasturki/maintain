@@ -19,6 +19,8 @@ export type ExecOptions = {
     closeInputOn?: (line: string) => boolean
     // A file the program finds open for reading as descriptor 3.
     fd3?: string
+    // The program is not ours: past this many bytes it is stopped, and the system keeps no image of it when it crashes.
+    untrustedOutput?: number
 }
 
 export type ExecResult = {
@@ -81,6 +83,28 @@ async function readLines(
     if (rest) onLine(rest)
     return all
 }
+
+async function collect(
+    stream: ReadableStream<Uint8Array>,
+    limit: number,
+    over: () => void,
+): Promise<string> {
+    const chunks: Uint8Array[] = []
+    let size = 0
+    for await (const chunk of stream) {
+        if (size > limit) continue
+        size += chunk.length
+        if (size > limit) over()
+        else chunks.push(chunk)
+    }
+    return new TextDecoder().decode(Buffer.concat(chunks))
+}
+
+// eslint-disable-next-line no-control-regex
+const CONTROL = /\x1b(?!\[[0-9;]*m)|[\0-\x08\x0b-\x1a\x1c-\x1f\x7f-\x9f]/g
+
+// What an app prints must not drive the terminal it is shown in.
+export const forTerminal = (text: string): string => text.replace(CONTROL, '')
 
 export function realCtx(
     options: {
@@ -168,10 +192,15 @@ export function realCtx(
                     PATH: env.PATH ?? '',
                     cwd: opts.cwd ?? process.cwd(),
                 })
-            const argv =
-                tied ?
-                    [setpriv, '--pdeathsig', 'KILL', '--', cmd, ...args]
-                :   [cmd, ...args]
+            const prlimit =
+                opts.untrustedOutput === undefined ? null : Bun.which('prlimit')
+            const argv = [
+                ...(tied ? [setpriv, '--pdeathsig', 'KILL', '--'] : []),
+                // 1 and not 0: a limit of 0 still hands the crash to the system's own collector.
+                ...(prlimit ? [prlimit, '--core=1:1', '--'] : []),
+                cmd,
+                ...args,
+            ]
             const fd3 = opts.fd3 ? openSync(opts.fd3, 'r') : null
             const spawn = () =>
                 Bun.spawn(argv, {
@@ -239,12 +268,14 @@ export function realCtx(
             }, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS)
             if (opts.signal?.aborted) stop()
             else opts.signal?.addEventListener('abort', stop, { once: true })
+            const limit = opts.untrustedOutput ?? Infinity
+            const flooded = (): void => signal('SIGKILL')
             try {
                 const [stdout, stderr, code] = await Promise.all([
                     onLine ?
                         readLines(proc.stdout, onLine)
-                    :   new Response(proc.stdout).text(),
-                    new Response(proc.stderr).text(),
+                    :   collect(proc.stdout, limit, flooded),
+                    collect(proc.stderr, limit, flooded),
                     proc.exited,
                 ])
                 if (opts.group) signal('SIGKILL')
@@ -285,7 +316,7 @@ export function realCtx(
         },
         log(level, message) {
             if (options.quiet && level !== 'error') return
-            process.stderr.write(`${level}: ${message}\n`)
+            process.stderr.write(forTerminal(`${level}: ${message}\n`))
         },
     }
 }

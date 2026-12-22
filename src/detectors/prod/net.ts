@@ -105,7 +105,7 @@ function parseV6(name: string): number[] | null {
     return out.length === 8 && out.every((g) => !Number.isNaN(g)) ? out : null
 }
 
-function privateV4([a, b, c]: number[]): boolean {
+function privateV4([a, b, c, d]: number[]): boolean {
     return (
         a === 0
         || a === 10
@@ -117,6 +117,8 @@ function privateV4([a, b, c]: number[]): boolean {
         || (a === 192 && b === 0 && c === 0)
         || (a === 100 && b! >= 64 && b! <= 127)
         || (a === 198 && (b === 18 || b === 19))
+        // Azure answers its own machines there, with their certificates.
+        || (a === 168 && b === 63 && c === 129 && d === 16)
     )
 }
 
@@ -129,12 +131,8 @@ function privateV6(g: number[]): boolean {
     if (g[0] === 0x2002)
         return privateV4(bytesOf(g[1] as number, g[2] as number))
     const first = g[0] as number
-    return (
-        (zeros(7) && g[7]! <= 1)
-        || (first & 0xfe00) === 0xfc00
-        || (first & 0xffc0) === 0xfe80
-        || (first & 0xff00) === 0xff00
-    )
+    // Outside 2000::/3 nothing is public; Teredo hides an IPv4 address in its own way.
+    return (first & 0xe000) !== 0x2000 || (first === 0x2001 && g[1] === 0)
 }
 
 export function isPrivateHost(host: string): boolean {

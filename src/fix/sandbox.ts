@@ -193,6 +193,9 @@ export function bwrapArgv(
     ]
 }
 
+const SAID_LIMIT = 64_000_000
+const CHANGE_LIMIT = 700_000_000
+
 const NIX_SETTINGS =
     'experimental-features = nix-command flakes\nsandbox = true\nsandbox-fallback = false'
 
@@ -272,6 +275,8 @@ export function cloneCtx(
                     ...opts,
                     env: clean,
                     cleanEnv: true,
+                    untrustedOutput:
+                        options.handling ? CHANGE_LIMIT : SAID_LIMIT,
                     ...(filter ? { fd3: filter } : {}),
                 },
             )
