@@ -65,7 +65,7 @@ test('an agent fix is checked by the same gates and merged', async () => {
 
 test('an agent that claims fixed on a broken tree is refused by the gates', async () => {
     const w = await setup()
-    w.stub.mode('success', 'rm VERSION')
+    w.stub.mode('success', 'find VERSION -delete')
     const before = snapshot(w.repo.path)
     const id = w.findingId()
     const result = await attemptFix(w.env, id)
@@ -159,7 +159,7 @@ test('the daily agent budget stops an agent fix before a process starts', async 
 
 test('a failing recipe proof gets one agent repair step before the gates', async () => {
     const broken = {
-        commands: [['sh', '-c', 'rm VERSION']],
+        commands: [['sh', '-c', 'find VERSION -delete']],
         allowedPaths: ['VERSION'],
     }
     world = await makeWorld({

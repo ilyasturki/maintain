@@ -225,7 +225,8 @@ export function cloneCtx(
     const { ctx } = env
     return {
         ...ctx,
-        exec(cmd, args, opts: ExecOptions = {}) {
+        exec(cmd, args, given: ExecOptions = {}) {
+            const opts = env.signal ? { signal: env.signal, ...given } : given
             const scratch =
                 options.scratch
                 ?? (opts.cwd ? scratchDir(env.home, opts.cwd) : undefined)

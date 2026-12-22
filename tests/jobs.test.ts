@@ -575,7 +575,10 @@ exit 1
 })
 
 test('without autoMerge the same fix is only proposed', async () => {
-    const w = await setup({ config: `${VERIFY}[policy]\nmode = "auto"\n` })
+    const w = await setup({
+        config: `${VERIFY}[policy]\nmode = "auto"\n`,
+        globalConfig: '[policy]\nautoMerge = []\n',
+    })
     writeJob(
         w,
         'version-sync',

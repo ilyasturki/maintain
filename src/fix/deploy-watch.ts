@@ -74,7 +74,10 @@ async function isDescendant(
     }
 }
 
-export async function watchDeploys(env: FixEnv): Promise<DeployResult[]> {
+export async function watchDeploys(
+    env: FixEnv,
+    only?: string,
+): Promise<DeployResult[]> {
     const results: DeployResult[] = []
     const apps = listApps(env.db)
     const rows = env.db
@@ -86,6 +89,7 @@ export async function watchDeploys(env: FixEnv): Promise<DeployResult[]> {
         .all()
     const ctx = { ...env.ctx, configDir: env.configDir }
     for (const row of rows) {
+        if (only && row.appId !== only) continue
         const app = apps.find((a) => a.id === row.appId)
         if (!app || app.paused) continue
         let config

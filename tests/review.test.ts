@@ -7,7 +7,7 @@ import { getMeta, setMeta } from '../src/core/meta.ts'
 import { setTier } from '../src/core/registry.ts'
 import { dueRows } from '../src/daemon/scan-phase.ts'
 import { listWatchers } from '../src/daemon/watchers.ts'
-import { processIntent } from '../src/fix/index.ts'
+import { attemptFix, processIntent } from '../src/fix/index.ts'
 import { buildDossier } from '../src/review/dossier.ts'
 import { findingIdOf } from '../src/review/dedupe.ts'
 import { planNext, reviewPlan } from '../src/review/due.ts'
@@ -647,7 +647,9 @@ test('an approved idea is built on its own branch and ends proposed, never merge
     const text = (JSON.parse(body?.detail ?? '{}') as { body: string }).body
     expect(text).toContain('## What was proposed')
     expect(text).toContain('## How to try it')
-    expect(text).toContain('never merged without the owner')
+    expect(text).toContain(
+        'something new goes online alone only with full freedom',
+    )
     const subject = git(
         w.repo.path,
         'log',
@@ -663,7 +665,7 @@ test('a build that breaks the gates is refused and leaves nothing behind', async
     const w = await setup()
     const id = await approved(
         w,
-        `${FEATURE}; mkdir -p .github/workflows; echo x > .github/workflows/ci.yml; rm tests/a.test.js`,
+        `${FEATURE}; mkdir -p .github/workflows; echo x > .github/workflows/ci.yml; find tests/a.test.js -delete`,
     )
     const result = await processIntent(w.env, id)
     expect(result.status).not.toBe('done')
@@ -696,12 +698,18 @@ test('a build that stops for a decision lands in needs you', async () => {
     expect(branches(w.repo.path)).toEqual([])
 })
 
-test('a review finding is never queued by itself, even with a fix kind', async () => {
+test('a security problem found by the review is queued by itself for the job that repairs, and still waits for the owner', async () => {
     const w = await setup()
     recorded(w, 'security')
     await run(w, 'security')
     const { nextCandidates } = await import('../src/fix/queue.ts')
-    expect(nextCandidates(w.db)).toEqual([])
+    const ids = nextCandidates(w.db)
+    expect(ids.length).toBeGreaterThan(0)
+    w.stub.mode(
+        'success',
+        'echo "// guarded" >> src/server.ts; echo 4 > tests/passing.txt',
+    )
+    expect((await attemptFix(w.env, ids[0] as string)).status).toBe('proposed')
 })
 
 test('a security finding is fixed by the normal agent path and is only proposed', async () => {

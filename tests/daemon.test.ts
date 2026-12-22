@@ -354,7 +354,7 @@ test('tick: a repo file that asks for more than the owner allowed is reported on
     expect(rows).toEqual([
         {
             severity: 'low',
-            title: "this repo's settings ask for more than you allowed: agentAutoMerge, mode",
+            title: "this repo's settings ask for more than you allowed: mode",
             state: 'open',
         },
     ])

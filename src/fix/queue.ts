@@ -1,17 +1,22 @@
 import type { Ctx } from '../core/ctx.ts'
 import type { Db } from '../core/db.ts'
 import { ConfigError } from '../core/errors.ts'
-import { getFinding } from '../core/finding.ts'
+import { type Finding, getFinding } from '../core/finding.ts'
+import { laneRank } from '../core/focus.ts'
 import { isGloballyPaused } from '../core/meta.ts'
 import { resolvePolicy } from '../core/policy.ts'
 import { listApps } from '../core/registry.ts'
-import { SEVERITIES } from '../core/types.ts'
+import { type Focus, SEVERITIES } from '../core/types.ts'
 import { type AttemptResult, attemptFix, parkedUntil } from './attempt.ts'
 import type { FixEnv } from './env.ts'
 import { type IntentResult, processIntent } from './intents.ts'
 import { type WatchResult, watchMerged } from './watch.ts'
 
-export type QueueOptions = Omit<FixEnv, 'ctx' | 'db'> & { db: Db; max?: number }
+export type QueueOptions = Omit<FixEnv, 'ctx' | 'db'> & {
+    db: Db
+    max?: number
+    app?: string
+}
 
 export type QueueResult = {
     watched: WatchResult[]
@@ -21,20 +26,57 @@ export type QueueResult = {
     unchosen: string[]
 }
 
-const rank = (s: string): number =>
+const severityRank = (s: string): number =>
     SEVERITIES.indexOf(s as (typeof SEVERITIES)[number])
 
-export function nextCandidates(db: Db, skipApps: string[] = []): string[] {
+type Candidate = Pick<Finding, 'watcher' | 'detector' | 'kind' | 'fix'> & {
+    id: string
+    severity: string
+    appId: string
+    asked: string | null
+    acceptedAt: string | null
+    unblockedAt: string | null
+    focus: Focus | null
+}
+
+const ASKED = 0
+const UNBLOCKED = 1
+const JOB = 2
+
+function turn(row: Candidate): number | null {
+    if (row.asked !== null || (row.acceptedAt && !row.unblockedAt)) return ASKED
+    if (row.unblockedAt) return UNBLOCKED
+    const lane = laneRank(row.focus ?? 'maintain', row)
+    return lane === null ? null : JOB + lane
+}
+
+export function nextCandidates(
+    db: Db,
+    options: { skipApps?: string[]; app?: string } = {},
+): string[] {
     return db
-        .query<{ id: string; severity: string; app_id: string }, []>(
-            `SELECT id, severity, app_id FROM findings
-             WHERE state = 'open' AND hold = 0 AND intent IS NULL AND watcher != 'review' AND NOT (watcher = 'jobs' AND kind = 'agent') AND fix IN ('deterministic', 'agent', 'merge-pr')
-             ORDER BY (fix = 'merge-pr' AND json_extract(evidence, '$.action') = 'close') DESC, first_seen, id`,
+        .query<Candidate, [string | null, string | null]>(
+            `SELECT f.id, f.severity, f.app_id AS appId, f.watcher, f.detector, f.kind, f.fix,
+                c.asked, c.accepted_at AS acceptedAt, c.unblocked_at AS unblockedAt, a.focus
+             FROM findings f JOIN apps a ON a.id = f.app_id LEFT JOIN changes c ON c.id = f.id
+             WHERE f.state = 'open' AND f.hold = 0 AND f.intent IS NULL
+               AND f.fix IN ('deterministic', 'agent', 'merge-pr', 'feature')
+               AND (? IS NULL OR f.app_id = ?)
+             ORDER BY (f.fix = 'merge-pr' AND json_extract(f.evidence, '$.action') = 'close') DESC,
+                COALESCE(c.accepted_at, f.first_seen), f.id`,
         )
-        .all()
-        .filter((r) => !skipApps.includes(r.app_id))
-        .toSorted((a, b) => rank(a.severity) - rank(b.severity))
-        .map((r) => r.id)
+        .all(options.app ?? null, options.app ?? null)
+        .filter((row) => !options.skipApps?.includes(row.appId))
+        .flatMap((row) => {
+            const at = turn(row)
+            return at === null ? [] : [{ ...row, at }]
+        })
+        .toSorted(
+            (a, b) =>
+                a.at - b.at
+                || severityRank(a.severity) - severityRank(b.severity),
+        )
+        .map((row) => row.id)
 }
 
 export async function processQueue(
@@ -50,12 +92,12 @@ export async function processQueue(
         unchosen: [],
     }
     if (isGloballyPaused(env.db)) return result
-    result.watched = await watchMerged(env)
+    result.watched = await watchMerged(env, opts.app)
     const pending = env.db
-        .query<{ id: string }, []>(
-            'SELECT id FROM findings WHERE intent IS NOT NULL ORDER BY first_seen, id',
+        .query<{ id: string }, [string | null, string | null]>(
+            'SELECT id FROM findings WHERE intent IS NOT NULL AND (? IS NULL OR app_id = ?) ORDER BY first_seen, id',
         )
-        .all()
+        .all(opts.app ?? null, opts.app ?? null)
     for (const row of pending) {
         try {
             result.intents.push(await processIntent(env, row.id))
@@ -70,6 +112,7 @@ export async function processQueue(
     }
     const unchosen: string[] = []
     for (const app of listApps(env.db)) {
+        if (opts.app && app.id !== opts.app) continue
         try {
             const { modeChosen } = await resolvePolicy(ctx, app, env.configDir)
             if (!modeChosen) unchosen.push(app.id)
@@ -85,9 +128,12 @@ export async function processQueue(
             .get(id),
     )
     let started = 0
-    for (const id of nextCandidates(env.db, unchosen)) {
+    for (const id of nextCandidates(env.db, {
+        skipApps: unchosen,
+        app: opts.app,
+    })) {
         if (opts.max !== undefined && started >= opts.max) break
-        if (isGloballyPaused(env.db)) break
+        if (isGloballyPaused(env.db) || env.signal?.aborted) break
         let attempt: AttemptResult
         try {
             attempt = await attemptFix(env, id)

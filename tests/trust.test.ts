@@ -11,6 +11,7 @@ import { ciMissing, ciNotRunning } from '../src/detectors/ci/missing.ts'
 import { DEFAULT_AUTO_MERGE } from '../src/core/policy-defaults.ts'
 import { realCtx } from '../src/core/ctx.ts'
 import { attemptFix, processIntent, processQueue } from '../src/fix/index.ts'
+import { matchesAutoMerge } from '../src/fix/eligibility.ts'
 import { skippedOncePerReason } from '../src/fix/phase.ts'
 import { detectProof } from '../src/fix/proof.ts'
 import { bwrapArgv, commandEnv, sandboxPath } from '../src/fix/sandbox.ts'
@@ -117,10 +118,13 @@ test('a merge that the detectors no longer report is still reverted when its CI 
 
 const FIX = 'cp latest.txt VERSION'
 
-test('an agent-written fix is only proposed unless agentAutoMerge is on', async () => {
+const AGENT_OFF = '[policy]\nagentAutoMerge = false\n'
+
+test('an agent-written fix is only proposed when agentAutoMerge is off', async () => {
     const w = await setup({
         detectors: [staleVersion(VERSION_RECIPE, 'agent'), noLicense],
         config: VERIFY,
+        globalConfig: AGENT_OFF,
     })
     w.stub.mode('success', FIX)
     const result = await attemptFix(w.env, w.findingId())
@@ -137,6 +141,7 @@ test('an agent repair step on a recipe fix also keeps it from merging alone', as
     const w = await setup({
         detectors: [staleVersion(broken), noLicense],
         config: VERIFY,
+        globalConfig: AGENT_OFF,
     })
     w.stub.mode('success', FIX)
     const result = await attemptFix(w.env, w.findingId())
@@ -541,7 +546,14 @@ test('a skip reason is reported once, however many apps it hit', () => {
 })
 
 test('no-gitignore is merged alone by default', () => {
-    expect(DEFAULT_AUTO_MERGE).toContain('hygiene/no-gitignore')
+    expect(
+        matchesAutoMerge(DEFAULT_AUTO_MERGE, {
+            watcher: 'hygiene',
+            detector: 'hygiene/no-gitignore',
+            kind: 'hygiene',
+            evidence: {},
+        }),
+    ).toBe(true)
 })
 
 const resolve = (path: string): string =>

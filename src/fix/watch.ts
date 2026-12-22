@@ -1,3 +1,4 @@
+import { patchChange, recordState } from '../core/changes.ts'
 import {
     type Finding,
     getFinding,
@@ -209,6 +210,8 @@ async function watchOne(
         },
         patch: { hold: true },
     })
+    patchChange(env.db, finding.id, { undoneAt: now.toISOString() })
+    recordState(env.db, finding.id, now)
     return {
         findingId: finding.id,
         outcome: 'red-reverted',
@@ -216,7 +219,10 @@ async function watchOne(
     }
 }
 
-export async function watchMerged(env: FixEnv): Promise<WatchResult[]> {
+export async function watchMerged(
+    env: FixEnv,
+    only?: string,
+): Promise<WatchResult[]> {
     const results: WatchResult[] = []
     const apps = listApps(env.db)
     const rows = env.db
@@ -227,6 +233,7 @@ export async function watchMerged(env: FixEnv): Promise<WatchResult[]> {
     for (const row of rows) {
         const current = getFinding(env.db, row.id)
         if (!current?.mergedSha) continue
+        if (only && current.appId !== only) continue
         const owner = apps.find((a) => a.id === current.appId)
         if (!owner?.remote) continue
         const app = targetApp(owner, current)
@@ -248,7 +255,7 @@ export async function watchMerged(env: FixEnv): Promise<WatchResult[]> {
             lock.release()
         }
     }
-    for (const deploy of await watchDeploys(env))
+    for (const deploy of await watchDeploys(env, only))
         if (deploy.outcome !== 'skipped')
             results.push({
                 findingId: deploy.findingId,

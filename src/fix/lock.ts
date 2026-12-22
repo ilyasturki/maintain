@@ -69,3 +69,8 @@ export function acquireLock(path: string, now: Date): Lock | null {
     }
     return null
 }
+
+export function isLocked(path: string): boolean {
+    const held = read(path)
+    return held !== null && alive(held)
+}

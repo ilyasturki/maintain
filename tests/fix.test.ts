@@ -56,7 +56,7 @@ function gateTable(): [string, Recipe, string][] {
         ],
         [
             'a deleted test',
-            recipe('rm tests/a.test.js', ['VERSION', 'tests/**']),
+            recipe('find tests/a.test.js -delete', ['VERSION', 'tests/**']),
             'gate:tests-kept',
         ],
         [
@@ -82,7 +82,7 @@ function gateTable(): [string, Recipe, string][] {
         ],
         [
             'a new finding',
-            recipe('rm LICENSE', ['VERSION', 'LICENSE']),
+            recipe('find LICENSE -delete', ['VERSION', 'LICENSE']),
             'gate:no-new-findings',
         ],
         [
@@ -204,6 +204,7 @@ test('a kind outside autoMerge is proposed even with a strong proof', async () =
             staleVersion(VERSION_RECIPE, 'deterministic', 'major'),
             noLicense,
         ],
+        globalConfig: '[policy]\nautoMerge = ["deps/outdated:patch"]\n',
     })
     const result = await attemptFix(w.env, w.findingId())
     expect(result.status).toBe('proposed')

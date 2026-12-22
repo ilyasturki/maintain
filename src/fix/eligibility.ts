@@ -1,11 +1,13 @@
 import type { Db } from '../core/db.ts'
-import { type Finding, waitsForOwner } from '../core/finding.ts'
+import { getChange, openQuestion } from '../core/changes.ts'
+import type { Finding } from '../core/finding.ts'
+import { laneRank } from '../core/focus.ts'
 import { isGloballyPaused } from '../core/meta.ts'
 import type { FixLimits } from '../core/policy.ts'
 import type { App } from '../core/registry.ts'
 import type { ReviewSettings } from '../core/settings.ts'
 import type { Policy } from '../core/types.ts'
-import { tierDefaults } from '../core/policy-defaults.ts'
+import { ANY_OWN_CHANGE, tierDefaults } from '../core/policy-defaults.ts'
 import { allowedBy } from '../detectors/ci/bot-pr-gates.ts'
 
 export { tierDefaults }
@@ -40,7 +42,15 @@ function count(db: Db, sql: string, ...params: string[]): number {
     return db.query<{ n: number }, string[]>(sql).get(...params)?.n ?? 0
 }
 
-export function matchesAutoMerge(list: string[], finding: Finding): boolean {
+export function matchesAutoMerge(
+    list: string[],
+    finding: Pick<Finding, 'watcher' | 'detector' | 'kind' | 'evidence'>,
+): boolean {
+    if (
+        list.includes(ANY_OWN_CHANGE)
+        && !finding.detector.startsWith('ci/bot-pr')
+    )
+        return true
     const evidence = finding.evidence
     const cls =
         (
@@ -75,7 +85,10 @@ export function checkEligibility(
 ): Eligibility {
     const paused = isPaused(db, app.id)
     if (paused) return no(paused)
-    if (policy.mode === 'report') return no('the policy mode is report')
+    if (openQuestion(db, finding.id)) return no('it waits for your answer')
+    const accepted = getChange(db, finding.id).acceptedAt !== null
+    if (policy.mode === 'report' && !accepted)
+        return no('the policy mode is report')
     if (
         !['deterministic', 'agent', 'feature', 'merge-pr'].includes(finding.fix)
     )
@@ -88,8 +101,10 @@ export function checkEligibility(
     if (!startable.includes(finding.state))
         return no(`a ${finding.state} finding cannot be fixed now`)
     if (!force) {
-        if (waitsForOwner(finding))
-            return no('a finding from the review waits for the owner to ask')
+        if (!accepted && laneRank(app.focus ?? 'maintain', finding) === null)
+            return no(
+                `${finding.fix === 'feature' ? 'something new' : 'this kind of work'} waits for the owner to ask`,
+            )
         if (finding.state !== 'open' && finding.state !== 'queued')
             return no(`a ${finding.state} finding waits for the fix intent`)
         if (finding.hold)
@@ -102,7 +117,7 @@ export function checkEligibility(
             )
         const last = db
             .query<{ at: string | null }, [string]>(
-                "SELECT MAX(finished_at) AS at FROM attempts WHERE finding_id = ? AND outcome != 'parked'",
+                "SELECT MAX(finished_at) AS at FROM attempts WHERE finding_id = ? AND outcome NOT IN ('parked', 'question')",
             )
             .get(finding.id)?.at
         if (
@@ -120,7 +135,7 @@ export function checkEligibility(
             app.id,
             since,
         )
-        if (fixes >= policy.maxFixesPerDay)
+        if (!accepted && fixes >= policy.maxFixesPerDay)
             return no(
                 `${fixes} fixes in 24 hours, the limit is ${policy.maxFixesPerDay}`,
             )

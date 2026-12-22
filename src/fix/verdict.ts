@@ -1,10 +1,11 @@
 import { type Finding, waitsForOwner } from '../core/finding.ts'
+import { freedomOfMode } from '../core/focus.ts'
 import type { Mode, Policy } from '../core/types.ts'
 import { matchesAutoMerge } from './eligibility.ts'
 
 export type VerdictInput = {
-    finding: Pick<Finding, 'watcher' | 'detector' | 'kind' | 'evidence'>
-    policy: Pick<Policy, 'mode' | 'autoMerge' | 'agentAutoMerge'>
+    finding: Pick<Finding, 'watcher' | 'detector' | 'kind' | 'evidence' | 'fix'>
+    policy: Pick<Policy, 'mode' | 'freedom' | 'autoMerge' | 'agentAutoMerge'>
     modeChosen: boolean
     proofStrength: string
     proofNote?: string
@@ -24,12 +25,15 @@ export function modeOf(policy: { mode: Mode }, chosen: boolean): string {
 export function decide(input: VerdictInput): Verdict {
     const { finding, policy } = input
     const reasons: string[] = []
-    if (waitsForOwner(finding))
+    if (finding.fix !== 'feature' && waitsForOwner(finding))
         reasons.push(
             'a finding from the review is never merged without the owner',
         )
+    const freedom = policy.freedom ?? freedomOfMode(policy.mode)
+    if (finding.fix === 'feature' && freedom !== 'everything')
+        reasons.push('something new goes online alone only with full freedom')
     if (policy.mode !== 'auto') reasons.push(modeOf(policy, input.modeChosen))
-    if (!matchesAutoMerge(policy.autoMerge, finding as Finding))
+    if (!matchesAutoMerge(policy.autoMerge, finding))
         reasons.push('the kind is not in autoMerge')
     if (input.proofStrength !== 'strong')
         reasons.push(

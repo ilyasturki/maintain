@@ -1,5 +1,6 @@
 import { listAttempts } from '../core/attempts.ts'
 import { type Finding, getFinding, transition } from '../core/finding.ts'
+import { patchChange, recordState } from '../core/changes.ts'
 import type { App } from '../core/registry.ts'
 import { type AttemptResult, appById, attemptFix, note } from './attempt.ts'
 import { isPaused } from './eligibility.ts'
@@ -452,6 +453,23 @@ async function buildIdea(env: FixEnv, finding: Finding): Promise<IntentResult> {
 }
 
 export async function processIntent(
+    env: FixEnv,
+    findingId: string,
+): Promise<IntentResult> {
+    const result = await runIntent(env, findingId)
+    if (result.status !== 'skipped') {
+        const now = env.ctx.now()
+        const at = now.toISOString()
+        if (result.status === 'done' && result.intent === 'reject')
+            patchChange(env.db, findingId, { refusedAt: at, undoneAt: null })
+        if (result.status === 'done' && result.intent === 'undo')
+            patchChange(env.db, findingId, { undoneAt: at })
+        if (result.attempt === undefined) recordState(env.db, findingId, now)
+    }
+    return result
+}
+
+async function runIntent(
     env: FixEnv,
     findingId: string,
 ): Promise<IntentResult> {

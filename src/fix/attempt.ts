@@ -1,7 +1,7 @@
 import { resolveInside } from '../core/inside.ts'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import { AGENT_TOOLS, runAgent } from '../agent/run.ts'
+import { runRecorded } from '../agent/record.ts'
 import {
     NIX_HASH_SCRIPT_STEP,
     NIX_HASH_STEP,
@@ -15,6 +15,14 @@ import {
     insertAttempt,
     updateAttempt,
 } from '../core/attempts.ts'
+import {
+    askQuestion,
+    lastQuestion,
+    getChange,
+    patchChange,
+    recordState,
+    setStep,
+} from '../core/changes.ts'
 import { recordEvent } from '../core/events.ts'
 import {
     type Finding,
@@ -205,10 +213,16 @@ export async function attemptFix(
     const lock = acquireLock(`${env.home}/work/${app.id}.lock`, ctx.now())
     if (!lock) return skipped('another attempt is running on this app')
     try {
-        if (finding.fix === 'merge-pr')
-            return await runMergePr(env, finding, app, policy, (f) =>
+        const fresh = getFinding(db, findingId)
+        if (fresh?.state !== finding.state || fresh.intent !== finding.intent)
+            return skipped('it changed while it waited its turn')
+        if (finding.fix === 'merge-pr') {
+            const result = await runMergePr(env, finding, app, policy, (f) =>
                 moveToFixing(env, f),
             )
+            recordState(db, finding.id, ctx.now())
+            return result
+        }
         return await runLocked(
             env,
             finding,
@@ -237,6 +251,14 @@ async function runLocked(
     const how = initial.fix === 'agent' || !initial.recipe ? 'agent' : 'recipe'
     const intent = initial.intent
     const finding = moveToFixing(env, initial)
+    const enter = (name: Parameters<typeof setStep>[2]): void =>
+        setStep(db, finding, name, ctx.now())
+    enter('understanding')
+    patchChange(db, finding.id, {
+        failure: null,
+        failureNext: null,
+        retryAt: null,
+    })
     const n = insertAttempt(db, {
         findingId: finding.id,
         how,
@@ -279,8 +301,18 @@ async function runLocked(
         return proof
     }
     const checkPause = (): void => {
+        if (env.signal?.aborted)
+            throw new Parked(isPaused(db, app.id) ?? 'the work was stopped')
         const paused = isPaused(db, app.id)
         if (paused) throw new Parked(paused)
+    }
+
+    const prove = async (
+        ...args: Parameters<typeof runProof>
+    ): Promise<ProofRun> => {
+        const run = await runProof(...args)
+        if (env.signal?.aborted) checkPause()
+        return run
     }
 
     const conclude = async (
@@ -295,7 +327,7 @@ async function runLocked(
     ): Promise<AttemptResult> => {
         if (prepared && outcome !== 'merged' && outcome !== 'proposed')
             await discardBranch(env, dir, branch, base)
-        const counted = outcome !== 'parked'
+        const counted = outcome !== 'parked' && outcome !== 'question'
         const attempts = finding.attempts + (counted ? 1 : 0)
         let state = to
         if (state === 'open' && counted && attempts >= policy.maxAttempts)
@@ -326,11 +358,13 @@ async function runLocked(
             },
             patch: { attempts, ...detail.patch },
         })
+        if (outcome !== 'question') recordState(db, finding.id, ctx.now())
         const status: AttemptResult['status'] =
             (
-                state === 'needs_you'
-                && outcome !== 'merged'
-                && outcome !== 'proposed'
+                outcome === 'question'
+                || (state === 'needs_you'
+                    && outcome !== 'merged'
+                    && outcome !== 'proposed')
             ) ?
                 'needs_you'
             :   outcome
@@ -366,6 +400,7 @@ async function runLocked(
         const timeout = limits.proofTimeoutMinutes * 60_000
 
         const install = await installDependencies(installCtx, dir, timeout)
+        checkPause()
         if (install)
             add({
                 name: 'install',
@@ -387,7 +422,7 @@ async function runLocked(
                 level: 'not-run',
             })
         else {
-            baseline = await runProof(proofCtx, command, dir, timeout)
+            baseline = await prove(proofCtx, command, dir, timeout)
             add({
                 name: 'baseline',
                 ok: baseline.ok,
@@ -464,28 +499,41 @@ async function runLocked(
             const prior = await previousReason(env, finding.id)
             agentTouched = true
             const pathPolicy = pathPolicyFor(finding, how, extraPaths)
-            const result = await runAgent<FixVerdict>(ctx, {
-                cwd: dir,
-                prompt:
-                    finding.fix === 'feature' ?
-                        buildPrompt({
-                            finding,
-                            dossier: dossierText,
-                            paths: pathPolicy.allowed,
-                        })
-                    :   fixPrompt({
-                            finding,
-                            paths: pathPolicy.allowed,
-                            failure,
-                            previous: prior ?? undefined,
-                        }),
-                schema: FIX_SCHEMA,
-                budgetUsd: Math.max(0.01, budgetUsd - cost),
-                timeoutMs: env.agentTimeoutMs ?? 15 * 60_000,
-                allowedTools: AGENT_TOOLS,
-                model: AGENT_MODEL,
-                bin: env.claudeBin,
-            })
+            const question = lastQuestion(db, finding.id)
+            const answered = question?.answer ? question : null
+            enter('changing')
+            const result = await runRecorded<FixVerdict>(
+                env,
+                {
+                    appId: app.id,
+                    changeId: finding.id,
+                    purpose: finding.fix === 'feature' ? 'build' : 'fix',
+                },
+                {
+                    cwd: dir,
+                    prompt:
+                        finding.fix === 'feature' ?
+                            buildPrompt({
+                                finding,
+                                asked: getChange(db, finding.id).asked,
+                                answered,
+                                dossier: dossierText,
+                                paths: pathPolicy.allowed,
+                            })
+                        :   fixPrompt({
+                                finding,
+                                paths: pathPolicy.allowed,
+                                failure,
+                                previous: prior ?? undefined,
+                                answered,
+                            }),
+                    schema: FIX_SCHEMA,
+                    budgetUsd: Math.max(0.01, budgetUsd - cost),
+                    timeoutMs: env.agentTimeoutMs ?? 15 * 60_000,
+                    access: 'edit',
+                    model: AGENT_MODEL,
+                },
+            )
             cost += result.costUsd
             session = result.sessionId ?? session
             note(
@@ -512,6 +560,7 @@ async function runLocked(
                     until,
                 )
             }
+            checkPause()
             if (!result.ok) {
                 add({
                     name: 'agent',
@@ -531,19 +580,23 @@ async function runLocked(
                 detail: `${verdict.status}: ${verdict.summary} (${result.permissionDenials.length} denied calls, ${result.costUsd.toFixed(2)} $)`,
                 durationMs: 0,
             })
+            if (verdict.status === 'needs_human') {
+                const asked = await conclude('question', 'needs_you', {
+                    reason: `the agent asks: ${verdict.summary}`,
+                })
+                askQuestion(db, finding.id, verdict.summary, [], ctx.now())
+                return asked
+            }
             if (verdict.status !== 'fixed')
-                return await conclude(
-                    'agent_failed',
-                    verdict.status === 'needs_human' ? 'needs_you' : 'open',
-                    {
-                        reason: `the agent says ${verdict.status}: ${verdict.summary}`,
-                    },
-                )
+                return await conclude('agent_failed', 'open', {
+                    reason: `the agent says ${verdict.status}: ${verdict.summary}`,
+                })
             await refreshManifests()
             return 'ok'
         }
 
         if (how === 'recipe') {
+            enter('changing')
             for (const { path, content } of finding.recipe?.writes ?? []) {
                 const target = resolveInside(dir, path)
                 if (!target)
@@ -664,8 +717,8 @@ async function runLocked(
             if (finding.detector.startsWith('security/vuln'))
                 await refreshManifests()
         } else {
-            const step = await runAgentStep()
-            if (step !== 'ok') return step
+            const made = await runAgentStep()
+            if (made !== 'ok') return made
         }
         checkPause()
 
@@ -705,9 +758,10 @@ async function runLocked(
             })
         }
 
+        enter('checking')
         let after: ProofRun | null = null
         if (command.strength !== 'none') {
-            after = await runProof(proofCtx, command, dir, timeout)
+            after = await prove(proofCtx, command, dir, timeout)
             let repairs = 0
             let agentRepaired = false
             while (!after.ok && !after.timedOut) {
@@ -725,15 +779,16 @@ async function runLocked(
                         durationMs: 0,
                     })
                     await gitOut(env, dir, ['add', '-A'])
-                    after = await runProof(proofCtx, command, dir, timeout)
+                    after = await prove(proofCtx, command, dir, timeout)
                     continue
                 }
                 if (how === 'recipe' && !agentRepaired && budgetUsd > 0) {
                     agentRepaired = true
-                    const step = await runAgentStep(tail(after.output, 40))
-                    if (step !== 'ok') return step
+                    const made = await runAgentStep(tail(after.output, 40))
+                    if (made !== 'ok') return made
+                    enter('checking')
                     diff = await stage()
-                    after = await runProof(proofCtx, command, dir, timeout)
+                    after = await prove(proofCtx, command, dir, timeout)
                     continue
                 }
                 break
