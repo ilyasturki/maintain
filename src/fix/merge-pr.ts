@@ -217,7 +217,6 @@ export async function runMergePr(
                 a.pull.url,
                 '--comment',
                 commentFor(a, app),
-                '--delete-branch',
             ])
             if (closed.code !== 0)
                 return conclude('proposed', 'proposed', {
@@ -335,7 +334,6 @@ export async function approveBotPr(
             a.pull.url,
             '--comment',
             commentFor(a, app),
-            '--delete-branch',
         ])
         if (closed.code !== 0)
             return {

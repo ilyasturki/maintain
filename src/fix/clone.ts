@@ -201,6 +201,13 @@ async function packHistory(env: FixEnv, dir: string): Promise<void> {
     ])
 }
 
+// Where a change is sent: the app's address online, or else its folder.
+export const addressFor = async (
+    env: FixEnv,
+    app: App,
+    online: boolean,
+): Promise<string | null> => (online ? await remoteUrl(env, app) : app.path)
+
 export async function fetchFrom(
     env: FixEnv,
     app: App,
@@ -208,7 +215,7 @@ export async function fetchFrom(
     online: boolean,
     refs: string[],
 ): Promise<boolean> {
-    const from = online ? await remoteUrl(env, app) : app.path
+    const from = await addressFor(env, app, online)
     return (
         from !== null
         && (await git(env, dir, [...FETCH, from, ...refs])).code === 0
@@ -226,7 +233,7 @@ export async function push(
     online: boolean,
     args: string[],
 ): Promise<ExecResult> {
-    const to = online ? await remoteUrl(env, app) : app.path
+    const to = await addressFor(env, app, online)
     if (!to)
         return {
             code: 1,

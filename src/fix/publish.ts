@@ -1,8 +1,8 @@
 import type { ExecResult } from '../core/ctx.ts'
 import type { App } from '../core/registry.ts'
 import { CI_ENV, type FixEnv } from './env.ts'
-import { push } from './clone.ts'
-import { git, readOwnerOut } from './git.ts'
+import { addressFor, push } from './clone.ts'
+import { OWN_EMAIL, git, readOwnerOut } from './git.ts'
 
 // Never where an app was laid out: gh runs git there.
 export function gh(
@@ -47,19 +47,74 @@ export async function hasWorkflow(
     return listed.stdout.split('\0').some((name) => /\.ya?ml$/.test(name))
 }
 
-export async function pushBranch(
+// What the branch holds there: '' when it is not there, null when it holds anyone else's work.
+async function ownTip(
     env: FixEnv,
     app: App,
     dir: string,
     branch: string,
 ): Promise<string | null> {
-    const result = await push(env, app, dir, Boolean(app.remote), [
-        '--force',
-        `${branch}:refs/heads/${branch}`,
+    const from = await addressFor(env, app, Boolean(app.remote))
+    if (!from) return null
+    const ref = `refs/heads/${branch}`
+    const listed = await git(env, dir, ['ls-remote', '--', from, ref])
+    if (listed.code !== 0) return null
+    const sha = listed.stdout.split(/\s/)[0] ?? ''
+    if (!sha) return ''
+    const fetched = await git(env, dir, [
+        'fetch',
+        '-q',
+        '--no-write-fetch-head',
+        '--',
+        from,
+        ref,
     ])
-    return result.code === 0 ?
-            null
-        :   (result.stderr || result.stdout).trim().slice(0, 400)
+    if (fetched.code !== 0) return null
+    const committers = await git(env, dir, [
+        'log',
+        '--format=%ce',
+        sha,
+        '--not',
+        `${app.remote ? 'upstream' : 'origin'}/${app.defaultBranch}`,
+    ])
+    if (committers.code !== 0) return null
+    return (
+            committers.stdout
+                .split('\n')
+                .filter(Boolean)
+                .every((email) => email === OWN_EMAIL)
+        ) ?
+            sha
+        :   null
+}
+
+const NAMES = 9
+
+// Pushes over nothing but the tool's own commits: beside anyone else's, on a name of its own.
+export async function pushBranch(
+    env: FixEnv,
+    app: App,
+    dir: string,
+    branch: string,
+): Promise<{ branch: string } | { error: string }> {
+    const to = await addressFor(env, app, Boolean(app.remote))
+    if (!to) return { error: 'the app has no address to send to' }
+    const reached = await git(env, dir, ['ls-remote', '--heads', '--', to])
+    if (reached.code !== 0)
+        return { error: reached.stderr.trim().slice(0, 400) }
+    for (let n = 1; n <= NAMES; n++) {
+        const name = n === 1 ? branch : `${branch}-${n}`
+        const tip = await ownTip(env, app, dir, name)
+        if (tip === null) continue
+        const result = await push(env, app, dir, Boolean(app.remote), [
+            `--force-with-lease=refs/heads/${name}:${tip}`,
+            `${branch}:refs/heads/${name}`,
+        ])
+        if (result.code === 0) return { branch: name }
+        const error = (result.stderr || result.stdout).trim()
+        if (!/stale info/.test(error)) return { error: error.slice(0, 400) }
+    }
+    return { error: 'every name for this change holds work of someone else' }
 }
 
 export async function deleteRemoteBranch(
@@ -68,7 +123,26 @@ export async function deleteRemoteBranch(
     dir: string,
     branch: string,
 ): Promise<void> {
-    await push(env, app, dir, Boolean(app.remote), [`:refs/heads/${branch}`])
+    const tip = await ownTip(env, app, dir, branch)
+    if (!tip) return
+    await push(env, app, dir, Boolean(app.remote), [
+        `--force-with-lease=refs/heads/${branch}:${tip}`,
+        `:refs/heads/${branch}`,
+    ])
+}
+
+// Closes the proposal; its branch goes only when nobody else worked on it.
+export async function closeProposal(
+    env: FixEnv,
+    app: App,
+    dir: string,
+    url: string,
+    branch: string | null,
+): Promise<ExecResult> {
+    const closed = await gh(env, ['pr', 'close', url])
+    if (closed.code === 0 && branch)
+        await deleteRemoteBranch(env, app, dir, branch)
+    return closed
 }
 
 const NO_GH =

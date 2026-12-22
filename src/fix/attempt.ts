@@ -71,7 +71,7 @@ import { forgetWork, rescueWork, restoreWork, saveWork } from './work.ts'
 import { isPaused, nextStep, tierDefaults, usesAi } from './eligibility.ts'
 import { CI_ENV, FixError, type FixEnv } from './env.ts'
 import { cloneCtx, sandboxActive, sandboxRefusal } from './sandbox.ts'
-import { ALREADY_RED, BIG_JUMP, decide } from './verdict.ts'
+import { ALREADY_RED, BESIDE, BIG_JUMP, decide } from './verdict.ts'
 import {
     type Stuck,
     settleStuck,
@@ -370,7 +370,7 @@ async function runLocked(
         mode: policy.mode,
         intent,
     })
-    const branch = branchFor(finding.kind, finding.id)
+    let branch = branchFor(finding.kind, finding.id)
     const proofs: Proof[] = []
     let cost = 0
     let session: string | null = null
@@ -1201,8 +1201,9 @@ async function runLocked(
         })
         checkPause()
 
-        const pushError = await pushBranch(env, app, dir, branch)
-        if (pushError) {
+        const sent = await pushBranch(env, app, dir, branch)
+        if ('error' in sent) {
+            const pushError = sent.error
             add({
                 name: 'publish',
                 ok: false,
@@ -1213,6 +1214,12 @@ async function runLocked(
                 error: `push failed: ${pushError}`,
                 ending: ENDINGS.refused,
             })
+        }
+        const beside = sent.branch !== branch
+        if (beside) {
+            await gitOut(env, dir, ['branch', '-M', branch, sent.branch])
+            branch = sent.branch
+            updateAttempt(db, finding.id, n, { branch })
         }
         note(env, finding, 'branch_pushed', { attempt: n, branch })
 
@@ -1256,6 +1263,9 @@ async function runLocked(
             patchChange(db, finding.id, { why: null })
         if (reasons.includes(BIG_JUMP))
             patchChange(db, finding.id, { why: BIG_JUMP })
+        if (beside) patchChange(db, finding.id, { why: BESIDE })
+        else if (getChange(db, finding.id).why === BESIDE)
+            patchChange(db, finding.id, { why: null })
         if (reasons.length > 0)
             return await conclude('proposed', 'proposed', {
                 reason: reasons.join('; '),

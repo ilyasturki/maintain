@@ -42,12 +42,13 @@ import {
 } from './stuck.ts'
 import { ALREADY_RED } from './verdict.ts'
 import {
+    closeProposal,
     deleteRemoteBranch,
-    gh,
     hasWorkflow,
     mergePullRequest,
     onGithub,
     openPullRequest,
+    pushBranch,
     checksWords,
     defaultBranchCiRed,
     pullRequestChecks,
@@ -151,7 +152,7 @@ export async function approve(
                 })
                 return done(finding, 'approve')
             }
-            const { dir } = await syncClone(env, app)
+            const { dir, baseRef } = await syncClone(env, app)
             const stop = async (stuck: Stuck): Promise<IntentResult> => {
                 await settleStuck(env, finding, app, dir, stuck)
                 return skipped(
@@ -212,6 +213,16 @@ export async function approve(
             let sha: string
             let place: Place = 'sent'
             if (app.remote && finding.prUrl) {
+                // Merging it would bring back what was taken out of the history online.
+                if (
+                    proven.baseSha
+                    && !(await contains(env, dir, baseRef, proven.baseSha))
+                )
+                    return stop({
+                        kind: 'redo',
+                        cause: 'moved',
+                        reason: `${baseRef} was rewritten since this was proven`,
+                    })
                 const workflow = await hasWorkflow(
                     env,
                     dir,
@@ -290,12 +301,13 @@ export async function reject(
         if (finding.fix !== 'merge-pr') {
             const { dir } = await syncClone(env, app)
             if (app.remote && finding.prUrl) {
-                const closed = await gh(env, [
-                    'pr',
-                    'close',
+                const closed = await closeProposal(
+                    env,
+                    app,
+                    dir,
                     finding.prUrl,
-                    '--delete-branch',
-                ])
+                    finding.branch,
+                )
                 if (closed.code !== 0)
                     return skipped(
                         finding,
@@ -337,12 +349,13 @@ export async function rejectIdea(
     const outcome = await withLock(env, app, async () => {
         const { dir } = await syncClone(env, app)
         if (app.remote && finding.prUrl) {
-            const closed = await gh(env, [
-                'pr',
-                'close',
+            const closed = await closeProposal(
+                env,
+                app,
+                dir,
                 finding.prUrl,
-                '--delete-branch',
-            ])
+                finding.branch,
+            )
             if (closed.code !== 0)
                 return skipped(
                     finding,
@@ -459,31 +472,32 @@ async function revertOnce(
         if (broken) return await stop(broken, ENDINGS.undoBreaks)
     }
     if (await onGithub(env, app)) {
-        const pushed = await push(env, app, dir, true, [
-            '--force',
-            `${branch}:refs/heads/${branch}`,
-        ])
-        if (pushed.code !== 0)
+        const pushed = await pushBranch(env, app, dir, branch)
+        if ('error' in pushed)
             return await stop(
-                `push failed: ${pushed.stderr.trim().slice(0, 200)}`,
-                undoRefusal(pushed.stderr),
+                `push failed: ${pushed.error.slice(0, 200)}`,
+                undoRefusal(pushed.error),
             )
         const pr = await openPullRequest(
             env,
             app,
-            branch,
+            pushed.branch,
             message,
             `Reverts ${target}.\n\n${why}\n`,
         )
         if ('url' in pr) {
-            const merged = await mergePullRequest(env, pr.url)
+            const merged = await mergePullRequest(
+                env,
+                pr.url,
+                await gitOut(env, dir, ['rev-parse', branch]),
+            )
             if ('error' in merged)
                 return { ok: false, reason: `merge failed: ${merged.error}` }
             return { ok: true, sha: merged.sha, url: pr.url, place: 'sent' }
         }
         if (!pr.unusable)
             return { ok: false, reason: `pull request failed: ${pr.error}` }
-        await deleteRemoteBranch(env, app, dir, branch)
+        await deleteRemoteBranch(env, app, dir, pushed.branch)
     }
     const sha = await gitOut(env, dir, ['rev-parse', branch])
     const pushed = await pushHome(env, app, dir, baseRef, sha)

@@ -9,6 +9,7 @@ import {
     checksWords,
     deleteRemoteBranch,
     gh,
+    closeProposal,
 } from './publish.ts'
 
 export const REDO = {
@@ -88,7 +89,7 @@ async function drop(
     dir: string,
 ): Promise<void> {
     if (app.remote && finding.prUrl)
-        await gh(env, ['pr', 'close', finding.prUrl, '--delete-branch'])
+        await closeProposal(env, app, dir, finding.prUrl, finding.branch)
     else if (finding.branch)
         await deleteRemoteBranch(env, app, dir, finding.branch)
 }

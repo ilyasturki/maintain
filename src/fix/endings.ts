@@ -101,7 +101,7 @@ export const ENDINGS = {
     ),
     othersBroke: say(
         'Someone else changed what was prepared and its checks now fail, so it did not go online.',
-        'Ask it to try again, which leaves their changes out, or say no to it.',
+        'Ask it to try again, which is done apart and leaves their work where it is, or say no to it.',
     ),
     needsApproval: say(
         'The place your app is kept wants someone to approve it first, so it did not go online.',
@@ -134,6 +134,10 @@ export const ENDINGS = {
     undoGone: say(
         'Your app does not have this change any more, so there is nothing to undo.',
         'Nothing to do.',
+    ),
+    gone: say(
+        'The main version of your app is no longer where it is kept online, so nothing was changed.',
+        'Put it back there, then try again.',
     ),
     stuck: say('Something went wrong on the way. Your app was not changed.'),
 } satisfies Record<string, Ending>

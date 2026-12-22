@@ -3,11 +3,13 @@ import { safeGit } from '../core/git.ts'
 import type { ExecResult } from '../core/ctx.ts'
 import { CI_ENV, FixError, type FixEnv } from './env.ts'
 
+export const OWN_EMAIL = 'maintain@localhost'
+
 const IDENTITY = {
     GIT_AUTHOR_NAME: 'maintain',
-    GIT_AUTHOR_EMAIL: 'maintain@localhost',
+    GIT_AUTHOR_EMAIL: OWN_EMAIL,
     GIT_COMMITTER_NAME: 'maintain',
-    GIT_COMMITTER_EMAIL: 'maintain@localhost',
+    GIT_COMMITTER_EMAIL: OWN_EMAIL,
 }
 
 const ONLINE = new Set(['fetch', 'push', 'ls-remote'])
