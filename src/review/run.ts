@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { runAgent } from '../agent/run.ts'
+import { runRecorded } from '../agent/record.ts'
 import { UserError } from '../core/errors.ts'
 import { recordEvent } from '../core/events.ts'
 import { getFinding, transition, upsertDetected } from '../core/finding.ts'
@@ -352,20 +352,23 @@ export async function runReview(
 
         async function finishRun(): Promise<ReviewOutcome> {
             const { left } = budgetLeft(env, settings)
-            const result = await runAgent<{ items: unknown[] }>(ctx, {
-                cwd: dir,
-                prompt,
-                schema: REVIEW_SCHEMA,
-                budgetUsd: Math.max(
-                    0.01,
-                    Math.min(settings.budgetUsdPerRun, left),
-                ),
-                timeoutMs:
-                    env.agentTimeoutMs ?? settings.timeoutMinutes * 60_000,
-                allowedTools: ['Read(./**)', 'Glob(./**)', 'Grep(./**)'],
-                model: settings.model,
-                bin: env.claudeBin,
-            })
+            const result = await runRecorded<{ items: unknown[] }>(
+                env,
+                { appId: app.id, purpose: `review:${kind}` },
+                {
+                    cwd: dir,
+                    prompt,
+                    schema: REVIEW_SCHEMA,
+                    budgetUsd: Math.max(
+                        0.01,
+                        Math.min(settings.budgetUsdPerRun, left),
+                    ),
+                    timeoutMs:
+                        env.agentTimeoutMs ?? settings.timeoutMinutes * 60_000,
+                    access: 'read',
+                    model: settings.model,
+                },
+            )
             paid = result.costUsd
             const finished = ctx.now()
             const durationMs = finished.getTime() - started.getTime()

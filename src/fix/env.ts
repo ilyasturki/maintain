@@ -1,5 +1,6 @@
 import type { Ctx } from '../core/ctx.ts'
 import type { Db } from '../core/db.ts'
+import type { Engine } from '../agent/engine.ts'
 import type { Detector } from '../core/detector.ts'
 
 export type FixEnv = {
@@ -16,6 +17,8 @@ export type FixEnv = {
     projectRoot?: string
     sandbox?: boolean
     allowUnsandboxed?: boolean
+    signal?: AbortSignal
+    engine?: Engine
 }
 
 export class FixError extends Error {}

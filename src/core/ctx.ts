@@ -12,6 +12,7 @@ export type ExecOptions = {
     cleanEnv?: boolean
     group?: boolean
     graceMs?: number
+    signal?: AbortSignal
 }
 
 export type ExecResult = {
@@ -168,8 +169,7 @@ export function realCtx(
             }
             let timedOut = false
             let hardKill: Timer | undefined
-            const timer = setTimeout(() => {
-                timedOut = true
+            const stop = (): void => {
                 if (opts.group) {
                     signal('SIGINT')
                     hardKill = setTimeout(
@@ -177,7 +177,13 @@ export function realCtx(
                         opts.graceMs ?? 5_000,
                     )
                 } else signal('SIGKILL')
+            }
+            const timer = setTimeout(() => {
+                timedOut = true
+                stop()
             }, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS)
+            if (opts.signal?.aborted) stop()
+            else opts.signal?.addEventListener('abort', stop, { once: true })
             try {
                 const [stdout, stderr, code] = await Promise.all([
                     new Response(proc.stdout).text(),
@@ -194,6 +200,7 @@ export function realCtx(
             } finally {
                 clearTimeout(timer)
                 clearTimeout(hardKill)
+                opts.signal?.removeEventListener('abort', stop)
             }
         },
         fetch: (input, init) => fetch(input, init),

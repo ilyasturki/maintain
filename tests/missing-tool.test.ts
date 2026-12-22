@@ -52,7 +52,7 @@ test('a missing claude is a failed agent run, not a crash', async () => {
         schema: FIX_SCHEMA,
         budgetUsd: 1,
         timeoutMs: 1000,
-        allowedTools: [],
+        access: 'read',
         model: 'sonnet',
     })
     expect(result).toMatchObject({

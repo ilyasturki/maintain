@@ -2,7 +2,8 @@ import { afterEach, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { agentArgs, agentEnv, parseReset, runAgent } from '../src/agent/run.ts'
+import { agentArgs, agentEnv, parseReset } from '../src/agent/claude.ts'
+import { runAgent } from '../src/agent/run.ts'
 import { FIX_SCHEMA, validate } from '../src/agent/schema.ts'
 import { fakeCtx, realCtx } from '../src/core/ctx.ts'
 import { DEFAULT_FIX_LIMITS } from '../src/core/policy.ts'
@@ -61,7 +62,7 @@ const request = (bin: string, timeoutMs = 10_000) => ({
     schema: FIX_SCHEMA,
     budgetUsd: 0.5,
     timeoutMs,
-    allowedTools: ['Read'],
+    access: 'read' as const,
     model: 'sonnet',
     bin,
 })

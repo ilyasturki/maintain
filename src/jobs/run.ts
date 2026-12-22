@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { runAgent } from '../agent/run.ts'
+import { runRecorded } from '../agent/record.ts'
 import { recordEvent } from '../core/events.ts'
 import {
     type RawFinding,
@@ -592,16 +592,20 @@ async function runAgentJob(
     try {
         const settings = (await loadGlobalSettings(ctx, env.configDir)).review
         const { left } = budgetLeft(env, settings)
-        const result = await runAgent<{ items: unknown[] }>(ctx, {
-            cwd: dir,
-            prompt,
-            schema: JOB_SCHEMA,
-            budgetUsd: Math.max(0.01, Math.min(job.budgetUsdPerRun, left)),
-            timeoutMs: env.agentTimeoutMs ?? settings.timeoutMinutes * 60_000,
-            allowedTools: ['Read', 'Glob', 'Grep'],
-            model: job.model,
-            bin: env.claudeBin,
-        })
+        const result = await runRecorded<{ items: unknown[] }>(
+            env,
+            { appId: app.id, purpose: `job:${job.name}` },
+            {
+                cwd: dir,
+                prompt,
+                schema: JOB_SCHEMA,
+                budgetUsd: Math.max(0.01, Math.min(job.budgetUsdPerRun, left)),
+                timeoutMs:
+                    env.agentTimeoutMs ?? settings.timeoutMinutes * 60_000,
+                access: 'read',
+                model: job.model,
+            },
+        )
         paid = result.costUsd
         const finish = (
             status: JobStatus,

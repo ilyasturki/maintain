@@ -1,0 +1,150 @@
+import type { Db } from '../core/db.ts'
+import type { FixEnv } from '../fix/env.ts'
+import { claudeEngine } from './claude.ts'
+import type { EngineId, RunRequest, Tokens } from './engine.ts'
+import { type AgentResult, runAgent } from './run.ts'
+
+export type RunStatus = 'running' | 'done' | 'failed' | 'limited' | 'stopped'
+
+export type AgentRunRow = {
+    id: number
+    appId: string | null
+    changeId: string | null
+    purpose: string
+    engine: EngineId
+    model: string
+    startedAt: string
+    endedAt: string | null
+    status: RunStatus
+    inputTokens: number | null
+    outputTokens: number | null
+    cachedTokens: number | null
+    costUsd: number | null
+    sessionId: string | null
+    weekShare: number | null
+    resumeAt: string | null
+    rawPath: string | null
+    error: string | null
+}
+
+const ROW = `id, app_id AS appId, change_id AS changeId, purpose, engine, model,
+    started_at AS startedAt, ended_at AS endedAt, status, input_tokens AS inputTokens,
+    output_tokens AS outputTokens, cached_tokens AS cachedTokens, cost_usd AS costUsd,
+    session_id AS sessionId, week_share AS weekShare, resume_at AS resumeAt,
+    raw_path AS rawPath, error`
+
+export function agentRunsOf(db: Db, changeId: string): AgentRunRow[] {
+    return db
+        .query<AgentRunRow, [string]>(
+            `SELECT ${ROW} FROM agent_runs WHERE change_id = ? ORDER BY id`,
+        )
+        .all(changeId)
+}
+
+export function runningAgents(db: Db): AgentRunRow[] {
+    return db
+        .query<AgentRunRow, []>(
+            `SELECT ${ROW} FROM agent_runs WHERE status = 'running' ORDER BY id`,
+        )
+        .all()
+}
+
+export type RunSubject = {
+    appId: string
+    changeId?: string | null
+    purpose: string
+}
+
+export function startAgentRun(
+    db: Db,
+    subject: RunSubject & { engine: EngineId; model: string; at: string },
+): number {
+    const { lastInsertRowid } = db
+        .query(
+            `INSERT INTO agent_runs (app_id, change_id, purpose, engine, model, started_at)
+             VALUES (?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+            subject.appId,
+            subject.changeId ?? null,
+            subject.purpose,
+            subject.engine,
+            subject.model,
+            subject.at,
+        )
+    return Number(lastInsertRowid)
+}
+
+export function endAgentRun(
+    db: Db,
+    id: number,
+    end: {
+        at: string
+        status: Exclude<RunStatus, 'running'>
+        tokens?: Tokens | null
+        costUsd?: number | null
+        sessionId?: string | null
+        resumeAt?: string | null
+        error?: string | null
+    },
+): void {
+    db.query(
+        `UPDATE agent_runs SET ended_at = ?, status = ?, input_tokens = ?, output_tokens = ?,
+            cached_tokens = ?, cost_usd = ?, session_id = ?, resume_at = ?, error = ? WHERE id = ?`,
+    ).run(
+        end.at,
+        end.status,
+        end.tokens?.input ?? null,
+        end.tokens?.output ?? null,
+        end.tokens?.cached ?? null,
+        end.costUsd ?? null,
+        end.sessionId ?? null,
+        end.resumeAt ?? null,
+        end.error ?? null,
+        id,
+    )
+}
+
+export async function runRecorded<T>(
+    env: FixEnv,
+    subject: RunSubject,
+    request: RunRequest,
+): Promise<AgentResult<T>> {
+    const { db, ctx } = env
+    const engine = env.engine ?? claudeEngine(ctx, { bin: env.claudeBin })
+    const id = startAgentRun(db, {
+        ...subject,
+        engine: engine.id,
+        model: request.model,
+        at: ctx.now().toISOString(),
+    })
+    const now = (): string => ctx.now().toISOString()
+    try {
+        const result = await runAgent<T>(
+            ctx,
+            { ...(env.signal ? { signal: env.signal } : {}), ...request },
+            engine,
+        )
+        endAgentRun(db, id, {
+            at: now(),
+            status:
+                result.ok ? 'done'
+                : result.limited ? 'limited'
+                : env.signal?.aborted ? 'stopped'
+                : 'failed',
+            tokens: result.done.tokens,
+            costUsd: result.done.costUsd,
+            sessionId: result.sessionId,
+            resumeAt: result.limitResetAt,
+            error: result.error,
+        })
+        return result
+    } catch (error) {
+        endAgentRun(db, id, {
+            at: now(),
+            status: 'failed',
+            error: error instanceof Error ? error.message : String(error),
+        })
+        throw error
+    }
+}
