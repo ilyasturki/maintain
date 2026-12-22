@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
+import { git } from './kit.ts'
 import { join } from 'node:path'
 import { listAttempts } from '../src/core/attempts.ts'
 import type { Detector } from '../src/core/detector.ts'
@@ -69,7 +70,7 @@ test('a package whose new version has its own advisory is updated again to the n
     const names = proofNames(w.db, id).map((p) => p.name)
     expect(names).toContain('retarget')
     const branch = listAttempts(w.db, id)[0]?.branch
-    expect(w.repo.git('show', `${branch}:VERSION`).trim()).toBe('4.18.1')
+    expect(git(w.kept(), 'show', `${branch}:VERSION`).trim()).toBe('4.18.1')
 })
 
 test('a second miss stops with the reason in plain words and leaves the finding open', async () => {

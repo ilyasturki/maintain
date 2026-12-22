@@ -1,12 +1,13 @@
 import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
-import { isCopy, refreshCopy } from '../core/copies.ts'
+import { isCopy } from '../core/copies.ts'
 import type { ExecResult } from '../core/ctx.ts'
 import { discard } from '../core/discard.ts'
 import type { Finding } from '../core/finding.ts'
 import { safeGit } from '../core/git.ts'
 import { outputPatterns } from '../core/outputs.ts'
-import type { App } from '../core/registry.ts'
+import { adopt, refreshApp } from '../core/online.ts'
+import { type App, listApps } from '../core/registry.ts'
 import { ENDINGS } from './endings.ts'
 import { FixError, type FixEnv } from './env.ts'
 import { layTree } from './folder.ts'
@@ -154,12 +155,35 @@ const FETCH = [
     '--',
 ]
 
+// The app is moved, in place, to the copy of what is online: every later read of `app.path` goes there.
+async function lookOnline(env: FixEnv, app: App, look: boolean): Promise<void> {
+    const stored = () => listApps(env.db).find((a) => a.id === app.id)
+    const before = stored()
+    const adopted = await adopt(env.db, env.ctx, env.home, app)
+    if (!adopted)
+        throw new FixError(
+            'no copy of what is online could be made',
+            ENDINGS.unreachable,
+        )
+    if (!isCopy(env.home, adopted.path)) return
+    const problem = await refreshApp(env.db, env.ctx, adopted)
+    if (!look && (problem === 'gone' || problem === 'empty'))
+        throw new FixError(`the app online is ${problem}`, ENDINGS.gone)
+    const now = stored()
+    if (!now || !before) return
+    // A finding may aim at another branch than the app's own: that one is kept.
+    if (app.defaultBranch === before.defaultBranch)
+        app.defaultBranch = now.defaultBranch
+    app.path = now.path
+}
+
 export async function syncClone(
     env: FixEnv,
     app: App,
     dir = workDir(env, app),
+    { look = false }: { look?: boolean } = {},
 ): Promise<{ dir: string; baseRef: string }> {
-    if (isCopy(env.home, app.path)) await refreshCopy(env.ctx, app)
+    await lookOnline(env, app, look)
     await openVault(env, app, dir)
     await gitOut(env, dir, [
         ...FETCH,
@@ -173,15 +197,22 @@ export async function syncClone(
             url,
             '+refs/heads/*:refs/remotes/upstream/*',
         ])
-        if (fetched.code !== 0)
+        if (fetched.code !== 0 && !look)
             throw new FixError(
                 `git fetch upstream failed: ${fetched.stderr.trim().slice(0, 400)}`,
                 ENDINGS.unreachable,
             )
         const online = `upstream/${app.defaultBranch}`
-        if (await commitOf(env, dir, online)) {
-            await packHistory(env, dir)
-            return { dir, baseRef: online }
+        const there = await commitOf(env, dir, online)
+        if (!there && !look)
+            throw new FixError(
+                `${app.defaultBranch} is not online`,
+                ENDINGS.gone,
+            )
+        await packHistory(env, dir)
+        return {
+            dir,
+            baseRef: there ? online : `origin/${app.defaultBranch}`,
         }
     }
     await packHistory(env, dir)

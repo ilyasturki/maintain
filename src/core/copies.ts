@@ -22,7 +22,10 @@ const choosingDir = (home: string): string => join(home, 'choosing')
 
 export const copiesDir = (home: string): string => join(home, 'apps')
 
-const real = (path: string): string => {
+export const isChosen = (home: string, path: string): boolean =>
+    path.startsWith(`${real(choosingDir(home))}/`)
+
+export const real = (path: string): string => {
     try {
         return realpathSync(path)
     } catch {
@@ -83,7 +86,7 @@ export function parseAddress(given: string): Address {
     return { url, name, github: repo }
 }
 
-const originOf = (ctx: Ctx, path: string): Promise<string | null> =>
+export const originOf = (ctx: Ctx, path: string): Promise<string | null> =>
     safeGitOut(ctx, path, ['remote', 'get-url', 'origin'])
 
 async function existing(
@@ -105,7 +108,7 @@ async function existing(
 
 const queues = new Map<string, Promise<unknown>>()
 
-function inTurn<T>(key: string, run: () => Promise<T>): Promise<T> {
+export function inTurn<T>(key: string, run: () => Promise<T>): Promise<T> {
     const next = (queues.get(key) ?? Promise.resolve()).then(run, run)
     queues.set(
         key,
@@ -114,18 +117,15 @@ function inTurn<T>(key: string, run: () => Promise<T>): Promise<T> {
     return next
 }
 
-async function clone(
+export type NotCopied = { why: 'failed' | 'slow' | 'empty'; detail: string }
+
+export async function makeCopy(
     ctx: Ctx,
-    address: Address,
+    url: string,
     target: string,
-): Promise<void> {
+): Promise<NotCopied | null> {
     const partial = `${target}.partial`
     await rm(partial, { recursive: true, force: true })
-    const failed = async (detail: string, sentence: string): Promise<never> => {
-        await rm(partial, { recursive: true, force: true })
-        ctx.log('warn', `copy of ${address.name}: ${detail}`)
-        throw new UsageError(sentence)
-    }
     const result = await safeGit(
         ctx,
         dirname(target),
@@ -136,22 +136,41 @@ async function clone(
             'core.symlinks=false',
             '--no-recurse-submodules',
             '--',
-            address.url,
+            url,
             partial,
         ],
         { credentials: true, timeoutMs: CLONE_MS },
     )
-    if (result.code !== 0)
-        await failed(
-            (result.stderr || result.stdout).trim().slice(0, 400),
-            'This app could not be copied. Check the address, and that this computer is signed in to it. Nothing was changed',
-        )
-    if (
-        (await safeGitOut(ctx, partial, ['rev-parse', '--verify', 'HEAD']))
-        === null
+    const failed =
+        result.code !== 0 ?
+            {
+                why: result.timedOut ? ('slow' as const) : ('failed' as const),
+                detail: (result.stderr || result.stdout).trim().slice(0, 400),
+            }
+        : (
+            (await safeGitOut(ctx, partial, ['rev-parse', '--verify', 'HEAD']))
+            === null
+        ) ?
+            { why: 'empty' as const, detail: 'no commit' }
+        :   null
+    if (failed) await rm(partial, { recursive: true, force: true })
+    else await rename(partial, target)
+    return failed
+}
+
+async function clone(
+    ctx: Ctx,
+    address: Address,
+    target: string,
+): Promise<void> {
+    const failed = await makeCopy(ctx, address.url, target)
+    if (!failed) return
+    ctx.log('warn', `copy of ${address.name}: ${failed.detail}`)
+    throw new UsageError(
+        failed.why === 'empty' ?
+            'There is nothing in this app yet'
+        :   'This app could not be copied. Check the address, and that this computer is signed in to it. Nothing was changed',
     )
-        await failed('no commit', 'There is nothing in this app yet')
-    await rename(partial, target)
 }
 
 const slugOf = (address: Address): string =>
@@ -229,30 +248,4 @@ export async function guessAddress(db: Db, ctx: Ctx, app: App): Promise<App> {
         app.remote ? await remoteHomepage(ctx, app.remote) : undefined
     const url = await guessUrl(ctx, app.path, homepage)
     return url ? setUrl(db, app, url) : app
-}
-
-// Best effort: offline, the work goes on with what was last fetched.
-export function refreshCopy(ctx: Ctx, app: App): Promise<void> {
-    return inTurn(app.path, async () => {
-        const run = (args: string[]) =>
-            safeGit(ctx, app.path, args, {
-                credentials: true,
-                timeoutMs: 120_000,
-            })
-        const fetched = await run(['fetch', '-q', '--prune', 'origin'])
-        const reset =
-            fetched.code === 0 ?
-                await run([
-                    'reset',
-                    '--hard',
-                    '-q',
-                    `origin/${app.defaultBranch}`,
-                ])
-            :   fetched
-        if (reset.code !== 0)
-            ctx.log(
-                'warn',
-                `${app.id}: its copy could not be updated: ${reset.stderr.trim().slice(0, 200)}`,
-            )
-    })
 }

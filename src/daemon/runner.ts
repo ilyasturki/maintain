@@ -1,6 +1,7 @@
 import { IDLE_REFRESH_MS, tryRefresh } from '../agent/allowance.ts'
 import { loadGlobalSettings } from './global.ts'
 import { isGloballyPaused, setMeta } from '../core/meta.ts'
+import { onlineState } from '../core/online.ts'
 import { type App, listApps } from '../core/registry.ts'
 import { isPaused } from '../fix/eligibility.ts'
 import { describeQueue } from '../fix/phase.ts'
@@ -113,7 +114,8 @@ export function startRunner(options: RunnerOptions): Runner {
         const queue = await processQueue(ctx, {
             ...fixEnv,
             app: app.id,
-            max: 1,
+            // Nothing is started while nothing can be sent.
+            max: onlineState(db, app.id)?.problem ? 0 : 1,
         })
         // A shutdown fails what it interrupts: the intent stays for the next start.
         if (!stop.aborted)

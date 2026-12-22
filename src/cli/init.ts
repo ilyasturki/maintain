@@ -244,11 +244,12 @@ export async function runInit(
         const { app } = await addApp(db, ctx, candidate.path)
         if (candidate.tier !== app.tier) setTier(db, ctx, app, candidate.tier)
     }
-    const apps = listApps(db).filter(
-        (a) =>
-            selected.some((c) => c.path === a.path)
-            || found.alreadyAdded.includes(a.path),
+    const chosen = new Set(
+        [...selected.map((c) => c.path), ...found.alreadyAdded].map(
+            (path) => findApp(db, path)?.id,
+        ),
     )
+    let apps = listApps(db).filter((a) => chosen.has(a.id))
     say(
         `  ${selected.length} added, ${found.alreadyAdded.length} already known`,
     )
@@ -266,7 +267,12 @@ export async function runInit(
             if (level === 'error') ctx.log(level, message)
         },
     }
-    const runs = await scan(db, quiet, apps, { detectors: DETECTORS })
+    const runs = await scan(db, quiet, apps, {
+        detectors: DETECTORS,
+        home: env.home,
+    })
+    // The first look moves an app with a place online to a copy of it.
+    apps = listApps(db).filter((a) => chosen.has(a.id))
     const failed = runs.filter((r) => !r.ok || r.skipped).length
     const total = runs.reduce((sum, r) => sum + r.found, 0)
     say(`  ${plural(total, 'finding')} on ${plural(apps.length, 'app')}`)

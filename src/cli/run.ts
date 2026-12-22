@@ -552,6 +552,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                     const runs = await scan(db, io.ctx, apps, {
                         detectors: DETECTORS,
                         watchers: watcher ? [watcher as Watcher] : undefined,
+                        home: homeDir(io.env),
                     })
                     print({ runs }, () => {
                         if (runs.length === 0) return 'nothing to scan'

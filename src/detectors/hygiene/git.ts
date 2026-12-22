@@ -7,7 +7,11 @@ export async function git(
     app: App,
     args: string[],
 ): Promise<string | null> {
-    const result = await safeGit(ctx, app.path, args)
+    // The folder someone works in is read, never written: not even its index.
+    const result = await safeGit(ctx, app.path, [
+        '--no-optional-locks',
+        ...args,
+    ])
     return result.code === 0 ? result.stdout : null
 }
 

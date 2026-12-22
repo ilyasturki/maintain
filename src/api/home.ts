@@ -7,6 +7,7 @@ import { getChange, openQuestion } from '../core/changes.ts'
 import { UserError } from '../core/errors.ts'
 import { type Finding, getFinding } from '../core/finding.ts'
 import { getMeta, isGloballyPaused, setMeta } from '../core/meta.ts'
+import { type Lost, onlineState, ownWorkWaiting } from '../core/online.ts'
 import { type App, listApps } from '../core/registry.ts'
 import { SCANS_WAITING_KEY } from '../daemon/runner.ts'
 import { dueRows } from '../daemon/scan-phase.ts'
@@ -273,6 +274,13 @@ function nextOf(
     looks: Map<string, string>,
 ): NextItem | null {
     if (!app.focus || isPausedNow(env, app) || !outlook.running) return null
+    const lost = onlineState(env.db, app.id)
+    if (lost?.problem)
+        return {
+            at: lost.retryAt,
+            projectId: app.id,
+            sentence: `Try to reach ${app.name} again`,
+        }
     const queue = queueOf(env, outlook, app)
     const named = (change: Queued, at: string | null): NextItem => ({
         at,
@@ -382,6 +390,8 @@ function saysOf(
                 `Paused by you ${whenIn(env).since(app.pausedAt, time)}.`
             :   'Paused by you.'
     if (!app.focus) return null
+    const lost = now ? null : lostLine(env, outlook, app)
+    if (lost) return lost
     if (!outlook.running) return `It goes on once ${BRAND} is started.`
     if (now) return ended(now.what)
     const trouble = notStarted(env, app) ?? broken(env, app)
@@ -390,6 +400,46 @@ function saysOf(
     return look && RUNS_DRY.has(line) ?
             `Resting. It looks again ${whenIn(env).at(look, time)}.`
         :   ended(line)
+}
+
+const LOST: Record<Lost, string> = {
+    unreachable: 'Your app online could not be reached.',
+    slow: 'Your app is very large and was not copied in the time it has.',
+    gone: 'The main version of your app is no longer where it is kept online.',
+    empty: 'Nothing of your app is online yet.',
+}
+
+function lostLine(env: QueryEnv, outlook: Outlook, app: App): string | null {
+    const state = onlineState(env.db, app.id)
+    if (!state?.problem) return null
+    const { retryAt } = state
+    const again =
+        !outlook.running ? `once ${BRAND} is running`
+        : retryAt && retryAt > env.ctx.now().toISOString() ?
+            whenIn(env).at(retryAt, env.ctx.now().getTime())
+        :   'shortly'
+    return `${LOST[state.problem]} Nothing is sent; it tries again ${again}.`
+}
+
+const NOTED = {
+    renamed:
+        'The main version of your app got a new name online; the agent follows it.',
+    rewritten:
+        'The history of your app online was rewritten; the agent works on what is there now.',
+}
+
+export const OWN_WAITING =
+    'Your own copy has work that is not online yet; the agent works on what is online.'
+
+async function notesOf(env: QueryEnv, app: App): Promise<string[]> {
+    const state = onlineState(env.db, app.id)
+    const recent =
+        state?.notedAt
+        && env.ctx.now().getTime() - Date.parse(state.notedAt) < 3 * DAY
+    return [
+        ...((await ownWorkWaiting(env.db, env.ctx, app)) ? [OWN_WAITING] : []),
+        ...(recent && state.note ? [NOTED[state.note]] : []),
+    ]
 }
 
 function cardOf(
@@ -423,6 +473,7 @@ function cardOf(
         state === 'paused' ? 'Paused by you'
         : state === 'new' ? 'Choose what to do with this app'
         : state === 'working' ? (now?.what ?? '')
+        : lostLine(env, outlook, app) ? (lostLine(env, outlook, app) as string)
         : state === 'calling' ? calling()
         : (notStarted(env, app)
             ?? broken(env, app)
@@ -701,10 +752,12 @@ export async function projectOf(env: QueryEnv, id: string): Promise<Project> {
                 ),
             ),
         needsSetting: startState(env.db, app.id)?.trouble?.setting ?? null,
+        notes: await notesOf(env, app),
         trouble:
-            startState(env.db, app.id)?.trouble?.setting ?
+            lostLine(env, outlook, app)
+            ?? (startState(env.db, app.id)?.trouble?.setting ?
                 null
-            :   (notStarted(env, app) ?? broken(env, app)),
+            :   (notStarted(env, app) ?? broken(env, app))),
         settings: Object.keys(settingsOf(env.home, app.id)),
         done: doneSince(env, outlook, '', app.id),
         next: nextOf(env, outlook, app, looks),

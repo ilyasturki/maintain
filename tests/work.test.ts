@@ -1,6 +1,7 @@
 import { jobPrompt } from '../src/jobs/agent.ts'
 import { reviewPrompt } from '../src/review/prompts.ts'
 import { afterEach, expect, test } from 'bun:test'
+import { git } from './kit.ts'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { listAttempts } from '../src/core/attempts.ts'
@@ -153,7 +154,7 @@ test('a question keeps the work, and its answer resumes it', async () => {
     expect(second?.prompt).toContain('Answer: Green')
     expect(second?.prompt).toContain('You already worked on this')
     const branch = getFinding(w.db, id)?.branch
-    expect(w.repo.git('show', `${branch}:theme.css`)).toBe('half\ngreen')
+    expect(git(w.kept(), 'show', `${branch}:theme.css`)).toBe('half\ngreen')
 })
 
 test('a question is still asked when the work cannot be taken', async () => {

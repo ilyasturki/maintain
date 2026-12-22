@@ -1,3 +1,4 @@
+import { isCopy } from './copies.ts'
 import type { Ctx } from './ctx.ts'
 import type { Db } from './db.ts'
 import type { Detector, Known } from './detector.ts'
@@ -10,13 +11,16 @@ import {
 } from './finding.ts'
 import { safeGit } from './git.ts'
 import { keepInside } from './inside.ts'
-import type { App } from './registry.ts'
+import { adopt, savedOnly } from './online.ts'
+import { type App, ownFolder } from './registry.ts'
 import { FIXES, SEVERITIES, type Watcher } from './types.ts'
 
 export type ScanOptions = {
     detectors: Detector[]
     watchers?: Watcher[]
     timeoutMs?: number
+    // With it, the app is looked at as it is online, or as it was last saved; without, `app.path` is read as it is.
+    home?: string
 }
 
 export type RunSummary = {
@@ -84,6 +88,23 @@ function withTimeout<T>(
     return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
 }
 
+async function seenApp(
+    db: Db,
+    ctx: Ctx,
+    home: string | undefined,
+    app: App,
+): Promise<App | null> {
+    if (!home) return app
+    const adopted = await adopt(db, ctx, home, app)
+    if (!adopted || isCopy(home, adopted.path)) return adopted
+    try {
+        return await savedOnly(ctx, home, adopted)
+    } catch (error) {
+        ctx.log('warn', `${app.id}: ${(error as Error).message.slice(0, 200)}`)
+        return null
+    }
+}
+
 export async function scan(
     db: Db,
     ctx: Ctx,
@@ -91,7 +112,11 @@ export async function scan(
     options: ScanOptions,
 ): Promise<RunSummary[]> {
     const summaries: RunSummary[] = []
-    for (const app of apps) {
+    for (const given of apps) {
+        const app = await seenApp(db, ctx, options.home, given)
+        if (!app) continue
+        // What is about the folder someone works in is asked of that folder.
+        const own = ownFolder(db, app.id) ?? given.path
         const inApp = keepInside(ctx, app.path)
         let quiet: boolean | undefined
         for (const detector of options.detectors) {
@@ -110,7 +135,9 @@ export async function scan(
                 await runDetector(
                     db,
                     ctx,
-                    app,
+                    detector.watcher === 'hygiene' ?
+                        { ...app, path: own }
+                    :   app,
                     detector,
                     options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
                     quiet,

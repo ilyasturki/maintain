@@ -1,10 +1,11 @@
-import { isCopy, refreshCopy } from '../core/copies.ts'
+import { isCopy } from '../core/copies.ts'
 import type { Ctx } from '../core/ctx.ts'
 import type { Db } from '../core/db.ts'
 import type { Detector } from '../core/detector.ts'
 import { ConfigError } from '../core/errors.ts'
 import { resolvePolicy } from '../core/policy.ts'
 import { type App, listApps } from '../core/registry.ts'
+import { adopt, onlineState, refreshApp } from '../core/online.ts'
 import { scan } from '../core/scan.ts'
 import {
     type Effective,
@@ -172,8 +173,15 @@ export const scanPhase: Phase = {
         const global = await loadGlobalSettings(ctx, configDir)
         const did: string[] = []
         const guarded = withoutNix({ ...ctx, configDir, scheduled: true })
-        for (const app of listApps(db)) {
+        for (const listed of listApps(db)) {
             if (stop()) break
+            // Switched before its settings are read: those are read as online too.
+            const app = await adopt(db, ctx, home, listed)
+            if (!app) continue
+            const lost = onlineState(db, app.id)
+            const tryAgain =
+                lost?.problem && (lost.retryAt ?? '') <= ctx.now().toISOString()
+            if (tryAgain) await refreshApp(db, ctx, app)
             const plan = await planApp(ctx, app, configDir, global, detectors)
             await recordConfigState(db, ctx, app, plan.due.configError)
             await recordOverreach(db, ctx, app, plan.overreach)
@@ -186,8 +194,9 @@ export const scanPhase: Phase = {
                 runs: recentRuns(db, app.id),
                 now: ctx.now(),
             }).filter((row) => row.due || (lookNow && row.nextRun !== null))
-            if (dueNow.length > 0 && isCopy(home, app.path))
-                await refreshCopy(ctx, app)
+            // A copy that cannot be brought up to date waits for its retry; the last one is looked at.
+            if (dueNow.length > 0 && !lost?.problem && isCopy(home, app.path))
+                await refreshApp(db, ctx, app)
             for (const row of dueNow) {
                 if (stop()) break
                 const enabled = detectors.filter(
@@ -199,6 +208,7 @@ export const scanPhase: Phase = {
                 const runs = await scan(db, guarded, [app], {
                     detectors: enabled,
                     watchers: [row.watcher],
+                    home,
                 })
                 const failed = runs.filter((r) => !r.ok).length
                 did.push(

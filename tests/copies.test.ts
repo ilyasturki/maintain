@@ -1,12 +1,8 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'bun:test'
-import {
-    addCopy,
-    copyToChoose,
-    parseAddress,
-    refreshCopy,
-} from '../src/core/copies.ts'
+import { addCopy, copyToChoose, parseAddress } from '../src/core/copies.ts'
+import { refreshApp } from '../src/core/online.ts'
 import { realCtx } from '../src/core/ctx.ts'
 import { openDb } from '../src/core/db.ts'
 import { listApps } from '../src/core/registry.ts'
@@ -69,7 +65,7 @@ test('adding an address makes one copy of the tool, kept up to date', async () =
 
     repo.commit('feat: more', { 'more.txt': 'more' })
     repo.git('push', '-q', 'origin', 'main')
-    await refreshCopy(ctx, first.app)
+    await refreshApp(db, ctx, first.app)
     expect(readFileSync(join(first.app.path, 'more.txt'), 'utf8')).toBe('more')
     expect(git(first.app.path, 'status', '--porcelain')).toBe('')
 })

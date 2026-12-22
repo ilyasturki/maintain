@@ -594,7 +594,7 @@ test('an approved idea is built on its own branch and ends proposed, never merge
     const finding = getFinding(w.db, id)
     expect(finding?.state).toBe('proposed')
     expect(finding?.branch).toBe(`maintain/idea-${id.slice(0, 8)}`)
-    expect(branches(w.repo.path)).toEqual([`maintain/idea-${id.slice(0, 8)}`])
+    expect(branches(w.kept())).toEqual([`maintain/idea-${id.slice(0, 8)}`])
     expect(git(w.repo.path, 'rev-parse', 'main')).toBe(mainBefore)
     const names = proofNames(w.db, id).map((p) => p.name)
     expect(names).toEqual(
@@ -624,7 +624,7 @@ test('an approved idea is built on its own branch and ends proposed, never merge
         'something new goes online alone only with full freedom',
     )
     const subject = git(
-        w.repo.path,
+        w.kept(),
         'log',
         '-1',
         '--format=%s',
@@ -647,7 +647,7 @@ test('a build that breaks the gates is refused and leaves nothing behind', async
         expect.arrayContaining(['gate:paths', 'gate:tests-kept']),
     )
     expect(getFinding(w.db, id)?.state).not.toBe('proposed')
-    expect(branches(w.repo.path)).toEqual([])
+    expect(branches(w.kept())).toEqual([])
 })
 
 test('the build diff cap is configurable', async () => {
@@ -668,7 +668,7 @@ test('a build that stops for a decision lands in needs you', async () => {
     setIntent(w.db, id, 'approve', { actor: 'user', now: w.clock.at })
     await processIntent(w.env, id)
     expect(getFinding(w.db, id)?.state).toBe('needs_you')
-    expect(branches(w.repo.path)).toEqual([])
+    expect(branches(w.kept())).toEqual([])
 })
 
 test('a security problem found by the review is queued by itself for the job that repairs, and still waits for the owner', async () => {
@@ -698,7 +698,7 @@ test('a security finding is fixed by the normal agent path and is only proposed'
     const result = await processIntent(w.env, id)
     expect(result.status).toBe('done')
     expect(getFinding(w.db, id)?.state).toBe('proposed')
-    expect(branches(w.repo.path)).toHaveLength(1)
+    expect(branches(w.kept())).toHaveLength(1)
     expect(w.online('src/server.ts')).not.toContain('// guarded')
 })
 

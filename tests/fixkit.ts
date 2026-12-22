@@ -11,7 +11,7 @@ import { type Db, openHome } from '../src/core/db.ts'
 import type { Detector } from '../src/core/detector.ts'
 import type { Recipe } from '../src/core/recipe.ts'
 import type { Mode } from '../src/core/types.ts'
-import { addApp, setMode, type App } from '../src/core/registry.ts'
+import { addApp, setMode, type App, listApps } from '../src/core/registry.ts'
 import { scan } from '../src/core/scan.ts'
 import type { FixEnv } from '../src/fix/env.ts'
 import { type Home, type Repo, git, makeHome, makeRepo } from './kit.ts'
@@ -155,6 +155,8 @@ export type World = {
     scanAll(): Promise<void>
     findingId(detector?: string): string
     owner(): string
+    // Where the tool keeps what it prepared: its own copy, never the owner's folder.
+    kept(): string
     online(file: string, branch?: string): string
     cleanup(): void
 }
@@ -287,6 +289,10 @@ cat "$d/$mode.json"
         },
         owner() {
             return snapshot(repo.path)
+        },
+        kept() {
+            const now = listApps(db).find((a) => a.id === added.id)
+            return (now ?? added).path
         },
         online(file, branch = 'main') {
             return git(repo.remotePath as string, 'show', `${branch}:${file}`)

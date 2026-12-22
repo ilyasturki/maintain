@@ -67,7 +67,7 @@ async function checkStart(env: FixEnv, app: App): Promise<void> {
     const at = env.ctx.now().toISOString()
     const known = startState(env.db, app.id)
     const dir = join(env.home, 'desks', 'start', app.id)
-    const { baseRef } = await syncClone(env, app, dir)
+    const { baseRef } = await syncClone(env, app, dir, { look: true })
     const sha = await commitOf(env, dir, baseRef)
     if (!sha) return
     const settings = settingsOf(env.home, app.id)

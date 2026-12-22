@@ -266,7 +266,9 @@ export async function runReview(
                 if (own.code !== 0) throw new Error(own.stderr.trim())
                 head = own.stdout.trim()
             } else {
-                const { baseRef } = await syncClone(env, app, dir)
+                const { baseRef } = await syncClone(env, app, dir, {
+                    look: true,
+                })
                 head = await gitOut(env, dir, [
                     'rev-parse',
                     '--verify',

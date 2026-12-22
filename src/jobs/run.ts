@@ -296,7 +296,7 @@ async function prepare(
     runs: boolean,
 ): Promise<{ dir: string; still: string; head: string }> {
     const dir = jobsClone(env, app)
-    const { baseRef } = await syncClone(env, app, dir)
+    const { baseRef } = await syncClone(env, app, dir, { look: true })
     const head = await gitOut(env, dir, [
         'rev-parse',
         '--verify',

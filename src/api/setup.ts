@@ -14,7 +14,10 @@ import {
     forgetChosen,
     guessAddress,
     isAddress,
+    isChosen,
+    isCopy,
 } from '../core/copies.ts'
+import { adopt, lookDir, refreshApp } from '../core/online.ts'
 import { safeGitOut } from '../core/git.ts'
 import { isGloballyPaused } from '../core/meta.ts'
 import {
@@ -88,6 +91,17 @@ type Seen = {
     noChecks: boolean
     securityChecked: boolean
     unscanned: boolean
+    // It has a place online that did not answer, so nothing of it was read.
+    unread?: boolean
+}
+
+const NOTHING_SEEN: Seen = {
+    lanes: {},
+    yours: 0,
+    noChecks: false,
+    securityChecked: false,
+    unscanned: false,
+    unread: true,
 }
 
 // A folder nobody looked at yet is scanned into a database that is thrown away.
@@ -105,10 +119,23 @@ async function lookAt(env: QueryEnv, path: string): Promise<Seen> {
     try {
         const ctx = { ...env.ctx, log: () => {} }
         const { app: fresh } = await addApp(db, ctx, path)
+        const home = lookDir(env.home, path)
+        // The copy made to choose from an address is already what is online.
+        const seen =
+            isChosen(env.home, fresh.path) ? fresh : (
+                await adopt(db, ctx, home, fresh)
+            )
+        const lost =
+            seen && isCopy(home, seen.path) ?
+                await refreshApp(db, ctx, seen)
+            :   null
+        if (!seen || lost === 'gone' || lost === 'empty')
+            return { ...NOTHING_SEEN }
         await scan(db, ctx, [fresh], {
             detectors: env.detectors ?? DETECTORS,
             watchers: PLANNED,
             timeoutMs: 60_000,
+            home,
         })
         return seenIn(db, fresh.id)
     } finally {
@@ -164,9 +191,16 @@ const say = (kind: PlanSentence['kind'], sentence: string): PlanSentence => ({
 
 function sentencesFor(
     focus: Focus,
-    { lanes, yours, noChecks, securityChecked, unscanned }: Seen,
+    { lanes, yours, noChecks, securityChecked, unscanned, unread }: Seen,
     hasBlocks: boolean,
 ): PlanSentence[] {
+    if (unread)
+        return [
+            say(
+                'look',
+                'Look at your app once it can be reached online: it did not answer just now',
+            ),
+        ]
     const holes = lanes.security?.length ?? 0
     const broken = lanes.breakage?.length ?? 0
     const updates = lanes.update ?? []

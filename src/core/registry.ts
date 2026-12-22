@@ -6,6 +6,7 @@ import { safeGitOut } from './git.ts'
 import type { Db } from './db.ts'
 import { ConfigError, UsageError, UserError } from './errors.ts'
 import { recordEvent } from './events.ts'
+import { getMeta, setMeta } from './meta.ts'
 import { TransitionError } from './finding.ts'
 import { freedomOfMode, modeOfFreedom } from './focus.ts'
 import { resolvePolicy } from './policy.ts'
@@ -72,12 +73,20 @@ export function listApps(db: Db): App[] {
         .map(toApp)
 }
 
+export const folderKey = (appId: string): string => `folder:${appId}`
+
+// The folder someone works in, for an app that is looked at in a copy of what is online.
+export const ownFolder = (db: Db, appId: string): string | null =>
+    getMeta(db, folderKey(appId))
+
 export function findApp(db: Db, idOrPath: string): App | null {
+    const path = resolve(idOrPath)
     const row = db
-        .query<Row, [string, string]>(
-            `SELECT ${ROW} FROM apps WHERE lower(id) = lower(?) OR path = ?`,
+        .query<Row, [string, string, string]>(
+            `SELECT ${ROW} FROM apps WHERE lower(id) = lower(?) OR path = ?
+             OR id IN (SELECT substr(key, 8) FROM meta WHERE key LIKE 'folder:%' AND value = ?)`,
         )
-        .get(idOrPath, resolve(idOrPath))
+        .get(idOrPath, path, path)
     return row ? toApp(row) : null
 }
 
@@ -259,6 +268,8 @@ export function removeApp(db: Db, ctx: Ctx, app: App): void {
             detail: { path: app.path },
         })
         db.query('DELETE FROM apps WHERE id = ?').run(app.id)
+        setMeta(db, folderKey(app.id), null)
+        setMeta(db, `online:${app.id}`, null)
     })()
 }
 

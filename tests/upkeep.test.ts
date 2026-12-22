@@ -17,7 +17,7 @@ import { getFinding } from '../src/core/finding.ts'
 import { attemptFix } from '../src/fix/index.ts'
 import { approve } from '../src/fix/intents.ts'
 import { type World, makeWorld } from './fixkit.ts'
-import { makeHome, makeRepo } from './kit.ts'
+import { git, makeHome, makeRepo } from './kit.ts'
 
 let world: World | null = null
 afterEach(() => {
@@ -72,8 +72,13 @@ async function run(recipe: Recipe, detector = group) {
     const result = await attemptFix(world.env, id)
     const branch = listAttempts(world.db, id)[0]?.branch
     const changed = () =>
-        world!.repo
-            .git('diff', '--name-only', `${world!.app.defaultBranch}`, branch!)
+        git(
+            world!.kept(),
+            'diff',
+            '--name-only',
+            world!.app.defaultBranch,
+            branch!,
+        )
             .trim()
             .split('\n')
     return { result, changed, id }

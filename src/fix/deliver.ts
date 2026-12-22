@@ -1,9 +1,11 @@
 import type { Attempt } from '../core/attempts.ts'
 import { patchChange, recordState } from '../core/changes.ts'
-import { isCopy, refreshCopy } from '../core/copies.ts'
+import { existsSync } from 'node:fs'
+import { isCopy } from '../core/copies.ts'
 import type { Finding } from '../core/finding.ts'
 import { DEFAULT_NETWORK_PROBE } from '../core/prod-config.ts'
-import { type App, listApps } from '../core/registry.ts'
+import { refreshApp } from '../core/online.ts'
+import { type App, listApps, ownFolder } from '../core/registry.ts'
 import pkg from '../../package.json' with { type: 'json' }
 import { readDeploys } from '../detectors/prod/deploys.ts'
 import { request } from '../detectors/prod/net.ts'
@@ -65,6 +67,7 @@ async function moveOnto(
     dir: string,
     branch: string,
     base: string,
+    proven: string | null,
 ): Promise<{ tip: string } | { clash: string }> {
     const treeOf = (ref: string): Promise<string> =>
         gitOut(env, dir, ['rev-parse', '--verify', `${ref}^{tree}`])
@@ -74,6 +77,8 @@ async function moveOnto(
         '--topo-order',
         '--no-merges',
         `${base}..${branch}`,
+        // Only the change itself is replayed: what was rewritten online stays gone.
+        ...(proven ? [`^${proven}`] : []),
     ])
     let tip = base
     for (const commit of commits.split('\n').filter(Boolean)) {
@@ -115,6 +120,7 @@ export async function deliver(
     attempt: Attempt,
 ): Promise<Delivered> {
     let last = ''
+    let from = attempt.baseSha
     for (let round = 0; round < ROUNDS; round++) {
         const { dir, baseRef } = await syncClone(env, app)
         const base = await gitOut(env, dir, ['rev-parse', baseRef])
@@ -127,7 +133,7 @@ export async function deliver(
                 place: baseRef.startsWith('upstream/') ? 'sent' : 'saved',
             }
         if (!(await contains(env, dir, branch, base))) {
-            const moved = await moveOnto(env, dir, branch, base)
+            const moved = await moveOnto(env, dir, branch, base, from)
             if ('clash' in moved)
                 return {
                     ok: false,
@@ -145,6 +151,7 @@ export async function deliver(
                 `refs/heads/${branch}`,
                 moved.tip,
             ])
+            from = base
             const again = await reprove(env, finding, app, dir, branch, {
                 ...attempt,
                 baseSha: base,
@@ -172,13 +179,14 @@ async function ownCopyNote(
     sha: string,
     undone: string | null,
 ): Promise<string | null> {
+    let folder = ownFolder(env.db, app.id)
     if (isCopy(env.home, app.path)) {
-        await refreshCopy(env.ctx, app)
-        return null
-    }
+        await refreshApp(env.db, env.ctx, app)
+        if (!folder || !existsSync(folder)) return null
+    } else folder = app.path
     const has = async (commit: string): Promise<boolean> =>
         (
-            await readOwner(env, app.path, [
+            await readOwner(env, folder, [
                 'merge-base',
                 '--is-ancestor',
                 commit,

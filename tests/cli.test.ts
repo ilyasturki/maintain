@@ -73,6 +73,7 @@ test('add, scan, status, findings, show and log work end to end on a temp repo',
         ).events
         expect(log.map((e: { action: string }) => e.action)).toEqual([
             'app_added',
+            'copy_made',
             'detected',
             'dismissed',
             'open',

@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
+import { git } from './kit.ts'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { listAttempts } from '../src/core/attempts.ts'
@@ -134,7 +135,7 @@ test('a recipe fix on a side app is sent alone to the remote default branch', as
     expect(w.online('VERSION')).toBe('1.0.1')
     expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.0')
     expect(w.repo.git('status', '--porcelain')).toBe('')
-    expect(branches(w.repo.path)).toEqual([])
+    expect(branches(w.kept())).toEqual([])
     const names = proofNames(w.db, id).map((p) => p.name)
     expect(names).toEqual([
         'baseline',
@@ -159,7 +160,7 @@ test('a proposed fix waits, and approve merges it through the same checks', asyn
     expect(getFinding(w.db, id)?.state).toBe('proposed')
     expect(w.online('VERSION')).toBe('1.0.0')
     const branch = getFinding(w.db, id)?.branch as string
-    expect(branches(w.repo.path)).toEqual([branch])
+    expect(branches(w.kept())).toEqual([branch])
     patchChange(w.db, id, { failure: 'It could not go online.' })
     setIntent(w.db, id, 'approve', { actor: 'user', now: w.ctx.now() })
     const approved = await processIntent(w.env, id)
@@ -168,7 +169,7 @@ test('a proposed fix waits, and approve merges it through the same checks', asyn
     expect(getFinding(w.db, id)?.state).toBe('merged')
     expect(getFinding(w.db, id)?.mergedAlone).toBe(false)
     expect(w.online('VERSION')).toBe('1.0.1')
-    expect(branches(w.repo.path)).toEqual([])
+    expect(branches(w.kept())).toEqual([])
 })
 
 test('a prod app defaults to auto, and an explicit propose keeps it proposed', async () => {
@@ -288,7 +289,7 @@ test('reject closes the proposal, remembers why and stops retries until a fix in
     const finding = getFinding(w.db, id)
     expect(finding?.state).toBe('open')
     expect(finding?.hold).toBe(true)
-    expect(branches(w.repo.path)).toEqual([])
+    expect(branches(w.kept())).toEqual([])
     const reasons = w.db
         .query<{ detail: string }, [string]>(
             "SELECT detail FROM events WHERE finding_id = ? AND action = 'reject'",
@@ -637,7 +638,7 @@ test('a fix for an update branch is built on that branch and approve merges it t
     const result = await attemptFix(w.env, id)
     expect(result.status).toBe('proposed')
     const base = getFinding(w.db, id)?.branch as string
-    expect(w.repo.git('show', `${base}:VERSION`).trim()).toBe('2.0.0')
+    expect(git(w.kept(), 'show', `${base}:VERSION`).trim()).toBe('2.0.0')
     setIntent(w.db, id, 'approve', { actor: 'user', now: w.ctx.now() })
     expect((await processIntent(w.env, id)).status).toBe('done')
     expect(w.online('VERSION', 'update/packages')).toBe('2.0.0')

@@ -1,5 +1,6 @@
 import { INSIDE_PORT } from '../src/fix/outside.ts'
 import { afterEach, expect, test } from 'bun:test'
+import { refreshApp } from '../src/core/online.ts'
 import { readFileSync } from 'node:fs'
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -406,19 +407,26 @@ test('a job from a repo is refused until trusted, and again after its file chang
     expect(entry.trust).toBe('trusted')
     const outcome = await runJob(w.env, entry, w.app, { manual: true })
     expect(outcome).toMatchObject({ status: 'findings', found: 1 })
-    writeFileSync(
-        join(w.repo.path, '.maintain/jobs/proposed.toml'),
-        'kind = "check"\nevery = "2h"\nrun = ["sh", "{dir}/proposed.sh"]\n',
-    )
+    w.repo.commit('chore: job', {
+        '.maintain/jobs/proposed.toml':
+            'kind = "check"\nevery = "2h"\nrun = ["sh", "{dir}/proposed.sh"]\n',
+    })
+    w.repo.git('push', '-q', 'origin', 'HEAD:main')
+    await refreshApp(w.db, w.ctx, w.app)
     entry = await loaded(w, 'proposed')
     expect(entry.trust).toBe('changed')
     expect((await runJob(w.env, entry, w.app, { manual: true })).status).toBe(
         'refused',
     )
     trust(w.db, w.app.id, 'proposed', entry.job.hash, w.ctx.now())
-    const mismatch = await runJob(w.env, await loaded(w, 'proposed'), w.app, {
-        manual: true,
+    const read = await loaded(w, 'proposed')
+    // What is online moves between the reading and the run.
+    w.repo.commit('chore: job again', {
+        '.maintain/jobs/proposed.toml':
+            'kind = "check"\nevery = "3h"\nrun = ["sh", "{dir}/proposed.sh"]\n',
     })
+    w.repo.git('push', '-q', 'origin', 'HEAD:main')
+    const mismatch = await runJob(w.env, read, w.app, { manual: true })
     expect(mismatch.status).toBe('refused')
     expect(mismatch.reason).toContain('not the one you trusted')
 })

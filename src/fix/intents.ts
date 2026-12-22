@@ -17,7 +17,6 @@ import {
     contains,
     discardBranch,
     fetchFrom,
-    push,
     startBranch,
     syncClone,
     targetApp,
