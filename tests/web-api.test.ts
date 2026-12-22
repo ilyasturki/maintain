@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { Home } from '../src/api/product.ts'
 import { startServer } from '../src/api/server.ts'
 import { fakeCtx } from '../src/core/ctx.ts'
 import { openDb } from '../src/core/db.ts'
@@ -299,5 +300,68 @@ test('the face and the style of the login page are served to anyone, and nothing
     } finally {
         server.stop(true)
         rmSync(ui, { recursive: true })
+    }
+})
+
+test('only the page itself, or a holder of the token, may change anything', async () => {
+    const { server, base } = setup('s3cret')
+    try {
+        const cookie = await sessionCookie(base, 's3cret')
+        const header = { 'x-maintain': '1' }
+        const bearer = { authorization: 'Bearer s3cret' }
+        const pause = async (headers: Record<string, string>) =>
+            (
+                await fetch(`${base}/api/home/pause`, {
+                    method: 'POST',
+                    headers,
+                })
+            ).status
+        const paused = async () =>
+            (
+                (await (
+                    await fetch(`${base}/api/home`, { headers: bearer })
+                ).json()) as Home
+            ).status.paused
+        const refusals: Record<string, string>[] = [
+            { cookie },
+            { cookie, ...header },
+            { cookie, ...header, origin: 'https://evil.example' },
+            { cookie, ...header, origin: 'null' },
+            { cookie, origin: base },
+        ]
+        for (const refused of refusals)
+            expect([refused, await pause(refused)]).toEqual([refused, 403])
+        expect(await pause({ ...header, origin: base })).toBe(401)
+        expect(await pause({ authorization: 'Bearer wrong' })).toBe(401)
+        expect(await paused()).toBe(false)
+        expect(await pause({ cookie, ...header, origin: base })).toBe(200)
+        expect(await paused()).toBe(true)
+        expect(await pause(bearer)).toBe(200)
+    } finally {
+        server.stop(true)
+    }
+})
+
+test('with no token the same rule holds', async () => {
+    const { server, base } = setup(null)
+    try {
+        const pause = async (headers: Record<string, string>) =>
+            (
+                await fetch(`${base}/api/home/pause`, {
+                    method: 'POST',
+                    headers,
+                })
+            ).status
+        const header = { 'x-maintain': '1' }
+        expect(await pause({})).toBe(403)
+        expect(await pause(header)).toBe(403)
+        expect(await pause({ origin: base })).toBe(403)
+        expect(await pause({ ...header, origin: 'https://evil.example' })).toBe(
+            403,
+        )
+        expect(await pause({ authorization: 'Bearer anything' })).toBe(403)
+        expect(await pause({ ...header, origin: base })).toBe(200)
+    } finally {
+        server.stop(true)
     }
 })
