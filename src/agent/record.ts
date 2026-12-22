@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import type { Db } from '../core/db.ts'
 import type { FixEnv } from '../fix/env.ts'
 import type { EngineId, RunRequest, Tokens } from './engine.ts'
+import { narrator } from './narrate.ts'
 import { type AgentResult, runAgent } from './run.ts'
 import { chosenEngine, noteOutcome } from './select.ts'
 
@@ -146,6 +147,11 @@ export async function runRecorded<T>(
     })
     const now = (): string => ctx.now().toISOString()
     const rawPath = rawPathOf(env.home, id)
+    const live = narrator(env, {
+        appId: subject.appId,
+        changeId: subject.changeId ?? null,
+        runId: id,
+    })
     try {
         const onRaw = rawLog(rawPath)
         db.query('UPDATE agent_runs SET raw_path = ? WHERE id = ?').run(
@@ -158,6 +164,10 @@ export async function runRecorded<T>(
                 ...(env.signal ? { signal: env.signal } : {}),
                 ...request,
                 onRaw,
+                onEvent(event) {
+                    live.hear(event)
+                    request.onEvent?.(event)
+                },
                 onSession(sessionId) {
                     db.query(
                         'UPDATE agent_runs SET session_id = ? WHERE id = ?',
@@ -192,5 +202,7 @@ export async function runRecorded<T>(
             error: error instanceof Error ? error.message : String(error),
         })
         throw error
+    } finally {
+        live.close()
     }
 }

@@ -25,6 +25,7 @@ export type RunRequest = {
     // Set exactly when `access` is 'shell'; `cwd` is then an empty folder kept for the whole change.
     hands?: Hands
     resume?: string
+    onEvent?: (event: EngineEvent) => void
     bin?: string
     graceMs?: number
     signal?: AbortSignal

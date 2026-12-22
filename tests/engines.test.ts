@@ -28,7 +28,9 @@ import {
     engineNamed,
     noteOutcome,
 } from '../src/agent/select.ts'
+import { narrator, sentenceOf } from '../src/agent/narrate.ts'
 import { openDb } from '../src/core/db.ts'
+import { runEventsAfter } from '../src/core/live.ts'
 import { DEFAULT_AI } from '../src/core/settings.ts'
 import { FIX_SCHEMA, type JsonSchema } from '../src/agent/schema.ts'
 import {
@@ -383,4 +385,45 @@ test('a claude that drops the plan sign-in is said in plain words until it chang
     expect(before.problem?.sentence).toContain('no longer works on your plan')
     version = '9.0.1'
     expect((await named.status()).signedIn).toBe(true)
+})
+
+const saidOf = (name: string, target: string | null) =>
+    sentenceOf({ type: 'tool', name, target })?.sentence
+
+test('every tool is said in a few plain words from what it touches', () => {
+    expect(saidOf('Read', 'src/routes/login/+page.svelte')).toBe(
+        'Reading the sign-in page',
+    )
+    expect(saidOf('mcp__hands__run', 'bun test tests/cart.test.ts')).toBe(
+        'Running the checks',
+    )
+    expect(saidOf('run', 'npm ci')).toBe('Installing what the app needs')
+    expect(saidOf('mcp__hands__read', 'src/shoppingCart.ts')).toBe(
+        'Reading the shopping cart part',
+    )
+    expect(saidOf('edit', 'package.json')).toBe(
+        'Changing the list of building blocks',
+    )
+    expect(saidOf('Edit', '.github/workflows/merge.ts')).toBe(
+        'Working on the app',
+    )
+    const words = [
+        saidOf('Write', 'a/very_long_file_name_with_many_many_parts_in_it.py'),
+        saidOf('run', 'cat src/api/users.ts'),
+    ].map((sentence) => sentence?.split(' ').length ?? 99)
+    expect(Math.max(...words)).toBeLessThanOrEqual(12)
+})
+
+test('a burst of events gives the page the first and the latest one', () => {
+    const db = openDb(':memory:')
+    const ctx = fakeCtx()
+    const live = narrator({ db, ctx }, { appId: 'a', changeId: null, runId: 1 })
+    live.hear({ type: 'say', text: 'secret thoughts' })
+    for (const target of ['a.ts', 'b.ts', 'c.ts'])
+        live.hear({ type: 'tool', name: 'Read', target })
+    live.close()
+    expect(runEventsAfter(db, 0).map((event) => event.sentence)).toEqual([
+        'Thinking it through',
+        'Reading the c part',
+    ])
 })

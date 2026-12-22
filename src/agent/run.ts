@@ -24,6 +24,7 @@ export async function runAgent<T>(
     let limitResetAt: string | null = null
     let done: DoneEvent | null = null
     for await (const event of engine.run(request)) {
+        request.onEvent?.(event)
         if (event.type === 'started' && event.sessionId)
             request.onSession?.(event.sessionId)
         if (event.type === 'limit' && event.reached) {
