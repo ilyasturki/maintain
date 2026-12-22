@@ -58,6 +58,16 @@
                 :   ''}{run.costUsd === null ?
                     ''
                 :   `, $${run.costUsd.toFixed(2)}`}
+                {#if run.rawUrl}
+                    <a
+                        class="lnk"
+                        href={run.rawUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                    >
+                        Read all it did
+                    </a>
+                {/if}
             </p>
         {/each}
         {#if tech.branch}<p>Branch <code>{tech.branch}</code></p>{/if}

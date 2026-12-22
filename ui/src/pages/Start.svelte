@@ -1,5 +1,6 @@
 <script lang="ts">
     import type {
+        Ai,
         Focus,
         FoundApp,
         Home,
@@ -7,9 +8,18 @@
         Setup,
     } from '../../../src/api/product.ts'
     import { get, post } from '../lib/api.ts'
+    import { Engines } from '../lib/engines.svelte.ts'
     import { START_STEPS, go } from '../lib/router.svelte.ts'
     import { Action, loadHome } from '../lib/store.svelte.ts'
-    import { JOBS, day, engineName, planName, stop } from '../lib/words.ts'
+    import {
+        JOBS,
+        capital,
+        day,
+        engineName,
+        limitLine,
+        planName,
+        stop,
+    } from '../lib/words.ts'
     import Command from '../parts/Command.svelte'
     import Glass from '../parts/Glass.svelte'
 
@@ -70,11 +80,17 @@
         })
     })
 
-    $effect(() => {
-        if (step !== 'ai' || ai.connected) return
-        const timer = setInterval(() => void loadHome().catch(() => {}), 3000)
-        return () => clearInterval(timer)
-    })
+    const engines = new Engines()
+    $effect(() => (step === 'ai' ? engines.watch() : undefined))
+    let wanted = $state<Ai['engine'] | null>(null)
+    let picking = $derived(
+        engines.list?.find((each) =>
+            wanted ? each.engine === wanted : each.chosen,
+        ) ?? null,
+    )
+    const useAi = async (id: Ai['engine']): Promise<void> => {
+        if (await engines.use(id)) go('#/start/app')
+    }
 
     let plan = $state.raw<Plan | null>(null)
     let planError = $state('')
@@ -175,38 +191,58 @@
         <div class="ask">
             {#if shown === 'ai'}
                 <h1 tabindex="-1">Which AI does the work?</h1>
-                {#if ai.connected}
-                    <div class="opt">
-                        <p class="one">
-                            {engine}<small>
-                                {ai.billing === 'key' ?
-                                    'Your API key, paid as you use it'
-                                :   `${planName(ai).replace('your', 'Your')}, nothing more to pay`}{(
-                                    ai.account
-                                ) ?
-                                    `. ${ai.account}`
-                                :   ''}
+                <div class="opt" role="group" aria-label="Your AI">
+                    {#each engines.list ?? [] as each (each.engine)}
+                        <button
+                            aria-pressed={picking === each}
+                            onclick={() => (wanted = each.engine)}
+                        >
+                            {engineName(each)}<small>
+                                {each.connected ?
+                                    (each.billing === 'key' ?
+                                        'Your API key, paid as you use it.'
+                                    :   `${capital(planName(each))}, nothing more to pay.`)
+                                    + (each.account ? ` ${each.account}` : '')
+                                :   stop(
+                                        each.problem?.sentence
+                                            ?? 'Not connected yet',
+                                    )}
                             </small>
-                        </p>
-                    </div>
-                    <p class="small q note">
-                        It works with the account you are signed in to on this
-                        computer, and stops by itself at {ai.stopAtPercent}% of
-                        your week.
+                        </button>
+                    {:else}
+                        <p class="q" role="status">Looking for your AI…</p>
+                    {/each}
+                </div>
+                {#if picking?.connected}
+                    <p class="small q note" role="status">
+                        {picking.note ? stop(picking.note) : ''}
+                        It works with the {picking.billing === 'key' ?
+                            'key set'
+                        :   'account you are signed in to'} on this computer{(
+                            picking.engine === ai.engine
+                        ) ?
+                            `, and ${limitLine(ai)}`
+                        :   ''}.
                     </p>
-                    <a class="btn solid" href="#/start/app">Use {engine}</a>
-                {:else}
-                    <p class="q lead" role="status">
-                        {stop(
-                            ai.problem?.sentence
-                                ?? `${engine} is not connected`,
-                        )}
-                    </p>
-                    {#if ai.problem?.command}
-                        <p class="lead">
-                            Run this in a terminal. This page sees it by itself.
+                    <button
+                        class="btn solid"
+                        disabled={engines.choosing.busy}
+                        onclick={() => useAi(picking.engine)}
+                    >
+                        Use {engineName(picking)}
+                    </button>
+                    {#if engines.choosing.error}
+                        <p class="wrong" role="alert">
+                            {stop(engines.choosing.error)}
                         </p>
-                        <Command command={ai.problem.command} />
+                    {/if}
+                {:else if picking}
+                    {#if picking.problem?.command}
+                        <p class="lead" role="status">
+                            To use {engineName(picking)}, run this in a
+                            terminal. This page sees it by itself.
+                        </p>
+                        <Command command={picking.problem.command} />
                     {/if}
                     <a class="lnk later" href="#/start/app">
                         Go on without it for now
@@ -349,9 +385,9 @@
                 <p class="small q note">
                     Nothing goes online without your yes.
                     {ai.connected ?
-                        plan?.share ?
+                        plan?.share && ai.dailyUsd === null ?
                             `${engine} spends at most ${plan.share}% of your week on it.`
-                        :   `${engine} stops by itself at ${ai.stopAtPercent}% of your week.`
+                        :   `${engine} ${limitLine(ai)}.`
                     :   `${engine} is not connected yet, so only what needs no AI is done.`}
                 </p>
                 <button
@@ -423,8 +459,7 @@
         gap: 8px;
         margin: 20px 0;
     }
-    .opt button:not(.lnk),
-    .one {
+    .opt button:not(.lnk) {
         padding: 14px 16px;
         border-radius: 8px;
         box-shadow: inset 0 0 0 1px var(--line);
@@ -436,8 +471,7 @@
         font-size: 0.8125rem;
         color: var(--ink-2);
     }
-    .opt button[aria-pressed='true'],
-    .one {
+    .opt button[aria-pressed='true'] {
         background: var(--field);
         box-shadow: inset 0 0 0 2px var(--ink);
     }

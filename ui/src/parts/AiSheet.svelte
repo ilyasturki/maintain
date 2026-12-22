@@ -1,8 +1,16 @@
 <script lang="ts">
     import type { Home } from '../../../src/api/product.ts'
     import { post } from '../lib/api.ts'
+    import { Engines } from '../lib/engines.svelte.ts'
     import { Action, putHome, store } from '../lib/store.svelte.ts'
-    import { at, capital, engineName, planName, stop } from '../lib/words.ts'
+    import {
+        at,
+        capital,
+        engineName,
+        planName,
+        stop,
+        usd,
+    } from '../lib/words.ts'
     import Command from './Command.svelte'
     import Sheet from './Sheet.svelte'
 
@@ -28,6 +36,13 @@
                 :   await post<'/api/home/pause'>('/api/home/pause', null),
             ),
         )
+    const engines = new Engines()
+    $effect(() => engines.watch())
+    let other = $derived(
+        engines.list?.find(({ engine }) => engine !== ai.engine) ?? null,
+    )
+    let asked = $state(false)
+
     let reached = $derived(
         ai.usedPercent !== null && ai.usedPercent >= ai.stopAtPercent,
     )
@@ -44,15 +59,30 @@
         {/if}
     {:else}
         {#if ai.account}<p class="q account">{ai.account}</p>{/if}
-        {#if ai.usedPercent === null}
-            <p>
-                {ai.billing === 'key' ?
-                    'Every use is paid to the key’s account.'
-                :   'It has not said yet how much of this week is used.'}
-            </p>
-        {:else}
-            <p>{Math.round(ai.usedPercent)}% of this week used.</p>
-        {/if}
+        {#if ai.note}<p class="q account">{stop(ai.note)}</p>{/if}
+    {/if}
+    {#if ai.connected && ai.dailyUsd !== null}
+        {@const spent = ai.spentTodayUsd ?? 0}
+        <p>{usd(spent)} spent today.</p>
+        <div class="gauge">
+            <i
+                style:width="{Math.min(
+                    100,
+                    (spent / (ai.dailyUsd || 1)) * 100,
+                )}%"
+            ></i>
+        </div>
+        <p>
+            {spent >= ai.dailyUsd ?
+                `It reached the ${usd(ai.dailyUsd)} it may cost in a day, and goes on tomorrow.`
+            :   `It stops for the day at ${usd(ai.dailyUsd)}.`}
+        </p>
+    {:else if ai.connected}
+        <p>
+            {ai.usedPercent === null ?
+                'It has not said yet how much of this week is used.'
+            :   `${Math.round(ai.usedPercent)}% of this week used.`}
+        </p>
         <div class="gauge">
             <i style:width="{Math.min(100, ai.usedPercent ?? 0)}%"></i>
             <input
@@ -82,6 +112,40 @@
     {/if}
     {#if moving.error}
         <p class="wrong gap" role="alert">{stop(moving.error)}</p>
+    {/if}
+    {#if other}
+        <div class="all">
+            <p>
+                {other.connected ?
+                    `${engineName(other)} is ready too, on ${planName(other)}.`
+                :   `${engineName(other)} can do the work instead.`}
+            </p>
+            {#if asked && !other.connected && other.problem}
+                <p class="q">
+                    {stop(other.problem.sentence)}
+                    {other.problem.command ?
+                        'Run this in a terminal. This page sees it by itself.'
+                    :   ''}
+                </p>
+                {#if other.problem.command}
+                    <Command command={other.problem.command} />
+                {/if}
+            {:else}
+                <button
+                    class="btn"
+                    disabled={engines.choosing.busy}
+                    onclick={() =>
+                        other?.connected ?
+                            engines.use(other.engine)
+                        :   (asked = true)}
+                >
+                    Use {engineName(other)}
+                </button>
+            {/if}
+            {#if engines.choosing.error}
+                <p class="wrong" role="alert">{stop(engines.choosing.error)}</p>
+            {/if}
+        </div>
     {/if}
     <div class="all">
         <p>

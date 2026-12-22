@@ -88,7 +88,7 @@ Your repositories are never touched by any of these. A second `maintain start` d
 | `maintain digest [--print]`                                           | build the digest now; `--print` shows it without sending                                   |
 | `maintain doctor`                                                     | health checks with a fix per failure, exit 1 if a required one fails                       |
 
-Every read command takes `--json`: the output is complete before the process exits (pipes are safe), an error is `{ "error": "…" }` on stdout with exit 1, and the shape is the same as as the matching API response (`src/api/types.ts`): `add` gives `{added}`, `apps` `{apps}`, `scan` `{runs}`, `status` the status response, `findings` `{findings}`, `show` `{finding}`, `log` `{events}`.
+Every read command takes `--json`: the output is complete before the process exits (pipes are safe), an error is `{ "error": "…" }` on stdout with exit 1, and the shape is in `src/api/types.ts`: `add` gives `{added}`, `apps` `{apps}`, `scan` `{runs}`, `status` the status response, `findings` `{findings}`, `show` `{finding}`, `log` `{events}`.
 Exit codes: 0 fine, 1 error, 2 usage, 3 a fix skipped or parked; a bare `maintain` prints today's list once an app is registered, and the help before that, exit 0. Colour only on a TTY, tables fit 80 columns, app ids match in any case, and `scan` prints one line per app (`--verbose` for the table).
 
 Data lives in `$MAINTAIN_HOME` (default `$XDG_STATE_HOME/maintain`, file `maintain.db`).
@@ -142,7 +142,7 @@ Nothing acts on an app before you chose its mode, and a repository cannot give i
 
 Only your own `config.toml` (or a command) sets: the mode, `[notify]`, `[web]`, `[daemon]`, `[review]`, the `[prod]` urls, the sandbox switch (`allowUnsandboxed`), and the global defaults every row above is measured against.
 
-An unknown key or table in the global file is an error that names it (`maintain doctor` reports it too). An invalid `.maintain.toml` only takes that app out of the tick: `status`, `apps` and `/api/status` list the app with the error, and a `hygiene/config-invalid` finding names the key.
+An unknown key or table in the global file is an error that names it (`maintain doctor` reports it too). An invalid `.maintain.toml` only takes that app out of the tick: `status` and `apps` list the app with the error, and a `hygiene/config-invalid` finding names the key.
 
 ## Your own jobs
 
@@ -206,7 +206,7 @@ The unit's `PATH` holds only the folders where `doctor` found each tool (`git`, 
 }
 ```
 
-`maintain doctor` (and `GET /api/health`) checks git (required), gh, nix, osv-scanner, gitleaks and claude (optional: a missing one is marked optional, not failed), says which gh config dir and which claude login it read, who pays (a key or your subscription), the codex login when codex is installed, `config.toml`, the database, the age of the last tick, the lock and the disk under `$MAINTAIN_HOME`.
+`maintain doctor` checks git (required), gh, nix, osv-scanner, gitleaks and claude (optional: a missing one is marked optional, not failed), says which gh config dir and which claude login it read, who pays (a key or your subscription), the codex login when codex is installed, `config.toml`, the database, the age of the last tick, the lock and the disk under `$MAINTAIN_HOME`.
 
 ## The AI: Claude, Codex or a key
 
@@ -255,6 +255,8 @@ review = false           # switch a watcher off
 `maintain watchers` lists every watcher and detector with its state; `maintain status` shows what is switched off.
 
 ## The web app and its token
+
+The first visit asks one question at a time: which AI, which app, which job, then shows what it will do first. Nothing starts before Start. After that, the home page says whether it runs and shows the one decision that matters most. Each app is a window: bright while it is being worked on, dimmed at rest, framed in amber when it waits for you, shutter down when paused. Pages follow the work by themselves, and the tab counts what waits.
 
 ```sh
 maintain start            # prints the address to open, http://127.0.0.1:4680, with a login that works once
@@ -500,9 +502,9 @@ timeoutMinutes = 20
 src/core/       the shared contract: db, finding state machine, detector type, scan, registry, policy, ctx, events, attempts, meta, recipe
 src/detectors/  one folder per watcher (hygiene, security); index.ts lists every detector, one line each
 src/review/     the agent reviews: dossier, prompts, grounding, dedupe, schedule, run, build prompt
-src/api/        types.ts (every response), queries.ts (read side shared with the CLI), server.ts (routes)
+src/api/        product.ts (every answer the pages get), home.ts, change.ts, setup.ts (reads), actions.ts (what a button does), server.ts (routes); types.ts and queries.ts serve the CLI
 src/cli.ts      entry; src/cli/ holds the command dispatch and output formatting
-ui/             Svelte + Vite SPA; imports types from src/api/types.ts
+ui/             Svelte + Vite SPA; imports types from src/api/product.ts
 tests/          kit.ts (repos, homes, fake ctx, seeding), seed.ts and the unit tests
 e2e/            Playwright specs; run.ts enters the nix shell that has the browsers
 ```
@@ -529,7 +531,7 @@ resolved -> open          (it came back: same id, first_seen kept, event "reappe
 `dismissed` holds while detectors keep reporting the finding, and also when they stop.
 
 The owner's wishes are an `intent` on the finding (`approve`, `reject` on `proposed`; `undo` on `merged`; `fix` on `open` or `needs_you`), set by `setIntent()` from the CLI or the API. The fix runner reads and clears it; setting it does not change `state`.
-`attempts` has one row per fix attempt (outcome, proofs, diff, cost), written by the fix runner; `GET /api/findings/:id` returns them as `attemptLog`.
+`attempts` has one row per fix attempt (outcome, proofs, diff, cost), written by the fix runner; the change's page shows the last one under Technical details.
 A finding may carry a `recipe` (`src/core/recipe.ts`): the deterministic fix a detector proposes, as commands and the paths they may touch.
 
 Tables: `apps`, `findings`, `events` (append-only: triggers refuse update and delete), `attempts`, `runs`, `meta` (`paused` is the global pause).

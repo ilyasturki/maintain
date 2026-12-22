@@ -25,11 +25,19 @@ const root = resolve(import.meta.dirname, '..')
 
 export const E2E_TOKEN = 'TEST-e2e-token'
 
-export type AiState = 'in' | 'out' | 'absent'
+export type AiState = 'in' | 'key' | 'out' | 'absent'
+type EngineId = 'claude' | 'codex'
 
-const AI: Record<AiState, string> = {
+const CLAUDE: Record<AiState, string> = {
     in: '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max","email":"sam@example.org"}',
+    key: '{"loggedIn":true,"authMethod":"api_key"}',
     out: '{"loggedIn":false}',
+    absent: '',
+}
+const CODEX: Record<AiState, string> = {
+    in: '{"account":{"type":"chatgpt","email":"sam@example.org","planType":"plus"}}',
+    key: '{"account":{"type":"apiKey"}}',
+    out: '{"account":null}',
     absent: '',
 }
 
@@ -38,7 +46,7 @@ export type Served = {
     home: Home
     state: string
     ids: Record<string, string>
-    ai(state: AiState): void
+    ai(state: AiState, engine?: EngineId): void
     work(app: string): void
     move(id: string, move: Omit<SeedMove, 'id'>): void
     stopServer(): Promise<void>
@@ -88,24 +96,48 @@ export async function stopServe(child: ChildProcess): Promise<void> {
     await gone
 }
 
-function stubAi(home: Home): (state: AiState) => void {
-    const bin = join(home.path, 'claude')
-    const said = join(home.path, 'ai.json')
-    writeFileSync(
-        bin,
-        `#!/bin/sh
-state=$(cat '${said}')
+function stubAi(home: Home): (state: AiState, engine?: EngineId) => void {
+    const at = (name: string) => join(home.path, name)
+    const program = (name: string, body: string): string => {
+        writeFileSync(
+            at(name),
+            `#!/bin/sh
+state=$(cat '${at(`${name}.json`)}')
 [ -n "$state" ] || exit 1
-case "$1" in
+${body}
+`,
+        )
+        chmodSync(at(name), 0o755)
+        return at(name)
+    }
+    home.env.MAINTAIN_CLAUDE_BIN = program(
+        'claude',
+        `case "$1" in
 --version) echo '2.0.0 (Claude Code)' ;;
 auth) echo "$state" ;;
 *) exit 1 ;;
-esac
-`,
+esac`,
     )
-    chmodSync(bin, 0o755)
-    home.env.MAINTAIN_CLAUDE_BIN = bin
-    return (state) => writeFileSync(said, AI[state])
+    home.env.MAINTAIN_CODEX_BIN = program(
+        'codex',
+        `case "$1" in
+--version) echo 'codex-cli 1.0.0' ;;
+app-server)
+    while read -r line; do
+        case "$line" in
+        *account/read*) printf '{"id":1,"result":%s}\\n' "$state" ;;
+        *model/list*) echo '{"id":2,"result":{"data":[]}}' ;;
+        *rateLimits*) echo '{"id":1,"result":{}}' ;;
+        esac
+    done ;;
+*) exit 1 ;;
+esac`,
+    )
+    return (state, engine = 'claude') =>
+        writeFileSync(
+            at(`${engine}.json`),
+            (engine === 'claude' ? CLAUDE : CODEX)[state],
+        )
 }
 
 function chunk(type: string, data: Buffer): Buffer {
@@ -147,13 +179,20 @@ const DRAWN: Record<string, [number, number, number]> = {
 export type World = Omit<SeedSpec, 'findings'> & {
     findings?: Record<string, SeedFinding>
     ai?: AiState
+    codex?: AiState
     running?: boolean
     working?: string[]
     pictures?: Record<string, string>
 }
 
 export async function serve(world: World = {}): Promise<Served> {
-    const { ai = 'in', running = true, working = [], findings = {} } = world
+    const {
+        ai = 'in',
+        codex = 'absent',
+        running = true,
+        working = [],
+        findings = {},
+    } = world
     const home = makeHome()
     const state = home.env.MAINTAIN_HOME as string
     home.env.HOME = join(home.path, 'user')
@@ -166,6 +205,7 @@ export async function serve(world: World = {}): Promise<Served> {
     )
     const setAi = stubAi(home)
     setAi(ai)
+    setAi(codex, 'codex')
     const names = Object.keys(findings)
     const seeded = seed(home, {
         apps: world.apps,

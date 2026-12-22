@@ -33,6 +33,7 @@ const homeWith = (status: Partial<Status>, ai: Partial<Home['ai']> = {}) =>
             connected: true,
             usedPercent: 10,
             stopAtPercent: 60,
+            dailyUsd: null,
             resetsAt: null,
             problem: null,
             ...ai,
@@ -54,6 +55,15 @@ test('the headline never says running when it is not', () => {
     expect(said({ paused: true })).toMatchObject({
         head: 'Paused by you.',
         resume: true,
+    })
+    expect(
+        said(
+            { stoppedBecause: 'limit' },
+            { dailyUsd: 5, spentTodayUsd: 5.2, resetsAt: from(1, -12) },
+        ),
+    ).toMatchObject({
+        head: 'Claude is stopped until tomorrow.',
+        line: 'It reached today’s $5 limit for your key. Your apps stay online.',
     })
     expect(said({ stoppedBecause: 'blocked' }).head).toBe(
         'No change can be made yet.',
@@ -110,7 +120,7 @@ test('moments read the way people say them', () => {
     expect(day(from(30), NOW)).toBe('10 Apr')
     expect(at(from(0), NOW)).toBe('in a moment')
     expect(until(from(2), NOW)).toBe('until Friday')
-    expect(visit(from(-1), NOW)).toBe('Since yesterday')
+    expect(visit(from(-1), NOW)).toBe('Done since yesterday')
     expect(lasting(from(0), NOW)).toBe('just started')
     expect(lasting(from(0, -3), NOW + 5 * 60_000)).toBe('3 h 5 min')
     expect(lasting(from(0, 1), NOW)).toBe('just started')

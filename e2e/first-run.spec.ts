@@ -43,7 +43,7 @@ test('a newcomer goes from nothing to an undone change, first run by keyboard al
         page.getByText('Your Max plan, nothing more to pay'),
     ).toBeVisible()
     await noSideways(page)
-    await press(page, page.getByRole('link', { name: 'Use Claude' }))
+    await press(page, page.getByRole('button', { name: 'Use Claude' }))
 
     await expect(heading(page, 'Which app should it look after?')).toBeVisible()
     await press(page, page.getByRole('button', { name: /^garden-diary/ }))
@@ -130,9 +130,43 @@ test('the page sees by itself that the AI is signed in', async ({
     const served = await start({ ai: 'out' })
     await page.goto(served.url)
     await expect(page.getByText('claude auth login')).toBeVisible()
-    await expect(page.getByRole('link', { name: 'Use Claude' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Use Claude' })).toHaveCount(
+        0,
+    )
     served.ai('in')
-    await expect(page.getByRole('link', { name: 'Use Claude' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Use Claude' })).toBeVisible()
+})
+
+test('either AI can be chosen, and a missing one says how to get it', async ({
+    page,
+    start,
+}) => {
+    const served = await start({ ai: 'absent' })
+    await page.goto(served.url)
+    const list = page.getByRole('group', { name: 'Your AI' })
+    await expect(list.getByRole('button', { name: /^Claude/ })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+    )
+    await expect(page.getByText('claude.ai/install.sh')).toBeVisible()
+    await list.getByRole('button', { name: /^Codex/ }).click()
+    await expect(page.getByText('codex/install.sh')).toBeVisible()
+    served.ai('out', 'codex')
+    await expect(page.getByText('codex login')).toBeVisible()
+    served.ai('in', 'codex')
+    await expect(
+        page.getByText('Your Plus plan, nothing more to pay.'),
+    ).toBeVisible()
+    await noSideways(page)
+    await page.getByRole('button', { name: 'Use Codex', exact: true }).click()
+    await expect(heading(page, 'Which app should it look after?')).toBeVisible()
+    expect((await api<Home>(served, '/api/home')).ai).toMatchObject({
+        engine: 'codex',
+        connected: true,
+    })
+    await expect(
+        page.getByRole('button', { name: 'Codex, your Plus plan' }),
+    ).toBeVisible()
 })
 
 test('no app found and a wrong folder both say what to do', async ({

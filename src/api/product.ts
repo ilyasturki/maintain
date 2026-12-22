@@ -254,6 +254,7 @@ export type GetRoutes = {
     '/api/projects/:id': Project
     '/api/changes/:id': Change
     '/api/setup': Setup
+    '/api/ai': EngineChoice[]
     '/api/repositories': Repositories
     '/api/idle': Idle
     '/api/live': LiveEvent

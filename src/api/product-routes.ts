@@ -11,7 +11,7 @@ import {
     pauseAll,
     setStop,
 } from './actions.ts'
-import { pickEngine } from './ai.ts'
+import { enginesOf, pickEngine } from './ai.ts'
 import { changeOf, requireChange } from './change.ts'
 import { homeOf, projectOf } from './home.ts'
 import { exportData, idleOf } from './host.ts'
@@ -80,6 +80,7 @@ async function get(
         if (head === 'home') return json(await homeOf(env))
         if (head === 'setup') return json(await setupOf(env, url.searchParams))
         if (head === 'live') return liveResponse(env, request, url)
+        if (head === 'ai') return json(await enginesOf(env))
         if (head === 'repositories')
             return json(
                 await repositoriesOf(env, url.searchParams.get('q') ?? ''),

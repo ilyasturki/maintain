@@ -41,7 +41,7 @@ test('what was done since the last visit is one tap away, with Undo', async ({
 }) => {
     const served = await start(house())
     await page.goto(served.url)
-    await page.getByRole('button', { name: /^Since/ }).click()
+    await page.getByRole('button', { name: /^Done since/ }).click()
     await expect(sheet(page)).toContainText(
         'Closed a security hole in the PDF export',
     )
@@ -52,7 +52,9 @@ test('what was done since the last visit is one tap away, with Undo', async ({
     ).toMatchObject({ state: 'undoing' })
     await page.keyboard.press('Escape')
     await expect(sheet(page)).toHaveCount(0)
-    await expect(page.getByRole('button', { name: /^Since/ })).toBeFocused()
+    await expect(
+        page.getByRole('button', { name: /^Done since/ }),
+    ).toBeFocused()
 })
 
 test('the AI, its allowance and its stop are behind the corner', async ({
@@ -82,6 +84,32 @@ test('the AI, its allowance and its stop are behind the corner', async ({
         'Running.',
     )
     expect((await api<Home>(served, '/api/home')).status.paused).toBe(false)
+})
+
+test('the work goes to the other AI, or to a key with its daily limit', async ({
+    page,
+    start,
+}) => {
+    const served = await start({ ...house(), codex: 'absent' })
+    await page.goto(served.url)
+    await page.getByRole('button', { name: 'Claude, your Max plan' }).click()
+    await page.getByRole('button', { name: 'Use Codex' }).click()
+    await expect(sheet(page)).toContainText('Codex is not installed')
+    served.ai('key', 'codex')
+    await expect(sheet(page)).toContainText(
+        'Codex is ready too, on your API key.',
+    )
+    await page.getByRole('button', { name: 'Use Codex' }).click()
+    await expect(sheet(page)).toContainText('$0 spent today.')
+    await expect(sheet(page)).toContainText('It stops for the day at $5.')
+    await expect(page.getByRole('slider')).toHaveCount(0)
+    expect((await api<Home>(served, '/api/home')).ai).toMatchObject({
+        engine: 'codex',
+        billing: 'key',
+    })
+    await page.getByRole('button', { name: 'Use Claude' }).click()
+    await expect(page.getByRole('slider')).toBeVisible()
+    expect((await api<Home>(served, '/api/home')).ai.engine).toBe('claude')
 })
 
 test('an app changes job, rules and what goes online alone', async ({

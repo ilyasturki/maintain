@@ -1,6 +1,6 @@
 import type { Home } from '../../../src/api/product.ts'
 import { BRAND } from '../../../src/core/brand.ts'
-import { at, day, engineName, moment, stop, until } from './words.ts'
+import { at, day, engineName, moment, stop, until, usd } from './words.ts'
 
 export type Headline = {
     head: string
@@ -83,7 +83,9 @@ export function headline(home: Home, now: number): Headline {
             const back = status.next?.at ?? ai.resetsAt
             return say(
                 `${engine} is stopped${back ? ` ${until(back, now)}` : ''}.`,
-                own ?
+                ai.dailyUsd !== null ?
+                    `It reached today’s ${usd(ai.dailyUsd)} limit for your key. Your apps stay online.`
+                : own ?
                     `It reached your ${ai.stopAtPercent}% limit. Your apps stay online.`
                 :   'It reached the limit of your account. Your apps stay online.',
             )
@@ -106,5 +108,5 @@ export function headline(home: Home, now: number): Headline {
 
 export const visit = (iso: string, now: number): string => {
     const which = day(iso, now)
-    return `Since ${which === 'today' ? moment(iso, now) : which}`
+    return `Done since ${which === 'today' ? moment(iso, now) : which}`
 }

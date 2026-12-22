@@ -154,13 +154,21 @@ export const STEPS: { id: Step; name: string }[] = [
     { id: 'online', name: 'Online' },
 ]
 
-export const engineName = (ai: Ai): string =>
+export const engineName = (ai: Pick<Ai, 'engine'>): string =>
     ai.engine === 'codex' ? 'Codex' : 'Claude'
 
-export const planName = (ai: Ai): string =>
+export const planName = (ai: Pick<Ai, 'billing' | 'plan'>): string =>
     ai.billing === 'key' ? 'your API key'
     : ai.plan ? `your ${capital(ai.plan)} plan`
     : 'your account'
+
+export const usd = (amount: number): string =>
+    `$${Number.isInteger(amount) ? amount : amount.toFixed(2)}`
+
+export const limitLine = (ai: Ai): string =>
+    ai.dailyUsd === null ?
+        `stops by itself at ${ai.stopAtPercent}% of your week`
+    :   `stops for the day at ${usd(ai.dailyUsd)}`
 
 export const callLine = (needs: NeedsYou[]): string =>
     needs.length > 1 ? `${needs.length} things need you`
