@@ -230,3 +230,58 @@ test('a quote found at other lines is kept, with the right ones', async () => {
     expect(await placed('price * count four', 2)).toEqual([3, 4])
     expect(await placed('const nothing = here', 1)).toBe('quote')
 })
+
+test('a lockfile the update adds does not count its old holes as new ones', async () => {
+    const reveals: Detector = {
+        id: 'security/vuln',
+        watcher: 'security',
+        title: 'locked packages have no known problems',
+        applies: () => true,
+        async run(app, ctx) {
+            if (!(await ctx.readFile(join(app.path, 'lock')))) return []
+            return [
+                {
+                    kind: 'vuln',
+                    subject: 'lock',
+                    severity: 'high',
+                    title: 'Close a security hole',
+                    detail: 'A locked package has a known problem.',
+                    evidence: { lockfile: 'lock' },
+                    fix: 'manual',
+                },
+            ]
+        },
+    }
+    const missing: Detector = {
+        id: 'deps/lockfile-missing',
+        watcher: 'deps',
+        title: 'Manifests have a lockfile',
+        applies: () => true,
+        async run(app, ctx) {
+            if (await ctx.readFile(join(app.path, 'lock'))) return []
+            return [
+                {
+                    kind: 'lockfile-missing',
+                    subject: 'package.json',
+                    severity: 'medium',
+                    title: 'No record of versions',
+                    detail: 'No lockfile.',
+                    evidence: {},
+                    fix: 'deterministic',
+                    recipe: {
+                        commands: [set('lock')],
+                        allowedPaths: ['lock'],
+                    },
+                },
+            ]
+        },
+    }
+    world = await makeWorld({
+        files: { 'package.json': '{}\n' },
+        detectors: [missing, reveals],
+        config: '[verify]\ncommand = "sh test.sh"\n[policy]\nmode = "propose"\n',
+    })
+    await world.scanAll()
+    const id = world.findingId('deps/lockfile-missing')
+    expect((await attemptFix(world.env, id)).status).toBe('proposed')
+})

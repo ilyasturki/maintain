@@ -1,7 +1,7 @@
 import { usable } from '../../../core/names.ts'
 import { join } from 'node:path'
 import { mapPool, type Collector, type Entry, type Pkg } from '../types.ts'
-import { filesNamed } from '../files.ts'
+import { filesNamed, dirOf, inRepo } from '../files.ts'
 import { DEP_SECTIONS, readNpmLock } from '../npm-lock.ts'
 import { parseVersion } from '../version.ts'
 
@@ -109,7 +109,14 @@ export const collectNpm: Collector = async (app, ctx, files) => {
         })
         const packages = fetched.filter((pkg): pkg is Pkg => pkg !== null)
         const lockPath = lock?.file ?? null
-        const pm = lock?.pm === 'yarn' || !lock ? 'bun' : lock.pm
+        const own = app.stacks.includes('bun') ? 'bun' : 'npm'
+        const pm = lock?.pm === 'yarn' ? 'bun' : (lock?.pm ?? own)
+        const written =
+            lockPath
+            ?? inRepo(
+                dirOf(path),
+                pm === 'bun' ? 'bun.lock' : 'package-lock.json',
+            )
         manifests.push({
             path,
             ecosystem: 'npm' as const,
@@ -140,7 +147,7 @@ export const collectNpm: Collector = async (app, ctx, files) => {
                 return {
                     commands,
                     network: true,
-                    allowedPaths: [path, ...(lockPath ? [lockPath] : [])],
+                    allowedPaths: [path, written],
                 }
             },
         })

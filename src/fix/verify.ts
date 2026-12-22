@@ -1,5 +1,6 @@
 import type { Proof } from '../core/attempts.ts'
 import type { Ctx } from '../core/ctx.ts'
+import { git } from './git.ts'
 import { type Finding, fingerprint } from '../core/finding.ts'
 import type { FixLimits } from '../core/policy.ts'
 import type { App } from '../core/registry.ts'
@@ -214,6 +215,19 @@ export async function runGates(input: GateInput): Promise<boolean> {
             await ciCheck(env.ctx, input),
         ),
     )
+    // A lockfile a recipe adds only shows the holes that were already there.
+    if (input.how === 'recipe')
+        for (const [key, { evidence }] of afterScan.findings) {
+            const lockfile = (evidence as { lockfile?: string } | undefined)
+                ?.lockfile
+            if (!lockfile) continue
+            const had = await git(env, dir, [
+                'cat-file',
+                '-e',
+                `${input.base}:${lockfile}`,
+            ])
+            if (had.code !== 0) afterScan.findings.delete(key)
+        }
     record(
         gateNoNew(
             input.before,
