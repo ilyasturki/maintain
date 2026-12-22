@@ -23,6 +23,9 @@ import { SCANS_WAITING_KEY } from '../src/daemon/runner.ts'
 import { DETECTORS } from '../src/detectors/index.ts'
 import { attemptFix } from '../src/fix/attempt.ts'
 import { acquireLock } from '../src/fix/lock.ts'
+import { startAgentRun } from '../src/agent/record.ts'
+import { runReview } from '../src/review/run.ts'
+import { jobSchedule } from '../src/review/schedule.ts'
 import { processQueue } from '../src/fix/queue.ts'
 import { VERSION_RECIPE, makeWorld, noLicense, staleVersion } from './fixkit.ts'
 import { holdDaemon, makeHome, makeRepo } from './kit.ts'
@@ -408,11 +411,58 @@ test('signed out, nothing is sent and no try is lost, and it goes on once signed
     expect((await attemptFix(w.env, id)).status).toBe('skipped')
     expect(existsSync(asked)).toBe(false)
     rmSync(signedOut)
+    // Signing in is noticed within a few seconds.
+    w.clock.at = new Date(w.clock.at.getTime() + 5_000)
     w.stub.mode('success', FIX)
     expect((await attemptFix(w.env, id)).status).toBe('merged')
     expect(
         listAttempts(w.db, id).filter((a) => a.outcome !== 'parked'),
     ).toHaveLength(1)
+})
+
+test('an app that used its part of the week says so, and when it goes on', async () => {
+    const w = world('planned', 'nothing in the way')
+    w.db
+        .query(
+            "UPDATE findings SET watcher = 'review', detector = 'review/bugs', kind = 'bug' WHERE id = ?",
+        )
+        .run(w.id)
+    startAgentRun(w.db, {
+        appId: 'lunchbox',
+        purpose: 'review:bugs',
+        engine: 'claude',
+        model: 'sonnet',
+        at: at(-1),
+    })
+    w.db.query('UPDATE agent_runs SET week_share = 90').run()
+    const home = await w.get<Home>('/home')
+    expect(home.apps.find((a) => a.id === 'lunchbox')?.line).toStartWith(
+        'It used its part of the week, goes on ',
+    )
+    expect(home.status.sentence).toStartWith(
+        'Lunchbox used its part of the week, goes on ',
+    )
+    const project = await w.get<Project>('/projects/lunchbox')
+    expect(project.next?.sentence).toStartWith(
+        'Lunchbox used its part of the week, goes on ',
+    )
+    expect(await w.takes(NOW)).toBe(false)
+})
+
+test('signed out, a look for bugs is not sent and is not counted, so it starts at sign-in', async () => {
+    const w = await makeWorld(AGENT_MERGES)
+    cleanups.push(() => w.cleanup())
+    const signedOut = join(w.stub.dir, 'signed-out')
+    const due = (): boolean =>
+        jobSchedule(w.db, w.app.id, 'bugs', w.clock.at, 30 * 86_400_000).due
+    writeFileSync(signedOut, '')
+    expect((await runReview(w.env, w.app, 'bugs')).status).toBe('refused')
+    expect(due()).toBe(true)
+    rmSync(signedOut)
+    w.clock.at = new Date(w.clock.at.getTime() + 5_000)
+    w.stub.mode('invalid', `touch ${signedOut}`)
+    expect((await runReview(w.env, w.app, 'bugs')).status).toBe('limited')
+    expect(due()).toBe(true)
 })
 
 test('with full freedom, a change that stops at ready says why', async () => {

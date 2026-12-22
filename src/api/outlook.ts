@@ -7,7 +7,7 @@ import {
     resolvePolicy,
 } from '../core/policy.ts'
 import { type App, listApps } from '../core/registry.ts'
-import type { Policy } from '../core/types.ts'
+import type { Freedom, Policy } from '../core/types.ts'
 import { loadGlobalSettings } from '../daemon/global.ts'
 import { type Next, nextStep, tierDefaults } from '../fix/eligibility.ts'
 import { buildLimits } from '../review/build.ts'
@@ -24,6 +24,8 @@ export type Outlook = {
     running: boolean
     engine: string
     look(finding: Finding): Next
+    // What a config file lowered it to, when one did.
+    freedomOf(app: App): Freedom
 }
 
 type Terms = { app: App; policy: Policy; limits: FixLimits }
@@ -59,6 +61,10 @@ export async function loadOutlook(env: QueryEnv): Promise<Outlook> {
         sandboxed,
         running: daemonState(env).running,
         engine: engineName(ai.engine),
+        freedomOf: (app) =>
+            app.focus ?
+                (terms.get(app.id)?.policy.freedom ?? app.freedom ?? 'ask')
+            :   (app.freedom ?? 'ask'),
         look(finding) {
             const known = terms.get(finding.appId)
             if (!known)

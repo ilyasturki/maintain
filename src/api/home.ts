@@ -273,12 +273,12 @@ function nextOf(
     })
     const first = runs(queue)
     if (first) return named(first, null)
-    const held = soonest(holdsOf(queue))
+    const held = soonest(holdsOf(queue)) ?? partHold(env, app)
     if (held?.hold === 'part')
         return {
             at: held.until,
             projectId: app.id,
-            sentence: `${app.name} used its part of the week`,
+            sentence: `${app.name} used its part of the week, ${goesOn(env, held.until)}`,
         }
     const waiting = queue.find(({ next }) => next === held)
     if (waiting && held?.until) return named(waiting, held.until)
@@ -385,7 +385,7 @@ function cardOf(
         url: app.url ?? null,
         picture: pictureUrl(app.picture),
         focus: app.focus ?? null,
-        freedom: app.freedom ?? 'ask',
+        freedom: outlook.freedomOf(app),
         state,
         line,
     }
