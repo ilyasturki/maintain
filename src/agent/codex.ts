@@ -11,6 +11,7 @@ import type {
     Tokens,
     WindowReading,
 } from './engine.ts'
+import { ranCommand } from './engine.ts'
 import {
     type CodexOwn,
     codexHands,
@@ -173,6 +174,7 @@ type Item = {
     tool?: string
     arguments?: Record<string, unknown>
     changes?: Array<{ path: string; kind: string }>
+    result?: { content?: { text?: string }[] } | null
 }
 
 type Line = {
@@ -230,6 +232,17 @@ function itemEvents(line: Line, cwd: string): EngineEvent[] {
         ]
     }
     if (!completed) return []
+    if (item.type === 'mcp_tool_call' && item.tool === 'run') {
+        const command = item.arguments?.command
+        return typeof command === 'string' ?
+                ranCommand(
+                    command,
+                    (item.result?.content ?? [])
+                        .map((c) => c.text ?? '')
+                        .join(''),
+                )
+            :   []
+    }
     if (item.type === 'file_change')
         return (item.changes ?? []).map(({ path, kind }) => ({
             type: 'tool',

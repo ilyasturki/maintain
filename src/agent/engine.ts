@@ -94,3 +94,11 @@ export type Engine = {
     status(): Promise<EngineStatus>
     allowance?(): Promise<WindowReading[]>
 }
+
+// The engines report our own run tool without its exit code: its answer ends with it.
+export function ranCommand(command: string, answer: string): EngineEvent[] {
+    const exitCode = /\[exit code (\d+)\]\s*$/.exec(answer)?.[1]
+    return exitCode === undefined ?
+            []
+        :   [{ type: 'command', command, exitCode: Number(exitCode) }]
+}

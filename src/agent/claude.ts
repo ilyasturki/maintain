@@ -13,6 +13,7 @@ import type {
     Tokens,
     WindowReading,
 } from './engine.ts'
+import { ranCommand } from './engine.ts'
 import { validate } from './schema.ts'
 import {
     DONE,
@@ -134,6 +135,9 @@ type Block = {
     text?: string
     name?: string
     input?: Record<string, unknown>
+    id?: string
+    tool_use_id?: string
+    content?: string | { type: string; text?: string }[]
 }
 
 type Window = { utilization?: number; resetsAt?: number; status?: string }
@@ -229,14 +233,35 @@ const targetOf = (
     return typeof other === 'string' ? other : null
 }
 
-function blockEvents(line: Line, cwd: string): EngineEvent[] {
+const textOf = (content: Block['content']): string =>
+    typeof content === 'string' ? content : (
+        (content ?? []).map((block) => block.text ?? '').join('')
+    )
+
+// `running` holds the commands still waiting for their answer.
+function blockEvents(
+    line: Line,
+    cwd: string,
+    running: Map<string, string>,
+): EngineEvent[] {
     const content = line.message?.content
+    if (line.type === 'user' && Array.isArray(content))
+        return content.flatMap((block) => {
+            const command = running.get(block.tool_use_id ?? '')
+            return command === undefined ?
+                    []
+                :   ranCommand(command, textOf(block.content))
+        })
     if (line.type !== 'assistant' || !Array.isArray(content)) return []
     return content.flatMap((block): EngineEvent[] => {
         if (block.type === 'text' && block.text && !line.error)
             return [{ type: 'say', text: block.text }]
         if (block.type !== 'tool_use' || block.name === 'StructuredOutput')
             return []
+        const command = block.input?.command
+        if (/^mcp__\w+?__run$/.test(block.name ?? ''))
+            if (block.id && typeof command === 'string')
+                running.set(block.id, command)
         return [
             {
                 type: 'tool',
@@ -272,6 +297,7 @@ async function* runClaude(
     let last: Line | null = null
     let lastText = ''
     let signedOut = false
+    const running = new Map<string, string>()
     let next = await stream.next()
     for (; !next.done; next = await stream.next()) {
         request.onRaw?.(next.value)
@@ -289,7 +315,7 @@ async function* runClaude(
         if (line.error === 'authentication_failed') signedOut = true
         if (line.type === 'rate_limit_event' && line.rate_limit_info)
             yield* limitEvents(line.rate_limit_info)
-        yield* blockEvents(line, request.cwd)
+        yield* blockEvents(line, request.cwd, running)
     }
     const result = next.value
     const done: DoneEvent = {

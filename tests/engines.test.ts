@@ -589,3 +589,59 @@ test('an app’s share of the week is counted on the chosen AI’s week', () => 
     noteActive(db, { engine: 'claude', billing: 'plan', dailyUsd: 5 })
     expect(overShare(db, 'a', now)).toBe(false)
 })
+
+const jsonLines = (...all: object[]): string =>
+    all.map((line) => JSON.stringify(line)).join('\n')
+
+test('both engines report how a command of our own tool ended', async () => {
+    const answer = '1 test failed\n[exit code 1]'
+    const claude = jsonLines(
+        {
+            type: 'assistant',
+            message: {
+                content: [
+                    {
+                        type: 'tool_use',
+                        id: 'a',
+                        name: 'mcp__maintain__run',
+                        input: { command: 'npm test' },
+                    },
+                ],
+            },
+        },
+        {
+            type: 'user',
+            message: {
+                content: [
+                    {
+                        type: 'tool_result',
+                        tool_use_id: 'a',
+                        content: [{ type: 'text', text: answer }],
+                    },
+                ],
+            },
+        },
+    )
+    const codex = jsonLines({
+        type: 'item.completed',
+        item: {
+            type: 'mcp_tool_call',
+            server: 'maintain',
+            tool: 'run',
+            arguments: { command: 'npm test' },
+            result: { content: [{ type: 'text', text: answer }] },
+        },
+    })
+    for (const engine of [
+        claudeEngine(fakeCtx(replay(claude))),
+        codexEngine(fakeCtx(replay(codex))),
+    ]) {
+        const seen: EngineEvent[] = []
+        for await (const event of engine.run(request())) seen.push(event)
+        const ran = seen.filter((event) => event.type === 'command')
+        expect(ran).toEqual([
+            { type: 'command', command: 'npm test', exitCode: 1 },
+        ])
+        expect(sentenceOf(ran[0]!)?.sentence).toBe('The checks found a problem')
+    }
+})

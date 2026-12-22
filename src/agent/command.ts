@@ -13,6 +13,24 @@ const MAINLY: Doing[] = [
 
 type Command = { words: string[]; piped: string[]; ends: boolean }
 
+// What a heredoc feeds a program is text, not commands.
+function withoutHeredocs(line: string): string {
+    const kept: string[] = []
+    const waiting: string[] = []
+    for (const part of line.split('\n')) {
+        if (waiting.length > 0) {
+            if (part.trim() === waiting[0]) waiting.shift()
+            continue
+        }
+        kept.push(part)
+        for (const [, , end] of part.matchAll(
+            /(?<!<)<<-?\s*(["']?)([A-Za-z_]\w*)\1/g,
+        ))
+            waiting.push(end as string)
+    }
+    return kept.join('\n')
+}
+
 // Splits on the shell's operators outside quotes. A pipeline is named by its first program,
 // and `piped` keeps its last one, whose exit code the shell reports.
 function commandsOf(line: string): Command[] {
@@ -34,6 +52,7 @@ function commandsOf(line: string): Command[] {
         }
         words = []
     }
+    line = withoutHeredocs(line)
     for (let i = 0; i < line.length; i++) {
         const c = line[i] as string
         const next = line[i + 1]
@@ -47,6 +66,8 @@ function commandsOf(line: string): Command[] {
             word ??= ''
         } else if (c === '\\' && next) word = (word ?? '') + line[++i]
         else if (c === ' ' || c === '\t') push()
+        else if (c === '(' && word === null) continue
+        else if (c === ')') push()
         else if (c === '&' && (line[i - 1] === '>' || next === '>'))
             word = (word ?? '') + c
         else if (c === '|' && next !== '|') cut(true, false)
@@ -61,10 +82,11 @@ function commandsOf(line: string): Command[] {
 }
 
 const NEUTRAL = new Set(
-    'cd echo printf export set pwd true false sleep source . unset test [ exit wait'.split(
+    'cd echo printf export set pwd true false sleep source . unset test [ exit wait for fi done esac case }'.split(
         ' ',
     ),
 )
+const KEYWORDS = new Set('if then elif else while until do ! {'.split(' '))
 const WRAPPERS = new Set(['env', 'time', 'nice', 'nohup', 'command', 'sudo'])
 const RUNNERS = new Set([
     'npx',
@@ -120,6 +142,7 @@ function doingOfWords(words: string[]): Doing | null {
         flags.some((flag) => args.includes(flag))
 
     if (!program || NEUTRAL.has(program)) return null
+    if (KEYWORDS.has(program)) return after(0)
     if (WRAPPERS.has(program) || RUNNERS.has(program))
         return after(Math.max(0, args.indexOf(sub)))
     if (program === 'timeout') return after(args.indexOf(sub) + 1)
@@ -129,7 +152,8 @@ function doingOfWords(words: string[]): Doing | null {
         return sub ? fileDoing(sub) : 'other'
     }
     if (words[at]?.startsWith('./')) return fileDoing(program)
-    if (READ.has(program)) return 'read'
+    if (READ.has(program))
+        return args.some((a) => /^1?>(?!&)/.test(a)) ? 'other' : 'read'
     if (program === 'sed')
         return has('-n') && !args.some((a) => a.startsWith('-i')) ?
                 'read'

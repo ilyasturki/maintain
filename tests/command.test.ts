@@ -82,3 +82,26 @@ test('only a failed test, lint or type command says the checks found a problem',
         'That did not work, trying another way',
     )
 })
+
+test('what a heredoc writes is not what ran', () => {
+    expect(said('cat > README.md <<EOF\nnpm test\nnpm run build\nEOF')).toBe(
+        'Working on the app',
+    )
+    expect(said("cat <<'END' > notes\nnpm ci\nEND\nnpm test")).toBe(
+        'Running the checks',
+    )
+    expect(said('grep x <<<"npm test"')).toBe('Looking around the app')
+})
+
+test('a command in a group, a loop or a condition is seen', () => {
+    for (const command of [
+        '(cd web && npm test)',
+        'for d in a b; do npm test; done',
+        'if npm test; then echo ok; fi',
+        '{ npm test; } 2>&1',
+    ])
+        expect([command, said(command)]).toEqual([
+            command,
+            'Running the checks',
+        ])
+})
