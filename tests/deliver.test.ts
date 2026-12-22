@@ -159,8 +159,10 @@ test('two changes to the same line both go online, the second redone', async () 
         why: `${redone} was done again.`,
         failure: null,
     })
+    const { why } = await change(w, first)
     expect((await decide(w, second, 'approve')).status).toBe('done')
     expect(w.online('README.md')).toBe('# two')
+    expect((await change(w, second)).why).toBe(why)
 })
 
 test('with full freedom the redone change goes online by itself', async () => {

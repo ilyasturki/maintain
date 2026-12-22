@@ -83,10 +83,13 @@ export function whyOf(
     change: ChangeRow,
     state: ChangeState,
 ): string {
-    if (change.why && Object.values<string>(REDO).includes(change.why))
-        return redone(change.why, state)
+    const redo =
+        change.why !== null && Object.values<string>(REDO).includes(change.why)
+    // Once online, why it was made matters again, not how it got there.
+    if (redo && state !== 'online') return redone(change.why as string, state)
     if (
-        change.why
+        !redo
+        && change.why
         && ((change.why !== BIG_JUMP && change.why !== ALREADY_RED)
             || state === 'ready')
     )
@@ -191,13 +194,17 @@ const CHECK: Record<string, string> = {
 export const checkName = (proof: Proof): string =>
     CHECK[proof.name] ?? proof.name
 
+const BUILD_ONLY = /^(npm|bun|pnpm|yarn) run build passes/
+
 export function proofOf(proofs: Proof[], same: boolean): string | null {
     const passed = new Map(
         proofs
             .filter((proof) => proof.ok && proof.level !== 'not-run')
             .map((proof) => [proof.name, proof.detail]),
     )
-    const own = passed.get('gate:proof')
+    const proof = passed.get('gate:proof')
+    const built = BUILD_ONLY.test(proof ?? '')
+    const own = built ? undefined : proof
     const count = own === undefined ? null : passedCount(own)
     const checks =
         own === undefined ? null
@@ -208,6 +215,7 @@ export function proofOf(proofs: Proof[], same: boolean): string | null {
         passed.has('gate:start') ?
             `the app opens${checks ? ` and its ${checks}` : ''}`
         : checks ? `the app's ${checks}`
+        : built ? 'the app builds'
         : passed.has('install') ? 'the app installs'
         : null
     const gone =

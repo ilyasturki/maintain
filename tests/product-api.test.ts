@@ -833,6 +833,9 @@ test('the proof of a change says first what matters to its user', () => {
     expect(proofOf([proof('gate:bug'), checks, opens], true)).toBe(
         'The bug no longer happens, the app opens and its 12 checks pass. Nothing you can see has changed.',
     )
+    const build = proof('gate:proof', 'bun run build passes')
+    expect(proofOf([build], false)).toBe('The app builds.')
+    expect(proofOf([build, opens], false)).toBe('The app opens.')
     expect(proofOf([proof('gate:proof', '1 tests pass')], false)).toBe(
         "The app's one check passes.",
     )
