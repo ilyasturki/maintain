@@ -1,5 +1,6 @@
-import { existsSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { discard } from '../core/discard.ts'
 import { DAY_MS } from '../core/settings.ts'
 import { isLocked } from '../fix/lock.ts'
 
@@ -19,7 +20,7 @@ export function cleanOld(
             const path = join(dir, entry)
             if (isLocked(join(home, 'work', `${entry}.lock`))) continue
             if (statSync(path).mtimeMs >= cutoff) continue
-            rmSync(path, { recursive: true, force: true })
+            discard(path)
             removed++
         }
     }

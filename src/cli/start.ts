@@ -1,5 +1,5 @@
 import { mkdirSync } from 'node:fs'
-import { readdir, rm } from 'node:fs/promises'
+import { readdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve as absolute } from 'node:path'
 import type { QueryEnv } from '../api/queries.ts'
@@ -10,6 +10,7 @@ import {
 } from '../api/server.ts'
 import { loadToken } from '../api/token.ts'
 import { BRAND } from '../core/brand.ts'
+import { discard } from '../core/discard.ts'
 import { UserError } from '../core/errors.ts'
 import {
     type LockInfo,
@@ -111,7 +112,7 @@ async function eraseData(
         const full = absolute(path)
         // Outside a data directory, never take the whole home folder with it.
         if (full === '/' || (!data && full === homedir())) continue
-        await rm(full, { recursive: true, force: true })
+        discard(full)
     }
 }
 

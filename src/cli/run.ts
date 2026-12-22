@@ -10,6 +10,7 @@ import type { Disabled, FindingFilters, FindingSummary } from '../api/types.ts'
 import { listAttempts } from '../core/attempts.ts'
 import type { Ctx } from '../core/ctx.ts'
 import { configDir as configDirOf, homeDir, openHome } from '../core/db.ts'
+import { discard } from '../core/discard.ts'
 import { ConfigError, UsageError, UserError } from '../core/errors.ts'
 import { resolveFindingId, setIntent, transition } from '../core/finding.ts'
 import { setGlobalPause } from '../core/meta.ts'
@@ -91,7 +92,7 @@ import { listWatchers } from '../daemon/watchers.ts'
 import { channelNames } from '../notify/channels.ts'
 import { flushOutbox, digestFromState, queueDigest } from '../notify/phase.ts'
 import { TIERS, type Tier } from '../core/types.ts'
-import { existsSync, rmSync as trashDir } from 'node:fs'
+import { existsSync } from 'node:fs'
 import {
     type Style,
     ago,
@@ -1369,7 +1370,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                                 )))
                         if (yes) {
                             db.close()
-                            trashDir(home, { recursive: true, force: true })
+                            discard(home)
                             lines.push(`deleted ${home}`)
                         } else
                             lines.push(
