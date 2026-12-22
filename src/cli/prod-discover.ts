@@ -1,3 +1,4 @@
+import { isPublic } from '../fix/outside.ts'
 import { join } from 'node:path'
 import type { Ctx } from '../core/ctx.ts'
 import type { ProdApp, ProdVersion } from '../core/prod-config.ts'
@@ -47,6 +48,12 @@ export function normaliseOrigin(input: string, strict = false): string | null {
     }
 }
 
+// Guessed from the app: proposed only when anyone could visit it.
+async function guessed(ctx: Ctx, raw: string): Promise<string | null> {
+    const origin = normaliseOrigin(raw)
+    return origin && (await isPublic(ctx, origin)) ? origin : null
+}
+
 export async function homepageOf(ctx: Ctx, app: App): Promise<string | null> {
     const raw = await ctx.readFile(join(app.path, 'package.json'))
     if (raw !== null)
@@ -54,12 +61,14 @@ export async function homepageOf(ctx: Ctx, app: App): Promise<string | null> {
             const homepage = (JSON.parse(raw) as { homepage?: unknown })
                 .homepage
             const found =
-                typeof homepage === 'string' ? normaliseOrigin(homepage) : null
+                typeof homepage === 'string' ?
+                    await guessed(ctx, homepage)
+                :   null
             if (found) return found
         } catch {}
     if (app.remote) {
         const homepage = await remoteHomepage(ctx, app.remote)
-        if (homepage) return normaliseOrigin(homepage)
+        if (homepage) return guessed(ctx, homepage)
     }
     return null
 }

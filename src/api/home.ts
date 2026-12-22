@@ -8,7 +8,7 @@ import { UserError } from '../core/errors.ts'
 import { type Finding, getFinding } from '../core/finding.ts'
 import { getMeta, isGloballyPaused, setMeta } from '../core/meta.ts'
 import { type Lost, onlineState, ownWorkWaiting } from '../core/online.ts'
-import { type App, listApps } from '../core/registry.ts'
+import { type App, listApps, addressOf } from '../core/registry.ts'
 import { SCANS_WAITING_KEY } from '../daemon/runner.ts'
 import { dueRows } from '../daemon/scan-phase.ts'
 import { DETECTORS } from '../detectors/index.ts'
@@ -484,7 +484,7 @@ function cardOf(
     return {
         id: app.id,
         name: app.name,
-        url: app.url ?? null,
+        url: addressOf(env.db, app),
         picture: pictureUrl(app.picture),
         focus: app.focus ?? null,
         freedom: outlook.freedomOf(app),

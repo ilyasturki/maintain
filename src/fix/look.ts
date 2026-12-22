@@ -151,6 +151,8 @@ export async function look(
         closed?: boolean
         // The folder whose history serves `dir`, when `dir` is a copy.
         of?: string
+        // The address the user typed, which may be private or on another port.
+        site?: string
     },
 ): Promise<Look> {
     const { start, page, settings = {} } = options
@@ -170,8 +172,12 @@ export async function look(
                 resolve: () => Promise.resolve([]),
                 blocked: () => true,
             })
-        : !start && resolve ? await openOutside({ resolve, site: page })
-        : undefined
+        : !start && resolve ?
+            await openOutside({
+                resolve,
+                ...(options.site ? { site: options.site } : {}),
+            })
+        :   undefined
     const browser = findBrowser(env)
     const ctx = cloneCtx(env, {
         network: true,

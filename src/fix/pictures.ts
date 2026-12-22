@@ -1,7 +1,7 @@
 import { mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { getChange, patchChange } from '../core/changes.ts'
-import { type App, listApps } from '../core/registry.ts'
+import { type App, listApps, addressOf, isTyped } from '../core/registry.ts'
 import { layClean } from './clean.ts'
 import { isPaused } from './eligibility.ts'
 import type { FixEnv } from './env.ts'
@@ -96,7 +96,8 @@ export async function pictureApps(env: FixEnv, only?: string): Promise<void> {
     )
     for (const app of listApps(env.db)) {
         if (!due.has(app.id) || (only && app.id !== only)) continue
-        if (isPaused(env.db, app.id)) continue
+        const url = addressOf(env.db, app)
+        if (!url || isPaused(env.db, app.id)) continue
         env.db
             .query('UPDATE apps SET picture_at = ? WHERE id = ?')
             .run(now.toISOString(), app.id)
@@ -105,7 +106,12 @@ export async function pictureApps(env: FixEnv, only?: string): Promise<void> {
         let picture: Buffer | null = null
         try {
             picture = (
-                await look(env, { dir, start: null, page: app.url as string })
+                await look(env, {
+                    dir,
+                    start: null,
+                    page: url,
+                    ...(isTyped(env.db, app) ? { site: url } : {}),
+                })
             ).picture
         } catch {}
         if (!picture) continue

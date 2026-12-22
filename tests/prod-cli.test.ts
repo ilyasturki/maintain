@@ -300,47 +300,42 @@ test('the version endpoint is the first of four paths that answers json with a v
     }
 })
 
-test('prod add proposes the homepage and its version endpoint, and discover lists every app', async () => {
-    const server = versionServer({ '/version': { sha: 'abc1234def' } })
-    repo.write(
-        'package.json',
-        `{"name":"shop","homepage":"http://localhost:${server.port}/en"}`,
+test('prod add proposes the homepage, and discover lists every app', async () => {
+    const homepage = (address: string): void =>
+        repo.write('package.json', `{"name":"shop","homepage":"${address}"}`)
+    // Guessed, a private address is not proposed: its owner types it.
+    homepage('http://localhost:8123/en')
+    const id = app()
+    expect((await cliAsync(['prod', 'add', id, '--yes'])).code).not.toBe(0)
+    // A name that answers nowhere: no network, and no version endpoint.
+    homepage('https://shop.invalid/en')
+    const refused = await cliAsync(['prod', 'add', id])
+    expect(refused.code).not.toBe(0)
+    const added = await cliAsync(['prod', 'add', id, '--yes'])
+    expect(added.code).toBe(0)
+    const text = readFileSync(file(), 'utf8')
+    expect(text).toContain('urls = ["https://shop.invalid"]')
+    const again = JSON.parse(
+        (await cliAsync(['prod', 'discover', '--json'])).stdout,
     )
-    try {
-        const id = app()
-        const refused = await cliAsync(['prod', 'add', id])
-        expect(refused.code).not.toBe(0)
-        const added = await cliAsync(['prod', 'add', id, '--yes'])
-        expect(added.code).toBe(0)
-        const text = readFileSync(file(), 'utf8')
-        expect(text).toContain(`urls = ["http://localhost:${server.port}"]`)
-        expect(text).toContain(
-            'path = "/version", key = "sha", compare = "sha"',
-        )
-        const again = JSON.parse(
-            (await cliAsync(['prod', 'discover', '--json'])).stdout,
-        )
-        expect(again.proposals).toEqual([])
-        expect((await cliAsync(['prod', 'remove', id])).code).toBe(0)
-        const listed = JSON.parse(
-            (await cliAsync(['prod', 'discover', '--json'])).stdout,
-        )
-        expect(listed.proposals[0]).toMatchObject({
-            app: id,
-            version: { path: '/version', compare: 'sha' },
-        })
-        expect(listed.accepted).toEqual([])
-        expect(
-            existsSync(file()) ? readFileSync(file(), 'utf8') : '',
-        ).not.toContain(`[prod.${id}]`)
-        const yes = JSON.parse(
-            (await cliAsync(['prod', 'discover', '--yes', '--json'])).stdout,
-        )
-        expect(yes.accepted).toEqual([id])
-        expect(readFileSync(file(), 'utf8')).toContain(`[prod.${id}]`)
-    } finally {
-        await server.stop(true)
-    }
+    expect(again.proposals).toEqual([])
+    expect((await cliAsync(['prod', 'remove', id])).code).toBe(0)
+    const listed = JSON.parse(
+        (await cliAsync(['prod', 'discover', '--json'])).stdout,
+    )
+    expect(listed.proposals[0]).toMatchObject({
+        app: id,
+        url: 'https://shop.invalid',
+    })
+    expect(listed.accepted).toEqual([])
+    expect(
+        existsSync(file()) ? readFileSync(file(), 'utf8') : '',
+    ).not.toContain(`[prod.${id}]`)
+    const yes = JSON.parse(
+        (await cliAsync(['prod', 'discover', '--yes', '--json'])).stdout,
+    )
+    expect(yes.accepted).toEqual([id])
+    expect(readFileSync(file(), 'utf8')).toContain(`[prod.${id}]`)
 })
 
 test('prod add into a config that already has a [prod] table and comments keeps one valid file', () => {

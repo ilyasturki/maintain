@@ -1,3 +1,4 @@
+import { isPublic, publicFetch } from './outside.ts'
 import type { Attempt } from '../core/attempts.ts'
 import { patchChange, recordState } from '../core/changes.ts'
 import { existsSync } from 'node:fs'
@@ -5,7 +6,13 @@ import { isCopy } from '../core/copies.ts'
 import type { Finding } from '../core/finding.ts'
 import { DEFAULT_NETWORK_PROBE } from '../core/prod-config.ts'
 import { refreshApp } from '../core/online.ts'
-import { type App, listApps, ownFolder } from '../core/registry.ts'
+import {
+    type App,
+    listApps,
+    ownFolder,
+    addressOf,
+    isTyped,
+} from '../core/registry.ts'
 import pkg from '../../package.json' with { type: 'json' }
 import { readDeploys } from '../detectors/prod/deploys.ts'
 import { request } from '../detectors/prod/net.ts'
@@ -248,8 +255,14 @@ type Sent = {
     undone: number
 }
 
-async function siteAnswers(env: FixEnv, url: string): Promise<boolean | null> {
-    const reply = await request(env.ctx, url, {
+async function siteAnswers(
+    env: FixEnv,
+    url: string,
+    typed: boolean,
+): Promise<boolean | null> {
+    if (!typed && !(await isPublic(env.ctx, url))) return null
+    const ctx = typed ? env.ctx : { ...env.ctx, fetch: publicFetch(env.ctx) }
+    const reply = await request(ctx, url, {
         version: pkg.version,
         configuredHost: new URL(url).hostname,
     })
@@ -324,9 +337,10 @@ export async function followDeliveries(
         )
     const answers = new Map<string, boolean | null>()
     for (const row of sent) {
-        const url = apps.get(row.appId)?.url
+        const app = apps.get(row.appId)
+        const url = app && addressOf(env.db, app)
         const age = now.getTime() - Date.parse(row.at)
-        if (!url || age < REBUILD_MS) continue
+        if (!app || !url || age < REBUILD_MS) continue
         const deploy =
             row.undone ? undefined : (
                 (await readDeploys(env.ctx, row.appId))[row.id]
@@ -356,7 +370,8 @@ export async function followDeliveries(
             settle('failed', SITE_LATE)
             continue
         }
-        if (!answers.has(url)) answers.set(url, await siteAnswers(env, url))
+        if (!answers.has(url))
+            answers.set(url, await siteAnswers(env, url, isTyped(env.db, app)))
         const answer = answers.get(url)
         if (answer) settle('live', null)
         else if (answer === false && age >= SILENT_MS)

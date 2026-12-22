@@ -107,6 +107,79 @@ function isSite(site: string, name: string, port: number): boolean {
     )
 }
 
+// Whether an address nobody typed may be visited at all, as far as its text says.
+export function plainlyPublic(href: string): boolean {
+    const url = URL.parse(href)
+    if (!url || !/^https?:$/.test(url.protocol)) return false
+    const name = url.hostname.replace(/^\[|\]$/g, '')
+    if (url.port && !PORTS.has(Number(url.port))) return false
+    return isIP(name) ? !isBlocked(name) : !isPrivateHost(name)
+}
+
+// A name that cannot be looked up is not known to be private: the visit checks again.
+export async function isPublic(ctx: Ctx, href: string): Promise<boolean> {
+    if (!plainlyPublic(href)) return false
+    const name = new URL(href).hostname
+    if (!ctx.resolve || isIP(name.replace(/^\[|\]$/g, ''))) return true
+    try {
+        return !(await ctx.resolve(name)).some(isBlocked)
+    } catch {
+        return true
+    }
+}
+
+const HOPS = 3
+
+// The host's own visit of an address nobody typed: the filter of the sandbox on every hop,
+// and the address checked is the one dialled, so no proxy setting or second lookup moves it.
+async function visit(
+    ctx: Ctx,
+    href: string,
+    init: RequestInit,
+): Promise<Response> {
+    if (!plainlyPublic(href)) throw new Error('refused address')
+    const url = new URL(href)
+    // Only a fake context cannot look names up.
+    if (!ctx.resolve || isIP(url.hostname.replace(/^\[|\]$/g, '')))
+        return ctx.fetch(href, { ...init, redirect: 'manual' })
+    const found = await ctx.resolve(url.hostname)
+    if (found.length === 0 || found.some(isBlocked))
+        throw new Error('refused address')
+    const headers = new Headers(init.headers)
+    headers.set('host', url.host)
+    let failed: unknown
+    for (const address of found) {
+        const pinned = new URL(url)
+        pinned.hostname = isIPv6(address) ? `[${address}]` : address
+        try {
+            return await ctx.fetch(pinned, {
+                ...init,
+                headers,
+                redirect: 'manual',
+                tls: { serverName: url.hostname },
+            } as RequestInit)
+        } catch (error) {
+            failed = error
+        }
+    }
+    throw failed
+}
+
+export function publicFetch(ctx: Ctx): Ctx['fetch'] {
+    return async (input, init = {}) => {
+        let href = String(input)
+        for (let hop = 0; ; hop++) {
+            const response = await visit(ctx, href, init)
+            const location = response.headers.get('location')
+            const moved = response.status >= 300 && response.status < 400
+            if (init.redirect === 'manual' || !moved || !location)
+                return response
+            if (hop >= HOPS) throw new Error('too many redirects')
+            href = new URL(location, href).href
+        }
+    }
+}
+
 async function reach(
     { host, port }: Target,
     options: OutsideOptions,

@@ -1,3 +1,4 @@
+import { isPublic } from '../fix/outside.ts'
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { rename, rm } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join } from 'node:path'
@@ -247,5 +248,5 @@ export async function guessAddress(db: Db, ctx: Ctx, app: App): Promise<App> {
     const homepage =
         app.remote ? await remoteHomepage(ctx, app.remote) : undefined
     const url = await guessUrl(ctx, app.path, homepage)
-    return url ? setUrl(db, app, url) : app
+    return url && (await isPublic(ctx, url)) ? setUrl(db, app, url) : app
 }

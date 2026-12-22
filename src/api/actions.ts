@@ -26,7 +26,7 @@ import {
     setPaused,
     setRules,
     removeApp,
-    setUrl,
+    typeUrl,
     webAddress,
 } from '../core/registry.ts'
 import {
@@ -122,7 +122,7 @@ const PROJECT: Record<string, ProjectAction> = {
             throw new UsageError('This is not a web address')
         const given = webAddress(url)
         if (given && sure !== true) await mustOpen(env.ctx, given)
-        setUrl(env.db, app, given)
+        typeUrl(env.db, app, given)
     },
     setting(env, app, { name, value }) {
         if (typeof name !== 'string' || !SETTING_NAME.test(name))

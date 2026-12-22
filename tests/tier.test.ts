@@ -139,6 +139,7 @@ function withFetch(
 ) {
     return {
         ...ctx,
+        resolve: undefined,
         async fetch(input: string | URL, init?: RequestInit) {
             seen.push({ url: String(input), method: init?.method })
             const status = answers[String(input)]

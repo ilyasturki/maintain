@@ -12,7 +12,12 @@ import {
 import { addCopy } from '../src/core/copies.ts'
 import { getFinding, setIntent } from '../src/core/finding.ts'
 import type { Intent } from '../src/core/types.ts'
-import { listApps, setFocus, setFreedom } from '../src/core/registry.ts'
+import {
+    listApps,
+    setFocus,
+    setFreedom,
+    typeUrl,
+} from '../src/core/registry.ts'
 import { startRunner } from '../src/daemon/runner.ts'
 import { ENDINGS, missingProgram } from '../src/fix/endings.ts'
 import { followDeliveries } from '../src/fix/deliver.ts'
@@ -358,7 +363,7 @@ test('a site that answers keeps the reason an undone change carries', async () =
         fetch: () => new Response('hi'),
     })
     cleanups.push(() => site.stop(true))
-    w.db.query('UPDATE apps SET url = ?').run(`http://localhost:${site.port}/`)
+    typeUrl(w.db, w.app, `http://localhost:${site.port}/`)
     const id = await build(w, 'Add a page', write('page.html', 'new\n'))
     await decide(w, id, 'approve')
     patchChange(w.db, id, { failure: 'why', failureNext: 'what now' })
@@ -380,7 +385,7 @@ test('a sent change is followed until the site answers, or fails plainly', async
         fetch: () => new Response('hi', { status: up ? 200 : 502 }),
     })
     cleanups.push(() => site.stop(true))
-    w.db.query('UPDATE apps SET url = ?').run(`http://localhost:${site.port}/`)
+    typeUrl(w.db, w.app, `http://localhost:${site.port}/`)
     const id = await build(w, 'Add a page', write('page.html', 'new\n'))
     await decide(w, id, 'approve')
     const later = async (minutes: number): Promise<string | undefined> => {

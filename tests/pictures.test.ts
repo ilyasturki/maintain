@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { changeOf } from '../src/api/change.ts'
 import { createRequest, getChange } from '../src/core/changes.ts'
 import { realCtx } from '../src/core/ctx.ts'
-import { listApps } from '../src/core/registry.ts'
+import { listApps, setUrl, typeUrl } from '../src/core/registry.ts'
 import { attemptFix } from '../src/fix/index.ts'
 import { sandboxAvailable } from '../src/fix/sandbox.ts'
 import { pictureApps } from '../src/fix/pictures.ts'
@@ -162,9 +162,12 @@ sandboxed(
         w.env.browser = runnable(join(w.env.home, 'desks/picture/browser.sh'))
         await pictureApps(w.env)
         expect(asked).toBe(0)
-        w.db
-            .query('UPDATE apps SET url = ?')
-            .run(`http://127.0.0.1:${site.port}/`)
+        const home = `http://127.0.0.1:${site.port}/`
+        // Guessed, it is not visited; typed, it is.
+        setUrl(w.db, w.app, home)
+        await pictureApps(w.env)
+        expect(asked).toBe(0)
+        typeUrl(w.db, w.app, home)
         const now = () => listApps(w.db)[0]?.picture ?? null
         await pictureApps(w.env)
         const first = now()

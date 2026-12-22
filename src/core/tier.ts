@@ -1,3 +1,4 @@
+import { publicFetch } from '../fix/outside.ts'
 import type { Ctx } from './ctx.ts'
 import { safeGit } from './git.ts'
 import type { Tier } from './types.ts'
@@ -158,9 +159,8 @@ export async function homepageAnswers(
         }
     if (status === undefined) {
         try {
-            const response = await ctx.fetch(url, {
+            const response = await publicFetch(ctx)(url, {
                 method: 'HEAD',
-                redirect: 'follow',
                 signal: AbortSignal.timeout(8_000),
             })
             status = response.status

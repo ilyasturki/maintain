@@ -30,7 +30,7 @@ import {
     setFocus,
     setFreedom,
     setPaused,
-    setUrl,
+    typeUrl,
     webAddress,
 } from '../core/registry.ts'
 import { scan } from '../core/scan.ts'
@@ -381,7 +381,7 @@ export async function addProject(env: QueryEnv, body: Body): Promise<Project> {
         )
         app = await guessAddress(db, ctx, added.app)
     }
-    if (url) app = setUrl(db, app, url)
+    if (url) app = typeUrl(db, app, url)
     if (focus) app = setFocus(db, ctx, app, focus)
     if (freedom) app = setFreedom(db, ctx, app, freedom)
     if (focus && app.paused) setPaused(db, ctx, app, false)

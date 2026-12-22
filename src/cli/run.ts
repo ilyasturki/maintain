@@ -1,3 +1,4 @@
+import { publicFetch } from '../fix/outside.ts'
 import { join } from 'node:path'
 import {
     type QueryEnv,
@@ -1446,7 +1447,14 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                             const homepage = await homepageOf(io.ctx, candidate)
                             if (homepage)
                                 proposals.push(
-                                    await propose(io.ctx, candidate, homepage),
+                                    await propose(
+                                        {
+                                            ...io.ctx,
+                                            fetch: publicFetch(io.ctx),
+                                        },
+                                        candidate,
+                                        homepage,
+                                    ),
                                 )
                         }
                         const accepted: string[] = []
@@ -1557,7 +1565,13 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                             wantsVersion
                             && /^https:|^http:\/\/localhost/.test(target)
                         ) ?
-                            await propose(io.ctx, app, target)
+                            await propose(
+                                typed ?
+                                    io.ctx
+                                :   { ...io.ctx, fetch: publicFetch(io.ctx) },
+                                app,
+                                target,
+                            )
                         :   null
                     const approve = async (question: string) =>
                         flags.yes

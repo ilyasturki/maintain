@@ -1,3 +1,4 @@
+import { plainlyPublic } from '../fix/outside.ts'
 import { isBranchName } from './names.ts'
 import { realpath } from 'node:fs/promises'
 import { basename, dirname, resolve, sep } from 'node:path'
@@ -270,6 +271,7 @@ export function removeApp(db: Db, ctx: Ctx, app: App): void {
         db.query('DELETE FROM apps WHERE id = ?').run(app.id)
         setMeta(db, folderKey(app.id), null)
         setMeta(db, `online:${app.id}`, null)
+        setMeta(db, typedKey(app.id), null)
     })()
 }
 
@@ -451,6 +453,21 @@ export function webAddress(given: string | null): string | null {
         throw new UsageError('This is not a web address')
     return parsed.href
 }
+
+const typedKey = (id: string): string => `typed-address:${id}`
+
+export const isTyped = (db: Db, app: App): boolean =>
+    Boolean(app.url) && getMeta(db, typedKey(app.id)) === app.url
+
+export function typeUrl(db: Db, app: App, given: string | null): App {
+    const typed = setUrl(db, app, given)
+    setMeta(db, typedKey(app.id), typed.url ?? null)
+    return typed
+}
+
+// A private address nobody typed reads as none, so that its owner can type it.
+export const addressOf = (db: Db, app: App): string | null =>
+    app.url && (isTyped(db, app) || plainlyPublic(app.url)) ? app.url : null
 
 export function setUrl(db: Db, app: App, given: string | null): App {
     const url = webAddress(given)

@@ -367,7 +367,7 @@ So the agent installs packages, runs the checks, starts the app and reads the hi
 The limits of this arrangement:
 
 - The code of the app reaches the public internet while the agent works: it can send away what is in the app's own repository.
-- While the picture of an app is taken from its address, that page also reaches its own address when it is on your home network, and nothing else there.
+- An address you type on an app's page may be on your home network or on another port: it is visited as typed, and while its picture is taken that page reaches it and nothing else there. An address guessed from the app's files or its repository gets no such exception: it is visited, redirects included, only at public addresses on ports 80 and 443, and a private one is not kept.
 - Packages from a private registry, or from an address on your home network, cannot be installed.
 - What the list above shows is readable. A secret kept in `/nix/store`, or in a folder of programs, is one of those files: do not put one there.
 - The sandbox shares the kernel of the system, and the code inside may make namespaces of its own, as browsers and nix do. A hole in the kernel is a way out. Keep the system up to date, and give apps you do not trust at all a virtual machine.
