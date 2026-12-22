@@ -188,7 +188,7 @@
             column-gap: 64px;
             row-gap: 44px;
             padding: 24px 48px;
-            max-width: 1400px;
+            max-width: 1280px;
             margin: 0 auto;
         }
         .say {

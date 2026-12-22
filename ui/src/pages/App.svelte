@@ -569,6 +569,9 @@
         }
     }
     @media (min-width: 1000px) {
+        .head {
+            max-width: calc(100% - 460px);
+        }
         .app {
             grid-template-columns: minmax(0, 1fr) 380px;
             column-gap: 80px;

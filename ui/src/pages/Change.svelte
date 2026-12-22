@@ -113,7 +113,9 @@
         <Back href="#/apps/{on(change.projectId)}" label={name} />
         <div class="change" class:plain={!pair}>
             <div class="intro">
-                <h1 tabindex="-1">{change.what}</h1>
+                <h1 tabindex="-1" class:long={change.what.length > 70}>
+                    {change.what}
+                </h1>
                 <p class="why q">{change.why}</p>
             </div>
             {#if pair}
@@ -222,7 +224,7 @@
                                 >
                                     <input
                                         aria-label="Answer in your own words"
-                                        placeholder="Or say it in your words"
+                                        placeholder="Or in your words"
                                         autocomplete="off"
                                         enterkeyhint="send"
                                         maxlength="2000"
@@ -379,6 +381,10 @@
     }
     h1 {
         overflow-wrap: anywhere;
+    }
+    .long {
+        font-size: 1.375rem;
+        line-height: 1.25;
     }
     .why {
         margin-top: 8px;
