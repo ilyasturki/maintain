@@ -118,7 +118,7 @@ for (const [name, bad, gate] of gateTable()) {
         expect(w.repo.git('ls-remote', w.repo.remotePath as string)).toBe(
             bareBefore,
         )
-        expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.0')
+        expect(w.online('VERSION')).toBe('1.0.0')
     })
 }
 
@@ -157,7 +157,7 @@ test('a proposed fix waits, and approve merges it through the same checks', asyn
     const result = await attemptFix(w.env, id)
     expect(result.status).toBe('proposed')
     expect(getFinding(w.db, id)?.state).toBe('proposed')
-    expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.0')
+    expect(w.online('VERSION')).toBe('1.0.0')
     const branch = getFinding(w.db, id)?.branch as string
     expect(branches(w.repo.path)).toEqual([branch])
     patchChange(w.db, id, { failure: 'It could not go online.' })
@@ -200,7 +200,7 @@ test('an app with no proof command gets a proposal, never a merge', async () => 
     const result = await attemptFix(w.env, id)
     expect(result.status).toBe('proposed')
     expect(result.reason).toContain('the proof is none')
-    expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.0')
+    expect(w.online('VERSION')).toBe('1.0.0')
 })
 
 test('a kind outside autoMerge is proposed even with a strong proof', async () => {
@@ -239,7 +239,7 @@ test('a pause set mid-run stops the attempt before it publishes', async () => {
     expect(result.status).toBe('parked')
     expect(getFinding(w.db, id)?.state).toBe('open')
     expect(getFinding(w.db, id)?.attempts).toBe(0)
-    expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.0')
+    expect(w.online('VERSION')).toBe('1.0.0')
 })
 
 test('a paused app and a global pause both refuse an attempt', async () => {

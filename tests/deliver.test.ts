@@ -9,9 +9,10 @@ import {
     getChange,
     patchChange,
 } from '../src/core/changes.ts'
+import { addCopy } from '../src/core/copies.ts'
 import { getFinding, setIntent } from '../src/core/finding.ts'
 import type { Intent } from '../src/core/types.ts'
-import { listApps, setFreedom } from '../src/core/registry.ts'
+import { listApps, setFocus, setFreedom } from '../src/core/registry.ts'
 import { startRunner } from '../src/daemon/runner.ts'
 import { ENDINGS, missingProgram } from '../src/fix/endings.ts'
 import { followDeliveries } from '../src/fix/deliver.ts'
@@ -103,6 +104,26 @@ test('an accepted request reaches the remote, and undo takes it back', async () 
         state: 'undone',
         delivery: { sentence: 'Undone, and sent to your app.', note: null },
     })
+})
+
+test("an app added by its address gets the change there, and the tool's copy follows", async () => {
+    const w = await world()
+    const added = await addCopy(
+        w.db,
+        w.ctx,
+        w.env.home,
+        w.repo.remotePath as string,
+    )
+    w.app = setFocus(w.db, w.ctx, added.app, 'build')
+    const id = await build(w, 'Add a page', write('page.html', 'new\n'))
+    const copied = join(w.app.path, 'page.html')
+    expect((await decide(w, id, 'approve')).status).toBe('done')
+    expect(w.online('page.html')).toBe('new')
+    expect(existsSync(copied)).toBe(true)
+    expect(change(w, id).delivery).toMatchObject({ state: 'sent', note: null })
+    expect((await decide(w, id, 'undo')).status).toBe('done')
+    expect(() => w.online('page.html')).toThrow()
+    expect(existsSync(copied)).toBe(false)
 })
 
 test('a change is checked again with what came online meanwhile', async () => {

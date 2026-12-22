@@ -688,9 +688,7 @@ test('a security finding is fixed by the normal agent path and is only proposed'
     expect(result.status).toBe('done')
     expect(getFinding(w.db, id)?.state).toBe('proposed')
     expect(branches(w.repo.path)).toHaveLength(1)
-    expect(git(w.repo.path, 'show', 'main:src/server.ts')).not.toContain(
-        '// guarded',
-    )
+    expect(w.online('src/server.ts')).not.toContain('// guarded')
 })
 
 test('--dry-run prints the dossier once for the three kinds', async () => {

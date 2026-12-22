@@ -57,6 +57,7 @@ const inbox = (w: World) =>
 
 function takeOwnerCheckout(w: World): void {
     w.repo.git('checkout', '-q', 'main')
+    w.repo.git('pull', '-q', '--ff-only', 'origin', 'main')
 }
 
 test('a merged finding survives the scan that no longer reports it, stays in Done alone and can be undone', async () => {
@@ -73,7 +74,7 @@ test('a merged finding survives the scan that no longer reports it, stays in Don
         reason: 'changed my mind',
     })
     expect((await processIntent(w.env, id)).status).toBe('done')
-    expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.0')
+    expect(w.online('VERSION')).toBe('1.0.0')
     expect(eventActions(w.db, id)).toContain('reverted')
 })
 
@@ -130,7 +131,7 @@ test('an agent-written fix is only proposed when agentAutoMerge is off', async (
     const result = await attemptFix(w.env, w.findingId())
     expect(result.status).toBe('proposed')
     expect(result.reason).toContain('agentAutoMerge')
-    expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.0')
+    expect(w.online('VERSION')).toBe('1.0.0')
 })
 
 test('an agent repair step on a recipe fix also keeps it from merging alone', async () => {
@@ -176,7 +177,7 @@ test('an agent that removes assertions from a test file is refused in plain word
     expect(gate?.detail).toContain('the agent changed 2 test files')
     expect(gate?.detail).toContain('src/a.test.ts has 1 assertion instead of 2')
     expect(result.reason).toContain('weakened the tests')
-    expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.0')
+    expect(w.online('VERSION')).toBe('1.0.0')
 })
 
 test('an agent that only adds to a test file is flagged amber and stays proposed even with agentAutoMerge on', async () => {
@@ -234,7 +235,7 @@ test('approve reruns every gate when the branch has moved and merges if they pas
     w.repo.git('checkout', '-q', 'wip')
     setIntent(w.db, id, 'approve', { actor: 'user', now: w.ctx.now() })
     expect((await processIntent(w.env, id)).status).toBe('done')
-    expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.1')
+    expect(w.online('VERSION')).toBe('1.0.1')
     expect(eventActions(w.db, id)).toContain('approve_reproved')
 })
 
@@ -251,7 +252,7 @@ test('approve refuses a moved branch that touches a file the fix may not', async
     expect(approved.status).toBe('skipped')
     expect(approved.reason).toContain('after it was proven')
     expect(approved.reason).toContain('notes.txt')
-    expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.0')
+    expect(w.online('VERSION')).toBe('1.0.0')
     expect(eventActions(w.db, id)).toContain('approve_blocked')
 })
 
@@ -267,7 +268,7 @@ test('approve refuses a moved branch whose new commit breaks the app', async () 
     const approved = await processIntent(w.env, id)
     expect(approved.status).toBe('skipped')
     expect(approved.reason).toContain('moved')
-    expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.0')
+    expect(w.online('VERSION')).toBe('1.0.0')
     expect(getFinding(w.db, id)?.state).toBe('proposed')
 })
 
