@@ -56,3 +56,15 @@ export const tryRefresh = (
         env.ctx.log('warn', `AI allowance: ${String(error)}`)
         return null
     })
+
+const pending = new Set<Promise<unknown>>()
+
+// A reading takes seconds, so no run waits for one.
+export function readSoon(env: EngineEnv, maxAgeMs: number): void {
+    const reading: Promise<unknown> = tryRefresh(env, maxAgeMs).finally(() =>
+        pending.delete(reading),
+    )
+    pending.add(reading)
+}
+
+export const readingsDone = (): Promise<unknown> => Promise.all(pending)

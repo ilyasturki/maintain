@@ -33,6 +33,75 @@ export function recordAllowance(db: Db, row: Allowance): void {
         row.resetsAt,
         row.readAt,
     )
+    if (row.span === 'week' && row.usedPercent !== null)
+        learnRate(db, row.engine, {
+            percent: row.usedPercent,
+            resetsAt: row.resetsAt,
+            at: row.readAt,
+        })
+}
+
+type Reading = { percent: number; resetsAt: string | null; at: string }
+type Rate = { since: Reading; samples: number[] }
+
+// Readings are whole numbers: a smaller rise is mostly rounding.
+const RATE_STEP = 3
+const rateKey = (engine: string): string => `ai_rate_${engine}`
+
+const rateOf = (db: Db, engine: string): Rate | null => {
+    const said = getMeta(db, rateKey(engine))
+    return said ? (JSON.parse(said) as Rate) : null
+}
+
+const sameWeek = (a: string | null, b: string | null): boolean =>
+    !a || !b || Math.abs(Date.parse(a) - Date.parse(b)) < HOUR_MS
+
+// How much of the week a dollar of runs takes, from the rise between two readings.
+function learnRate(db: Db, engine: string, read: Reading): void {
+    const rate = rateOf(db, engine)
+    const save = (since: Reading, samples: number[]): void =>
+        setMeta(db, rateKey(engine), JSON.stringify({ since, samples }))
+    const since = rate?.since
+    if (
+        !since
+        || !sameWeek(since.resetsAt, read.resetsAt)
+        || read.percent < since.percent
+    )
+        return save(read, rate?.samples ?? [])
+    const runs = db
+        .query<{ spent: number | null; running: number }, [string, string]>(
+            `SELECT SUM(CASE WHEN ended_at > ?2 THEN cost_usd END) AS spent,
+                COUNT(*) FILTER (WHERE status = 'running') AS running
+             FROM agent_runs WHERE engine = ?1 AND (ended_at > ?2 OR status = 'running')`,
+        )
+        .get(engine, since.at)
+    const spent = runs?.spent ?? 0
+    // Use by others only: it says nothing about what a run takes.
+    if (spent === 0) {
+        if (!runs?.running) save(read, rate?.samples ?? [])
+        return
+    }
+    const rise = read.percent - since.percent
+    if (rise < RATE_STEP) return
+    save(read, [...(rate?.samples ?? []), rise / spent].slice(-5))
+    db.query(
+        `UPDATE agent_runs SET week_share = cost_usd * ?
+         WHERE engine = ? AND week_share IS NULL AND cost_usd IS NOT NULL AND started_at >= ?`,
+    ).run(
+        shareOf(db, engine, 1),
+        engine,
+        new Date(
+            (read.resetsAt ? Date.parse(read.resetsAt) : Date.parse(read.at))
+                - WEEK_MS,
+        ).toISOString(),
+    )
+}
+
+// An estimate, in percent of the week; null until the readings have told the rate.
+export function shareOf(db: Db, engine: string, usd: number): number | null {
+    const samples = rateOf(db, engine)?.samples ?? []
+    // Use by others only raises a sample, so the smallest is the nearest.
+    return samples.length > 0 ? usd * Math.min(...samples) : null
 }
 
 // A window whose reset has passed says nothing about the current one.

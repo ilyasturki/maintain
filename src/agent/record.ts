@@ -1,9 +1,9 @@
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { recordAllowance } from '../core/allowance.ts'
+import { activeAi, recordAllowance, shareOf } from '../core/allowance.ts'
 import type { Db } from '../core/db.ts'
 import type { FixEnv } from '../fix/env.ts'
-import { tryRefresh } from './allowance.ts'
+import { readSoon } from './allowance.ts'
 import type { EngineId, RunRequest, Tokens } from './engine.ts'
 import { narrator } from './narrate.ts'
 import { type AgentResult, runAgent } from './run.ts'
@@ -141,7 +141,7 @@ export async function runRecorded<T>(
 ): Promise<AgentResult<T>> {
     const { db, ctx } = env
     const engine = await chosenEngine(env)
-    const before = await tryRefresh(env, 0)
+    readSoon(env, 60_000)
     const id = startAgentRun(db, {
         ...subject,
         engine: engine.id,
@@ -149,6 +149,11 @@ export async function runRecorded<T>(
         at: ctx.now().toISOString(),
     })
     const now = (): string => ctx.now().toISOString()
+    const began = ctx.now().getTime()
+    // What a run that says no cost, stopped or killed, counts for: its time's part of its cap.
+    const atLeast = (): number =>
+        request.budgetUsd
+        * Math.min(1, (ctx.now().getTime() - began) / request.timeoutMs)
     const rawPath = rawPathOf(env.home, id)
     const live = narrator(env, {
         appId: subject.appId,
@@ -156,7 +161,14 @@ export async function runRecorded<T>(
         runId: id,
     })
     try {
-        const onRaw = rawLog(rawPath)
+        const keep = rawLog(rawPath)
+        const onRaw = (line: string): void => {
+            keep(line)
+            db.query('UPDATE agent_runs SET cost_usd = ? WHERE id = ?').run(
+                atLeast(),
+                id,
+            )
+        }
         db.query('UPDATE agent_runs SET raw_path = ? WHERE id = ?').run(
             rawPath,
             id,
@@ -193,6 +205,7 @@ export async function runRecorded<T>(
             },
             engine,
         )
+        const costUsd = result.done.costUsd ?? atLeast()
         endAgentRun(db, id, {
             at: now(),
             status:
@@ -201,26 +214,27 @@ export async function runRecorded<T>(
                 : env.signal?.aborted ? 'stopped'
                 : 'failed',
             tokens: result.done.tokens,
-            costUsd: result.done.costUsd,
+            costUsd,
             sessionId: result.sessionId ?? startedSession(db, id),
             resumeAt: result.limitResetAt,
             error: result.error,
         })
-        const after = await tryRefresh(env, 0)
-        if (before !== null && after !== null && after >= before)
+        if (activeAi(db)?.billing === 'plan')
             db.query('UPDATE agent_runs SET week_share = ? WHERE id = ?').run(
-                after - before,
+                shareOf(db, engine.id, costUsd),
                 id,
             )
+        readSoon(env, 0)
         await noteOutcome(db, engine, {
             ok: result.ok,
             failure: result.done.failure,
         })
-        return result
+        return { ...result, costUsd }
     } catch (error) {
         endAgentRun(db, id, {
             at: now(),
             status: 'failed',
+            costUsd: atLeast(),
             error: error instanceof Error ? error.message : String(error),
         })
         throw error

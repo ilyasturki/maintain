@@ -227,7 +227,7 @@ apiKeyFile = "~/.config/maintain/codex-key"
 
 A key may also come from the environment (`ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_API_KEY`). The program takes it out of its environment at start and hands it only to its own engine. A key file that others on the computer can read is not used. `OPENAI_API_KEY` is ignored, as Codex ignores it.
 
-On a plan, no new work starts once the share of the week you allow is used (60 % unless you change it). With a key, the limit is `dailyUsd`. Every run records its cost in dollars, its tokens and, on a plan, the share of the week it took. What the agent does is shown as short plain sentences; the engine's raw lines are kept per run under `$MAINTAIN_HOME/runs/`.
+On a plan, no new work starts once the share of the week you allow is used (60 % unless you change it). With a key, the limit is `dailyUsd`. Every run records its cost in dollars, its tokens and, on a plan, an estimate of the share of the week it took, told from its cost once a few of your account’s readings have given the rate, and left out until then. A stopped run that reports no cost counts for the part of its budget that matches the part of its time it used. What the agent does is shown as short plain sentences; the engine's raw lines are kept per run under `$MAINTAIN_HOME/runs/`.
 
 ## Schedules
 

@@ -183,7 +183,7 @@ export type Change = ChangeSummary & {
     warning: string | null
     before: string | null
     after: string | null
-    // Percent of the week's allowance; null when the AI does not say.
+    // An estimate, in percent of the week's allowance; null when it cannot be told.
     costShare: number | null
     costUsd: number | null
     ifItGoesWrong: string

@@ -1,5 +1,12 @@
 import { afterEach, expect, test } from 'bun:test'
+import { chmodSync, existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { readingsDone } from '../src/agent/allowance.ts'
+import { claudeEngine } from '../src/agent/claude.ts'
+import { endAgentRun, runRecorded, startAgentRun } from '../src/agent/record.ts'
+import { recordAllowance, shareOf, spentToday } from '../src/core/allowance.ts'
+import { realCtx } from '../src/core/ctx.ts'
+import { openHome } from '../src/core/db.ts'
 import { listAttempts } from '../src/core/attempts.ts'
 import { getChange } from '../src/core/changes.ts'
 import type { Detector } from '../src/core/detector.ts'
@@ -7,6 +14,7 @@ import { outputPatterns } from '../src/core/outputs.ts'
 import type { Recipe } from '../src/core/recipe.ts'
 import { attemptFix } from '../src/fix/index.ts'
 import { type World, makeWorld } from './fixkit.ts'
+import { makeHome } from './kit.ts'
 
 let world: World | null = null
 afterEach(() => {
@@ -117,3 +125,91 @@ test('a folder of that name the app keeps itself is still part of it', () => {
     expect(patterns).toContain('/web/build')
     expect(patterns).not.toContain('/src/build')
 })
+
+const at = (minute: number): string =>
+    new Date(Date.UTC(2026, 5, 1, 10, minute)).toISOString()
+test('a run’s share of the week is told from its own cost, once readings give the rate', () => {
+    const db = openHome(makeHome().path)
+    const read = (percent: number, minute: number): void =>
+        recordAllowance(db, {
+            engine: 'claude',
+            span: 'week',
+            usedPercent: percent,
+            spentUsd: null,
+            resetsAt: at(600),
+            readAt: at(minute),
+        })
+    const ran = (usd: number, minute: number): number => {
+        const id = startAgentRun(db, {
+            appId: null as unknown as string,
+            purpose: 'fix',
+            engine: 'claude',
+            model: 'haiku',
+            at: at(minute),
+        })
+        endAgentRun(db, id, { at: at(minute), status: 'done', costUsd: usd })
+        return id
+    }
+    read(10, 0)
+    // Somebody else's use, with no run of ours, teaches nothing.
+    read(20, 1)
+    expect(shareOf(db, 'claude', 1)).toBeNull()
+    const first = ran(0.5, 2)
+    read(21, 3)
+    expect(shareOf(db, 'claude', 1)).toBeNull()
+    ran(1.5, 4)
+    read(28, 5)
+    expect(shareOf(db, 'claude', 0.5)).toBe(2)
+    expect(
+        db
+            .query<{ share: number }, [number]>(
+                'SELECT week_share AS share FROM agent_runs WHERE id = ?',
+            )
+            .get(first)?.share,
+    ).toBe(2)
+})
+
+test('a stopped run waits for no reading and counts in the day’s amount', async () => {
+    const home = makeHome().path
+    const db = openHome(home)
+    const bin = join(home, 'claude')
+    writeFileSync(
+        bin,
+        `#!/bin/sh\ncase "$*" in *auth*) echo '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max"}' ;; */usage*) sleep 3; touch "$0.read" ;; *--version*) echo 2.0.0 ;; *) cat >/dev/null; echo '{"type":"system","subtype":"init","session_id":"s"}'; exec sleep 20 ;; esac\n`,
+    )
+    chmodSync(bin, 0o755)
+    const stop = new AbortController()
+    const engine = claudeEngine(realCtx({ quiet: true }), { bin })
+    const env = {
+        db,
+        ctx: realCtx({ quiet: true }),
+        home,
+        engine,
+        configDir: home,
+        detectors: [],
+        signal: stop.signal,
+    }
+    setTimeout(() => stop.abort(), 500)
+    const stopped = await runRecorded(
+        env,
+        { appId: null as unknown as string, purpose: 'fix' },
+        {
+            cwd: home,
+            prompt: 'x',
+            schema: { type: 'object', properties: {} },
+            access: 'read',
+            model: 'haiku',
+            budgetUsd: 2,
+            timeoutMs: 20_000,
+            graceMs: 100,
+            network: false,
+        },
+    )
+    // The reading asked for at the start is still going: the run did not wait for it.
+    expect(existsSync(`${bin}.read`)).toBe(false)
+    expect(stopped.ok).toBe(false)
+    expect(stopped.costUsd).toBeGreaterThan(0)
+    expect(spentToday(db, 'claude', new Date())).toBe(stopped.costUsd)
+    await readingsDone()
+    expect(existsSync(`${bin}.read`)).toBe(true)
+}, 20_000)
