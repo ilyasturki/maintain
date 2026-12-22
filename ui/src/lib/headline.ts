@@ -90,6 +90,7 @@ export function headline(home: Home, now: number): Headline {
                 :   'It reached the limit of your account. Your apps stay online.',
             )
         }
+        case 'spent':
         case 'busy':
             return say('Running.', stop(status.sentence))
         default: {

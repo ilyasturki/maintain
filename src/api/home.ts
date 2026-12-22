@@ -435,7 +435,8 @@ function stopOf(
         : awake.length === 0 ? 'paused'
         : !outlook.sandboxed ? 'blocked'
         : !outlook.ai.connected ? 'no-ai'
-        : aiHold(env) || (idle && (found.daily || found.part)) ? 'limit'
+        : aiHold(env) ? 'limit'
+        : idle && (found.daily || found.part) ? 'spent'
         : (
             idle
             && getMeta(env.db, SCANS_WAITING_KEY)
@@ -479,7 +480,7 @@ function statusSentence(
             :   `Sign in to ${engine}`
         return `${how}: until then only what needs no AI is done`
     }
-    if (stop.reason === 'limit') {
+    if (stop.reason === 'limit' || stop.reason === 'spent') {
         const held = aiHold(env) ?? stop.daily
         if (held) return holdWords(env, outlook, held)
         if (stop.part)

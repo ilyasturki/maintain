@@ -65,6 +65,15 @@ test('the headline never says running when it is not', () => {
         head: 'Claude is stopped until tomorrow.',
         line: 'It reached today’s $5 limit for your key. Your apps stay online.',
     })
+    expect(
+        said({
+            stoppedBecause: 'spent',
+            sentence: "Today's tries are used up, goes on tomorrow at 00:00",
+        }),
+    ).toMatchObject({
+        head: 'Running.',
+        line: "Today's tries are used up, goes on tomorrow at 00:00.",
+    })
     expect(said({ stoppedBecause: 'blocked' }).head).toBe(
         'No change can be made yet.',
     )

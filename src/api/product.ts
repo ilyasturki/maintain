@@ -11,7 +11,7 @@ export type { ChangeState, EngineId, Focus, Freedom, Step }
 type Iso = string
 
 export type StoppedBecause =
-    'paused' | 'blocked' | 'limit' | 'no-ai' | 'no-app' | 'busy'
+    'paused' | 'blocked' | 'limit' | 'spent' | 'no-ai' | 'no-app' | 'busy'
 
 export type ChangeKind = 'update' | 'repair' | 'new'
 

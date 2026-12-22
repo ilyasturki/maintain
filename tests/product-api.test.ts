@@ -44,6 +44,12 @@ function setup(findings: SeedFinding[] = [], options: Options = {}) {
     const home = makeHome()
     cleanups.push(() => home.cleanup())
     const state = home.env.MAINTAIN_HOME as string
+    const configDir = home.env.XDG_CONFIG_HOME as string
+    mkdirSync(configDir, { recursive: true })
+    writeFileSync(
+        join(configDir, 'config.toml'),
+        '[fix]\nallowUnsandboxed = true\n',
+    )
     if (options.running !== false) holdDaemon(state)
     const db = openDb(':memory:')
     const spec: SeedSpec = {
@@ -63,7 +69,7 @@ function setup(findings: SeedFinding[] = [], options: Options = {}) {
         env: {
             db,
             ctx: { ...realCtx({ quiet: true }), now: () => NOW },
-            configDir: home.env.XDG_CONFIG_HOME as string,
+            configDir,
             home: state,
             version: '1',
             engine: stubEngine(options.ai),
@@ -192,10 +198,7 @@ test.each([
     async (reason, options, sentence) => {
         const { status } = await setup([], options).get<Home>('/home')
         expect(status.stoppedBecause).toBe(reason as never)
-        expect([
-            sentence,
-            'No change can be made yet: install bubblewrap, which keeps the work away from your files',
-        ]).toContain(status.sentence)
+        expect(status.sentence).toBe(sentence)
     },
 )
 
