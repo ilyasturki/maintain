@@ -9,14 +9,13 @@ export async function trackedFiles(
     pathspecs: string[] = [],
 ): Promise<string[]> {
     const flags = pathspecs.length > 0 ? ['-co', '--exclude-standard'] : []
-    const result = await ctx.exec(
-        'git',
-        ['ls-files', '-z', ...flags, '--', ...pathspecs],
-        {
-            cwd: app.path,
-            timeoutMs: 30_000,
-        },
-    )
+    const result = await safeGit(ctx, app.path, [
+        'ls-files',
+        '-z',
+        ...flags,
+        '--',
+        ...pathspecs,
+    ])
     if (result.code !== 0) return []
     return result.stdout.split('\0').filter(Boolean)
 }
