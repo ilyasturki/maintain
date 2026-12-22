@@ -115,6 +115,7 @@ import {
 } from './publish.ts'
 import { type Place, deliver, recordDelivery } from './deliver.ts'
 import { keepPictures } from './pictures.ts'
+import { START_DETECTOR } from './starts.ts'
 import { runMergePr } from './merge-pr.ts'
 import { type LockfileCheck, refreshAfterAgent } from './reinstall.ts'
 import { tryRepairs } from './repairs.ts'
@@ -576,7 +577,12 @@ async function runLocked(
         }
         const opening: Opening | null =
             sandbox && (how === 'agent' || command.strength !== 'strong') ?
-                await openingOf(env, app, dir)
+                await openingOf(
+                    env,
+                    app,
+                    dir,
+                    finding.detector === START_DETECTOR,
+                )
             :   null
         checkPause()
         if (opening?.opens)

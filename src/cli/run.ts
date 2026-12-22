@@ -32,6 +32,7 @@ import {
     processIntent,
     processQueue,
 } from '../fix/index.ts'
+import { dropSettings } from '../fix/settings.ts'
 import type { FixEnv } from '../fix/env.ts'
 import {
     type Intent,
@@ -533,6 +534,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                         need(parsed, 'an app')[0] as string,
                     )
                     removeApp(db, io.ctx, app)
+                    dropSettings(homeDir(io.env), app.id)
                     print({ removed: app.id }, () => `removed ${app.id}`)
                     return 0
                 }

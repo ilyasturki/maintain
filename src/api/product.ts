@@ -132,6 +132,9 @@ export type Project = ProjectCard & {
     rules: string[]
     pausedAt: Iso | null
     startedAt: Iso | null
+    // The setting it cannot start without, and the names of those already given. Values are never sent back.
+    needsSetting: string | null
+    settings: string[]
     needsYou: NeedsYou[]
     now: NowItem | null
     coming: ChangeSummary[]
@@ -172,6 +175,8 @@ export type Change = ChangeSummary & {
     step: Step | null
     stepStartedAt: Iso | null
     checks: string[]
+    // One sentence when the app could not be opened with this change in it.
+    notOpened: string | null
     before: string | null
     after: string | null
     // Percent of the week's allowance; null when the AI does not say.

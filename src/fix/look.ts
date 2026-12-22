@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import {
+    cpSync,
     lstatSync,
     mkdirSync,
     readFileSync,
@@ -15,11 +16,14 @@ import type { FixEnv } from './env.ts'
 import { INSIDE_DIR, INSIDE_PORT, openOutside } from './outside.ts'
 import { appFolder, tail, usesBun } from './proof.ts'
 import { cloneCtx, scratchDir } from './sandbox.ts'
+import { type Settings, settingsOf } from './settings.ts'
+import { notOpened, troubleOf } from './trouble.ts'
 
 export type Start = { ways: string[]; folder: string }
 
 export type Look = {
     opens: boolean
+    crashed: boolean
     status: number | null
     picture: Buffer | null
     output: string
@@ -91,19 +95,41 @@ function takePicture(path: string): Buffer | null {
     }
 }
 
+const redacted = (text: string, settings: Settings): string =>
+    Object.values(settings)
+        .filter((value) => value.length >= 3)
+        .reduce((out, value) => out.replaceAll(value, '•••'), text)
+
 export async function look(
     env: FixEnv,
-    options: { dir: string; start: Start | null; page: string },
+    options: {
+        dir: string
+        start: Start | null
+        page: string
+        settings?: Settings
+        // Code the AI wrote runs with the owner's settings: it reaches no network, and writes to a copy.
+        closed?: boolean
+    },
 ): Promise<Look> {
-    const { dir, start, page } = options
+    const { start, page, settings = {} } = options
+    const closed = options.closed && Object.keys(settings).length > 0
+    const dir = closed ? `${options.dir}.closed` : options.dir
+    if (closed) {
+        rmSync(dir, { recursive: true, force: true })
+        cpSync(options.dir, dir, { recursive: true, verbatimSymlinks: true })
+    }
     const scratch = scratchDir(env.home, dir)
     mkdirSync(scratch, { recursive: true })
     const picture = join(scratch, `${randomUUID()}.png`)
     const { resolve } = env.ctx
     const outside =
-        !start && resolve ?
-            await openOutside({ resolve, site: page })
-        :   undefined
+        closed ?
+            await openOutside({
+                resolve: () => Promise.resolve([]),
+                blocked: () => true,
+            })
+        : !start && resolve ? await openOutside({ resolve, site: page })
+        : undefined
     const ctx = cloneCtx(env, {
         network: true,
         sandbox: true,
@@ -126,28 +152,32 @@ export async function look(
                     seconds: LOOK_SECONDS,
                 }),
             ],
-            { cwd: dir, timeoutMs: (LOOK_SECONDS + 90) * 1000, group: true },
+            {
+                cwd: dir,
+                env: { ...settings },
+                timeoutMs: (LOOK_SECONDS + 90) * 1000,
+                group: true,
+            },
         )
-        .finally(() => outside?.stop())
+        .finally(() => {
+            outside?.stop()
+            if (closed) rmSync(dir, { recursive: true, force: true })
+        })
     const bytes = takePicture(picture)
-    let said: { status: number | null; output: string } = {
-        status: null,
-        output: result.stderr,
-    }
+    type Said = { status: number | null; crashed: boolean; output: string }
+    let said: Said = { status: null, crashed: false, output: result.stderr }
     try {
-        said = JSON.parse(result.stdout.trim().split('\n').pop() ?? '') as {
-            status: number | null
-            output: string
-        }
+        said = JSON.parse(result.stdout.trim().split('\n').pop() ?? '') as Said
     } catch {}
     const opens =
         said.status !== null
         && (said.status < 400 || said.status === 401 || said.status === 403)
     return {
         opens,
+        crashed: said.crashed,
         status: said.status,
         picture: opens ? bytes : null,
-        output: said.output,
+        output: redacted(said.output, settings),
     }
 }
 
@@ -177,17 +207,24 @@ export type Opening = {
     before: Look | null
     after: Look | null
     page: string
-    check(page: string): Promise<Omit<Proof, 'name'> | null>
+    check(
+        page: string,
+    ): Promise<(Omit<Proof, 'name'> & { name?: string }) | null>
 }
 
 export async function openingOf(
     env: FixEnv,
-    app: Pick<App, 'stacks'>,
+    app: Pick<App, 'id' | 'stacks'>,
     dir: string,
+    mustOpen = false,
 ): Promise<Opening> {
+    const settings = settingsOf(env.home, app.id)
     const see = async (page: string): Promise<Look | null> => {
         const start = await startOf(env.ctx, dir, app.stacks)
-        return start && (await look(env, { dir, start, page }))
+        return (
+            start
+            && (await look(env, { dir, start, page, settings, closed: true }))
+        )
     }
     const before = await see('/')
     const opening: Opening = {
@@ -210,7 +247,18 @@ export async function openingOf(
                     detail: `the app installs, builds and starts, and ${page === '/' ? 'its first page' : `its page ${page}`} answers`,
                     durationMs,
                 }
-            if (!opening.opens) return null
+            if (!opening.opens && !mustOpen) {
+                const trouble = after && (await troubleOf(env, dir, after))
+                return (
+                    trouble && {
+                        name: 'start:unopened',
+                        ok: true,
+                        level: 'not-run',
+                        detail: notOpened(trouble.setting),
+                        durationMs,
+                    }
+                )
+            }
             return {
                 ok: false,
                 detail:

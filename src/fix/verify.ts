@@ -57,7 +57,7 @@ export type GateInput = {
     scanAfter: () => Promise<ScanResult>
     add: (proof: Proof) => Proof
     lockfile?: LockfileCheck | null
-    opens?: () => Promise<Omit<Proof, 'name'> | null>
+    opens?: () => Promise<(Omit<Proof, 'name'> & { name?: string }) | null>
 }
 
 async function ciCheck(ctx: Ctx, input: GateInput): Promise<CiCheck | null> {

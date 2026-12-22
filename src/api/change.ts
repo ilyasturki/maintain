@@ -198,6 +198,11 @@ export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
             last && (proven || summary.state === 'working') ?
                 checksOf(last.proofs)
             :   [],
+        notOpened:
+            (proven
+                && last?.proofs.find((proof) => proof.name === 'start:unopened')
+                    ?.detail)
+            || null,
         before: pictureUrl(change.beforePicture),
         after: pictureUrl(change.afterPicture),
         costShare: sum(runs.map((run) => run.weekShare)),

@@ -21,6 +21,7 @@ export const failsBefore = (detector: string): boolean =>
     detector === 'ci/red'
     || detector === 'ci/update-branch-red'
     || detector === 'deps/nix-hash-stale'
+    || detector === 'prod/start'
 
 export const mayFailBefore = (detector: string): boolean =>
     failsBefore(detector) || detector === REQUEST_DETECTOR

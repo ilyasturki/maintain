@@ -1,3 +1,5 @@
+import { SETTING_NAME, setSetting } from '../fix/settings.ts'
+import { lookAgain } from '../fix/starts.ts'
 import { setStopPercent } from '../core/allowance.ts'
 import {
     answerQuestion,
@@ -93,6 +95,16 @@ const PROJECT: Record<string, ProjectAction> = {
         if (url !== null && typeof url !== 'string')
             throw new UsageError('This is not a web address')
         setUrl(env.db, app, url)
+    },
+    setting(env, app, { name, value }) {
+        if (typeof name !== 'string' || !SETTING_NAME.test(name))
+            throw new UsageError(
+                'Write the name of the setting in capital letters, as the app spells it',
+            )
+        if (typeof value !== 'string' || value.length > 8000)
+            throw new UsageError('Write the value of the setting')
+        setSetting(env.home, app.id, name, value.trim())
+        lookAgain(env.db, app.id)
     },
     pause: (env, app) => void setPaused(env.db, env.ctx, app, true),
     resume: (env, app) => void setPaused(env.db, env.ctx, app, false),

@@ -146,6 +146,7 @@ async function shoot(url) {
 }
 
 let found = null
+let crashed = false
 if (remote) {
     const answer = await ask(page)
     found = answer && { base: '', status: answer.status }
@@ -166,8 +167,9 @@ if (remote) {
             }
             child.stdout.on('data', keep)
             child.stderr.on('data', keep)
-            child.on('exit', () => {
+            child.on('exit', (code) => {
                 gone = true
+                crashed ||= code !== 0
             })
         }
         found = await findPage(end, () => gone)
@@ -185,6 +187,11 @@ const drawn =
     && found.status < 400
     && (await shoot(found.base + page))
 process.stdout.write(
-    `\n${JSON.stringify({ status: found?.status ?? null, drawn, output })}\n`,
+    `\n${JSON.stringify({
+        status: found?.status ?? null,
+        crashed,
+        drawn,
+        output,
+    })}\n`,
 )
 process.exit(0)

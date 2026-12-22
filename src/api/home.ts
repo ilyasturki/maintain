@@ -44,6 +44,9 @@ import type {
 } from './product.ts'
 import type { QueryEnv } from './queries.ts'
 import { purposeWords, whatOf } from './sentences.ts'
+import { settingsOf } from '../fix/settings.ts'
+import { startState } from '../fix/starts.ts'
+import { notStarting } from '../fix/trouble.ts'
 
 const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
@@ -293,6 +296,11 @@ function nextOf(
         :   null
 }
 
+function notStarted(env: QueryEnv, app: App): string | null {
+    const trouble = startState(env.db, app.id)?.trouble
+    return trouble ? notStarting(trouble) : null
+}
+
 function broken(env: QueryEnv, app: App): string | null {
     const row = env.db
         .query<{ id: string }, [string]>(
@@ -379,7 +387,9 @@ function cardOf(
         : state === 'new' ? 'Choose what to do with this app'
         : state === 'working' ? (now?.what ?? '')
         : state === 'calling' ? calling()
-        : (broken(env, app) ?? restingLine(env, outlook, app))
+        : (notStarted(env, app)
+            ?? broken(env, app)
+            ?? restingLine(env, outlook, app))
     return {
         id: app.id,
         name: app.name,
@@ -630,6 +640,8 @@ export async function projectOf(env: QueryEnv, id: string): Promise<Project> {
                     outlook,
                 ),
             ),
+        needsSetting: startState(env.db, app.id)?.trouble?.setting ?? null,
+        settings: Object.keys(settingsOf(env.home, app.id)),
         done: doneSince(env, outlook, '', app.id),
         next: nextOf(env, outlook, app, looks),
     }
