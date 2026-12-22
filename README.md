@@ -197,7 +197,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now maintain.service
 ```
 
-The unit's `PATH` holds only the folders where `doctor` found each tool (`git`, `gh`, `nix`, `osv-scanner`, `gitleaks`, `claude`, `sh` and the toolchains `bun`, `node`, `npm`, `pnpm`, `cargo`, `go`, `uv`, `python3`), not your whole shell `PATH`. It carries `MAINTAIN_HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `GH_CONFIG_DIR` and `CLAUDE_CONFIG_DIR` when they are set, and points at the executable by its name on `PATH` when that is the same file, so a rebuild or a new nix store path keeps working.
+The unit's `PATH` holds only the folders where `doctor` found each tool (`git`, `gh`, `nix`, `osv-scanner`, `gitleaks`, `claude`, `codex`, `sh` and the toolchains `bun`, `node`, `npm`, `pnpm`, `cargo`, `go`, `uv`, `python3`), not your whole shell `PATH`. It carries `MAINTAIN_HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `GH_CONFIG_DIR`, `CLAUDE_CONFIG_DIR` and `CODEX_HOME` when they are set, and points at the executable by its name on `PATH` when that is the same file, so a rebuild or a new nix store path keeps working.
 
 **home-manager.** The flake exports `homeManagerModules.default`; `settings` is written to `config.toml` and `extraPackages` makes up the service's `PATH` (default: git, gh, nix, coreutils, bash):
 
@@ -212,7 +212,28 @@ The unit's `PATH` holds only the folders where `doctor` found each tool (`git`, 
 }
 ```
 
-`maintain doctor` (and `GET /api/health`) checks git (required), gh, nix, osv-scanner, gitleaks and claude (optional: a missing one is marked optional, not failed), says which gh config dir and which claude login it read, whether `ANTHROPIC_API_KEY` would override your subscription, `config.toml`, the database, the age of the last tick, the lock and the disk under `$MAINTAIN_HOME`.
+`maintain doctor` (and `GET /api/health`) checks git (required), gh, nix, osv-scanner, gitleaks and claude (optional: a missing one is marked optional, not failed), says which gh config dir and which claude login it read, who pays (a key or your subscription), the codex login when codex is installed, `config.toml`, the database, the age of the last tick, the lock and the disk under `$MAINTAIN_HOME`.
+
+## The AI: Claude, Codex or a key
+
+The agent work runs on your own Claude Code or Codex, installed and signed in by you; the tool offers no sign-in of its own. It takes the first one that is ready (Claude first), or the one named here or chosen in the app.
+
+```toml
+# $XDG_CONFIG_HOME/maintain/config.toml
+[ai]
+engine = "codex"      # or "claude"
+dailyUsd = 5          # what a day may cost when an API key pays
+
+[ai.claude]
+apiKeyFile = "~/.config/maintain/anthropic-key"   # or tokenFile, for `claude setup-token`
+
+[ai.codex]
+apiKeyFile = "~/.config/maintain/codex-key"
+```
+
+A key may also come from the environment (`ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_API_KEY`). The program takes it out of its environment at start and hands it only to its own engine. A key file that others on the computer can read is not used. `OPENAI_API_KEY` is ignored, as Codex ignores it.
+
+On a plan, no new work starts once the share of the week you allow is used (60 % unless you change it). With a key, the limit is `dailyUsd`. Every run records its cost in dollars, its tokens and, on a plan, the share of the week it took. What the agent does is shown as short plain sentences; the engine's raw lines are kept per run under `$MAINTAIN_HOME/runs/`.
 
 ## Schedules
 
