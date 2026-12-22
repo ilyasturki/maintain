@@ -335,14 +335,13 @@ function restingLine(env: QueryEnv, outlook: Outlook, app: App): string {
     const queue = queueOf(env, outlook, app)
     const first = runs(queue)
     if (first) return `Next: ${first.what}`
-    if (waitsFor(queue, 'sign-in'))
-        return `Waits until you sign in to ${outlook.engine}`
+    if (waitsFor(queue, 'sign-in')) return `Waits until you ${outlook.signIn}`
     if (waitsFor(queue, 'sandbox'))
         return `Waits until ${outlook.separation?.waits}`
     const held = soonest(holdsOf(queue)) ?? partHold(env, app)
     if (held) return holdWords(env, outlook, held)
     if (kindsFor(app.focus).length > 0 && !outlook.ai.connected)
-        return `Waits until you sign in to ${outlook.engine}`
+        return `Waits until you ${outlook.signIn}`
     if (!looked(env, app.id))
         return getMeta(env.db, SCANS_WAITING_KEY) ?
                 'Not looked at yet: this computer is busy'
@@ -478,7 +477,7 @@ function statusSentence(
     if (now.length > 0) {
         const apps = new Set(now.map((item) => item.projectId)).size
         const working = `Working on ${count(apps, 'app', 'apps')}`
-        if (stop.signIn) return `${working}; sign in to ${engine} for the rest`
+        if (stop.signIn) return `${working}; ${outlook.signIn} for the rest`
         if (stop.daily?.hold === 'tries')
             return `${working}; today's tries are used up for the rest`
         if (stop.daily)
@@ -488,9 +487,9 @@ function statusSentence(
     if (stop.reason === 'no-ai') {
         const how =
             ai.problem && !ai.problem.command ?
-                `Install ${engine} and sign in`
-            :   `Sign in to ${engine}`
-        return `${how}: until then only what needs no AI is done`
+                `install ${engine} and ${outlook.signIn}`
+            :   outlook.signIn
+        return `${how[0]?.toUpperCase()}${how.slice(1)}: until then only what needs no AI is done`
     }
     if (stop.reason === 'limit' || stop.reason === 'spent') {
         const held = aiHold(env) ?? stop.daily

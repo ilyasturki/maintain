@@ -78,6 +78,12 @@ export async function enginesOf(env: QueryEnv): Promise<EngineChoice[]> {
     )
 }
 
+// Another connected AI, which only the user may switch to.
+export async function spareEngine(env: QueryEnv): Promise<EngineId | null> {
+    const others = await enginesOf(env)
+    return others.find((e) => e.connected && !e.chosen)?.engine ?? null
+}
+
 export async function aiOf(
     env: QueryEnv,
 ): Promise<{ ai: Ai; separation: Separation | null }> {

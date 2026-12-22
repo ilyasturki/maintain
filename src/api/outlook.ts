@@ -12,7 +12,8 @@ import type { Freedom, Policy } from '../core/types.ts'
 import { loadGlobalSettings } from '../daemon/global.ts'
 import { type Next, nextStep, tierDefaults } from '../fix/eligibility.ts'
 import { buildLimits } from '../review/build.ts'
-import { aiOf, engineName } from './ai.ts'
+import { usedBefore } from '../agent/select.ts'
+import { aiOf, engineName, spareEngine } from './ai.ts'
 import { daemonState } from './now.ts'
 import type { Ai } from './product.ts'
 import type { QueryEnv } from './queries.ts'
@@ -25,6 +26,8 @@ export type Outlook = {
     separation: Separation | null
     running: boolean
     engine: string
+    // What to do while the AI is signed out, said after "Waits until you".
+    signIn: string
     look(finding: Finding): Next
     // What a config file lowered it to, when one did.
     freedomOf(app: App): Freedom
@@ -58,11 +61,18 @@ export async function loadOutlook(env: QueryEnv): Promise<Outlook> {
             }
         }),
     )
+    const engine = engineName(ai.engine)
+    const other = ai.connected ? null : await spareEngine(env)
+    const signIn =
+        `sign in to ${engine}`
+        + (usedBefore(env.db) ? ' again' : '')
+        + (other ? `, or switch to ${engineName(other)}` : '')
     return {
         ai,
+        signIn,
         separation,
         running: daemonState(env).running,
-        engine: engineName(ai.engine),
+        engine,
         freedomOf: (app) =>
             app.focus ?
                 (terms.get(app.id)?.policy.freedom ?? app.freedom ?? 'ask')

@@ -22,6 +22,7 @@ export type EngineEnv = {
 }
 
 const CHOICE = 'ai_engine'
+const FIRST = 'ai_engine_first'
 const FRESH_MS = 60_000
 // Short while something is missing, so that installing or signing in is noticed.
 const RECHECK_MS = 3_000
@@ -149,11 +150,21 @@ function withDropped(db: Db, status: EngineStatus): EngineStatus {
 export async function chosenId(env: EngineEnv): Promise<EngineId> {
     if (env.engine) return env.engine.id
     const { ai } = await loadGlobalSettings(env.ctx, env.configDir)
-    const picked = (getMeta(env.db, CHOICE) as EngineId | null) ?? ai.engine
+    const picked = (getMeta(env.db, CHOICE)
+        ?? ai.engine
+        ?? getMeta(env.db, FIRST)) as EngineId | null
     if (picked) return picked
-    for (const id of ENGINES) if (connected(await statusOf(env, id))) return id
+    for (const id of ENGINES)
+        if (connected(await statusOf(env, id))) {
+            // Each AI is a paid account: after the first one used, only the user switches.
+            setMeta(env.db, FIRST, id)
+            return id
+        }
     return 'claude'
 }
+
+export const usedBefore = (db: Db): boolean =>
+    Boolean(getMeta(db, CHOICE) || getMeta(db, FIRST))
 
 export const chosenEngine = async (env: EngineEnv): Promise<Engine> =>
     env.engine ?? engineNamed(env, await chosenId(env))

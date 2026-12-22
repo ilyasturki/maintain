@@ -25,6 +25,9 @@ import {
 import type { Engine, EngineEvent, RunRequest } from '../src/agent/engine.ts'
 import {
     chooseEngine,
+    chosenEngine,
+    engineReady,
+    statusOf,
     chosenId,
     engineNamed,
     noteOutcome,
@@ -355,6 +358,36 @@ test('the named engine wins over the order of preference', async () => {
     expect(await chosenId(env)).toBe('codex')
     chooseEngine(env.db, 'claude')
     expect(await chosenId(env)).toBe('claude')
+})
+
+test('when the AI in use signs out, work waits and nothing goes to the other one', async () => {
+    let claudeSignedIn = true
+    const sent: string[] = []
+    const ctx = fakeCtx({
+        exec: {
+            'claude --version': { stdout: '2.1.0' },
+            'claude auth status': () => ({
+                stdout: `{"loggedIn":${claudeSignedIn},"authMethod":"claude.ai","subscriptionType":"max"}`,
+            }),
+            'codex --version': { stdout: 'codex-cli 1' },
+            'codex app-server': {
+                stdout: '{"id":1,"result":{"account":{"type":"chatgpt","email":"a@test.invalid","planType":"plus"}}}\n{"id":2,"result":{"data":[]}}\n',
+            },
+            'codex exec': () => {
+                sent.push('codex')
+                return { code: 1 }
+            },
+        },
+    })
+    const env = { db: openDb(':memory:'), ctx, configDir: '/c' }
+    expect(await chosenId(env)).toBe('claude')
+    expect(await statusOf(env, 'codex')).toMatchObject({ signedIn: true })
+    claudeSignedIn = false
+    expect(await engineReady(env, true)).toBe(false)
+    expect((await chosenEngine(env)).id).toBe('claude')
+    expect(sent).toEqual([])
+    chooseEngine(env.db, 'codex')
+    expect(await engineReady(env, true)).toBe(true)
 })
 
 test('a key file others can read is refused, with the command that fixes it', async () => {
