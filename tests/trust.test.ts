@@ -131,7 +131,7 @@ test('an agent-written fix is only proposed unless agentAutoMerge is on', async 
 
 test('an agent repair step on a recipe fix also keeps it from merging alone', async () => {
     const broken = {
-        commands: [['sh', '-c', 'rm VERSION']],
+        commands: [['find', 'VERSION', '-delete']],
         allowedPaths: ['VERSION'],
     }
     const w = await setup({
@@ -159,7 +159,7 @@ test('an agent that removes assertions from a test file is refused in plain word
     })
     w.stub.mode(
         'success',
-        `${FIX}; printf "import { expect, test } from 'bun:test'\\ntest('a', () => {\\n    expect(1).toBe(1)\\n})\\n" > src/a.test.ts; rm src/b.test.ts`,
+        `${FIX}; printf "import { expect, test } from 'bun:test'\\ntest('a', () => {\\n    expect(1).toBe(1)\\n})\\n" > src/a.test.ts; find src/b.test.ts -delete`,
     )
     const id = w.findingId()
     const result = await attemptFix(w.env, id)
