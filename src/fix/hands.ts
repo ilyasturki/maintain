@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Hands } from '../agent/engine.ts'
 import { isPlain } from '../api/sentences.ts'
+import { scrub } from '../core/scrub.ts'
 import type { Ctx } from '../core/ctx.ts'
 import type { FixEnv } from './env.ts'
 import { CI_ENV } from './env.ts'
@@ -211,7 +212,10 @@ function toolsFor(
 }
 
 export function planOf(said: string | undefined): string | null {
-    const plan = said?.trim().replace(/\s+/g, ' ').replace(/\.$/, '') ?? ''
+    const plan = scrub(said ?? '')
+        .trim()
+        .replace(/\s+/g, ' ')
+        .replace(/\.$/, '')
     return plan && plan.length <= 160 && isPlain(plan) ? plan : null
 }
 

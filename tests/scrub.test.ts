@@ -1,3 +1,5 @@
+import { planOf } from '../src/fix/hands.ts'
+import { rememberSecret } from '../src/core/scrub.ts'
 import { expect, test } from 'bun:test'
 import { chmodSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -120,4 +122,11 @@ test('a change that writes a given key into the app is refused', () => {
         addedLines: [`const k = '${KEY}'`],
     } as Parameters<typeof gateSecrets>[0])
     expect(proof.ok).toBe(false)
+})
+
+test('a plan sentence never carries a key given to the program', () => {
+    rememberSecret('plain words kept secret')
+    expect(planOf('Show plain words kept secret on the page')).not.toContain(
+        'plain words kept secret',
+    )
 })
