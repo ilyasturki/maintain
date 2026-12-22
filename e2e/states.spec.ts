@@ -1,10 +1,14 @@
+import { renameSync } from 'node:fs'
 import type { Page } from '@playwright/test'
+import { makeRepo } from '../tests/kit.ts'
 import {
     APPS,
     E2E_TOKEN,
     type World,
+    addFolder,
     ago,
     allowance,
+    command,
     expect,
     house,
     noSideways,
@@ -442,4 +446,33 @@ test('coming back to the tab refreshes the page and keeps its place', async ({
     await refreshed
     await page.waitForTimeout(300)
     expect(await place()).toBe(400)
+})
+
+test('an app kept in a folder says what is not online, then that it is out of reach', async ({
+    page,
+    start,
+}) => {
+    const served = await start()
+    const repo = makeRepo({
+        parent: served.home.env.HOME,
+        name: 'TEST-notes',
+        remote: true,
+    })
+    await addFolder(served, repo.path)
+    command(served, 'scan')
+    repo.commit('docs: not sent', { 'ideas.md': 'later\n' })
+    const note = page.getByText(
+        'Your own copy has work that is not online yet; the agent works on what is online.',
+    )
+    await page.goto(`${served.url}/#/apps/test-notes`)
+    await expect(note).toBeVisible()
+    await noSideways(page)
+
+    renameSync(repo.remotePath as string, `${repo.remotePath}.away`)
+    command(served, 'scan')
+    await page.reload()
+    await expect(page.getByRole('main')).toContainText(
+        /could not be reached\. Nothing is sent; it tries again /,
+    )
+    await expect(note).toHaveCount(0)
 })

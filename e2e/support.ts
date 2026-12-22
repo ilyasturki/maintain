@@ -517,6 +517,22 @@ export const house = (extra: World = {}): World => ({
     ...extra,
 })
 
+export function command(served: Served, ...args: string[]): void {
+    execFileSync('bun', [resolve(root, 'src/cli.ts'), ...args], {
+        env: { ...process.env, ...served.home.env },
+        stdio: 'ignore',
+    })
+}
+
+export async function addFolder(served: Served, path: string): Promise<void> {
+    const response = await fetch(`${served.url}/api/projects/add`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${E2E_TOKEN}` },
+        body: JSON.stringify({ address: path, focus: 'maintain' }),
+    })
+    if (!response.ok) throw new Error(await response.text())
+}
+
 export function makeFolder(served: Served, name: string): Repo {
     return makeRepo({
         parent: served.home.env.HOME,
