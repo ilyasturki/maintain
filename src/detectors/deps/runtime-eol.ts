@@ -4,6 +4,7 @@ import type { RawFinding } from '../../core/finding.ts'
 import eolTable from './eol.json' with { type: 'json' }
 import { filesNamed, repoFiles } from './files.ts'
 import { parseVersion, satisfiesNpm, satisfiesPython } from './version.ts'
+import { titles } from '../titles.ts'
 
 type Runtime = 'node' | 'python' | 'go' | 'rust'
 type Cycle = { cycle: string; eol: string | boolean | null }
@@ -163,7 +164,7 @@ export const runtimeEol: Detector = {
                         kind: 'runtime-eol',
                         subject: `${pin.file}:${pin.runtime}`,
                         severity: old ? 'high' : 'medium',
-                        title: `${pin.runtime} ${hit.cycle} is past its end of life`,
+                        title: titles.unsupported(pin.runtime, hit.cycle),
                         detail: `${pin.file} pins ${pin.runtime} ${pin.pinned}${dated ? `, which ended support on ${dated}` : ', which is no longer supported'}.`,
                         evidence: {
                             file: pin.file,

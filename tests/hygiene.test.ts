@@ -296,7 +296,7 @@ test('maintain scan --watcher hygiene and --watcher ci work on temp repos', asyn
             'ci',
             '--json',
         ]).stdout
-        expect(listed).toContain('Tests exist but no CI workflow runs them')
+        expect(listed).toContain('Nothing checks your app when it changes')
     } finally {
         home.cleanup()
     }

@@ -19,6 +19,7 @@ import {
     listJobs,
 } from './gh.ts'
 import { cleanLog } from './log.ts'
+import { titles } from '../titles.ts'
 
 export const UPDATE_BRANCH_FAILURES = 3
 const UPDATE_BRANCH =
@@ -144,7 +145,7 @@ export const ciUpdateBranchRed: Detector = {
                 kind: 'update-branch-red',
                 subject: branch,
                 severity: app.tier === 'prod' ? 'medium' : 'low',
-                title: `Update branch ${branch} has failed its last ${UPDATE_BRANCH_FAILURES} runs`,
+                title: titles.updatesStuck(UPDATE_BRANCH_FAILURES),
                 detail: `${names.join(', ')} failed ${UPDATE_BRANCH_FAILURES} times in a row on ${branch}, so its updates never reach ${app.defaultBranch}.${advice}`,
                 evidence: {
                     branch,

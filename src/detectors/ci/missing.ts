@@ -5,6 +5,7 @@ import type { App } from '../../core/registry.ts'
 import { DAY_MS, githubRepo, listRuns } from './gh.ts'
 import { commitsSince, trackedFiles, workflowFiles } from './repo.ts'
 import { buildWorkflow, SETUP, type Step } from './workflow.ts'
+import { titles } from '../titles.ts'
 
 const NO_TEST_SCRIPT = /no test specified/i
 const NOT_RUNNING_DAYS = 60
@@ -248,7 +249,7 @@ export const ciMissing: Detector = {
                 kind: 'missing',
                 subject: 'workflows',
                 severity: 'medium',
-                title: 'Tests exist but no CI workflow runs them',
+                title: titles.nothingChecks(),
                 detail: `${app.name} has ${count} test ${count === 1 ? 'file' : 'files'} and nothing under .github/workflows to run them.`,
                 evidence: {
                     testCount: count,
@@ -284,7 +285,7 @@ export const ciNotRunning: Detector = {
                 kind: 'not-running',
                 subject: 'no-recent-run',
                 severity: 'medium',
-                title: `No workflow run in ${NOT_RUNNING_DAYS} days despite new commits`,
+                title: titles.checksSilent(NOT_RUNNING_DAYS),
                 detail: `${app.name} has workflows and recent commits, but GitHub shows no run on ${app.defaultBranch} in ${NOT_RUNNING_DAYS} days.`,
                 evidence: {
                     workflows,

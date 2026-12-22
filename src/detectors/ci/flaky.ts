@@ -2,6 +2,7 @@ import type { Detector } from '../../core/detector.ts'
 import type { RawFinding } from '../../core/finding.ts'
 import type { Json } from '../../core/types.ts'
 import { byWorkflow, githubRepo, listRuns, RED_CONCLUSIONS } from './gh.ts'
+import { titles } from '../titles.ts'
 
 const WINDOW = 20
 const MIN_PAIRS = 2
@@ -50,7 +51,7 @@ export const ciFlaky: Detector = {
                 kind: 'flaky',
                 subject: path,
                 severity: 'low',
-                title: `${file} is flaky: ${pairs.length} reruns passed in the last ${runs.length} runs`,
+                title: titles.checksUnreliable(),
                 detail: `${file} went red then green on the same commit ${pairs.length} times in its last ${runs.length} runs on ${app.defaultBranch}.`,
                 evidence: { workflow: path, runs: runs.length, pairs },
                 fix: 'none',

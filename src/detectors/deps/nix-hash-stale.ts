@@ -11,6 +11,7 @@ import {
     nixHashScript,
     withHashScript,
 } from './nix-hash.ts'
+import { titles } from '../titles.ts'
 
 const NODE_LOCKS =
     /(?:^|\/)(?:bun\.lockb?|package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$/
@@ -127,7 +128,7 @@ export const nixHashStale: Detector = {
                 kind: 'nix-hash-stale',
                 subject: names.join(','),
                 severity: app.tier === 'prod' ? 'medium' : 'low',
-                title: `${names.join(', ')} pins dependencies from before the last lockfile change`,
+                title: titles.buildWouldFail(),
                 detail: `${stale.map((entry) => `${entry.lockfile} changed ${entry.lockfileChanged.slice(0, 10)}, after ${entry.hashFile} was last set (${entry.hashFileChanged.slice(0, 10)})`).join('; ')}. nix build will stop on a hash mismatch until the hash is refreshed.`,
                 evidence: { stale },
                 fix: 'deterministic',

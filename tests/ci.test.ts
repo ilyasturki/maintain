@@ -79,7 +79,7 @@ test('ci/red reports a failed workflow with its run, failed step, commit and log
         severity: 'medium',
         fix: 'agent',
     })
-    expect(f?.title).toContain('(cause not recognised)')
+    expect(f?.detail).toContain('(cause not recognised)')
     expect(f?.evidence).toMatchObject({
         class: 'unknown',
         runId: 7,
@@ -199,7 +199,7 @@ test('ci/red classifies a nix hash mismatch, finds the file and offers a recipe 
         ]),
     )
     expect(f).toMatchObject({ fix: 'deterministic' })
-    expect(f?.title).toContain('a nix hash is out of date')
+    expect(f?.detail).toContain('a nix hash is out of date')
     expect(f?.evidence).toMatchObject({
         class: 'nix-hash-mismatch',
         specified: 'sha256-OLDOLDOLDOLDOLDOLDOLDOLDOLDOLDOLDOLDOLDOLDO=',
@@ -245,11 +245,11 @@ test('lint and format failures use the repo own fix script, else go to the agent
         fix: 'deterministic',
         recipe: { commands: [['npm', 'run', 'lint:fix']] },
     })
-    expect(a?.title).toContain('lint or formatting')
+    expect(a?.detail).toContain('lint or formatting')
     const without = repo({ files: { 'package.json': '{}' } })
     const [b] = await runRed(without, redWorld(['oxlint found 3 errors']))
     expect(b).toMatchObject({ fix: 'agent' })
-    expect(b?.title).toContain('lint or formatting')
+    expect(b?.detail).toContain('lint or formatting')
 })
 
 test('oom and infrastructure failures are fix none with a rerun suggestion', async () => {
@@ -259,7 +259,7 @@ test('oom and infrastructure failures are fix none with a rerun suggestion', asy
         redWorld(['Process completed with exit code 137.']),
     )
     expect(oom).toMatchObject({ fix: 'none' })
-    expect(oom?.title).toContain('out of memory')
+    expect(oom?.detail).toContain('out of memory')
     expect(oom?.evidence).toMatchObject({ class: 'oom', infra: true })
     const [net] = await runRed(r, redWorld(['npm ERR! code ETIMEDOUT']))
     expect(net?.evidence).toMatchObject({ class: 'infra', infra: true })
@@ -277,7 +277,7 @@ test('an e2e timeout is flaky when a rerun of the same commit passed, else for t
     const log = ['Error: Test timeout of 30000ms exceeded.']
     const [hard] = await runRed(r, redWorld(log))
     expect(hard).toMatchObject({ fix: 'agent' })
-    expect(hard?.title).toContain('a browser test timed out')
+    expect(hard?.detail).toContain('a browser test timed out')
     githubRepoFixture(r)
     const runs = [
         apiRun({
@@ -337,7 +337,7 @@ test('an e2e timeout is flaky when a rerun of the same commit passed, else for t
         ),
     )
     expect(flaky).toMatchObject({ fix: 'none' })
-    expect(flaky?.title).toContain('passes on a rerun')
+    expect(flaky?.detail).toContain('passes on a rerun')
     expect(flaky?.evidence).toMatchObject({ class: 'flaky', rerunPassed: true })
 })
 
@@ -661,7 +661,9 @@ test('ci/stale-pr reports idle pull requests at the threshold with author, age a
         failingChecks: ['e2e'],
     })
     expect(found[1]?.evidence).toMatchObject({ mergeable: true })
-    expect(found[1]?.title).toContain('Mergeable')
+    expect(found[1]?.title).toBe(
+        'A proposed change has been waiting for 30 days',
+    )
     const custom = makeCiStalePr({ staleDays: 13 })
     expect(
         await custom.run(appOf(r), ghCtx(NOW, { pulls, checks })),
@@ -697,7 +699,7 @@ test('ci/bot-pr names green bot pull requests older than a day as mergeable and 
         mergeable: false,
         failingChecks: ['e2e'],
     })
-    expect(found[1]?.title).toContain('e2e')
+    expect(found[1]?.detail).toContain('e2e')
 })
 
 test('ci/deprecated-runtime reads annotations of the latest run even when it is green', async () => {

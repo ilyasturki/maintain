@@ -82,7 +82,7 @@ test('secret: a fixture is info with a title saying so, a real file stays high',
     const fixture = found.find((f) => f.subject.startsWith('src/run.test.ts'))
     expect(fixture).toMatchObject({
         severity: 'info',
-        title: 'src/run.test.ts looks like a test fixture',
+        title: 'run.test.ts holds what looks like a made-up password for tests',
     })
     expect(fixture?.evidence).toMatchObject({
         fixture: true,
@@ -129,7 +129,7 @@ test('secret: a file secret-file already reports is not reported twice', async (
     expect(files).toHaveLength(1)
     expect(files[0]).toMatchObject({
         severity: 'info',
-        title: 'tests/fixtures/tls/site.key looks like a test fixture',
+        title: 'site.key holds what looks like a made-up password for tests',
     })
 })
 

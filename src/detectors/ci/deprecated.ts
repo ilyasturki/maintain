@@ -2,6 +2,7 @@ import type { Detector } from '../../core/detector.ts'
 import type { RawFinding } from '../../core/finding.ts'
 import { DEPRECATION_PATTERN } from './classes.ts'
 import { byWorkflow, ghJson, githubRepo, listJobs, listRuns } from './gh.ts'
+import { titles } from '../titles.ts'
 
 export const ciDeprecatedRuntime: Detector = {
     id: 'ci/deprecated-runtime',
@@ -33,7 +34,7 @@ export const ciDeprecatedRuntime: Detector = {
                 kind: 'deprecated-runtime',
                 subject: path,
                 severity: 'low',
-                title: `${file} uses a deprecated runtime (deprecated-runtime)`,
+                title: titles.checksRetiring(),
                 detail: `GitHub annotates the latest ${file} run with a deprecation: ${[...messages][0]}`,
                 evidence: {
                     class: 'deprecated-runtime',

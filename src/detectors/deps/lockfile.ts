@@ -6,6 +6,7 @@ import { declaredRequirements } from './ecosystems/python.ts'
 import { dirOf, filesNamed, inRepo, nearestFile, repoFiles } from './files.ts'
 import { manifestSpecs, NPM_LOCKFILES, readNpmLock } from './npm-lock.ts'
 import { refreshingNixHash } from './nix-hash.ts'
+import { titles } from '../titles.ts'
 
 const MANAGES = new Set(['bun', 'node', 'rust', 'python'])
 
@@ -47,7 +48,7 @@ export const lockfileMissing: Detector = {
                 kind: 'lockfile-missing',
                 subject: manifest,
                 severity: 'medium',
-                title: `${manifest} has no lockfile`,
+                title: titles.noVersionRecord(),
                 detail: `No ${lockfile} covers ${manifest}, so installs are not reproducible.`,
                 evidence: { manifest, expected: lockfile },
                 fix: 'deterministic',
@@ -133,7 +134,7 @@ export const lockfileDrift: Detector = {
                 kind: 'lockfile-drift',
                 subject: path,
                 severity: 'medium',
-                title: `${lock.file} no longer matches ${path}`,
+                title: titles.versionRecordOld(),
                 detail: `${missing.length} dependencies are missing from ${lock.file} and ${changed.length} have a different range.`,
                 evidence: {
                     manifest: path,

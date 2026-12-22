@@ -8,6 +8,7 @@ import type { Json } from '../../core/types.ts'
 import { ageInDays } from './cooldown.ts'
 import { dirOf, inRepo, filesNamed, repoFiles } from './files.ts'
 import { refreshingNixHash } from './nix-hash.ts'
+import { titles } from '../titles.ts'
 
 type LockNode = {
     locked?: {
@@ -197,8 +198,8 @@ export const flakeInputStale: Detector = {
                     severity: oldest > NINETY_DAYS ? 'medium' : 'low',
                     title:
                         own ?
-                            `Flake input ${input} is ${own.days} days old`
-                        :   `Flake input ${input} brings ${behind.length === 1 ? 'an input' : 'inputs'} more than ${config.flakeMaxAgeDays} days old`,
+                            titles.oldTool(input, own.days)
+                        :   titles.oldToolParts(input),
                     detail: `${
                         own ?
                             `${lockfile} pins ${input} to a revision from ${own.modified.toISOString().slice(0, 10)}; `

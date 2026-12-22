@@ -20,6 +20,7 @@ import {
     type Leak,
     type Verdict,
 } from './secret-rules.ts'
+import { titles } from '../titles.ts'
 
 const ENV_FILES = String.raw`(^|/)\.env(\.[^/]*)?$`
 const MAX_CONFIG_BYTES = 100_000
@@ -184,9 +185,7 @@ export const secret: Detector = {
                 subject: file,
                 severity: high ? 'high' : 'info',
                 title:
-                    high ?
-                        `Possible secret in ${file}`
-                    :   `${file} looks like a test fixture`,
+                    high ? titles.secretInFile(file) : titles.testSecret(file),
                 detail:
                     high ?
                         `${first.leak.RuleID} matched ${match} at ${where} of ${file}. Rotate it if it is real, then remove it from the file.`
@@ -236,7 +235,7 @@ export const historySecret: Detector = {
                 kind: 'history-secret',
                 subject,
                 severity: 'high',
-                title: `Secret (${first.RuleID}) in the history of ${first.File}`,
+                title: titles.pastSecret(first.File),
                 detail: `gitleaks rule ${first.RuleID} matched ${first.File} in ${group.length} commit(s). Removing the file does not remove the leak: rotate the secret.`,
                 evidence: {
                     rule: first.RuleID,

@@ -22,6 +22,7 @@ import {
     listRuns,
 } from './gh.ts'
 import { cleanLog, nixHashes, tailRedacted } from './log.ts'
+import { titles } from '../titles.ts'
 
 export const DEFAULT_SETTLE_MS = 30 * 60_000
 const FIX_SCRIPTS = [
@@ -263,8 +264,8 @@ async function finding(
         kind: 'red',
         subject: path,
         severity: app.tier === 'prod' ? 'high' : 'medium',
-        title: `CI red on ${app.defaultBranch}: ${file} (${FAILURE_WORDS[outcome.class]})`,
-        detail: `${file} on ${app.defaultBranch} has been failing since ${last.updatedAt}. ${outcome.advice}`,
+        title: titles.checksFailing(),
+        detail: `${file} on ${app.defaultBranch} has been failing since ${last.updatedAt} (${FAILURE_WORDS[outcome.class]}). ${outcome.advice}`,
         evidence: {
             workflow: last.workflow,
             path,

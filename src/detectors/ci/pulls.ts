@@ -11,6 +11,7 @@ import {
     isBot,
     listPulls,
 } from './gh.ts'
+import { titles } from '../titles.ts'
 
 export const STALE_DAYS = 14
 export const BOT_GREEN_DAYS = 1
@@ -74,10 +75,7 @@ export function makeCiStalePr(options: { staleDays?: number } = {}): Detector {
                         kind: 'stale-pr',
                         subject: `#${pull.number}`,
                         severity: 'low',
-                        title:
-                            mergeable ?
-                                `Mergeable bot pull request #${pull.number} untouched for ${idle} days`
-                            :   `Pull request #${pull.number} untouched for ${idle} days`,
+                        title: titles.changeWaiting(idle),
                         detail: `#${pull.number} "${pull.title}" by ${pull.author} has had no activity for ${idle} days; its checks are ${checks.state}.`,
                         evidence: {
                             ...evidenceOf(pull, now, checks),
@@ -131,7 +129,7 @@ export const ciBotPr: Detector = {
                 out.push({
                     ...base,
                     severity: 'low',
-                    title: `Bot pull request #${pull.number} is dead: ${a.replacedBy ? `#${a.replacedBy} replaces it` : `${a.missingFile} is gone`}`,
+                    title: titles.updateDead(),
                     detail: `${pull.author} opened #${pull.number} "${pull.title}" and ${a.reason}. Closing it needs a one-line comment saying why.`,
                     fix: 'merge-pr',
                 })
@@ -148,10 +146,7 @@ export const ciBotPr: Detector = {
                 out.push({
                     ...base,
                     severity: 'low',
-                    title:
-                        safe ?
-                            `Bot pull request #${pull.number} is safe to merge (${summaryOf(a)})`
-                        :   `Bot pull request #${pull.number} is green but waits for you: ${a.reason}`,
+                    title: safe ? titles.updateReady() : titles.updateHeld(),
                     detail:
                         safe ?
                             `${pull.author} opened #${pull.number} "${pull.title}" ${age} days ago: ${summaryOf(a)}. Every check is green and only dependency files change.`
@@ -164,7 +159,7 @@ export const ciBotPr: Detector = {
                 out.push({
                     ...base,
                     severity: age > BOT_RED_MEDIUM_DAYS ? 'medium' : 'low',
-                    title: `Bot pull request #${pull.number} fails ${checks.failing[0] ?? 'a check'}`,
+                    title: titles.updateFailing(),
                     detail: `${pull.author} opened #${pull.number} "${pull.title}" ${age} days ago and ${checks.failing.join(', ')} is failing.`,
                     fix: 'none',
                 })

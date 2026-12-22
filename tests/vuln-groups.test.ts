@@ -149,9 +149,7 @@ test('one finding per lockfile, listing each package with its path and scope', a
     expect(found.map((f) => [f.kind, f.subject, f.fix])).toEqual([
         ['vuln', 'package-lock.json', 'deterministic'],
     ])
-    expect(found[0]?.title).toBe(
-        '2 vulnerable packages, 1 of them used in production',
-    )
+    expect(found[0]?.title).toBe('Close security holes in 2 building blocks')
     const [lodash, minimist] = evidence(found[0]).packages as [Pkg, Pkg]
     expect(lodash).toMatchObject({
         name: 'lodash',
@@ -297,7 +295,7 @@ test('a lockfile that holds only unmaintained notices is reported as info', asyn
     const found = await vuln.run(app, await ctxWith({ osv }))
     expect(found[0]).toMatchObject({
         severity: 'info',
-        title: '1 unmaintained package: minimist',
+        title: 'minimist is no longer looked after by its authors',
         fix: 'manual',
     })
 })
@@ -420,7 +418,7 @@ test('migration resolves per-package findings into the group, and two scans chan
         )
         .get(old.id)
     expect(JSON.parse(event?.detail ?? '{}').reason).toContain(
-        '2 vulnerable packages',
+        'Close security holes in 2 building blocks',
     )
     const first = snapshot(db)
     await scan(db, ctx, [real], { detectors })
@@ -642,8 +640,14 @@ test('workflow risks are one finding per app, and old per-file findings are reso
         .all()
     expect(rows.map((r) => [r.state, r.title])).toEqual([
         ['resolved', '.github/workflows/ci.yml: mutable-action-tag'],
-        ['open', '1 risky pattern in .github/workflows/deploy.yml'],
-        ['open', '1 third-party action used by a tag or branch, not a commit'],
+        [
+            'open',
+            'Outside tools that publish your app could change without notice',
+        ],
+        [
+            'open',
+            'The steps that check and publish your app have a security weakness',
+        ],
     ])
     expect(
         db

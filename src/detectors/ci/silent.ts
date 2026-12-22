@@ -1,6 +1,7 @@
 import type { Detector } from '../../core/detector.ts'
 import { DAY_MS, githubRepo, listRuns } from './gh.ts'
 import { commitsSince, workflowFiles } from './repo.ts'
+import { titles } from '../titles.ts'
 
 const WINDOW_DAYS = 7
 
@@ -29,7 +30,7 @@ export const ciSilent: Detector = {
                 kind: 'silent',
                 subject: 'actions',
                 severity: 'high',
-                title: `No CI run for ${commits} commit${commits === 1 ? '' : 's'} in ${WINDOW_DAYS} days`,
+                title: titles.checksSilent(WINDOW_DAYS),
                 detail: `${app.name} has workflows and ${commits} new commits on ${app.defaultBranch}, but GitHub created no run: check billing, that the workflows are enabled and that Actions is on.`,
                 evidence: {
                     workflows,

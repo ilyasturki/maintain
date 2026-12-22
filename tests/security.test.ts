@@ -427,7 +427,11 @@ jobs:
 `),
     )
     expect(found.map((f) => [f.subject, f.severity, f.title])).toEqual([
-        ['workflows', 'high', '1 risky pattern in .github/workflows/ci.yml'],
+        [
+            'workflows',
+            'high',
+            'The steps that check and publish your app have a security weakness',
+        ],
     ])
 })
 
@@ -538,7 +542,7 @@ jobs:
 `),
     )
     expect(found).toHaveLength(1)
-    expect(found[0]?.title).toBe('2 risky patterns in .github/workflows/ci.yml')
+    expect(found[0]?.detail.split('\n')).toHaveLength(2)
     expect(found[0]?.severity).toBe('high')
     expect(found[0]?.evidence).toMatchObject({
         members: [

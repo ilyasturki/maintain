@@ -70,7 +70,7 @@ test('an old input brought by a direct input is reported inside the direct input
     const eden = found[0]!
     expect(eden).toMatchObject({
         severity: 'medium',
-        title: 'Flake input eden is 36 days old',
+        title: 'The tool eden your app is built with is 36 days old',
         recipe: { commands: [['nix', 'flake', 'update', 'eden']] },
         evidence: {
             ageDays: 36,
@@ -102,7 +102,7 @@ test('a fresh direct input that brings an old one is still reported, with the tr
     expect(rest).toEqual([])
     expect(finding).toMatchObject({
         severity: 'medium',
-        title: 'Flake input app brings an input more than 30 days old',
+        title: 'The tool app your app is built with relies on old parts',
         evidence: { alsoOld: [{ node: 'compat', ageDays: 120 }] },
     })
     expect(finding?.evidence).not.toHaveProperty('ageDays')
@@ -192,7 +192,7 @@ test('ci/update-branch-red reports an update branch once after 3 failures in a r
         subject: 'update/packages',
         severity: 'medium',
         fix: 'none',
-        title: 'Update branch update/packages has failed its last 3 runs',
+        title: 'Automatic updates have failed 3 times in a row',
         evidence: {
             branch: 'update/packages',
             workflows: [

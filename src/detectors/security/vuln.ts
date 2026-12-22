@@ -38,6 +38,7 @@ import {
     type Reach,
 } from './graph.ts'
 import { loadFeeds, rankAdvisory, worst, type Feeds } from './ranking.ts'
+import { titles } from '../titles.ts'
 
 const LOCKFILES = new Set([
     'bun.lock',
@@ -542,20 +543,13 @@ const SCOPE_WORD = {
 
 function titleFor(rows: PackageRow[]): string {
     const vulnerable = rows.filter((row) => !row.notice)
-    if (vulnerable.length === 0) {
-        const names = rows.map((row) => row.name)
-        return `${plural(rows.length, 'unmaintained package')}: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`
-    }
-    if (vulnerable.length === 1)
-        return `1 vulnerable package: ${(vulnerable[0] as PackageRow).name}`
-    const production = vulnerable.filter(
-        (row) => row.scope !== 'development',
-    ).length
-    const used =
-        production === 0 ? 'none used in production'
-        : production === vulnerable.length ? 'all used in production'
-        : `${production} of them used in production`
-    return `${vulnerable.length} vulnerable packages, ${used}`
+    return vulnerable.length === 0 ?
+            titles.unmaintained(namesOf(rows))
+        :   titles.vulnerable(namesOf(vulnerable))
+}
+
+function namesOf(rows: PackageRow[]): string[] {
+    return [...new Set(rows.map((row) => row.name))]
 }
 
 function packagesJson(rows: PackageRow[]): Json {
@@ -668,10 +662,9 @@ export function groupFindings(
             kind: 'vuln-major',
             subject: lockfile,
             severity: stuckSeverity,
-            title:
-                stuck.length === 1 ?
-                    `1 vulnerable package needs more than an update: ${(stuck[0] as PackageRow).name}`
-                :   `${stuck.length} vulnerable packages need more than an update`,
+            title: titles.vulnerableMajor([
+                ...new Set(stuck.map((r) => r.name)),
+            ]),
             detail: `${lockfile}: a release fixes ${stuck.map((row) => row.name).join(', ')}, but only through a major version bump or an override, which an update cannot do alone.`,
             evidence: {
                 lockfile,

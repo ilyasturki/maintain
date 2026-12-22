@@ -8,6 +8,7 @@ import {
     securityConfig,
     trackedFiles,
 } from './common.ts'
+import { titles } from '../titles.ts'
 
 const ENV_TEMPLATE = /^\.env\.(example|sample|template)$/
 const SENSITIVE: [RegExp, string][] = [
@@ -72,9 +73,7 @@ export const secretFile: Detector = {
                 subject: path,
                 severity: fixture ? ('info' as const) : ('high' as const),
                 title:
-                    fixture ?
-                        `${path} looks like a test fixture`
-                    :   `${path} is tracked by git`,
+                    fixture ? titles.testSecret(path) : titles.secretFile(path),
                 detail:
                     fixture ?
                         `${path} looks like a ${kind} but sits where test fixtures live, so it is probably not a real secret.`

@@ -131,8 +131,9 @@ test('a green robot lockfile bump of two packages is safe to merge alone, with e
     expect(rest).toEqual([])
     expect(f).toMatchObject({ kind: 'bot-pr', subject: '#1', fix: 'merge-pr' })
     expect(f?.title).toBe(
-        'Bot pull request #1 is safe to merge (patch update of 2 packages)',
+        'Bring in an update that is ready and passes the checks',
     )
+    expect(f?.detail).toContain('patch update of 2 packages')
     expect(f?.evidence).toMatchObject({
         action: 'merge',
         class: 'patch',
@@ -170,7 +171,9 @@ test('the class comes from the versions, never from the title', async () => {
 test('a major update is reported with its reason and never merged alone', async () => {
     const [f] = await run(scenario({ after: { shop: '2.0.0', cart: '2.3.4' } }))
     expect(f).toMatchObject({ fix: 'none' })
-    expect(f?.title).toContain('waits for you')
+    expect(f?.title).toBe(
+        'An update passes the checks but waits for your decision',
+    )
     expect(evidenceOf(f).action).toBe('none')
 })
 
@@ -273,7 +276,7 @@ test('a changed pull request with no readable version change blocks the merge', 
 test('a red check keeps a green-only rule: no merge and a red finding after 3 days', async () => {
     const [f] = await run(scenario({ checks: red, created: days(4) }))
     expect(f).toMatchObject({ fix: 'none' })
-    expect(f?.title).toContain('fails check')
+    expect(f?.detail).toContain('check is failing')
 })
 
 test('a pull request with no checks at all is not merged alone', async () => {
@@ -352,7 +355,7 @@ test('a robot pull request replaced by a newer one for the same packages is clos
         class: 'close',
         replacedBy: 2,
     })
-    expect(old?.title).toBe('Bot pull request #1 is dead: #2 replaces it')
+    expect(old?.title).toBe('Clear away an old update that is no longer needed')
     expect(found.find((f) => f.subject === '#2')?.evidence).toMatchObject({
         action: 'merge',
     })

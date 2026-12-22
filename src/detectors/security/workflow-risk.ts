@@ -5,6 +5,7 @@ import type { Severity } from '../../core/types.ts'
 import { gh } from '../ci/gh.ts'
 import { securityConfig, isAllowed, trackedFiles } from './common.ts'
 import { worst } from './ranking.ts'
+import { titles } from '../titles.ts'
 
 type Obj = Record<string, unknown>
 
@@ -190,7 +191,7 @@ async function unpinned(
             kind: 'unpinned-actions',
             subject: 'actions',
             severity: 'info',
-            title: `${plural(count, 'third-party action', 'third-party actions')} used by a tag or branch, not a commit`,
+            title: titles.outsideSteps(),
             detail: `${files.join(', ')} reference ${plural(count, 'action', 'actions')} by a tag or branch that its owner can move. Pinning each to the commit it points to makes the workflow run what you reviewed.`,
             evidence: {
                 actions: all,
@@ -248,16 +249,12 @@ export const workflowRisk: Detector = {
         if (listed.length === 0) return found
         const files = [...new Set(listed.map((r) => r.path))]
         const worstSeverity = worst(listed.map((r) => r.severity))
-        const title =
-            files.length === 1 ?
-                `${plural(listed.length, 'risky pattern', 'risky patterns')} in ${files[0]}`
-            :   `${plural(listed.length, 'risky pattern', 'risky patterns')} in ${files.length} workflows`
         return [
             {
                 kind: 'workflow-risk',
                 subject: 'workflows',
                 severity: worstSeverity,
-                title,
+                title: titles.publishingRisk(),
                 detail: listed.map((r) => r.message).join('\n'),
                 evidence: {
                     members: listed.map((r) => `${r.path}: ${r.rule}`),
