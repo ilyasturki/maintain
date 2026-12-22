@@ -80,6 +80,13 @@
         {#if !store.lost && home.status.running && home.status.paused}<Resume
             />{/if}
     </div>
+    {#if need && !store.lost}
+        <section class="dock" aria-label="Needs you">
+            {#key need.changeId}
+                <Need {need} name={nameOf(need.projectId)} {next} />
+            {/key}
+        </section>
+    {/if}
     <section class="wall {size}" aria-label="Your apps">
         {#each home.apps as app (app.id)}
             <Win {app} needs={store.needs(app.id)} many={size === 'many'} />
@@ -91,13 +98,6 @@
             </button>
         </div>
     </section>
-    {#if need && !store.lost}
-        <section class="dock" aria-label="Needs you">
-            {#key need.changeId}
-                <Need {need} name={nameOf(need.projectId)} {next} />
-            {/key}
-        </section>
-    {/if}
 </main>
 
 {#if router.route.open === 'since'}
@@ -145,6 +145,11 @@
         grid-template-columns: repeat(2, minmax(0, 1fr));
         align-content: start;
         padding-bottom: 24px;
+    }
+    @media (max-width: 999px) {
+        .dock {
+            order: 1;
+        }
     }
     .one {
         grid-template-columns: minmax(0, 1fr);
@@ -199,6 +204,7 @@
         .dock {
             position: static;
             grid-column: 1;
+            grid-row: 2;
             margin: 0;
             padding: 0;
             background: none;

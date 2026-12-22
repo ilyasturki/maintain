@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import {
+    APPS,
     E2E_TOKEN,
     type World,
     ago,
@@ -343,4 +344,102 @@ test('resuming from another window opens the shutter of an app page', async ({
         { timeout: 5000 },
     )
     await expect(page.locator('.notice')).toHaveCount(0)
+})
+
+test('the keyboard reaches the decision before the windows', async ({
+    page,
+    start,
+}) => {
+    const served = await start(house())
+    await page.goto(served.url)
+    const need = page.getByRole('region', { name: 'Needs you' })
+    await expect(need).toBeVisible()
+    await page.getByRole('heading', { level: 1 }).focus()
+    for (;;) {
+        await page.keyboard.press('Tab')
+        const at = await page.evaluate(() => {
+            const on = document.activeElement
+            return (
+                on?.closest('[data-app]') ? 'window'
+                : on?.closest('[aria-label="Needs you"]') ? 'decision'
+                : on === document.body ? 'nowhere'
+                : 'before'
+            )
+        })
+        if (at === 'before') continue
+        expect(at).toBe('decision')
+        break
+    }
+})
+
+const crowd = Array.from({ length: 14 }, (_, i) => ({
+    id: `more-${i}`,
+    name: `More ${i}`,
+}))
+
+test('the bar of a phone never hides the end of a page', async ({
+    page,
+    start,
+}, info) => {
+    test.skip(
+        !info.project.name.startsWith('phone'),
+        'only phones have the bar',
+    )
+    const served = await start(house({ apps: [...APPS, ...crowd] }))
+    for (const [path, bar] of [
+        ['#/', '.dock'],
+        [`#/changes/${served.ids.ready}`, '.decide'],
+        [`#/changes/${served.ids.question}`, '.decide'],
+    ] as const) {
+        await page.goto('about:blank')
+        await page.goto(`${served.url}/${path}`)
+        await expect(page.locator(bar)).toBeVisible()
+        const hidden = () =>
+            page.evaluate((selector) => {
+                const shelf = document.querySelector(selector) as Element
+                const { top, bottom } = shelf.getBoundingClientRect()
+                return [
+                    ...document.querySelectorAll('main a, main button, main p'),
+                ]
+                    .filter((node) => !shelf.contains(node))
+                    .filter((node) => {
+                        const box = node.getBoundingClientRect()
+                        return (
+                            box.height > 0
+                            && box.bottom > top + 1
+                            && box.top < bottom
+                        )
+                    })
+                    .map((node) => node.textContent?.trim())
+            }, bar)
+        await page.evaluate(() => scrollTo(0, document.body.scrollHeight))
+        await expect.poll(hidden).toEqual([])
+    }
+})
+
+test('coming back to the tab refreshes the page and keeps its place', async ({
+    page,
+    start,
+}) => {
+    const served = await start(
+        house({
+            apps: [
+                ...APPS,
+                ...crowd,
+                ...crowd.map((a) => ({ ...a, id: `${a.id}b` })),
+            ],
+        }),
+    )
+    await page.goto(served.url)
+    await expect(app(page, 'more-13b')).toBeAttached()
+    await page.evaluate(() => scrollTo(0, 400))
+    const place = () => page.evaluate(() => scrollY)
+    await expect.poll(place).toBe(400)
+    const refreshed = page.waitForResponse(/\/api\/home$/)
+    await page.evaluate(() =>
+        document.dispatchEvent(new Event('visibilitychange')),
+    )
+    await refreshed
+    await page.waitForTimeout(300)
+    expect(await place()).toBe(400)
 })
