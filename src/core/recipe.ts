@@ -3,4 +3,6 @@ export type Recipe = {
     commands: string[][]
     allowedPaths: string[]
     network?: boolean
+    // One set of commands per package, for when the combined ones fail.
+    each?: string[][][]
 }

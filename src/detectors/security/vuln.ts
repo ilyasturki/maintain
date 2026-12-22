@@ -384,12 +384,14 @@ export function recipeFor(
 ): { recipe: Recipe; class: UpdateClass } | null {
     const fixable = rows.filter((row) => row.update)
     if (fixable.length === 0) return null
-    const commands = updateCommand(
-        manager,
-        lockfile,
-        pick(fixable.filter((row) => row.direct)),
-        pick(fixable.filter((row) => !row.direct)),
-    )
+    const commandsFor = (some: PackageRow[]): string[][] =>
+        updateCommand(
+            manager,
+            lockfile,
+            pick(some.filter((row) => row.direct)),
+            pick(some.filter((row) => !row.direct)),
+        )
+    const commands = commandsFor(fixable)
     if (commands.length === 0) return null
     const classes: UpdateClass[] = fixable.map(
         (row) => (row.update as { class: UpdateClass }).class,
@@ -400,6 +402,9 @@ export function recipeFor(
                 commands,
                 network: true,
                 allowedPaths: allowedPaths(manager, lockfile),
+                ...(fixable.length > 1 ?
+                    { each: fixable.map((row) => commandsFor([row])) }
+                :   {}),
             },
             nixFiles,
         ),
@@ -596,12 +601,6 @@ function sortRows(rows: PackageRow[]): PackageRow[] {
 
 const memberOf = (row: PackageRow): string => `${row.name} ${row.installed}`
 
-export function vulnerableNames(raw: RawFinding): string {
-    const members = (raw.evidence as { members?: string[] }).members ?? []
-    const names = [...new Set(members.map((member) => member.split(' ')[0]))]
-    return names.length > 0 ? names.join(', ') : 'the vulnerable packages'
-}
-
 export function groupFindings(
     lockfile: string,
     manager: Manager,
@@ -610,10 +609,40 @@ export function groupFindings(
     feeds: Feeds,
 ): RawFinding[] {
     const sorted = sortRows(rows)
-    const vulnerable = sorted.filter((row) => !row.notice)
-    const severity = worst(sorted.map((row) => row.severity))
-    const deciding = sorted[0] as PackageRow
-    const built = recipeFor(manager, lockfile, sorted, nixFiles)
+    const stuck = sorted.filter(
+        (row) =>
+            !row.notice && row.notFixableByUpdate.some((a) => a.fixed !== null),
+    )
+    const together = sorted.filter((row) => row.update || !stuck.includes(row))
+    const replaces = { kind: 'vuln', subjectSuffix: `@${lockfile}` }
+    const apart = namesOf(stuck).map((name): RawFinding => {
+        const own = stuck.filter((row) => row.name === name)
+        return {
+            kind: 'vuln-major',
+            subject: `${name}@${lockfile}`,
+            severity: worst(
+                own.flatMap((row) =>
+                    row.notFixableByUpdate.map((a) => a.severity),
+                ),
+            ),
+            title: titles.vulnerableMajor([name]),
+            detail: `Someone could use it against you, and closing it changes more than usual. ${lockfile}: a release fixes ${name}, but only through a major version bump or an override, which an update cannot do alone.`,
+            evidence: {
+                lockfile,
+                packageManager: manager,
+                reason: 'not fixable by an update',
+                members: own.map(memberOf),
+                packages: packagesJson(own),
+            } as unknown as Json,
+            fix: 'agent',
+            replaces,
+        }
+    })
+    if (together.length === 0) return apart
+    const vulnerable = together.filter((row) => !row.notice)
+    const severity = worst(together.map((row) => row.severity))
+    const deciding = together[0] as PackageRow
+    const built = recipeFor(manager, lockfile, together, nixFiles)
     const production = vulnerable.filter((row) => row.scope !== 'development')
     const worstRow = vulnerable[0] ?? deciding
     const detail =
@@ -624,7 +653,7 @@ export function groupFindings(
         kind: 'vuln',
         subject: lockfile,
         severity,
-        title: titleFor(sorted),
+        title: titleFor(together),
         detail,
         evidence: {
             lockfile,
@@ -633,49 +662,40 @@ export function groupFindings(
             severityRules: deciding.rules,
             ...(feeds.notes.length > 0 ? { notes: feeds.notes } : {}),
             ...(built ? { class: built.class } : {}),
-            members: sorted.map(memberOf),
-            packages: packagesJson(sorted),
+            members: together.map(memberOf),
+            packages: packagesJson(together),
             scopes: Object.fromEntries(
                 Object.entries(SCOPE_WORD).map(([key, word]) => [
                     word,
-                    sorted.filter((row) => row.scope === key).length,
+                    together.filter((row) => row.scope === key).length,
                 ]),
             ),
         } as unknown as Json,
         fix: built ? 'deterministic' : 'manual',
         ...(built ? { recipe: built.recipe } : {}),
-        replaces: { kind: 'vuln', subjectSuffix: `@${lockfile}` },
+        replaces,
     }
-    const stuck = sorted.filter(
-        (row) =>
-            !row.notice && row.notFixableByUpdate.some((a) => a.fixed !== null),
-    )
-    if (stuck.length === 0) return [group]
-    const stuckSeverity = worst(
-        stuck.map((row) =>
-            worst(row.notFixableByUpdate.map((a) => a.severity)),
+    return [group, ...apart]
+}
+
+export function vulnerableNames(raw: RawFinding): string {
+    const members = (raw.evidence as { members?: string[] }).members ?? []
+    const names = [...new Set(members.map((member) => member.split(' ')[0]))]
+    return names.length > 0 ? names.join(', ') : 'the vulnerable packages'
+}
+
+const namesIn = (evidence: Json): string[] => [
+    ...new Set(
+        ((evidence as { members?: string[] }).members ?? []).map(
+            (member) => member.split(' ')[0] as string,
         ),
-    )
-    return [
-        group,
-        {
-            kind: 'vuln-major',
-            subject: lockfile,
-            severity: stuckSeverity,
-            title: titles.vulnerableMajor([
-                ...new Set(stuck.map((r) => r.name)),
-            ]),
-            detail: `${lockfile}: a release fixes ${stuck.map((row) => row.name).join(', ')}, but only through a major version bump or an override, which an update cannot do alone.`,
-            evidence: {
-                lockfile,
-                packageManager: manager,
-                reason: 'not fixable by an update',
-                members: stuck.map(memberOf),
-                packages: packagesJson(stuck),
-            } as unknown as Json,
-            fix: 'agent',
-        },
-    ]
+    ),
+]
+
+// The packages of `before` that `after` no longer lists, in any version.
+export function closedNames(before: Json, after: Json): string[] {
+    const left = new Set(namesIn(after))
+    return namesIn(before).filter((name) => !left.has(name))
 }
 
 export const vuln: Detector = {

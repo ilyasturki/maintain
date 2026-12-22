@@ -348,6 +348,14 @@ test('a fix in another major version is not fixable by an update', async () => {
     })
     const found = await vuln.run(app, await ctxWith({ osv }))
     expect(found.map((f) => f.kind)).toEqual(['vuln', 'vuln-major'])
+    expect(evidence(found[0]).packages.map((p) => p.name)).toEqual(['minimist'])
+    expect(found[1]).toMatchObject({
+        subject: 'lodash@package-lock.json',
+        title: 'Closing the security hole in lodash takes a bigger change',
+    })
+    expect(found[1]?.detail).toStartWith(
+        'Someone could use it against you, and closing it changes more than usual.',
+    )
     expect(evidence(found[1]).packages.map((p) => p.name)).toEqual(['lodash'])
 })
 

@@ -1,3 +1,4 @@
+import type { Recipe } from '../core/recipe.ts'
 import { resolveInside } from '../core/inside.ts'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
@@ -78,7 +79,7 @@ import {
     stuckDelivery,
     stuckMerge,
 } from './stuck.ts'
-import { vulnerableNames } from '../detectors/security/vuln.ts'
+import { closedNames, vulnerableNames } from '../detectors/security/vuln.ts'
 import { detectorsFor } from '../jobs/detector.ts'
 import { START_GATE, gateWords, runGates } from './verify.ts'
 import {
@@ -322,6 +323,8 @@ async function startAttempt(
         lock.release()
     }
 }
+
+const NIX_STEPS = new Set([NIX_HASH_STEP, NIX_HASH_SCRIPT_STEP])
 
 async function runLocked(
     env: FixEnv,
@@ -766,7 +769,7 @@ async function runLocked(
                 network: finding.recipe?.network === true,
                 sandbox,
             })
-            const apply = async (commands: string[][]) => {
+            const apply = async (commands: string[][], optional = false) => {
                 let hashByScript = false
                 for (const argv of commands) {
                     if (argv[0] === NIX_HASH_SCRIPT_STEP) {
@@ -827,6 +830,7 @@ async function runLocked(
                             detail: `${argv.join(' ')} failed:\n${tail(`${run.stdout}\n${run.stderr}`, 12)}`,
                             durationMs: 0,
                         })
+                        if (optional) return 'skipped' as const
                         return await conclude('failed_gate', 'open', {
                             reason: `the recipe command ${argv[0]} failed`,
                             ending: ENDINGS.recipe,
@@ -835,8 +839,34 @@ async function runLocked(
                 }
                 return null
             }
-            const failed = await apply(finding.recipe?.commands ?? [])
-            if (failed) return failed
+            // One package that cannot be updated never holds back the others.
+            const update = async (recipe: Recipe) => {
+                if (!recipe.each) return await apply(recipe.commands)
+                const steps = recipe.commands.filter((argv) =>
+                    NIX_STEPS.has(argv[0] as string),
+                )
+                const all = recipe.commands.filter(
+                    (argv) => !NIX_STEPS.has(argv[0] as string),
+                )
+                const together = await apply(all, true)
+                if (together === 'skipped') {
+                    let done = 0
+                    for (const commands of recipe.each) {
+                        const one = await apply(commands, true)
+                        if (one === null) done++
+                        else if (one !== 'skipped') return one
+                    }
+                    if (done === 0)
+                        return await conclude('failed_gate', 'open', {
+                            reason: 'no package could be updated',
+                            ending: ENDINGS.recipe,
+                        })
+                } else if (together) return together
+                return await apply(steps)
+            }
+            const recipe = finding.recipe as Recipe
+            const failed = await update(recipe)
+            if (failed && failed !== 'skipped') return failed
             let ran = finding.recipe?.commands.length ?? 0
             if (finding.detector === 'security/vuln') {
                 const detector = detectors.find(
@@ -859,15 +889,27 @@ async function runLocked(
                             detail: `${names} still has known problems after the update: trying the newer fixed versions`,
                             durationMs: 0,
                         })
-                        const again = await apply(left.recipe.commands)
-                        if (again) return again
+                        const again = await update(left.recipe)
+                        if (again && again !== 'skipped') return again
                         ran += left.recipe.commands.length
                     }
-                    if (!left.recipe || (await remaining()))
+                    const last = left.recipe ? await remaining() : left
+                    if (
+                        last
+                        && closedNames(finding.evidence, last.evidence).length
+                            === 0
+                    ) {
+                        add({
+                            name: 'apply',
+                            ok: false,
+                            detail: `no clean version of ${names}`,
+                            durationMs: 0,
+                        })
                         return await conclude('failed_gate', 'open', {
                             reason: `no clean version of ${names} within this major`,
                             ending: ENDINGS.noVersion,
                         })
+                    }
                 }
             }
             add({

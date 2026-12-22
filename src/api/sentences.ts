@@ -73,7 +73,7 @@ export function whyOf(
 }
 
 const OUTCOME: Record<Outcome, string | null> = {
-    failed_gate: 'The checks failed, so nothing was changed.',
+    failed_gate: 'It did not work, so nothing was changed.',
     agent_failed: 'The AI did not finish the work. Nothing was changed.',
     error: 'Something went wrong on the way. Your app was not changed.',
     merged: null,

@@ -1,4 +1,6 @@
+import { closedNames } from '../detectors/security/vuln.ts'
 import { isRepoPath } from '../core/inside.ts'
+import type { Json } from '../core/types.ts'
 import { scrub } from '../core/scrub.ts'
 import { findSecret, isSecretFile } from '../core/secrets.ts'
 import type { DiffSummary, Proof } from '../core/attempts.ts'
@@ -264,7 +266,15 @@ export function gateSecrets(diff: Diff): Proof {
 export type Key = string
 
 export type ScanResult = {
-    findings: Map<Key, { severity: Severity; detector: string; title: string }>
+    findings: Map<
+        Key,
+        {
+            severity: Severity
+            detector: string
+            title: string
+            evidence?: Json
+        }
+    >
     errors: Map<string, string>
 }
 
@@ -286,6 +296,7 @@ export async function scanClone(
                         severity: raw.severity,
                         detector: detector.id,
                         title: raw.title,
+                        evidence: raw.evidence,
                     },
                 )
         } catch (error) {
@@ -329,7 +340,17 @@ export function gateDetector(
             false,
             `${finding.detector} failed on the fixed tree: ${error}`,
         )
-    const still = after.findings.has(fixedKey)
+    const left = after.findings.get(fixedKey)
+    if (left?.evidence && finding.kind === 'vuln') {
+        const closed = closedNames(finding.evidence, left.evidence)
+        if (closed.length > 0)
+            return proof(
+                'gate:detector-clean',
+                true,
+                `${closed.join(', ')} updated; the rest of the group could not be`,
+            )
+    }
+    const still = left !== undefined
     return proof(
         'gate:detector-clean',
         !still,
