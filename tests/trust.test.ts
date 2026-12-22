@@ -3,6 +3,8 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { actOnChange } from '../src/api/actions.ts'
+import { changeOf } from '../src/api/change.ts'
 import { projectOf } from '../src/api/home.ts'
 import { listAttempts } from '../src/core/attempts.ts'
 import { getFinding, setIntent } from '../src/core/finding.ts'
@@ -26,7 +28,7 @@ import {
     staleVersion,
     VERSION_RECIPE,
 } from './fixkit.ts'
-import { stubEngine } from './stub-engine.ts'
+import { stubEngine, until } from './stub-engine.ts'
 
 let world: World | null = null
 const secrets: string[] = []
@@ -274,7 +276,26 @@ test('approve refuses a moved branch whose new commit breaks the app', async () 
     expect(approved.status).toBe('skipped')
     expect(approved.reason).toContain('moved')
     expect(w.online('VERSION')).toBe('1.0.0')
-    expect(getFinding(w.db, id)?.state).toBe('proposed')
+    expect(getFinding(w.db, id)?.state).toBe('needs_you')
+    const api = { ...w.env, version: '1' } as unknown as Parameters<
+        typeof actOnChange
+    >[0]
+    expect(await changeOf(api, id)).toMatchObject({
+        state: 'failed',
+        failure: {
+            sentence:
+                'Someone else changed what was prepared and its checks now fail, so it did not go online.',
+            next: 'Ask it to try again, which leaves their changes out, or say no to it.',
+        },
+    })
+    expect(actOnChange(api, id, 'online', {})).rejects.toThrow('not waiting')
+    const becomes = (state: string) =>
+        until(state, async () => (await changeOf(api, id))?.state === state)
+    await actOnChange(api, id, 'retry', {})
+    await becomes('ready')
+    await actOnChange(api, id, 'online', {})
+    await becomes('online')
+    expect(w.online('VERSION')).toBe('1.0.1')
 })
 
 test('approve on a unmoved branch merges exactly the proven commit through the pull request', async () => {

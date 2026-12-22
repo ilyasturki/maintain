@@ -101,7 +101,7 @@ export const ENDINGS = {
     ),
     othersBroke: say(
         'Someone else changed what was prepared and its checks now fail, so it did not go online.',
-        'Ask it to try again, or say no to it.',
+        'Ask it to try again, which leaves their changes out, or say no to it.',
     ),
     needsApproval: say(
         'The place your app is kept wants someone to approve it first, so it did not go online.',
