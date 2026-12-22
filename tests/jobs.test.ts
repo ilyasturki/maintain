@@ -537,7 +537,7 @@ exit 1
     expect(row?.fix).toBe('deterministic')
     const result = await attemptFix(w.env, row?.id as string)
     expect(result.status).toBe('merged')
-    expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.1')
+    expect(w.online('VERSION')).toBe('1.0.1')
     await run(w, 'version-sync')
     expect(jobFindings(w, 'version-sync')[0]?.state).toBe('merged')
 })
@@ -563,7 +563,7 @@ exit 1
     const [row] = jobFindings(w, 'version-sync')
     const result = await attemptFix(w.env, row?.id as string)
     expect(result.status).toBe('merged')
-    expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.1')
+    expect(w.online('VERSION')).toBe('1.0.1')
 })
 
 test('without autoMerge the same fix is only proposed', async () => {

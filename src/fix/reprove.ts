@@ -8,10 +8,11 @@ import { git, gitOut } from './git.ts'
 import {
     type ProofRun,
     detectProof,
-    failsBefore,
+    mayFailBefore,
     proofFocus,
     displayCommand,
     runProof,
+    tail,
 } from './proof.ts'
 import { installDependencies } from './install.ts'
 import { openingOf } from './look.ts'
@@ -66,7 +67,7 @@ export async function reprove(
         let baseline: ProofRun | null = null
         if (command.strength !== 'none') {
             baseline = await runProof(proofCtx, command, dir, timeout)
-            if (!baseline.ok && !failsBefore(finding.detector))
+            if (!baseline.ok && !mayFailBefore(finding.detector))
                 return {
                     ok: false,
                     reason: 'the app already fails its own checks on the proven base',
@@ -129,4 +130,44 @@ export async function reprove(
         await git(env, dir, ['clean', '-fdxq'])
         await git(env, dir, ['checkout', '-q', '--detach'])
     }
+}
+
+// An undo is checked only against what came after the change: without it, the app must work as well as with it.
+export async function breaksWithout(
+    env: FixEnv,
+    finding: Finding,
+    app: App,
+    dir: string,
+    base: string,
+    branch: string,
+): Promise<string | null> {
+    if (await sandboxRefusal(env)) return null
+    const { ctx } = env
+    const { repo } = await loadConfigs(ctx, app, env.configDir)
+    const limits = await resolveFixLimits(ctx, app, env.configDir)
+    const timeout = limits.proofTimeoutMinutes * 60_000
+    const sandbox = await sandboxActive(env)
+    const proofCtx = cloneCtx(env, { network: false, sandbox })
+    const installCtx = cloneCtx(env, { network: true, sandbox })
+    const check = async (ref: string): Promise<ProofRun | null> => {
+        await git(env, dir, ['reset', '--hard', '-q'])
+        await git(env, dir, ['clean', '-fdxq'])
+        await gitOut(env, dir, ['checkout', '-q', '--detach', ref])
+        const command = await detectProof(
+            ctx,
+            dir,
+            repo.verify,
+            app.stacks,
+            proofFocus(finding),
+        )
+        if (command.strength === 'none') return null
+        await installDependencies(installCtx, dir, timeout, app.stacks)
+        return await runProof(proofCtx, command, dir, timeout)
+    }
+    const without = await check(branch)
+    if (!without || without.ok) return null
+    const withIt = await check(base)
+    return withIt?.ok ?
+            `the checks fail without this change: ${tail(without.output, 12)}`
+        :   null
 }

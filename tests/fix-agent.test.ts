@@ -60,7 +60,7 @@ test('an agent fix is checked by the same gates and merged', async () => {
     expect(args).not.toContain('Bash(')
     expect(args).toContain('Edit(./.git/**)')
     expect(args).toContain('Write(./**/.git/**)')
-    expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.1')
+    expect(w.online('VERSION')).toBe('1.0.1')
 })
 
 test('an agent that claims fixed on a broken tree is refused by the gates', async () => {

@@ -58,6 +58,13 @@ export type EngineChoice = Pick<
 > & { chosen: boolean }
 
 // `retryAt` is set only while the program that will try again is running.
+export type Delivery = {
+    state: 'sent' | 'live' | 'saved' | 'failed'
+    sentence: string
+    note: string | null
+    at: Iso
+}
+
 export type Failure = { sentence: string; next: string; retryAt: Iso | null }
 
 export type Question = {
@@ -166,6 +173,7 @@ export type Change = ChangeSummary & {
     costUsd: number | null
     ifItGoesWrong: string
     question: Question | null
+    delivery: Delivery | null
     technical: Technical
 }
 

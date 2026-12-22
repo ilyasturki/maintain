@@ -1,0 +1,301 @@
+import type { Attempt } from '../core/attempts.ts'
+import { patchChange, recordState } from '../core/changes.ts'
+import { isCopy, refreshCopy } from '../core/copies.ts'
+import type { Finding } from '../core/finding.ts'
+import { DEFAULT_NETWORK_PROBE } from '../core/prod-config.ts'
+import { type App, listApps } from '../core/registry.ts'
+import pkg from '../../package.json' with { type: 'json' }
+import { readDeploys } from '../detectors/prod/deploys.ts'
+import { request } from '../detectors/prod/net.ts'
+import { SAVED_BRANCH, commitOf, contains, syncClone } from './clone.ts'
+import { ENDINGS, type Ending } from './endings.ts'
+import type { FixEnv } from './env.ts'
+import { git, gitOut, readOwner } from './git.ts'
+import { checkedOutAt } from './publish.ts'
+import { reprove } from './reprove.ts'
+
+export type Place = 'sent' | 'saved'
+
+export type Delivered =
+    | { ok: true; sha: string; place: Place }
+    | { ok: false; reason: string; ending: Ending }
+
+type Pushed = { ok: true; place: Place } | { ok: false; error: string }
+
+export async function pushHome(
+    env: FixEnv,
+    app: App,
+    dir: string,
+    baseRef: string,
+    commit: string,
+): Promise<Pushed> {
+    const online = baseRef.startsWith('upstream/')
+    const free =
+        online
+        || (await checkedOutAt(env, app.path, app.defaultBranch)) === null
+    const pushed = await git(env, dir, [
+        'push',
+        '-q',
+        online ? 'upstream' : 'origin',
+        `${commit}:refs/heads/${free ? app.defaultBranch : SAVED_BRANCH}`,
+    ])
+    return pushed.code === 0 ?
+            { ok: true, place: online ? 'sent' : 'saved' }
+        :   {
+                ok: false,
+                error: (pushed.stderr || pushed.stdout).trim().slice(0, 400),
+            }
+}
+
+export const isBehind = (error: string): boolean =>
+    /non-fast-forward|fetch first|cannot lock ref/i.test(error)
+
+export const refusal = (error: string): Ending =>
+    (
+        /could not resolve host|unable to access|timed out|connection|not appear to be a git repository|could not read from remote/i.test(
+            error,
+        )
+    ) ?
+        ENDINGS.notSent
+    :   ENDINGS.refused
+
+const ROUNDS = 3
+
+// The clone holds `branch`, proven on `attempt.baseSha`. The app may have moved since.
+export async function deliver(
+    env: FixEnv,
+    finding: Finding,
+    app: App,
+    branch: string,
+    attempt: Attempt,
+): Promise<Delivered> {
+    let last = ''
+    for (let round = 0; round < ROUNDS; round++) {
+        const { dir, baseRef } = await syncClone(env, app)
+        const base = await gitOut(env, dir, ['rev-parse', baseRef])
+        const tip = await gitOut(env, dir, ['rev-parse', branch])
+        // A stop between the sending and its record: it is there already.
+        if (await contains(env, dir, base, tip))
+            return {
+                ok: true,
+                sha: tip,
+                place: baseRef.startsWith('upstream/') ? 'sent' : 'saved',
+            }
+        if (!(await contains(env, dir, branch, base))) {
+            await git(env, dir, ['reset', '--hard', '-q'])
+            await gitOut(env, dir, ['checkout', '-q', branch])
+            const rebased = await git(env, dir, ['rebase', '-q', base])
+            if (rebased.code !== 0) {
+                await git(env, dir, ['rebase', '--abort'])
+                return {
+                    ok: false,
+                    reason: `the change conflicts with ${baseRef}: ${(rebased.stderr || rebased.stdout).trim().slice(0, 300)}`,
+                    ending: ENDINGS.movedClash,
+                }
+            }
+            if ((await commitOf(env, dir, branch)) === base)
+                return {
+                    ok: false,
+                    reason: `${baseRef} already holds this change`,
+                    ending: ENDINGS.already,
+                }
+            const again = await reprove(env, finding, app, dir, branch, {
+                ...attempt,
+                baseSha: base,
+            })
+            if (!again.ok)
+                return {
+                    ok: false,
+                    reason: `${baseRef} moved and the checks fail on the new commit: ${again.reason}`,
+                    ending: ENDINGS.movedBreaks,
+                }
+        }
+        const sha = await gitOut(env, dir, ['rev-parse', branch])
+        const pushed = await pushHome(env, app, dir, baseRef, sha)
+        if (pushed.ok) return { ok: true, sha, place: pushed.place }
+        last = pushed.error
+        if (!isBehind(last)) break
+    }
+    return { ok: false, reason: `push failed: ${last}`, ending: refusal(last) }
+}
+
+async function ownCopyNote(
+    env: FixEnv,
+    app: App,
+    place: Place,
+    sha: string,
+    undone: string | null,
+): Promise<string | null> {
+    if (isCopy(env.home, app.path)) {
+        await refreshCopy(env.ctx, app)
+        return null
+    }
+    const has = async (commit: string): Promise<boolean> =>
+        (
+            await readOwner(env, app.path, [
+                'merge-base',
+                '--is-ancestor',
+                commit,
+                `refs/heads/${app.defaultBranch}`,
+            ])
+        ).code === 0
+    if (await has(sha)) return null
+    if (undone !== null)
+        return (await has(undone)) ?
+                'Your own copy on this computer still has it: get the latest version before you work on it.'
+            :   null
+    return place === 'sent' ?
+            'Your own copy on this computer does not have it yet: get the latest version before you work on it.'
+        :   'It is kept beside your own copy, which was left as it was.'
+}
+
+export async function recordDelivery(
+    env: FixEnv,
+    app: App,
+    id: string,
+    place: Place,
+    sha: string,
+    undone: string | null = null,
+): Promise<void> {
+    patchChange(env.db, id, {
+        delivery: place,
+        deliveryAt: env.ctx.now().toISOString(),
+        deliveryNote: await ownCopyNote(env, app, place, sha, undone),
+    })
+}
+
+const MINUTE = 60_000
+const REBUILD_MS = 2 * MINUTE
+const SILENT_MS = 30 * MINUTE
+const FOLLOW_MS = 24 * 60 * MINUTE
+
+const SITE_DOWN = {
+    failure: 'It was sent, but your site does not answer.',
+    failureNext: 'Undo it to go back to how it was before.',
+}
+const SITE_DOWN_UNDONE = {
+    failure: 'It was undone, but your site does not answer.',
+    failureNext: 'Open your site to see, or ask for a repair.',
+}
+const SITE_LATE = {
+    failure: 'It was sent, but your site still shows the version before it.',
+    failureNext: 'Look at the place that hosts your site, or undo it.',
+}
+
+type Sent = {
+    id: string
+    appId: string
+    sha: string
+    delivery: 'sent' | 'failed'
+    at: string
+    undone: number
+}
+
+async function siteAnswers(env: FixEnv, url: string): Promise<boolean | null> {
+    const reply = await request(env.ctx, url, {
+        version: pkg.version,
+        configuredHost: new URL(url).hostname,
+    })
+    if (reply.status !== null) return reply.failure === null
+    if (reply.failure?.kind === 'blocked') return null
+    const here = await env.ctx
+        .fetch(DEFAULT_NETWORK_PROBE, {
+            method: 'HEAD',
+            signal: AbortSignal.timeout(10_000),
+        })
+        .then(
+            () => true,
+            () => false,
+        )
+    return here ? false : null
+}
+
+export async function followDeliveries(
+    env: FixEnv,
+    only?: string,
+): Promise<void> {
+    const now = env.ctx.now()
+    const apps = new Map(listApps(env.db).map((app) => [app.id, app]))
+    const lagging = env.db
+        .query<
+            {
+                id: string
+                appId: string
+                merged: string
+                reverted: string | null
+                place: Place
+            },
+            [string | null, string | null]
+        >(
+            `SELECT f.id, f.app_id AS appId, f.merged_sha AS merged,
+                CASE WHEN c.undone_at IS NULL THEN NULL ELSE (
+                    SELECT json_extract(e.detail, '$.revertSha') FROM events e
+                    WHERE e.finding_id = f.id AND e.action IN ('reverted', 'reverted_by_watch')
+                    ORDER BY e.id DESC LIMIT 1
+                ) END AS reverted,
+                CASE c.delivery WHEN 'saved' THEN 'saved' ELSE 'sent' END AS place
+             FROM changes c JOIN findings f ON f.id = c.id
+             WHERE (f.state = 'merged' OR c.undone_at IS NOT NULL) AND f.merged_sha IS NOT NULL
+               AND c.delivery_note IS NOT NULL AND (? IS NULL OR f.app_id = ?)`,
+        )
+        .all(only ?? null, only ?? null)
+    for (const row of lagging) {
+        const app = apps.get(row.appId)
+        if (!app) continue
+        const left = await ownCopyNote(
+            env,
+            app,
+            row.place,
+            row.reverted ?? row.merged,
+            row.reverted === null ? null : row.merged,
+        )
+        if (!left) patchChange(env.db, row.id, { deliveryNote: null })
+    }
+    const sent = env.db
+        .query<Sent, [string, string | null, string | null]>(
+            `SELECT f.id, f.app_id AS appId, f.merged_sha AS sha, c.delivery,
+                c.delivery_at AS at, c.undone_at IS NOT NULL AS undone
+             FROM changes c JOIN findings f ON f.id = c.id
+             WHERE c.delivery IN ('sent', 'failed') AND c.delivery_at >= ?
+               AND (f.state = 'merged' OR c.undone_at IS NOT NULL)
+               AND (? IS NULL OR f.app_id = ?)`,
+        )
+        .all(
+            new Date(now.getTime() - FOLLOW_MS).toISOString(),
+            only ?? null,
+            only ?? null,
+        )
+    const answers = new Map<string, boolean | null>()
+    for (const row of sent) {
+        const url = apps.get(row.appId)?.url
+        const age = now.getTime() - Date.parse(row.at)
+        if (!url || age < REBUILD_MS) continue
+        const deploy =
+            row.undone ? undefined : (
+                (await readDeploys(env.ctx, row.appId))[row.id]
+            )
+        const settle = (
+            delivery: 'live' | 'failed',
+            failure: Ending | null,
+        ): void => {
+            if (row.delivery === delivery) return
+            patchChange(env.db, row.id, {
+                delivery,
+                failure: failure?.failure ?? null,
+                failureNext: failure?.failureNext ?? null,
+            })
+            recordState(env.db, row.id, now)
+        }
+        if (deploy?.status === 'waiting' || deploy?.status === 'unhealthy')
+            continue
+        if (deploy?.status === 'late') {
+            settle('failed', SITE_LATE)
+            continue
+        }
+        if (!answers.has(url)) answers.set(url, await siteAnswers(env, url))
+        const answer = answers.get(url)
+        if (answer) settle('live', null)
+        else if (answer === false && age >= SILENT_MS)
+            settle('failed', row.undone ? SITE_DOWN_UNDONE : SITE_DOWN)
+    }
+}

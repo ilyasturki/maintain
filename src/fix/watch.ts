@@ -7,6 +7,7 @@ import {
 } from '../core/finding.ts'
 import { type App, listApps } from '../core/registry.ts'
 import { note } from './attempt.ts'
+import { followDeliveries } from './deliver.ts'
 import { syncClone, targetApp } from './clone.ts'
 import { isPaused } from './eligibility.ts'
 import type { FixEnv } from './env.ts'
@@ -259,7 +260,9 @@ export async function watchMerged(
             lock.release()
         }
     }
-    for (const deploy of await watchDeploys(env, only))
+    const deploys = await watchDeploys(env, only)
+    await followDeliveries(env, only)
+    for (const deploy of deploys)
         if (deploy.outcome !== 'skipped')
             results.push({
                 findingId: deploy.findingId,

@@ -22,7 +22,14 @@ export type FixEnv = {
     browser?: string | null
 }
 
-export class FixError extends Error {}
+export class FixError extends Error {
+    constructor(
+        message: string,
+        readonly ending?: { failure: string; failureNext?: string },
+    ) {
+        super(message)
+    }
+}
 
 export const CI_ENV = {
     CI: '1',

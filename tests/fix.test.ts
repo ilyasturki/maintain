@@ -122,7 +122,7 @@ for (const [name, bad, gate] of gateTable()) {
     })
 }
 
-test('a recipe fix on a side app is merged alone by fast-forward in a clean checkout', async () => {
+test('a recipe fix on a side app is sent alone to the remote default branch', async () => {
     const w = await setup()
     const id = w.findingId()
     const result = await attemptFix(w.env, id)
@@ -131,7 +131,8 @@ test('a recipe fix on a side app is merged alone by fast-forward in a clean chec
     expect(finding?.state).toBe('merged')
     expect(finding?.mergedAlone).toBe(true)
     expect(finding?.watch).toBe('none')
-    expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.1')
+    expect(w.online('VERSION')).toBe('1.0.1')
+    expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.0')
     expect(w.repo.git('status', '--porcelain')).toBe('')
     expect(branches(w.repo.path)).toEqual([])
     const names = proofNames(w.db, id).map((p) => p.name)
@@ -166,7 +167,7 @@ test('a proposed fix waits, and approve merges it through the same checks', asyn
     expect(getChange(w.db, id).failure).toBeNull()
     expect(getFinding(w.db, id)?.state).toBe('merged')
     expect(getFinding(w.db, id)?.mergedAlone).toBe(false)
-    expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.1')
+    expect(w.online('VERSION')).toBe('1.0.1')
     expect(branches(w.repo.path)).toEqual([])
 })
 
@@ -306,6 +307,7 @@ test('undo reverts a merged fix, remembers why and holds the finding', async () 
     const w = await setup()
     const id = w.findingId()
     await attemptFix(w.env, id)
+    expect(w.online('VERSION')).toBe('1.0.1')
     setIntent(w.db, id, 'undo', {
         actor: 'user',
         now: w.ctx.now(),
@@ -315,47 +317,27 @@ test('undo reverts a merged fix, remembers why and holds the finding', async () 
     const finding = getFinding(w.db, id)
     expect(finding?.state).toBe('open')
     expect(finding?.hold).toBe(true)
-    expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.0')
+    expect(w.online('VERSION')).toBe('1.0.0')
     expect(w.repo.git('status', '--porcelain')).toBe('')
     expect(eventActions(w.db, id)).toContain('reverted')
 })
 
-test('a checked-out default branch is never moved alone: the fix waits with the command to run', async () => {
+test("the owner's checkout and unsaved work stay as they are, and the change says so", async () => {
     const w = await setup({ ownerCheckedOut: true })
     const id = w.findingId()
-    const result = await attemptFix(w.env, id)
-    expect(result.status).toBe('proposed')
-    const branch = getFinding(w.db, id)?.branch as string
-    expect(result.reason).toContain(
-        `git -C ${w.repo.path} merge --ff-only ${branch}`,
-    )
-    expect(w.repo.git('show', 'HEAD:VERSION')).toBe('1.0.0')
-    expect(w.repo.git('status', '--porcelain')).toBe('')
-    setIntent(w.db, id, 'approve', { actor: 'user', now: w.ctx.now() })
-    expect((await processIntent(w.env, id)).status).toBe('done')
-    expect(w.repo.git('show', 'HEAD:VERSION')).toBe('1.0.1')
-    expect(getFinding(w.db, id)?.mergedAlone).toBe(false)
-})
-
-test('approve on a dirty owner checkout refuses and names the command to run', async () => {
-    const w = await setup({ ownerCheckedOut: true })
-    const id = w.findingId()
-    await attemptFix(w.env, id)
     w.repo.write('scratch.txt', 'mine\n')
-    setIntent(w.db, id, 'approve', { actor: 'user', now: w.ctx.now() })
-    const approved = await processIntent(w.env, id)
-    expect(approved.status).toBe('needs_you')
-    expect(approved.reason).toContain('git -C')
-    expect(w.repo.git('status', '--porcelain')).toBe('?? scratch.txt')
-    expect(w.repo.git('show', 'HEAD:VERSION')).toBe('1.0.0')
-})
-
-test('a default branch that is not checked out is moved by a push', async () => {
-    const w = await setup()
-    const result = await attemptFix(w.env, w.findingId())
-    expect(result.status).toBe('merged')
-    expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.1')
-    expect(w.repo.git('rev-parse', '--abbrev-ref', 'HEAD')).toBe('wip')
+    const before = w.owner()
+    expect((await attemptFix(w.env, id)).status).toBe('merged')
+    expect(w.owner()).toBe(before)
+    expect(w.online('VERSION')).toBe('1.0.1')
+    expect(getChange(w.db, id)).toMatchObject({
+        delivery: 'sent',
+        deliveryNote:
+            'Your own copy on this computer does not have it yet: get the latest version before you work on it.',
+    })
+    w.repo.git('pull', '-q', '--ff-only', 'origin', 'main')
+    await processQueue(w.ctx, w.env)
+    expect(getChange(w.db, id).deliveryNote).toBeNull()
 })
 
 test('the attempt cap, the backoff and the fix intent', async () => {
@@ -658,6 +640,6 @@ test('a fix for an update branch is built on that branch and approve merges it t
     expect(w.repo.git('show', `${base}:VERSION`).trim()).toBe('2.0.0')
     setIntent(w.db, id, 'approve', { actor: 'user', now: w.ctx.now() })
     expect((await processIntent(w.env, id)).status).toBe('done')
-    expect(w.repo.git('show', 'update/packages:VERSION').trim()).toBe('2.0.0')
-    expect(w.repo.git('show', 'main:VERSION')).toBe('1.0.0')
+    expect(w.online('VERSION', 'update/packages')).toBe('2.0.0')
+    expect(w.online('VERSION')).toBe('1.0.0')
 })

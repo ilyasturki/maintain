@@ -1,4 +1,3 @@
-import { isCopy } from '../core/copies.ts'
 import { resolveInside } from '../core/inside.ts'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
@@ -9,9 +8,11 @@ import {
 import { refreshNixHashes, runHashScript } from './nix-hash.ts'
 import type { FixVerdict } from '../agent/schema.ts'
 import {
+    type Attempt,
     type DiffSummary,
     type Proof,
     insertAttempt,
+    listAttempts,
     updateAttempt,
 } from '../core/attempts.ts'
 import {
@@ -64,7 +65,7 @@ import { forgetWork, rescueWork, restoreWork, saveWork } from './work.ts'
 import { checkEligibility, isPaused, tierDefaults } from './eligibility.ts'
 import { CI_ENV, FixError, type FixEnv } from './env.ts'
 import { cloneCtx, sandboxActive, sandboxRefusal } from './sandbox.ts'
-import { decide } from './verdict.ts'
+import { BIG_JUMP, decide } from './verdict.ts'
 import { vulnerableNames } from '../detectors/security/vuln.ts'
 import { detectorsFor } from '../jobs/detector.ts'
 import { START_GATE, gateWords, runGates } from './verify.ts'
@@ -91,16 +92,16 @@ import { runCheck } from '../review/check.ts'
 import type { Check } from '../review/types.ts'
 import {
     defaultBranchCiRed,
-    checkedOutAt,
     deleteRemoteBranch,
-    fastForwardDefault,
     hasWorkflow,
     mergePullRequest,
+    onGithub,
     openPullRequest,
     checksWords,
     pullRequestChecks,
     pushBranch,
 } from './publish.ts'
+import { type Place, deliver, recordDelivery } from './deliver.ts'
 import { runMergePr } from './merge-pr.ts'
 import { type LockfileCheck, refreshAfterAgent } from './reinstall.ts'
 import { tryRepairs } from './repairs.ts'
@@ -567,7 +568,8 @@ async function runLocked(
                 })
         }
         let mergeBlocked: string | null = null
-        if (app.remote) {
+        const github = await onGithub(env, app)
+        if (github) {
             const ci = await defaultBranchCiRed(env, app, dir)
             if (!ci.known) mergeBlocked = ci.detail
             else if (ci.red && !finding.detector.startsWith('ci/'))
@@ -1026,11 +1028,7 @@ async function runLocked(
         checkPause()
 
         const workflow = await hasWorkflow(env, dir)
-        const watch = Boolean(app.remote) && workflow
-        const ownerCheckout =
-            !app.remote && !isCopy(env.home, app.path) ?
-                await checkedOutAt(env, app.path, app.defaultBranch)
-            :   null
+        const watch = github && workflow
         const reasons = decide({
             finding,
             policy,
@@ -1043,11 +1041,6 @@ async function runLocked(
                 ...(mergeBlocked ? [mergeBlocked] : []),
                 ...(proofs.some((p) => p.level === 'amber') ?
                     ['a check was flagged amber and needs a human look']
-                :   []),
-                ...(ownerCheckout !== null ?
-                    [
-                        `merging would move your checkout of ${app.defaultBranch}: run git -C ${ownerCheckout} merge --ff-only ${branch}, or approve`,
-                    ]
                 :   []),
             ],
         }).reasons
@@ -1087,6 +1080,7 @@ async function runLocked(
             })
             return await conclude('error', 'open', {
                 error: `push failed: ${pushError}`,
+                ending: ENDINGS.refused,
             })
         }
         note(env, finding, 'branch_pushed', { attempt: n, branch })
@@ -1094,7 +1088,7 @@ async function runLocked(
         if (waitsForOwner(finding))
             note(env, finding, 'proposal_body', { attempt: n, body })
         let prUrl: string | null = null
-        if (app.remote) {
+        if (github) {
             const pr = await openPullRequest(
                 env,
                 app,
@@ -1106,20 +1100,27 @@ async function runLocked(
             if ('error' in pr) {
                 add({
                     name: 'publish',
-                    ok: false,
+                    ok: pr.unusable === true,
                     detail: `pull request failed: ${pr.error}`,
                     durationMs: 0,
+                    ...(pr.unusable ? { level: 'not-run' } : {}),
                 })
+            }
+            if ('error' in pr && !pr.unusable) {
                 return await conclude('error', 'needs_you', {
                     error: `the branch is pushed but the pull request failed: ${pr.error}`,
                     patch: { branch },
                 })
             }
-            prUrl = pr.url
-            note(env, finding, 'pr_opened', { attempt: n, url: prUrl })
-            updateAttempt(db, finding.id, n, { prUrl })
+            if ('url' in pr) {
+                prUrl = pr.url
+                note(env, finding, 'pr_opened', { attempt: n, url: prUrl })
+                updateAttempt(db, finding.id, n, { prUrl })
+            }
         }
 
+        if (reasons.includes(BIG_JUMP))
+            patchChange(db, finding.id, { why: BIG_JUMP })
         if (reasons.length > 0)
             return await conclude('proposed', 'proposed', {
                 reason: reasons.join('; '),
@@ -1127,7 +1128,8 @@ async function runLocked(
             })
 
         let mergedSha: string
-        if (app.remote && prUrl) {
+        let place: Place = 'sent'
+        if (prUrl) {
             const checks = await pullRequestChecks(env, dir, prUrl, workflow)
             add({
                 name: 'pr-checks',
@@ -1158,15 +1160,29 @@ async function runLocked(
             mergedSha = merged.sha
         } else {
             checkPause()
-            const forward = await fastForwardDefault(env, app, dir, branch)
-            if (!forward.ok)
-                return await conclude('error', 'needs_you', {
-                    error: `${forward.reason}. Run: ${forward.command}`,
-                    patch: { branch },
+            save()
+            const delivered = await deliver(
+                env,
+                finding,
+                app,
+                branch,
+                listAttempts(db, finding.id).at(-1) as Attempt,
+            )
+            checkPause()
+            if (!delivered.ok) {
+                const waiting = await conclude('proposed', 'proposed', {
+                    reason: delivered.reason,
+                    patch: { branch, prUrl },
                 })
-            mergedSha = forward.sha
+                patchChange(db, finding.id, delivered.ending)
+                return waiting
+            }
+            mergedSha = delivered.sha
+            headSha = mergedSha
+            place = delivered.place
             await deleteRemoteBranch(env, app, dir, branch)
         }
+        await recordDelivery(env, app, finding.id, place, mergedSha)
         note(env, finding, 'merged_alone', {
             attempt: n,
             sha: mergedSha,
@@ -1192,7 +1208,12 @@ async function runLocked(
             return parked
         }
         const message = error instanceof Error ? error.message : String(error)
-        return await conclude('error', 'open', { error: message })
+        return await conclude('error', 'open', {
+            error: message,
+            ...(error instanceof FixError && error.ending ?
+                { ending: error.ending }
+            :   {}),
+        })
     }
 }
 

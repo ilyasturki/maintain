@@ -1,8 +1,7 @@
-import { isCopy, refreshCopy } from '../core/copies.ts'
 import type { ExecResult } from '../core/ctx.ts'
 import type { App } from '../core/registry.ts'
 import { CI_ENV, type FixEnv } from './env.ts'
-import { git, readOwnerOut, readOwner } from './git.ts'
+import { git, readOwnerOut } from './git.ts'
 
 export function gh(
     env: FixEnv,
@@ -11,6 +10,25 @@ export function gh(
     timeoutMs = 60_000,
 ): Promise<ExecResult> {
     return env.ctx.exec('gh', args, { cwd, env: CI_ENV, timeoutMs })
+}
+
+// The pull request flow is for GitHub; other hosts get the change itself.
+export async function onGithub(env: FixEnv, app: App): Promise<boolean> {
+    if (!app.remote) return false
+    const url =
+        (await readOwnerOut(env, app.path, ['remote', 'get-url', 'origin']))
+        ?? ''
+    const host =
+        /^(?:[\w.-]+@)?([\w.-]+):(?!\/)/.exec(url)?.[1]
+        ?? /^[a-z+]+:\/\/(?:[^/@]+@)?([^/:]+)/.exec(url)?.[1]
+    return (
+        host === undefined
+        || [
+            'github.com',
+            'ssh.github.com',
+            process.env.GH_HOST?.toLowerCase(),
+        ].includes(host.toLowerCase())
+    )
 }
 
 export async function hasWorkflow(env: FixEnv, dir: string): Promise<boolean> {
@@ -53,6 +71,9 @@ export async function deleteRemoteBranch(
     ])
 }
 
+const NO_GH =
+    /gh auth login|not logged in|authentication|HTTP 401|bad credentials|known GitHub host/i
+
 export async function openPullRequest(
     env: FixEnv,
     app: App,
@@ -60,7 +81,7 @@ export async function openPullRequest(
     branch: string,
     title: string,
     body: string,
-): Promise<{ url: string } | { error: string }> {
+): Promise<{ url: string } | { error: string; unusable?: boolean }> {
     const result = await gh(env, dir, [
         'pr',
         'create',
@@ -78,7 +99,8 @@ export async function openPullRequest(
     const url = result.stdout.trim().split('\n').pop() ?? ''
     if (result.code === 0 && /^https?:\/\//.test(url)) return { url }
     const error = (result.stderr || result.stdout).trim().slice(0, 400)
-    if (!/already exists/.test(error)) return { error }
+    if (!/already exists/.test(error))
+        return { error, unusable: Boolean(result.missing) || NO_GH.test(error) }
     const open = await gh(env, dir, [
         'pr',
         'view',
@@ -218,92 +240,6 @@ export async function checkedOutAt(
         if (path && lines.includes(`branch refs/heads/${branch}`)) return path
     }
     return null
-}
-
-export type ForwardResult =
-    { ok: true; sha: string } | { ok: false; reason: string; command: string }
-
-export async function fastForwardDefault(
-    env: FixEnv,
-    app: App,
-    dir: string,
-    branch: string,
-): Promise<ForwardResult> {
-    const sha = (await git(env, dir, ['rev-parse', branch])).stdout.trim()
-    if (isCopy(env.home, app.path))
-        return await deliverFromCopy(env, app, branch, sha)
-    const checkout = await checkedOutAt(env, app.path, app.defaultBranch)
-    if (checkout === null) {
-        const pushed = await git(env, dir, [
-            'push',
-            '-q',
-            'origin',
-            `${branch}:refs/heads/${app.defaultBranch}`,
-        ])
-        if (pushed.code === 0) return { ok: true, sha }
-        return {
-            ok: false,
-            reason: `${app.defaultBranch} moved or refused the push: ${pushed.stderr.trim().slice(0, 200)}`,
-            command: `git -C ${app.path} merge --ff-only ${branch}`,
-        }
-    }
-    const command = `git -C ${checkout} merge --ff-only ${branch}`
-    const status = await readOwner(env, checkout, ['status', '--porcelain'])
-    if (status.code !== 0 || status.stdout.trim() !== '')
-        return {
-            ok: false,
-            reason: `the checkout at ${checkout} has local changes`,
-            command,
-        }
-    const merged = await git(env, checkout, ['merge', '--ff-only', branch])
-    if (merged.code !== 0)
-        return {
-            ok: false,
-            reason: `not a fast-forward: ${merged.stderr.trim().slice(0, 200)}`,
-            command,
-        }
-    return { ok: true, sha }
-}
-
-// The copy is the tool's own, so it moves at once and the change goes on to the address.
-async function deliverFromCopy(
-    env: FixEnv,
-    app: App,
-    branch: string,
-    sha: string,
-): Promise<ForwardResult> {
-    const command = `git -C ${app.path} push origin ${app.defaultBranch}`
-    await refreshCopy(env.ctx, app)
-    const merged = await git(env, app.path, [
-        'merge',
-        '-q',
-        '--ff-only',
-        branch,
-    ])
-    if (merged.code !== 0)
-        return {
-            ok: false,
-            reason: `${app.defaultBranch} moved since the change was made`,
-            command,
-        }
-    const pushed = await git(env, app.path, [
-        'push',
-        '-q',
-        'origin',
-        app.defaultBranch,
-    ])
-    if (pushed.code === 0) return { ok: true, sha }
-    await git(env, app.path, [
-        'reset',
-        '--hard',
-        '-q',
-        `origin/${app.defaultBranch}`,
-    ])
-    return {
-        ok: false,
-        reason: `the address refused the change: ${pushed.stderr.trim().slice(0, 200)}`,
-        command,
-    }
 }
 
 export async function defaultBranchCiRed(

@@ -1,8 +1,9 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { isCopy, refreshCopy } from '../core/copies.ts'
 import type { Finding } from '../core/finding.ts'
 import type { App } from '../core/registry.ts'
+import { ENDINGS } from './endings.ts'
 import { FixError, type FixEnv } from './env.ts'
 import { git, gitOut, readOwnerOut } from './git.ts'
 import { snapshotConfig } from './gitconfig.ts'
@@ -16,6 +17,8 @@ export function targetApp(app: App, finding: Finding): App {
 }
 
 const INSTALLED = 'node_modules/\n.venv/\n__pycache__/\n.pytest_cache/\n'
+
+export const SAVED_BRANCH = 'maintain/saved'
 
 export type Prepared = { dir: string; base: string; baseRef: string }
 
@@ -31,6 +34,74 @@ export function branchFor(kind: string, findingId: string): string {
     return `maintain/${slug || 'fix'}-${findingId.slice(0, 8)}`
 }
 
+async function remoteUrl(env: FixEnv, app: App): Promise<string | null> {
+    const url = await readOwnerOut(env, app.path, [
+        'remote',
+        'get-url',
+        'origin',
+    ])
+    if (!url) return null
+    return /^[^/]*:/.test(url) ? url : resolve(app.path, url)
+}
+
+export async function commitOf(
+    env: FixEnv,
+    dir: string,
+    ref: string,
+): Promise<string | null> {
+    const found = await git(env, dir, [
+        'rev-parse',
+        '--verify',
+        '-q',
+        `${ref}^{commit}`,
+    ])
+    return found.code === 0 ? found.stdout.trim() : null
+}
+
+export const contains = async (
+    env: FixEnv,
+    dir: string,
+    ref: string,
+    sha: string,
+): Promise<boolean> =>
+    (await git(env, dir, ['merge-base', '--is-ancestor', sha, ref])).code === 0
+
+// The owner's own work and the changes saved beside it, together: the same two always give the same commit.
+async function withSaved(env: FixEnv, app: App, dir: string): Promise<string> {
+    const own = `origin/${app.defaultBranch}`
+    const saved = `origin/${SAVED_BRANCH}`
+    const [ownSha, savedSha] = [
+        await commitOf(env, dir, own),
+        await commitOf(env, dir, saved),
+    ]
+    if (!ownSha || !savedSha || (await contains(env, dir, own, savedSha)))
+        return own
+    if (await contains(env, dir, saved, ownSha)) return saved
+    const merged = await git(env, dir, [
+        'merge-tree',
+        '--write-tree',
+        ownSha,
+        savedSha,
+    ])
+    if (merged.code !== 0)
+        throw new FixError(
+            `${own} and ${saved} conflict:\n${merged.stdout.trim().slice(0, 400)}`,
+            ENDINGS.ownClash,
+        )
+    const when = await gitOut(env, dir, ['log', '-1', '--format=%ct', ownSha])
+    const who = `maintain <maintain@localhost> ${when} +0000`
+    const commit = await git(
+        env,
+        dir,
+        ['hash-object', '-t', 'commit', '-w', '--stdin'],
+        {
+            input: `tree ${merged.stdout.split('\n')[0]}\nparent ${ownSha}\nparent ${savedSha}\nauthor ${who}\ncommitter ${who}\n\nchore: bring the saved changes together\n`,
+        },
+    )
+    if (commit.code !== 0) throw new FixError(commit.stderr.trim())
+    return commit.stdout.trim()
+}
+
 export async function syncClone(
     env: FixEnv,
     app: App,
@@ -44,25 +115,32 @@ export async function syncClone(
     } else {
         await gitOut(env, dir, ['fetch', '-q', '--prune', 'origin'])
     }
-    let baseRef = `origin/${app.defaultBranch}`
-    if (app.remote) {
-        const url = await readOwnerOut(env, app.path, [
-            'remote',
-            'get-url',
-            'origin',
+    const url = await remoteUrl(env, app)
+    const have = await git(env, dir, ['remote', 'get-url', 'upstream'])
+    if (url) {
+        if (have.code !== 0)
+            await gitOut(env, dir, ['remote', 'add', 'upstream', url])
+        else if (have.stdout.trim() !== url)
+            await gitOut(env, dir, ['remote', 'set-url', 'upstream', url])
+        snapshotConfig(dir)
+        const fetched = await git(env, dir, [
+            'fetch',
+            '-q',
+            '--prune',
+            'upstream',
         ])
-        if (url) {
-            const have = await git(env, dir, ['remote', 'get-url', 'upstream'])
-            if (have.code !== 0)
-                await gitOut(env, dir, ['remote', 'add', 'upstream', url])
-            else if (have.stdout.trim() !== url)
-                await gitOut(env, dir, ['remote', 'set-url', 'upstream', url])
-            snapshotConfig(dir)
-            await gitOut(env, dir, ['fetch', '-q', '--prune', 'upstream'])
-            baseRef = `upstream/${app.defaultBranch}`
-        }
+        if (fetched.code !== 0)
+            throw new FixError(
+                `git fetch upstream failed: ${fetched.stderr.trim().slice(0, 400)}`,
+                ENDINGS.unreachable,
+            )
+        const online = `upstream/${app.defaultBranch}`
+        if (await commitOf(env, dir, online)) return { dir, baseRef: online }
+    } else if (have.code === 0) {
+        await gitOut(env, dir, ['remote', 'remove', 'upstream'])
+        snapshotConfig(dir)
     }
-    return { dir, baseRef }
+    return { dir, baseRef: await withSaved(env, app, dir) }
 }
 
 export async function prepareClone(
@@ -71,14 +149,7 @@ export async function prepareClone(
     branch: string,
 ): Promise<Prepared> {
     const { dir, baseRef } = await syncClone(env, app)
-    const base = (
-        await git(env, dir, [
-            'rev-parse',
-            '--verify',
-            '-q',
-            `${baseRef}^{commit}`,
-        ])
-    ).stdout.trim()
+    const base = await commitOf(env, dir, baseRef)
     if (!base)
         throw new FixError(
             `the default branch ${baseRef} does not exist in the clone`,

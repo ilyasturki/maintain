@@ -19,6 +19,7 @@ import type { Change, ChangeSummary, Failure, Question } from './product.ts'
 import type { QueryEnv } from './queries.ts'
 import {
     checksOf,
+    deliveryOf,
     failureOf,
     purposeWords,
     whatOf,
@@ -107,7 +108,7 @@ export function summaryOf(env: QueryEnv, finding: Finding): ChangeSummary {
         id: finding.id,
         projectId: finding.appId,
         what: whatOf(finding, change),
-        why: whyOf(finding, change),
+        why: whyOf(finding, change, state),
         kind: kindOf(finding),
         state,
         at: lastMoved(env.db, finding),
@@ -160,6 +161,7 @@ export function changeOf(env: QueryEnv, id: string): Change {
             ?? sum(attempts.map((attempt) => attempt.costUsd)),
         ifItGoesWrong: ifItGoesWrong(summary.state, summary.canUndo),
         question: toQuestion(lastQuestion(db, id)),
+        delivery: deliveryOf(change, summary.state),
         technical: {
             title: finding.title,
             detail: finding.detail,

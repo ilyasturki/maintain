@@ -252,6 +252,7 @@ test('the grounding check refuses a symlink that points outside the repo', async
     await Bun.$`ln -s /etc/hostname ${join(w.repo.path, 'link.txt')}`.quiet()
     git(w.repo.path, 'add', '-A')
     git(w.repo.path, 'commit', '-qm', 'add a link')
+    git(w.repo.path, 'push', '-q', 'origin', 'main')
     answerWith(w, 'link', [
         item({ n: 1, file: 'link.txt', quote: 'anything at all here' }),
     ])

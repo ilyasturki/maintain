@@ -38,7 +38,7 @@ import type {
     StoppedBecause,
 } from './product.ts'
 import type { QueryEnv } from './queries.ts'
-import { purposeWords, whatOf, whyOf } from './sentences.ts'
+import { purposeWords, whatOf } from './sentences.ts'
 
 const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
@@ -149,7 +149,7 @@ function needsYouOf(env: QueryEnv, app: App | null = null): NeedsYou[] {
                     projectId: finding.appId,
                     changeId: finding.id,
                     what: whatOf(finding, change),
-                    why: whyOf(finding, change),
+                    why: summary.why,
                     since: question?.askedAt ?? summary.at,
                     question: type === 'question' ? toQuestion(question) : null,
                     failure: failureFor(

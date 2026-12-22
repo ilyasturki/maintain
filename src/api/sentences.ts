@@ -3,7 +3,8 @@ import type { ChangeRow, ChangeState } from '../core/changes.ts'
 import type { Finding } from '../core/finding.ts'
 import { type Lane, laneOf } from '../core/focus.ts'
 import type { Outcome } from '../core/types.ts'
-import type { Failure } from './product.ts'
+import { BIG_JUMP } from '../fix/verdict.ts'
+import type { Delivery, Failure } from './product.ts'
 
 const TECHNICAL =
     /\b(branch(es)?|pull requests?|PRs?|merg(e|es|ed|ing)|commit(s|ted)?|lockfiles?|CI|test suites?|findings?|watchers?|detectors?|tiers?|polic(y|ies)|sandbox(ed)?|repositor(y|ies)|repos?|workflows?|stderr|exit code)\b|\.lockb?\b|-lock\.(json|yaml)\b|(^|\s)[~.]?\/\S+|\w+\/\w+\/|`/i
@@ -40,8 +41,13 @@ export function whatOf(finding: Finding, change: ChangeRow): string {
     return isPlain(finding.title) ? finding.title : WHAT[laneOf(finding)]
 }
 
-export function whyOf(finding: Finding, change: ChangeRow): string {
-    if (change.why) return change.why
+export function whyOf(
+    finding: Finding,
+    change: ChangeRow,
+    state: ChangeState,
+): string {
+    if (change.why && (change.why !== BIG_JUMP || state === 'ready'))
+        return change.why
     if (change.asked) return 'You asked for it.'
     if (finding.detector === 'ci/missing') return NO_CHECKS
     const said = firstSentence(finding.detail)
@@ -58,6 +64,32 @@ const OUTCOME: Record<Outcome, string | null> = {
     proposed: null,
     parked: null,
     question: null,
+}
+
+export function deliveryOf(
+    change: ChangeRow,
+    state: ChangeState,
+): Delivery | null {
+    const { delivery, deliveryAt, deliveryNote } = change
+    if (!delivery || !deliveryAt) return null
+    const undone = state === 'undone'
+    if (!undone && state !== 'online' && state !== 'failed') return null
+    const sentence = {
+        sent: undone ? 'Undone, and sent to your app.' : 'Sent to your app.',
+        live:
+            undone ?
+                'Undone, sent, and your site answers.'
+            :   'Sent, and your site answers.',
+        saved:
+            undone ?
+                'Undone in the version saved on this computer.'
+            :   'Saved on this computer.',
+        failed:
+            undone ?
+                'Undone and sent, but your site does not work as it should.'
+            :   'Sent, but your site does not work as it should.',
+    }[delivery]
+    return { state: delivery, sentence, note: deliveryNote, at: deliveryAt }
 }
 
 export function failureOf(

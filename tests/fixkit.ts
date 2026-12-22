@@ -155,6 +155,7 @@ export type World = {
     scanAll(): Promise<void>
     findingId(detector?: string): string
     owner(): string
+    online(file: string, branch?: string): string
     cleanup(): void
 }
 
@@ -284,6 +285,9 @@ cat "$d/$mode.json"
         },
         owner() {
             return snapshot(repo.path)
+        },
+        online(file, branch = 'main') {
+            return git(repo.remotePath as string, 'show', `${branch}:${file}`)
         },
         cleanup() {
             db.close()

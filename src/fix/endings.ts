@@ -66,6 +66,50 @@ export const ENDINGS = {
         'The place your app is kept refused the change. Nothing was changed.',
         'Check that this computer may still send changes there, then ask it to try again.',
     ),
+    unreachable: say(
+        'The place your app is kept did not answer, so nothing was changed.',
+        'Check your connection, then ask it to try again.',
+    ),
+    notSent: say(
+        'The place your app is kept did not answer, so it did not go online.',
+        'Check your connection, then put it online again.',
+    ),
+    ownClash: say(
+        'Your own latest work and the changes saved earlier touch the same lines, so nothing was changed.',
+        'Bring the saved changes into your own copy first, then ask it to try again.',
+    ),
+    movedClash: say(
+        'Your app changed at the same place since, so this did not go online. Nothing was changed.',
+        'Say no to it, then ask for it again.',
+    ),
+    movedBreaks: say(
+        'Your app changed since, and the checks fail with both together, so this did not go online.',
+        'Say no to it, then ask for it again.',
+    ),
+    already: say(
+        'Your app already has this change, so there was nothing to put online.',
+        'Say no to it to clear it away.',
+    ),
+    branchGone: say(
+        'The prepared change is not there any more, so it did not go online. Nothing was changed.',
+        'Say no to it, then ask for it again.',
+    ),
+    onlineChecks: say(
+        'The checks that run online did not pass, so it did not go online.',
+        'Put it online again once they pass, or say no to it.',
+    ),
+    undoClash: say(
+        'Later changes touch the same place, so this one cannot be undone alone. Your app is as it was.',
+        'Undo the later changes first, or ask for the opposite change.',
+    ),
+    undoBreaks: say(
+        'Later changes need this one: the checks fail without it, so it was not undone.',
+        'Undo the later changes first, or ask for the opposite change.',
+    ),
+    undoGone: say(
+        'Your app does not have this change any more, so there is nothing to undo.',
+        'Nothing to do.',
+    ),
     stuck: say('Something went wrong on the way. Your app was not changed.'),
 } satisfies Record<string, Ending>
 

@@ -518,7 +518,7 @@ echo " $n pass"
     const id = w.findingId()
     const result = await attemptFix(w.env, id)
     expect(result.status).toBe('merged')
-    expect(w.repo.git('show', 'main:hash.txt')).toBe(NEW)
+    expect(w.online('hash.txt')).toBe(NEW)
     const proofs = w.db
         .query<{ proofs: string }, [string]>(
             'SELECT proofs FROM attempts WHERE finding_id = ?',

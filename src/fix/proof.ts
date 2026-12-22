@@ -1,3 +1,4 @@
+import { REQUEST_DETECTOR } from '../core/changes.ts'
 import { join } from 'node:path'
 import type { Ctx } from '../core/ctx.ts'
 import { CI_ENV } from './env.ts'
@@ -20,6 +21,9 @@ export const failsBefore = (detector: string): boolean =>
     detector === 'ci/red'
     || detector === 'ci/update-branch-red'
     || detector === 'deps/nix-hash-stale'
+
+export const mayFailBefore = (detector: string): boolean =>
+    failsBefore(detector) || detector === REQUEST_DETECTOR
 
 export type Strength = 'strong' | 'weak' | 'none'
 
