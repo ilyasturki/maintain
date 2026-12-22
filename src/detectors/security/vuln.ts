@@ -239,6 +239,12 @@ async function scanLockfiles(
         input?: string,
     ): Promise<Map<string, OsvPackage[]>> => {
         const scanned = await run(ctx, tool, args, app.path, { input })
+        // Lockfiles can list only the app's own folders.
+        if (
+            scanned.code === 128
+            && /No package sources found/i.test(scanned.stderr)
+        )
+            return new Map()
         if (scanned.code !== 0 && scanned.code !== 1)
             throw new Error(osvFailure(scanned.code ?? -1, scanned.stderr))
         return parseOsv(scanned.stdout, app.path)
@@ -797,12 +803,63 @@ const MANIFESTS = new Set([
     'go.mod',
 ])
 
+const JS_LOCKFILES = new Set([
+    'bun.lock',
+    'package-lock.json',
+    'pnpm-lock.yaml',
+])
+
+const DECLARING = [
+    'dependencies',
+    'devDependencies',
+    'optionalDependencies',
+    'peerDependencies',
+]
+
+function declares(manifest: string): boolean {
+    try {
+        const pkg = JSON.parse(manifest) as Record<string, unknown>
+        return DECLARING.some(
+            (section) => Object.keys(pkg[section] ?? {}).length > 0,
+        )
+    } catch {
+        return true
+    }
+}
+
+// Whether there is anything a security check could say something about.
+export async function hasPackages(ctx: Ctx, app: App): Promise<boolean> {
+    const tracked = await trackedFiles(ctx, app)
+    for (const path of tracked) {
+        if (path.split('/').includes('node_modules')) continue
+        const name = basename(path)
+        if (name === 'Cargo.toml' || name === 'pyproject.toml') return true
+        if (name !== 'package.json' && !LOCKFILES.has(name)) continue
+        // A package manager's lockfile holds nothing its own manifest does not ask for.
+        if (
+            JS_LOCKFILES.has(name)
+            && tracked.includes(normalize(inRepo(dirOf(path), 'package.json')))
+        )
+            continue
+        const text = await ctx.readFile(join(app.path, path))
+        if (text === null) continue
+        if (name === 'package.json') {
+            if (declares(text)) return true
+        } else {
+            const graph = await readGraph(ctx, app, path, tracked)
+            if (!graph || graph.nodes.size > 0) return true
+        }
+    }
+    return false
+}
+
 export const vuln: Detector = {
     id: 'security/vuln',
     watcher: 'security',
     title: 'Locked dependencies have no known vulnerabilities',
     applies: () => true,
     async run(app, ctx) {
+        if (!(await hasPackages(ctx, app))) return []
         const config = await securityConfig(ctx, app)
         const tracked = await trackedFiles(ctx, app)
         const lockfiles: string[] = []

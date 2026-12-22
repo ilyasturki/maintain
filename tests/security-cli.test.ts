@@ -22,6 +22,7 @@ function stub(bin: string, name: string, script: string): void {
 test('scan --watcher security on a temp repo, then show prints advisories and the ranking rule', async () => {
     const repo = makeRepo({
         files: {
+            'package.json': '{"dependencies":{"lodash":"4.17.20"}}',
             'package-lock.json': '{}',
             'credentials.json': '{}',
             'src/a.ts': 'export const a = 1\n',

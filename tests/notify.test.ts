@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { isPlain } from '../src/api/sentences.ts'
 import { plainReason } from '../src/notify/text.ts'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -426,6 +427,19 @@ test('the first heartbeat does not use up the day: a digest still goes out that 
         'maintain is running',
         'maintain: 1 thing needs you',
     ])
+})
+
+test('nothing a program printed reaches a notification', () => {
+    for (const printed of [
+        'No package sources found, --help for usage information. (osv-scanner exit 128)',
+        'npm error code ERESOLVE',
+        'exited with code 2',
+        'the list could not be read',
+    ])
+        expect(plainReason(printed)).toBe('something went wrong on the way')
+    for (const said of ['try --help', 'it ended: exit 128', 'run npm first'])
+        expect(isPlain(said)).toBe(false)
+    expect(isPlain('Move to Node.js 22 - it gets security repairs')).toBe(true)
 })
 
 test('plainReason names a missing tool in plain words', () => {

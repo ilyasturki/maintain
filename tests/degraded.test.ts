@@ -85,7 +85,11 @@ test('scan exits 0 and says once per cause what was skipped; it exits 1 only whe
     const repos = ['one', 'two'].map((name) =>
         makeRepo({
             name,
-            files: { 'package.json': '{}', 'bun.lock': '{}', 'README.md': '#' },
+            files: {
+                'package.json': '{"dependencies":{"left-pad":"1.3.0"}}',
+                'bun.lock': '{}',
+                'README.md': '#',
+            },
         }),
     )
     try {

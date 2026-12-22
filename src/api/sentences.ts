@@ -11,7 +11,14 @@ import type { Delivery, Failure } from './product.ts'
 const TECHNICAL =
     /\b(branch(es)?|pull requests?|PRs?|merg(e|es|ed|ing)|commit(s|ted)?|lockfiles?|CI|test suites?|findings?|watchers?|detectors?|tiers?|polic(y|ies)|sandbox(ed)?|repositor(y|ies)|repos?|workflows?|stderr|exit code)\b|\.lockb?\b|-lock\.(json|yaml)\b|(^|\s)[~.]?\/\S+|\w+\/\w+\/|`/i
 
-export const isPlain = (text: string): boolean => !TECHNICAL.test(text)
+// What only a program says: an option, how it ended, or its own name as typed (a sentence quotes or capitalises it).
+const OPTION_OR_EXIT =
+    /(^|[\s('])--?[a-z][\w-]*|\bexit(ed)?( (with )?(code|status))?:? +\d+|\bexit (code|status)\b/i
+const PROGRAM =
+    /(?<!["\w-])(np[mx]|pnpm|yarn|bun|node|deno|pip|uv|cargo|rustc|git|gh|nix|bwrap|bubblewrap|docker|podman|osv-scanner|gitleaks|python3?|pytest|tsc|eslint|oxlint|vite|vitest|jest|curl)(?![\w-])/
+
+export const isPlain = (text: string): boolean =>
+    ![TECHNICAL, OPTION_OR_EXIT, PROGRAM].some((word) => word.test(text))
 
 const WHAT: Record<Lane, string> = {
     security: 'Close a security hole',

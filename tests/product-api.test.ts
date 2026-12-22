@@ -621,11 +621,20 @@ test('the plan does not clear an app it could not check', async () => {
     const app = makeRepo({
         parent: s.home.path,
         name: 'TEST-menu',
-        files: { 'index.js': '1\n' },
+        files: { 'package.json': '{"dependencies":{"left-pad":"1.3.0"}}' },
     })
     const query = new URLSearchParams({ path: app.path, dir: app.path })
     const { plan } = await s.get<Setup>(`/setup?${query}`)
     expect(said(plan!)[0]).toContain('could not be done')
+
+    const page = makeRepo({
+        parent: s.home.path,
+        name: 'TEST-leaflet',
+        files: { 'index.html': '<h1>Hi</h1>\n' },
+    })
+    const other = new URLSearchParams({ path: page.path, dir: page.path })
+    const bare = await s.get<Setup>(`/setup?${other}`)
+    expect(said(bare.plan!).join(' ')).not.toContain('security')
 })
 
 test('with no scanner the plan and the app say what to install', async () => {

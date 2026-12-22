@@ -73,6 +73,6 @@ export function plainReason(error: string | null): string {
         return 'GitHub is not signed in'
     const tool = missingTool(line)
     if (tool) return `${tool} is not installed`
-    const said = line.replace(/^[\w/.-]+ on [\w./-]+: /, '').slice(0, 100)
-    return isPlain(said) ? said : 'something went wrong on the way'
+    if (/timed out|ETIMEDOUT/i.test(line)) return 'it took too long'
+    return 'something went wrong on the way'
 }

@@ -5,6 +5,7 @@ import { BRAND } from '../core/brand.ts'
 import { UsageError, UserError } from '../core/errors.ts'
 import { appShare } from '../core/allowance.ts'
 import { type Db, openDb } from '../core/db.ts'
+import { hasPackages } from '../detectors/security/vuln.ts'
 import { NO_SCANNER, noScanner } from './sentences.ts'
 import type { Finding } from '../core/finding.ts'
 import { type Lane, laneOf } from '../core/focus.ts'
@@ -193,6 +194,7 @@ function sentencesFor(
     focus: Focus,
     { lanes, yours, noChecks, securityChecked, unscanned, unread }: Seen,
     hasBlocks: boolean,
+    packaged: boolean,
 ): PlanSentence[] {
     if (unread)
         return [
@@ -263,7 +265,7 @@ function sentencesFor(
         ]
     const watched =
         holes ? [close]
-        : unscanned ? []
+        : unscanned || !packaged ? []
         : securityChecked ?
             [say('look', 'Watch for security holes: none found today')]
         :   [
@@ -294,9 +296,10 @@ export async function planOf(
     const real = appFolder(path)
     if (!(await topOf(env, real))) throw new UsageError(NO_HISTORY)
     const app = findApp(env.db, real)
-    const [seen, stacks, outlook] = await Promise.all([
+    const [seen, stacks, packages, outlook] = await Promise.all([
         lookAt(env, real),
         detectStacks(env.ctx, real),
+        hasPackages(env.ctx, { path: real } as App),
         loadOutlook(env),
     ])
     const stopped = aiHold(env)
@@ -305,7 +308,10 @@ export async function planOf(
         projectId: app?.id ?? null,
         path: real,
         focus,
-        sentences: sentencesFor(focus, seen, stacks.length > 0).slice(0, 5),
+        sentences: sentencesFor(focus, seen, stacks.length > 0, packages).slice(
+            0,
+            5,
+        ),
         share: Math.round(appShare(env.db, joining)),
         waits:
             isGloballyPaused(env.db) ?

@@ -130,6 +130,32 @@ test('vuln: only lockfiles git tracks are scanned, and none means no call', asyn
     expect(ctx.calls.filter((c) => c.kind === 'exec')).toHaveLength(1)
 })
 
+test('vuln: an app with no packages is not checked, so no scanner can fail on it', async () => {
+    const ctx = fakeCtx({
+        files: {
+            [`${app.path}/package.json`]: '{"scripts":{"start":"node a.js"}}',
+            [`${app.path}/package-lock.json`]: '{"packages":{"":{}}}',
+        },
+        exec: { [LS]: names('package.json', 'package-lock.json') },
+    })
+    expect(await vuln.run(app, ctx)).toEqual([])
+    expect(ctx.calls.filter((c) => c.kind === 'exec')).toHaveLength(1)
+})
+
+test('vuln: a scanner that finds nothing to read has found nothing', async () => {
+    const ctx = fakeCtx({
+        files: { [`${app.path}/package-lock.json`]: 'unread' },
+        exec: {
+            [LS]: names('package-lock.json'),
+            [OSV]: {
+                code: 128,
+                stderr: 'No package sources found, --help for usage information.',
+            },
+        },
+    })
+    expect(await vuln.run(app, ctx)).toEqual([])
+})
+
 test('vuln: the allow list removes a lockfile', async () => {
     const ctx = await vulnCtx()
     ctx.files['/repo/.maintain.toml'] =

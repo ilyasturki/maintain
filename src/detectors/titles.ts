@@ -5,6 +5,13 @@ const one = (n: number, single: string, many: string): string =>
 
 const named = (path: string): string => basename(path)
 
+const RUNTIMES: Record<string, string> = {
+    node: 'Node.js',
+    python: 'Python',
+    go: 'Go',
+    rust: 'Rust',
+}
+
 export const titles = {
     updates: (n: number) =>
         `Update ${one(n, '1 building block', 'building blocks')}`,
@@ -47,7 +54,7 @@ export const titles = {
     buildWouldFail: () =>
         'Your app can no longer be built since its building blocks last changed',
     unsupported: (runtime: string, version: string) =>
-        `${runtime} ${version}, which your app runs on, no longer gets security repairs`,
+        `${RUNTIMES[runtime] ?? runtime} ${version}, which your app runs on, no longer gets security repairs`,
     checksFailing: () => "Your app's own checks are failing",
     checksRetiring: () =>
         "Your app's checks rely on a tool version that is being retired",
