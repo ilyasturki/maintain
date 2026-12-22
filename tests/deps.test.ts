@@ -1,7 +1,11 @@
 import { expect, test } from 'bun:test'
+import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { cli, makeHome, makeRepo } from './kit.ts'
 import { fakeCtx, type FakeCtx } from '../src/core/ctx.ts'
 import { parseRepoConfig } from '../src/core/policy.ts'
+import { discard } from '../src/core/discard.ts'
 import type { App } from '../src/core/registry.ts'
 import type { Stack } from '../src/core/types.ts'
 import { ageInDays, isCooledDown } from '../src/detectors/deps/cooldown.ts'
@@ -11,6 +15,7 @@ import {
     lockfileDrift,
     lockfileMissing,
 } from '../src/detectors/deps/lockfile.ts'
+import { GO_LIST } from '../src/detectors/deps/ecosystems/go.ts'
 import { outdated } from '../src/detectors/deps/outdated.ts'
 import { EOL_TAKEN_ON, runtimeEol } from '../src/detectors/deps/runtime-eol.ts'
 
@@ -324,12 +329,18 @@ const goList = `{"Path":"example.com/me","Main":true}
 {"Path":"github.com/x/young","Version":"v1.0.0","Update":{"Path":"github.com/x/young","Version":"v1.0.1","Time":"${ago(2)}"}}
 {"Path":"github.com/x/ind","Version":"v1.0.0","Indirect":true,"Update":{"Path":"github.com/x/ind","Version":"v1.1.0"}}
 `
-const GO = 'go list -m -u -json all'
+const goKey = (manifest: string) => `sh -c ${GO_LIST} sh ${manifest}`
 
 test('outdated reads go list output, skips indirect modules and applies the cooldown', async () => {
     const ctx = world(
         { 'go.mod': 'module example.com/me\n\ngo 1.26\n' },
-        { exec: { [GO]: { stdout: goList } } },
+        {
+            exec: {
+                [goKey('module example.com/me\n\ngo 1.26\n')]: {
+                    stdout: goList,
+                },
+            },
+        },
     )
     const findings = await outdated.run(app(['go']), ctx)
     expect(findings).toHaveLength(1)
@@ -348,10 +359,39 @@ test('outdated reads go list output, skips indirect modules and applies the cool
     ).toMatchObject([{ name: 'github.com/x/young', version: 'v1.0.1' }])
 })
 
+test('go is never left to open the address a module names', () => {
+    const bin = mkdtempSync(join(tmpdir(), 'TEST-go-'))
+    const ask = (proxies: string) => {
+        writeFileSync(
+            join(bin, 'go'),
+            `#!/bin/sh\nif [ "$1" = env ]; then echo '${proxies}'; else echo "$GOPROXY"; cat "\${2#-modfile=}"; fi\n`,
+        )
+        chmodSync(join(bin, 'go'), 0o755)
+        const ran = Bun.spawnSync(['sh', '-c', GO_LIST, 'sh', 'module x\n'], {
+            cwd: bin,
+            env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+            stdin: Buffer.from(''),
+        })
+        return ran.stdout.toString()
+    }
+    expect(ask('https://proxy.golang.org,direct')).toBe(
+        'https://proxy.golang.org\nmodule x\n',
+    )
+    expect(ask('direct|https://own.example')).toBe(
+        'https://own.example\nmodule x\n',
+    )
+    expect(ask('direct')).toBe('off\nmodule x\n')
+    discard(bin)
+})
+
 test('a failing go list is a failed run', async () => {
     const ctx = world(
         { 'go.mod': 'module x\n' },
-        { exec: { [GO]: { code: 1, stderr: 'no network' } } },
+        {
+            exec: {
+                [goKey('module x\n')]: { code: 1, stderr: 'no network' },
+            },
+        },
     )
     await expect(outdated.run(app(['go']), ctx)).rejects.toThrow('no network')
 })

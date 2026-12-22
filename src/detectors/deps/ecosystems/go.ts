@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { usable } from '../../../core/names.ts'
 import { dirOf, filesNamed, inRepo } from '../files.ts'
 import type { Collector, Entry, Pkg } from '../types.ts'
@@ -31,19 +32,32 @@ export function parseGoList(output: string): GoModule[] {
     return modules
 }
 
+// Left to itself, go opens the address a module is named after and runs the owner's git on it.
+export const GO_LIST = `copy=$(mktemp -d) || exit 2
+trap 'find "$copy" -delete' EXIT
+GOPROXY=$(cd "$copy" && GOTOOLCHAIN=local go env GOPROXY | sed -E 's/(^|[,|])direct//g; s/^[,|]+//')
+export GOPROXY="\${GOPROXY:-off}"
+printf '%s' "$1" > "$copy/go.mod"
+cat > "$copy/go.sum"
+go list -modfile="$copy/go.mod" -m -u -json all`
+
 export const collectGo: Collector = async (app, ctx, files) => {
     const manifests = []
     for (const path of filesNamed(files, 'go.mod')) {
         const dir = dirOf(path)
-        const result = await ctx.exec(
-            'go',
-            ['list', '-m', '-u', '-json', 'all'],
-            {
-                cwd: dir === '' ? app.path : `${app.path}/${dir}`,
-                env: { GOFLAGS: '-mod=mod' },
-                timeoutMs: 120_000,
+        const folder = join(app.path, dir)
+        const manifest = await ctx.readFile(join(folder, 'go.mod'))
+        if (manifest === null) continue
+        const result = await ctx.exec('sh', ['-c', GO_LIST, 'sh', manifest], {
+            cwd: folder,
+            env: {
+                GOFLAGS: '-mod=mod',
+                GOVCS: 'public:off,private:git',
+                GOWORK: 'off',
             },
-        )
+            input: (await ctx.readFile(join(folder, 'go.sum'))) ?? '',
+            timeoutMs: 120_000,
+        })
         if (result.code !== 0)
             throw new Error(
                 `go list failed in ${path}: ${result.stderr.trim().split('\n')[0] ?? ''}`,
