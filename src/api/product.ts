@@ -1,0 +1,248 @@
+import type { EngineId } from '../agent/engine.ts'
+import type { Focus, Freedom } from '../core/types.ts'
+
+export type { EngineId, Focus, Freedom }
+
+type Iso = string
+
+export type StoppedBecause = 'paused' | 'limit' | 'no-ai' | 'no-app' | 'busy'
+
+export type Step =
+    'understanding' | 'changing' | 'checking' | 'waiting' | 'online'
+
+export type ChangeKind = 'update' | 'repair' | 'new'
+
+export type ChangeState =
+    | 'planned'
+    | 'working'
+    | 'question'
+    | 'ready'
+    | 'going-online'
+    | 'online'
+    | 'failed'
+    | 'undone'
+    | 'refused'
+    | 'tried'
+
+export type AppState = 'working' | 'calling' | 'resting' | 'paused' | 'new'
+
+export type NowItem = {
+    projectId: string
+    changeId: string | null
+    what: string
+    step: Step | null
+    stepStartedAt: Iso | null
+}
+
+export type NextItem = {
+    at: Iso | null
+    projectId: string | null
+    sentence: string
+}
+
+export type Status = {
+    running: boolean
+    sentence: string
+    now: NowItem[]
+    next: NextItem | null
+    stoppedBecause: StoppedBecause | null
+}
+
+export type Ai = {
+    engine: EngineId
+    connected: boolean
+    account: string | null
+    plan: string | null
+    billing: 'plan' | 'key' | null
+    model: string
+    usedPercent: number | null
+    stopAtPercent: number
+    resetsAt: Iso | null
+    problem: { sentence: string; command: string | null } | null
+}
+
+export type Failure = { sentence: string; next: string }
+
+export type Question = {
+    id: number
+    text: string
+    options: string[]
+    answer: string | null
+    askedAt: Iso
+    answeredAt: Iso | null
+}
+
+export type NeedsYou = {
+    type: 'ready' | 'question' | 'idea' | 'failure'
+    projectId: string
+    changeId: string
+    what: string
+    why: string
+    since: Iso
+    question: Question | null
+    failure: Failure | null
+    costShare: number | null
+}
+
+export type ProjectCard = {
+    id: string
+    name: string
+    url: string | null
+    picture: string | null
+    focus: Focus | null
+    freedom: Freedom
+    state: AppState
+    line: string
+}
+
+export type ChangeSummary = {
+    id: string
+    projectId: string
+    what: string
+    why: string
+    kind: ChangeKind
+    state: ChangeState
+    at: Iso
+    asked: boolean
+    canUndo: boolean
+    failure: Failure | null
+}
+
+export type Home = {
+    now: Iso
+    status: Status
+    ai: Ai
+    needsYou: NeedsYou[]
+    apps: ProjectCard[]
+    done: ChangeSummary[]
+    doneSince: Iso
+}
+
+export type Project = ProjectCard & {
+    rules: string[]
+    pausedAt: Iso | null
+    startedAt: Iso | null
+    needsYou: NeedsYou[]
+    now: NowItem | null
+    coming: ChangeSummary[]
+    done: ChangeSummary[]
+    next: NextItem | null
+}
+
+export type AgentRun = {
+    id: number
+    purpose: string
+    engine: EngineId
+    model: string
+    startedAt: Iso
+    endedAt: Iso | null
+    status: 'running' | 'done' | 'failed' | 'limited' | 'stopped'
+    tokens: { input: number; output: number; cached: number } | null
+    costUsd: number | null
+    weekShare: number | null
+    resumeAt: Iso | null
+}
+
+// The only part of the API that may hold technical words.
+export type Technical = {
+    title: string
+    detail: string
+    branch: string | null
+    link: string | null
+    commit: string | null
+    files: { path: string; added: number; removed: number }[]
+    checks: { name: string; ok: boolean; detail: string }[]
+    error: string | null
+    runs: AgentRun[]
+}
+
+export type Change = ChangeSummary & {
+    step: Step | null
+    stepStartedAt: Iso | null
+    checks: string[]
+    before: string | null
+    after: string | null
+    // Percent of the week's allowance; null when the AI does not say.
+    costShare: number | null
+    costUsd: number | null
+    ifItGoesWrong: string
+    question: Question | null
+    technical: Technical
+}
+
+export type LiveEvent = {
+    id: number
+    at: Iso
+    projectId: string | null
+    changeId: string | null
+    kind: 'step' | 'say' | 'tool' | 'command' | 'limit' | 'done' | 'state'
+    sentence: string
+    step: Step | null
+    state: ChangeState | null
+}
+
+export type PlanSentence = { sentence: string; kind: ChangeKind | 'look' }
+
+export type Plan = {
+    projectId: string | null
+    path: string
+    focus: Focus
+    sentences: PlanSentence[]
+    share: number | null
+}
+
+export type FoundApp = {
+    path: string
+    name: string
+    lastTouchedAt: Iso | null
+    projectId: string | null
+}
+
+export type Setup = {
+    needed: boolean
+    ai: Ai
+    apps: FoundApp[]
+    plan: Plan | null
+}
+
+export type SetupQuery = { dir?: string[]; path?: string; focus?: Focus }
+
+// The Last-Event-ID header works as `after`: later events are replayed, then live ones follow.
+export type LiveQuery = { after?: number }
+
+export type GetRoutes = {
+    '/api/home': Home
+    '/api/projects/:id': Project
+    '/api/changes/:id': Change
+    '/api/setup': Setup
+    '/api/live': LiveEvent
+    '/api/changes/:id/live': LiveEvent
+}
+
+export type PostRoutes = {
+    '/api/setup/start': {
+        body: { path: string; focus: Focus; freedom?: Freedom; url?: string }
+        answer: Project
+    }
+    '/api/projects/:id/start': { body: { focus: Focus }; answer: Project }
+    '/api/projects/:id/focus': { body: { focus: Focus }; answer: Project }
+    '/api/projects/:id/freedom': { body: { freedom: Freedom }; answer: Project }
+    '/api/projects/:id/rules': { body: { rules: string[] }; answer: Project }
+    '/api/projects/:id/pause': { body: null; answer: Project }
+    '/api/projects/:id/resume': { body: null; answer: Project }
+    '/api/projects/:id/ask': { body: { text: string }; answer: Change }
+    '/api/changes/:id/accept': { body: null; answer: Change }
+    '/api/changes/:id/refuse': { body: { reason?: string }; answer: Change }
+    '/api/changes/:id/answer': {
+        body: { questionId: number; answer: string }
+        answer: Change
+    }
+    '/api/changes/:id/online': { body: null; answer: Change }
+    '/api/changes/:id/undo': { body: { reason?: string }; answer: Change }
+    '/api/changes/:id/retry': { body: null; answer: Change }
+    '/api/ai/stop': { body: { percent: number }; answer: Home }
+    '/api/home/pause': { body: null; answer: Home }
+    '/api/home/resume': { body: null; answer: Home }
+}
+
+export type ProductError = { error: string }

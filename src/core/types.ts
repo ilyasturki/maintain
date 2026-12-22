@@ -75,6 +75,12 @@ export type Tier = (typeof TIERS)[number]
 export const MODES = ['report', 'propose', 'auto'] as const
 export type Mode = (typeof MODES)[number]
 
+export const FOCUSES = ['maintain', 'fix', 'build'] as const
+export type Focus = (typeof FOCUSES)[number]
+
+export const FREEDOMS = ['ask', 'small', 'everything'] as const
+export type Freedom = (typeof FREEDOMS)[number]
+
 export type Policy = {
     mode: Mode
     autoMerge: string[]
