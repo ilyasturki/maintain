@@ -80,10 +80,7 @@ type PullCommit = { author: { login: string } | null }
 const RANK: Record<BotPrs, number> = { report: 0, propose: 1, merge: 2 }
 
 export function allowedBy(policy: Policy): BotPrs {
-    const byMode: BotPrs =
-        policy.mode === 'auto' ? 'merge'
-        : policy.mode === 'propose' ? 'propose'
-        : 'report'
+    const byMode: BotPrs = policy.mode === 'auto' ? 'merge' : 'propose'
     const set = policy.botPrs ?? byMode
     return RANK[set] < RANK[byMode] ? set : byMode
 }

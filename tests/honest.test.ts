@@ -204,7 +204,7 @@ function world(state: string, condition: Condition) {
 }
 
 const paused = (c: Condition) => c === 'all paused' || c === 'app paused'
-const orders = ['going online', 'undoing']
+const orders = new Set(['going online', 'undoing'])
 
 // Every sentence of an answer, the technical part of a change aside.
 function sentences(value: unknown): string[] {
@@ -244,10 +244,10 @@ test.each(
         if (paused(condition) || condition === 'no job')
             expect(promises).toEqual([])
         if (condition === 'signed out') expect(promises).toEqual([])
-        if (paused(condition) && !orders.includes(state)) {
+        if (paused(condition) && !orders.has(state)) {
             expect(card?.line).toBe('Paused by you')
         }
-        if (orders.includes(state) && condition !== 'no job')
+        if (orders.has(state) && condition !== 'no job')
             expect(home.status.now.map((item) => item.changeId)).toEqual([w.id])
         if (condition === 'signed out' && state === 'planned') {
             expect(home.status.sentence).toStartWith('Sign in to Claude')
@@ -273,11 +273,11 @@ test.each(
 
         const coming = project.coming.some((c) => c.id === w.id)
         const now = await w.takes(NOW)
-        if (condition === 'no job' && !orders.includes(state)) {
+        if (condition === 'no job' && !orders.has(state)) {
             expect(now).toBe(false)
             expect(coming).toBe(false)
         }
-        if (orders.includes(state)) expect(now).toBe(true)
+        if (orders.has(state)) expect(now).toBe(true)
         if (card?.line === 'Nothing to do right now') expect(now).toBe(false)
         let taken = now
         for (const time of new Set(promises))

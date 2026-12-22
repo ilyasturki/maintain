@@ -9,6 +9,7 @@ import { tierDefaults } from './policy-defaults.ts'
 import {
     BOT_PRS,
     type BotPrs,
+    currentMode,
     MODES,
     type Mode,
     type Policy,
@@ -17,7 +18,7 @@ import {
 } from './types.ts'
 
 export const DEFAULT_POLICY: Policy = {
-    mode: 'report',
+    mode: 'propose',
     autoMerge: [],
     maxFixesPerDay: 5,
     maxAttempts: 2,
@@ -92,9 +93,10 @@ export function parsePolicyTable(
     ])
     const out: Partial<Policy> = {}
     if (value.mode !== undefined) {
-        if (!MODES.includes(value.mode as Mode))
+        const mode = currentMode(value.mode)
+        if (!MODES.includes(mode as Mode))
             fail(file, `${prefix}mode`, `one of ${MODES.join(', ')}`)
-        out.mode = value.mode as Mode
+        out.mode = mode as Mode
     }
     if (value.autoMerge !== undefined) {
         if (
@@ -311,6 +313,14 @@ export type Configs = {
     overreach: string[]
 }
 
+function lowestMode(
+    own: Mode | undefined,
+    config: Mode | undefined,
+): Mode | undefined {
+    if (own === undefined || config === undefined) return own ?? config
+    return MODES.indexOf(own) < MODES.indexOf(config) ? own : config
+}
+
 export async function loadConfigs(
     ctx: Ctx,
     app: App,
@@ -333,7 +343,8 @@ export async function loadConfigs(
         ...global.policy,
         ...app.policy,
     }
-    const ownerMode = app.policy.mode ?? global.policy.mode
+    const ownerMode = lowestMode(app.policy.mode, global.policy.mode)
+    if (ownerMode) ownerPolicy.mode = ownerMode
     const policy = clampPolicy(ownerPolicy, ownerMode, parsed.policy)
     const fix = clampFix({ ...DEFAULT_FIX_LIMITS, ...global.fix }, parsed.fix)
     const deps = clampDeps(DEFAULT_DEPS, parsed.deps)

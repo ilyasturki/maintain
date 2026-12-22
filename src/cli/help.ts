@@ -6,7 +6,7 @@ export const COMMAND_HELP: Record<string, string> = {
     add: `maintain add <path>...
 
 Register the git repositories at these paths. An app starts with no mode
-chosen: the tool only scans and reports until you run \`maintain mode\`.
+chosen: the tool only scans until you run \`maintain mode\`.
 Its name is the folder name; two folders with the same name get the parent
 folder as a prefix (labs-game, not game-2).`,
     apps: `maintain apps [--json]
@@ -132,7 +132,7 @@ mode is set unless a flag sets it, and Enter at a mode prompt leaves it unset.
   --select      all, active (default: everything not archived), a tier, or app names
   --mode-prod   one of: ${list(MODES)}, for the prod apps
   --mode-side   one of: ${list(MODES)}, for the side apps
-  --mode        app=mode pairs, for example shop=propose,blog=report`,
+  --mode        app=mode pairs, for example shop=propose,blog=auto`,
     uninstall: `maintain uninstall [--data] [--yes] [--dir d]
 
 Stop and remove the service unit. With --data, also delete the tool's own
@@ -162,7 +162,6 @@ Set an app's tier. Tiers: ${list(TIERS)}.`,
     mode: `maintain mode [<app>... | --all | --tier t] <mode>
 
 Choose what the tool may do. Modes: ${list(MODES)}.
-  report    only tells you
   propose   prepares a branch and waits for your approval
   auto      merges alone only what a safe recipe changed and your checks passed
 Stored by the tool, never in your repositories.`,

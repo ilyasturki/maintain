@@ -180,7 +180,7 @@ Commands:
   jobs [list | run <job> [app] [--dry-run] | new <check|agent> <name>
        | lint [file] | trust <app> <job> | retry <job> | disable <job> | enable <job>]
                                 your own always-on jobs, from files in your config folder
-  mode [<app>... | --all | --tier t] <report|propose|auto>
+  mode [<app>... | --all | --tier t] <propose|auto>
                                 choose what the tool may do on apps
   watchers [app]                every watcher and detector: state, interval, last run
   digest [--print]              send the digest now, or only print it

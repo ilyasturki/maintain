@@ -168,7 +168,7 @@ test('an invalid .maintain.toml is listed with its error and does not stop the o
         expect(status.code).toBe(0)
         expect(status.stdout).toContain('config error')
         expect(status.stdout).toContain(
-            'policy.mode must be one of report, propose, auto',
+            'policy.mode must be one of propose, auto',
         )
         expect(cli(home, ['apps']).code).toBe(0)
     })
@@ -404,8 +404,9 @@ test('mode sets one app, all apps or a tier, and apps and status show it', () =>
         expect(shown().mode).toBeNull()
         expect(cli(home, ['mode', '--tier', 'side', 'propose']).code).toBe(0)
         expect(shown().mode).toBe('propose')
-        expect(cli(home, ['mode', '--all', 'report']).code).toBe(0)
-        expect(cli(home, ['status']).stdout).toMatch(/work\s+report\s+side/)
+        expect(cli(home, ['mode', '--all', 'report']).code).toBe(2)
+        expect(cli(home, ['mode', '--all', 'auto']).code).toBe(0)
+        expect(cli(home, ['status']).stdout).toMatch(/work\s+auto\s+side/)
         expect(
             JSON.parse(cli(home, ['log', 'work', '--json']).stdout)
                 .events.map((e: { action: string }) => e.action)
@@ -484,7 +485,7 @@ test('help: per command with the valid values, bare maintain, version, and --jso
     const home = makeHome()
     try {
         expect(cli(home, ['mode', '--help']).stdout).toContain(
-            'Modes: report, propose, auto',
+            'Modes: propose, auto',
         )
         expect(cli(home, ['help', 'scan']).stdout).toContain(
             'one of: security, deps, ci, hygiene, review',

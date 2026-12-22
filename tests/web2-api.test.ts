@@ -69,8 +69,8 @@ function setup(spec: SeedSpec, daemon = false) {
 test('serious findings group per app and cause, production first, and automatic ones stay out', async () => {
     const { ids, server, get } = setup({
         apps: [
-            { id: 'shop', tier: 'prod', mode: 'report' },
-            { id: 'blog', tier: 'side', mode: 'report' },
+            { id: 'shop', tier: 'prod' },
+            { id: 'blog', tier: 'side' },
             { id: 'auto', tier: 'prod', mode: 'auto' },
         ],
         findings: [

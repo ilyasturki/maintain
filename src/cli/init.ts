@@ -104,8 +104,6 @@ export function summaryLine(summary: ModeSummary): string {
         alone.length > 0 ?
             ` (${alone.map(([detector, n]) => kindCount(n, detector)).join(', ')})`
         :   ''
-    if (summary.mode === 'report')
-        return `in report, nothing would be changed: ${reported(summary.wait + aloneCount + summary.reportedOnly)}`
     return `in ${summary.mode}, ${aloneCount} fix${aloneCount === 1 ? '' : 'es'} would merge alone today${detail}, ${summary.wait} would wait for you, ${reported(summary.reportedOnly)}`
 }
 
@@ -275,13 +273,13 @@ export async function runInit(
     if (failed > 0)
         for (const line of couldNotRunLines(runs))
             say(wrap(line, 76).replaceAll('\n', '\n    ').replace(/^/, '  '))
-    for (const mode of ['report', 'propose', 'auto'] as const)
+    for (const mode of MODES)
         say(`  ${summaryLine(await summarise(fixEnv, apps, mode))}`)
 
     say()
     say('4. What the tool may do on each app')
     say(
-        '  report: only tells you. propose: prepares a branch you approve. auto: merges alone only what a safe recipe changed and your checks passed.',
+        '  propose: prepares a branch you approve. auto: merges alone only what a safe recipe changed and your checks passed.',
     )
     say(
         '  On a prod app, auto still merges only those safe updates, with a revert if CI turns red; everything else waits for you.',
@@ -296,7 +294,7 @@ export async function runInit(
         const answer =
             flagged
             ?? (await ask(
-                `Mode for the ${inTier.length} ${tier} app${inTier.length === 1 ? '' : 's'}: report, propose, auto, or Enter to leave it unset`,
+                `Mode for the ${inTier.length} ${tier} app${inTier.length === 1 ? '' : 's'}: propose, auto, or Enter to leave it unset`,
                 '',
             ))
         if (!MODES.includes(answer as Mode)) {
@@ -323,7 +321,7 @@ export async function runInit(
         const [name, mode] = extra.split('=')
         const app = findApp(db, name?.trim() ?? '')
         if (!app || !MODES.includes(mode as Mode)) {
-            say('  not understood: use name=report|propose|auto')
+            say('  not understood: use name=propose|auto')
             continue
         }
         setMode(db, ctx, app, mode as Mode, 'init prompt')
@@ -334,7 +332,7 @@ export async function runInit(
     )
     if (unset.length > 0)
         say(
-            `  no mode chosen for ${unset.length} app${unset.length === 1 ? '' : 's'}: run \`maintain mode <app>... <report|propose|auto>\` (or --tier side, --all). Until then nothing acts on them.`,
+            `  no mode chosen for ${unset.length} app${unset.length === 1 ? '' : 's'}: run \`maintain mode <app>... <propose|auto>\` (or --tier side, --all). Until then nothing acts on them.`,
         )
 
     say()

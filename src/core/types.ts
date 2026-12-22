@@ -73,8 +73,12 @@ export type Stack = (typeof STACKS)[number]
 export const TIERS = ['prod', 'side', 'archived'] as const
 export type Tier = (typeof TIERS)[number]
 
-export const MODES = ['report', 'propose', 'auto'] as const
+export const MODES = ['propose', 'auto'] as const
 export type Mode = (typeof MODES)[number]
+
+// Old databases and config files still say 'report', which is gone.
+export const currentMode = (mode: unknown): unknown =>
+    mode === 'report' ? 'propose' : mode
 
 export const FOCUSES = ['maintain', 'fix', 'build'] as const
 export type Focus = (typeof FOCUSES)[number]

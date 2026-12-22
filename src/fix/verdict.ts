@@ -15,7 +15,7 @@ export type VerdictInput = {
 }
 
 export type Verdict = {
-    action: 'merge-alone' | 'propose' | 'report'
+    action: 'merge-alone' | 'propose'
     reasons: string[]
 }
 
@@ -61,7 +61,7 @@ export function decide(input: VerdictInput): Verdict {
     reasons.push(...(input.extraBlockers ?? []))
     if (reasons.length === 0) return { action: 'merge-alone', reasons }
     return {
-        action: policy.mode === 'report' ? 'report' : 'propose',
+        action: 'propose',
         reasons,
     }
 }

@@ -396,7 +396,7 @@ test('the switch can only lower what the mode allows', () => {
     expect(allowedBy({ ...auto, botPrs: 'report' })).toBe('report')
     const propose = { ...DEFAULT_POLICY, mode: 'propose' as const }
     expect(allowedBy({ ...propose, botPrs: 'merge' })).toBe('propose')
-    expect(allowedBy({ ...DEFAULT_POLICY, botPrs: 'merge' })).toBe('report')
+    expect(allowedBy({ ...DEFAULT_POLICY, botPrs: 'merge' })).toBe('propose')
 })
 
 const flake = (rev: string) =>

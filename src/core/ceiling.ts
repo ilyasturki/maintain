@@ -11,7 +11,7 @@ import {
 
 export type Clamped<T> = { value: T; overreach: string[] }
 
-const MODE_RANK: Record<Mode, number> = { report: 0, propose: 1, auto: 2 }
+const MODE_RANK: Record<Mode, number> = { propose: 1, auto: 2 }
 const BOT_RANK: Record<BotPrs, number> = { report: 0, propose: 1, merge: 2 }
 
 export function botCeiling(mode: Mode): BotPrs {
@@ -53,7 +53,7 @@ export function clampPolicy(
 ): Clamped<Partial<Policy>> {
     const value: Partial<Policy> = {}
     const overreach: string[] = []
-    const ceiling: Mode = ownerMode ?? 'report'
+    const ceiling: Mode = ownerMode ?? 'propose'
     if (repo.mode !== undefined) {
         if (MODE_RANK[repo.mode] > MODE_RANK[ceiling]) overreach.push('mode')
         else if (ownerMode !== undefined) value.mode = repo.mode

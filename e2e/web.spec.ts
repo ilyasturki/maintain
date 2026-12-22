@@ -784,15 +784,16 @@ test.describe('apps', () => {
             page.getByRole('button', { name: 'Auto' }),
         ).toHaveAttribute('aria-pressed', 'true')
         await expect(forecast).toContainText(/would merge alone/)
-        await page.getByRole('button', { name: 'Report' }).click()
-        await expect(forecast).toContainText(/only reports/i)
+        await expect(page.getByRole('button', { name: 'Report' })).toHaveCount(
+            0,
+        )
         expect(
             (
                 (await api(served, '/api/apps/store')) as {
                     app: { mode: string }
                 }
             ).app.mode,
-        ).toBe('report')
+        ).toBe('auto')
         await page.getByRole('button', { name: 'Side project' }).click()
         await expect
             .poll(

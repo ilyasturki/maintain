@@ -344,7 +344,7 @@ function forecastFor(env: QueryEnv, app: AppSummary, policy: Policy): Forecast {
             || (['deterministic', 'agent'].includes(finding.fix)
                 && finding.watcher !== 'review')
         if (!fixable) continue
-        if (app.mode === null || app.mode === 'report') out.onlyReported++
+        if (app.mode === null) out.onlyReported++
         else if (
             app.mode === 'auto'
             && finding.state === 'open'
@@ -515,10 +515,10 @@ export async function getInbox(env: QueryEnv): Promise<InboxResponse> {
         { tier: AppSummary['tier']; automatic: boolean }
     >()
     for (const app of apps) {
-        const { tier, policy, modeChosen } = await appConfig(env, app)
+        const { tier, modeChosen } = await appConfig(env, app)
         settings.set(app.id, {
             tier,
-            automatic: modeChosen && policy.mode !== 'report',
+            automatic: modeChosen,
         })
     }
     const serious = idsOf(

@@ -60,10 +60,7 @@ test.each([
         'tier = "gold"',
         /\.maintain\.toml: tier must be one of prod, side, archived/,
     ],
-    [
-        '[policy]\nmode = "yolo"',
-        /policy\.mode must be one of report, propose, auto/,
-    ],
+    ['[policy]\nmode = "yolo"', /policy\.mode must be one of propose, auto/],
     [
         '[policy]\nmaxAttempts = -1',
         /policy\.maxAttempts must be a whole number/,
@@ -87,7 +84,5 @@ test.each([
 test('an invalid global config names the key and the file', () => {
     expect(() =>
         parseGlobalConfig('/cfg/config.toml', '[policy]\nmode = 3'),
-    ).toThrow(
-        '/cfg/config.toml: policy.mode must be one of report, propose, auto',
-    )
+    ).toThrow('/cfg/config.toml: policy.mode must be one of propose, auto')
 })

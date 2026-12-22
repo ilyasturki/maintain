@@ -121,14 +121,14 @@ test('init flags choose modes and the log says they came from a flag', () => {
             '--mode-prod',
             'propose',
             '--mode',
-            'app-two=report',
+            'app-two=auto',
         ])
         expect(result.code).toBe(0)
         expect(result.stdout).not.toContain('no mode chosen')
         const modes = Object.fromEntries(
             apps(world.home).map((a) => [a.id, a.mode]),
         )
-        expect(modes['app-two']).toBe('report')
+        expect(modes['app-two']).toBe('auto')
         expect(modes['app-one']).not.toBeNull()
         const log = cli(world.home, ['log']).stdout
         expect(log).toContain('you (flag)')

@@ -11,6 +11,7 @@ import { freedomOfMode, modeOfFreedom } from './focus.ts'
 import { resolvePolicy } from './policy.ts'
 import { guessRepoTier } from './tier.ts'
 import {
+    currentMode,
     type Focus,
     type Freedom,
     type Json,
@@ -53,10 +54,12 @@ const ROW = `id, name, path, remote, default_branch AS defaultBranch, stacks,
     paused_at AS pausedAt, started_at AS startedAt`
 
 function toApp(row: Row): App {
+    const policy = JSON.parse(row.policy) as Partial<Policy>
+    if (policy.mode) policy.mode = currentMode(policy.mode) as Mode
     return {
         ...row,
         stacks: JSON.parse(row.stacks) as Stack[],
-        policy: JSON.parse(row.policy) as Partial<Policy>,
+        policy,
         paused: row.paused === 1,
         rules: JSON.parse(row.rules) as string[],
     }

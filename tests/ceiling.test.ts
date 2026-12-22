@@ -34,14 +34,14 @@ const base: App = {
     addedAt: '',
 }
 
-type Setup = { app?: Partial<Policy>; global?: string; repo: string }
+type Setup = { app?: Partial<Policy>; global?: string; repo?: string }
 
 function world(setup: Setup) {
     const app: App = { ...base, policy: setup.app ?? {} }
     const ctx = fakeCtx({
         files: {
             '/cfg/config.toml': setup.global ?? '',
-            '/repo/shop/.maintain.toml': setup.repo,
+            '/repo/shop/.maintain.toml': setup.repo ?? '',
         },
     })
     return { app, ctx }
@@ -56,17 +56,24 @@ const CHOSEN_AUTO = { app: { mode: 'auto' as const } }
 
 test('a repo cannot raise the mode the owner chose', async () => {
     const out = await policyOf({
-        ...CHOSEN_AUTO,
-        app: { mode: 'report' },
+        app: { mode: 'propose' },
         repo: '[policy]\nmode = "auto"\n',
     })
-    expect(out.policy.mode).toBe('report')
+    expect(out.policy.mode).toBe('propose')
     expect(out.overreach).toEqual(['mode'])
-    const propose = await policyOf({
-        app: { mode: 'report' },
-        repo: '[policy]\nmode = "propose"\n',
+})
+
+test('a mode in config.toml only lowers the one chosen for the app', async () => {
+    const lowered = await policyOf({
+        app: { mode: 'auto' },
+        global: '[policy]\nmode = "propose"\n',
     })
-    expect(propose.policy.mode).toBe('report')
+    expect(lowered.policy.mode).toBe('propose')
+    const notRaised = await policyOf({
+        app: { mode: 'propose' },
+        global: '[policy]\nmode = "auto"\n',
+    })
+    expect(notRaised.policy.mode).toBe('propose')
 })
 
 test('a repo may lower the mode, and the chosen mode in the global config is the ceiling too', async () => {
@@ -88,8 +95,8 @@ test('an app with no chosen mode stays unchosen whatever its file says', async (
     for (const mode of ['report', 'propose', 'auto']) {
         const out = await policyOf({ repo: `[policy]\nmode = "${mode}"\n` })
         expect(out.modeChosen).toBe(false)
-        expect(out.policy.mode).toBe('report')
-        expect(out.overreach).toEqual(mode === 'report' ? [] : ['mode'])
+        expect(out.policy.mode).toBe('propose')
+        expect(out.overreach).toEqual(mode === 'auto' ? ['mode'] : [])
     }
 })
 

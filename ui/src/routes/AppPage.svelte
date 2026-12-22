@@ -55,7 +55,6 @@
     const detail = $derived(app.data?.app ?? null)
 
     const MODES = [
-        ['report', 'Report', 'Only reports. Never touches the repo.'],
         ['propose', 'Propose', 'Opens a branch and waits for your approval.'],
         ['auto', 'Auto', 'Merges alone what the list below allows.'],
     ] as const
@@ -76,8 +75,8 @@
         if (f.mode === 'propose')
             return `${fixes(f.waitForYou)} would wait for your approval, none would merge alone.`
         return f.onlyReported === 0 ?
-                'The tool only reports here, and no fix is ready today.'
-            :   `The tool only reports here. ${fixes(f.onlyReported)} could be made with another mode.`
+                'No fix is ready today.'
+            :   `${fixes(f.onlyReported)} could be made once you choose a mode.`
     })
 
     async function chooseTier(tier: string) {

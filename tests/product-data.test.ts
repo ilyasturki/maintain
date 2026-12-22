@@ -1,5 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
+import type { Mode } from '../src/core/types.ts'
 import {
     answerQuestion,
     askQuestion,
@@ -35,7 +36,7 @@ test('an old database gets a job and a freedom from its stored mode', () => {
     const db = open(BEFORE)
     seedDb(db, {
         apps: [
-            { id: 'report', mode: 'report' },
+            { id: 'report', mode: 'report' as Mode },
             { id: 'propose', mode: 'propose' },
             { id: 'auto', mode: 'auto', paused: true },
             { id: 'none' },
@@ -90,7 +91,7 @@ test('an old database gets a job and a freedom from its stored mode', () => {
             pausedAt: null,
         },
     ])
-    expect(requireApp(db, 'report').policy.mode).toBe('report')
+    expect(requireApp(db, 'report').policy.mode).toBe('propose')
     expect(db.query('SELECT COUNT(*) AS n FROM attempts').get()).toEqual({
         n: 1,
     })
