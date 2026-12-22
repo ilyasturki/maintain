@@ -104,6 +104,7 @@ const update: SeedFinding = {
     title: '3 updates in bun.lock',
     detail: 'The lockfile at /srv/lunchbox is behind.',
     fix: 'deterministic',
+    recipe: { writes: [], commands: [] },
 }
 const idea: SeedFinding = {
     app: 'lunchbox',
@@ -184,7 +185,7 @@ test.each([
     [
         'no-ai',
         { ai: { signedIn: false } },
-        'Claude is not connected, so only what needs no AI is done',
+        'Sign in to Claude: until then only what needs no AI is done',
     ],
 ] as [string, Options, string][])(
     'home says why it is stopped: %s',

@@ -110,8 +110,9 @@ export async function actOnProject(
             throw new TransitionError('Choose a job for this app first')
         const text = textOf(body, 'text', 'Write what you would like first')
         const change = createRequest(env.db, app.id, text, env.ctx.now())
+        const asked = await changeOf(env, change)
         env.runner?.nudge(app.id)
-        return changeOf(env, change)
+        return asked
     }
     const run = Object.hasOwn(PROJECT, action) ? PROJECT[action] : undefined
     if (!run) return null
@@ -159,7 +160,7 @@ const CHANGE: Record<string, ChangeAction> = {
             )
         if (
             ['online', 'going-online', 'undoing'].includes(state)
-            || canUndo(env.db, finding, state)
+            || canUndo(env.db, finding, state, env.ctx.now())
         )
             refuseWith('It is online or on its way. Undo it instead')
         if (state === 'refused') refuseWith('You said no to this already')
@@ -196,7 +197,8 @@ const CHANGE: Record<string, ChangeAction> = {
     },
     undo(env, finding, body) {
         if (finding.intent === 'undo') refuseWith('It is being undone already')
-        if (!canUndo(env.db, finding, shownState(env, finding)))
+        const state = shownState(env, finding)
+        if (!canUndo(env.db, finding, state, env.ctx.now()))
             refuseWith(
                 'This change cannot be undone here. Ask for the opposite change',
             )
@@ -214,17 +216,16 @@ const CHANGE: Record<string, ChangeAction> = {
         const now = env.ctx.now()
         if (finding.state === 'dismissed' || finding.state === 'reverted')
             transition(env.db, finding.id, 'open', { actor: 'user', now })
-        patchChange(env.db, finding.id, { retryAt: null })
         intend(env, finding, 'fix')
     },
 }
 
-export function actOnChange(
+export async function actOnChange(
     env: QueryEnv,
     id: string,
     action: string,
     body: Body,
-): Change | null {
+): Promise<Change | null> {
     const finding = requireChange(env.db, id)
     const run = Object.hasOwn(CHANGE, action) ? CHANGE[action] : undefined
     if (!run) return null

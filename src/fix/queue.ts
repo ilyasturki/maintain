@@ -1,10 +1,8 @@
 import type { Ctx } from '../core/ctx.ts'
 import type { Db } from '../core/db.ts'
-import { ConfigError } from '../core/errors.ts'
 import { type Finding, getFinding } from '../core/finding.ts'
 import { laneRank } from '../core/focus.ts'
 import { isGloballyPaused } from '../core/meta.ts'
-import { resolvePolicy } from '../core/policy.ts'
 import { listApps } from '../core/registry.ts'
 import { type Focus, SEVERITIES } from '../core/types.ts'
 import { type AttemptResult, attemptFix, parkedUntil } from './attempt.ts'
@@ -122,16 +120,9 @@ export async function processQueue(
         }
     }
     if (paused) return result
-    const unchosen: string[] = []
-    for (const app of listApps(env.db)) {
-        if (opts.app && app.id !== opts.app) continue
-        try {
-            const { modeChosen } = await resolvePolicy(ctx, app, env.configDir)
-            if (!modeChosen) unchosen.push(app.id)
-        } catch (error) {
-            if (!(error instanceof ConfigError)) throw error
-        }
-    }
+    const unchosen = listApps(env.db)
+        .filter((app) => !app.focus && (!opts.app || app.id === opts.app))
+        .map((app) => app.id)
     result.unchosen = unchosen.filter((id) =>
         env.db
             .query(

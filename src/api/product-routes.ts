@@ -96,7 +96,7 @@ async function get(
     }
     if (length === 2 && id) {
         if (head === 'projects') return json(await projectOf(env, id))
-        if (head === 'changes') return json(changeOf(env, id))
+        if (head === 'changes') return json(await changeOf(env, id))
         if (head === 'pictures') return picture(env, id)
     }
     if (length === 3 && head === 'changes' && id && last === 'live') {
@@ -135,7 +135,8 @@ async function post(
     } else if (length === 3 && id && action) {
         if (head === 'projects')
             answer = await actOnProject(env, id, action, body)
-        else if (head === 'changes') answer = actOnChange(env, id, action, body)
+        else if (head === 'changes')
+            answer = await actOnChange(env, id, action, body)
     }
     return answer ? json(answer) : null
 }
@@ -182,6 +183,8 @@ export async function productApi(
             :   null
         return response ?? json({ error: 'There is nothing here' }, 404)
     } catch (error) {
+        if (error instanceof URIError)
+            return json({ error: 'There is nothing here' }, 404)
         const status =
             error instanceof TransitionError ? 409
             : error instanceof UsageError ? 400

@@ -230,13 +230,12 @@ export async function attemptFix(
         attempt: null,
     })
     const app = targetApp(appById(env, finding.appId), finding)
-    const { policy, tier, modeChosen } = await resolvePolicy(
+    const { policy, tier } = await resolvePolicy(
         ctx,
         app,
         env.configDir,
         tierDefaults,
     )
-    if (!modeChosen) return skipped('no mode chosen yet: `maintain mode`')
     const review = (await loadGlobalSettings(ctx, env.configDir)).review
     const resolved = await resolveFixLimits(ctx, app, env.configDir)
     const limits =
@@ -390,6 +389,7 @@ async function runLocked(
         return run
     }
 
+    let onlineRed = false
     const conclude = async (
         outcome: Outcome,
         to: FindingState,
@@ -440,6 +440,8 @@ async function runLocked(
         if (['failed_gate', 'agent_failed', 'error'].includes(outcome))
             patchChange(db, finding.id, detail.ending ?? ENDINGS.stuck)
         if (outcome !== 'question') recordState(db, finding.id, ctx.now())
+        if (outcome === 'proposed' && policy.freedom === 'everything')
+            patchChange(db, finding.id, heldBack(finding, onlineRed))
         const status: AttemptResult['status'] =
             (
                 outcome === 'question'
@@ -1014,6 +1016,7 @@ async function runLocked(
 
         const workflow = await hasWorkflow(env, dir)
         const watch = github && workflow
+        onlineRed = mergeBlocked !== null
         const reasons = decide({
             finding,
             policy,
@@ -1117,15 +1120,11 @@ async function runLocked(
 
         if (reasons.includes(BIG_JUMP))
             patchChange(db, finding.id, { why: BIG_JUMP })
-        if (reasons.length > 0) {
-            const proposed = await conclude('proposed', 'proposed', {
+        if (reasons.length > 0)
+            return await conclude('proposed', 'proposed', {
                 reason: reasons.join('; '),
                 patch: { branch, prUrl },
             })
-            if (policy.freedom === 'everything')
-                patchChange(db, finding.id, heldBack(mergeBlocked !== null))
-            return proposed
-        }
 
         const waits = async (
             reason: string,
@@ -1220,13 +1219,20 @@ async function runLocked(
     }
 }
 
-const heldBack = (online: boolean): Ending => ({
-    failure:
-        online ?
-            'It did not go online by itself: the checks that run online have not passed.'
-        :   'It did not go online by itself: it could not be proven safe enough for that.',
-    failureNext: 'Put it online when you are ready, or say no to it.',
-})
+function heldBack(
+    finding: Finding,
+    onlineRed: boolean,
+): { failure: string; failureNext: string } {
+    const why =
+        finding.fix !== 'feature' && waitsForOwner(finding) ?
+            'what a review of your app found always waits for you'
+        : onlineRed ? 'the checks that run online have not passed'
+        : 'it could not be proven safe enough for that'
+    return {
+        failure: `It did not go online by itself: ${why}.`,
+        failureNext: 'Put it online when you are ready, or say no to it.',
+    }
+}
 
 function hasEvent(env: FixEnv, findingId: string, action: string): boolean {
     return (

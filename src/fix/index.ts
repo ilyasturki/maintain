@@ -1,6 +1,6 @@
 export { attemptFix, type AttemptResult } from './attempt.ts'
 export { type FixEnv } from './env.ts'
-export { processIntent, type IntentResult } from './intents.ts'
+export { giveUpIntent, processIntent, type IntentResult } from './intents.ts'
 export { planFix, type Plan } from './plan.ts'
 export {
     nextCandidates,

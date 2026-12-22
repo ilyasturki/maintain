@@ -13,7 +13,7 @@ import { allowedBy } from '../detectors/ci/bot-pr-gates.ts'
 
 export { tierDefaults }
 
-export type Hold = 'backoff' | 'tries' | 'money' | 'limit' | 'share'
+export type Hold = 'backoff' | 'tries' | 'money' | 'limit' | 'share' | 'part'
 export type WaitFor = 'paused' | 'answer' | 'sandbox' | 'sign-in'
 
 // What the queue will really do next with a change; the sentences read the same answer.
@@ -260,7 +260,7 @@ export function nextStep(
         :   null
     if (shareBack)
         holds.push({
-            hold: 'share',
+            hold: 'part',
             until: shareBack,
             reason: 'this app has used its share of the week',
         })

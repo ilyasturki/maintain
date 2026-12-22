@@ -1,0 +1,143 @@
+import { aiStop, stopPercent } from '../core/allowance.ts'
+import { ConfigError } from '../core/errors.ts'
+import type { Finding } from '../core/finding.ts'
+import {
+    type FixLimits,
+    resolveFixLimits,
+    resolvePolicy,
+} from '../core/policy.ts'
+import { type App, listApps } from '../core/registry.ts'
+import type { Policy } from '../core/types.ts'
+import { loadGlobalSettings } from '../daemon/global.ts'
+import { type Next, nextStep, tierDefaults } from '../fix/eligibility.ts'
+import { buildLimits } from '../review/build.ts'
+import { aiOf, engineName } from './ai.ts'
+import { daemonState } from './now.ts'
+import type { Ai } from './product.ts'
+import type { QueryEnv } from './queries.ts'
+
+export type Later = Extract<Next, { will: 'later' }>
+
+export type Outlook = {
+    ai: Ai
+    sandboxed: boolean
+    running: boolean
+    engine: string
+    look(finding: Finding): Next
+}
+
+type Terms = { app: App; policy: Policy; limits: FixLimits }
+
+export async function loadOutlook(env: QueryEnv): Promise<Outlook> {
+    const [{ ai, sandboxed }, settings] = await Promise.all([
+        aiOf(env),
+        loadGlobalSettings(env.ctx, env.configDir),
+    ])
+    const terms = new Map<string, Terms>()
+    await Promise.all(
+        listApps(env.db).map(async (app) => {
+            try {
+                const { policy } = await resolvePolicy(
+                    env.ctx,
+                    app,
+                    env.configDir,
+                    tierDefaults,
+                )
+                const limits = await resolveFixLimits(
+                    env.ctx,
+                    app,
+                    env.configDir,
+                )
+                terms.set(app.id, { app, policy, limits })
+            } catch (error) {
+                if (!(error instanceof ConfigError)) throw error
+            }
+        }),
+    )
+    return {
+        ai,
+        sandboxed,
+        running: daemonState(env).running,
+        engine: engineName(ai.engine),
+        look(finding) {
+            const known = terms.get(finding.appId)
+            if (!known)
+                return { will: 'never', reason: 'the app has no settings' }
+            return nextStep(
+                env.db,
+                env.ctx.now(),
+                known.app,
+                finding,
+                known.policy,
+                finding.fix === 'feature' ?
+                    buildLimits(known.limits, settings.review)
+                :   known.limits,
+                {
+                    force: finding.intent === 'fix',
+                    review: settings.review,
+                    signedIn: ai.connected,
+                    sandboxed,
+                },
+            )
+        },
+    }
+}
+
+const pad = (n: number): string => String(n).padStart(2, '0')
+
+const dayOf = (at: Date): number =>
+    new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime()
+
+export function whenWords(iso: string, now: Date): string {
+    const at = new Date(iso)
+    const time = `at ${pad(at.getHours())}:${pad(at.getMinutes())}`
+    const days = Math.round((dayOf(at) - dayOf(now)) / 86_400_000)
+    if (days <= 0) return time
+    if (days === 1) return `tomorrow ${time}`
+    const day = at.toLocaleDateString(
+        'en-GB',
+        days < 7 ? { weekday: 'long' } : { day: 'numeric', month: 'long' },
+    )
+    return `${day} ${time}`
+}
+
+export function goesOn(env: QueryEnv, until: string | null): string {
+    const when = until && whenWords(until, env.ctx.now())
+    return when ? `goes on ${when}` : 'goes on as soon as it can'
+}
+
+export function holdWords(
+    env: QueryEnv,
+    outlook: Outlook,
+    held: Later,
+): string {
+    const { engine } = outlook
+    const when = held.until && whenWords(held.until, env.ctx.now())
+    const resumes = goesOn(env, held.until)
+    switch (held.hold) {
+        case 'tries':
+            return `Today's tries are used up, ${resumes}`
+        case 'money':
+            return `Today's amount for ${engine} is spent, ${resumes}`
+        case 'share':
+            return `${engine} reached the ${stopPercent(env.db)}% you allow, ${resumes}`
+        case 'limit':
+            return `${engine} reached its limit, ${resumes}`
+        case 'part':
+            return `It used its part of the week, ${resumes}`
+        case 'backoff':
+            return when ? `It tries again ${when}` : 'It tries again soon'
+    }
+}
+
+export function aiHold(env: QueryEnv): Later | null {
+    const stop = aiStop(env.db, env.ctx.now())
+    return (
+        stop && {
+            will: 'later',
+            hold: stop.reason === 'daily' ? 'money' : stop.reason,
+            until: stop.guessed ? null : stop.until,
+            reason: stop.reason,
+        }
+    )
+}

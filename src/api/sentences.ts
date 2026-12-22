@@ -96,7 +96,7 @@ export function failureOf(
     state: ChangeState,
     change: ChangeRow,
     last: Attempt | null,
-    retries: boolean,
+    onItsOwn: Pick<Failure, 'next' | 'retryAt'> | null,
 ): Failure | null {
     const ended = state === 'failed' || state === 'tried'
     const sentence =
@@ -106,12 +106,7 @@ export function failureOf(
             ?? 'It did not work. Nothing was changed.')
         :   null)
     if (!sentence) return null
-    if (state === 'failed' && retries && change.retryAt)
-        return {
-            sentence,
-            next: 'It will try again by itself.',
-            retryAt: change.retryAt,
-        }
+    if (onItsOwn) return { sentence, ...onItsOwn }
     return {
         sentence,
         next:

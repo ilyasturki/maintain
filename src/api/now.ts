@@ -1,9 +1,9 @@
-import { recordEvent } from '../core/events.ts'
-import { getFinding, setIntent } from '../core/finding.ts'
+import { getFinding } from '../core/finding.ts'
 import { getMeta } from '../core/meta.ts'
+import type { Intent } from '../core/types.ts'
 import { DETECTORS } from '../detectors/index.ts'
 import { daemonLockPath, readLock } from '../daemon/lock.ts'
-import { type FixEnv, processIntent } from '../fix/index.ts'
+import { type FixEnv, giveUpIntent, processIntent } from '../fix/index.ts'
 import type { QueryEnv } from './queries.ts'
 import type { ActionOutcome, DaemonState } from './types.ts'
 
@@ -37,7 +37,11 @@ export function fixEnv(env: QueryEnv): FixEnv {
     }
 }
 
-async function step(env: QueryEnv, id: string): Promise<ActionOutcome> {
+async function step(
+    env: QueryEnv,
+    id: string,
+    intent: Intent,
+): Promise<ActionOutcome> {
     let outcome: ActionOutcome
     try {
         const result = await processIntent(fixEnv(env), id)
@@ -58,19 +62,13 @@ async function step(env: QueryEnv, id: string): Promise<ActionOutcome> {
             reason: error instanceof Error ? error.message : String(error),
         }
     }
-    const left = getFinding(env.db, id)
-    if (left?.intent && outcome.status === 'skipped') {
-        const now = env.ctx.now()
-        recordEvent(env.db, {
-            ts: now.toISOString(),
-            appId: left.appId,
+    if (outcome.status === 'skipped')
+        giveUpIntent(fixEnv(env), {
             findingId: id,
-            actor: 'runner',
-            action: 'intent_failed',
-            detail: { intent: left.intent, reason: outcome.reason },
+            intent,
+            status: 'skipped',
+            reason: outcome.reason,
         })
-        setIntent(env.db, id, null, { actor: 'runner', now })
-    }
     return outcome
 }
 
@@ -96,8 +94,8 @@ export async function actNow(
             && finding.fix === 'feature'
             && finding.state !== 'proposed')
     if (long) {
-        void step(env, id)
+        void step(env, id, finding.intent)
         return { ran: true, status: 'started', reason: null }
     }
-    return step(env, id)
+    return step(env, id, finding.intent)
 }

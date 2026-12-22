@@ -93,7 +93,8 @@ export async function aiOf(
             model: engine.model?.(AGENT_MODEL) ?? AGENT_MODEL,
             usedPercent: week?.usedPercent ?? null,
             stopAtPercent: stopPercent(env.db),
-            resetsAt: week?.resetsAt ?? stop?.until ?? null,
+            resetsAt:
+                week?.resetsAt ?? (stop && !stop.guessed ? stop.until : null),
             dailyUsd: keyed ? ai.dailyUsd : null,
             spentTodayUsd: keyed ? spentToday(env.db, id, now) : null,
         },

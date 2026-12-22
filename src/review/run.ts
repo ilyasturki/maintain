@@ -490,6 +490,13 @@ export async function runReview(
                     error: `the agent hit its usage limit until ${until}`,
                 })
             }
+            // Signed out during the look: it is not a look, so it is due again at sign-in.
+            if (
+                !result.ok
+                && (result.done.failure === 'signed-out'
+                    || !(await engineReady(env, true)))
+            )
+                return close('limited', { error: 'the AI is not signed in' })
             if (!result.ok || !result.structured)
                 return close('failed', {
                     error: result.error ?? 'the agent failed',

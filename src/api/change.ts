@@ -14,7 +14,7 @@ import { UserError } from '../core/errors.ts'
 import { type Finding, getFinding, mergeStillLive } from '../core/finding.ts'
 import { kindOf } from '../core/focus.ts'
 import { isLocked } from '../fix/lock.ts'
-import { daemonState } from './now.ts'
+import { type Outlook, loadOutlook } from './outlook.ts'
 import type { Change, ChangeSummary, Failure, Question } from './product.ts'
 import type { QueryEnv } from './queries.ts'
 import {
@@ -43,16 +43,21 @@ export function shownState(env: QueryEnv, finding: Finding): ChangeState {
         :   state
 }
 
+const UNDO_MS = 7 * 24 * 60 * 60_000
+
 export const canUndo = (
     db: Db,
     finding: Finding,
     state: ChangeState,
+    now: Date,
 ): boolean =>
     mergeStillLive(db, finding) ?
         state === 'failed'
     :   state === 'online'
         && finding.state === 'merged'
         && finding.mergedSha !== null
+        && finding.mergedAt !== null
+        && now.getTime() - Date.parse(finding.mergedAt) <= UNDO_MS
 
 export const isIdea = (finding: Finding, change: ChangeRow): boolean =>
     finding.fix === 'feature'
@@ -87,21 +92,45 @@ function lastMoved(db: Db, finding: Finding): string {
     )
 }
 
+// What the program will do with a failed change without being asked, null when nothing.
+function onItsOwn(
+    outlook: Outlook,
+    finding: Finding,
+): Pick<Failure, 'next' | 'retryAt'> | null {
+    if (finding.state !== 'open' || !outlook.running) return null
+    const next = outlook.look(finding)
+    const again = 'It will try again by itself.'
+    if (next.will === 'run') return { next: again, retryAt: null }
+    if (next.will === 'later') return { next: again, retryAt: next.until }
+    if (next.will === 'never' || next.waitFor === 'answer') return null
+    const waiting = {
+        paused: 'It waits while this is paused.',
+        'sign-in': `Sign in to ${outlook.engine}, and it goes on by itself.`,
+        sandbox: 'It waits until bubblewrap is installed.',
+    }
+    return { next: waiting[next.waitFor], retryAt: null }
+}
+
 export function failureFor(
     env: QueryEnv,
     finding: Finding,
     change: ChangeRow,
     state: ChangeState,
+    outlook: Outlook,
 ): Failure | null {
     return failureOf(
         state,
         change,
         listAttempts(env.db, finding.id).at(-1) ?? null,
-        finding.state === 'open' && daemonState(env).running,
+        state === 'failed' ? onItsOwn(outlook, finding) : null,
     )
 }
 
-export function summaryOf(env: QueryEnv, finding: Finding): ChangeSummary {
+export function summaryOf(
+    env: QueryEnv,
+    finding: Finding,
+    outlook: Outlook,
+): ChangeSummary {
     const change = getChange(env.db, finding.id)
     const state = shownState(env, finding)
     return {
@@ -113,8 +142,8 @@ export function summaryOf(env: QueryEnv, finding: Finding): ChangeSummary {
         state,
         at: lastMoved(env.db, finding),
         asked: change.asked !== null,
-        canUndo: canUndo(env.db, finding, state),
-        failure: failureFor(env, finding, change, state),
+        canUndo: canUndo(env.db, finding, state, env.ctx.now()),
+        failure: failureFor(env, finding, change, state, outlook),
     }
 }
 
@@ -135,11 +164,13 @@ function ifItGoesWrong(state: ChangeState, undoable: boolean): string {
     return 'Your app stays as it is until this is online. After that, Undo puts it back as it was.'
 }
 
-export function changeOf(env: QueryEnv, id: string): Change {
+export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
     const { db } = env
+    requireChange(db, id)
+    const outlook = await loadOutlook(env)
     const finding = requireChange(db, id)
     const change = getChange(db, id)
-    const summary = summaryOf(env, finding)
+    const summary = summaryOf(env, finding, outlook)
     const attempts = listAttempts(db, id)
     const last = attempts.at(-1) ?? null
     const runs = agentRunsOf(db, id)
