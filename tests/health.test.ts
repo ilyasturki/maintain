@@ -118,11 +118,11 @@ test('doctor: gh present but not logged in, claude not logged in', async () => {
     expect(row(result, 'claude').fix).toContain('claude auth login')
 })
 
-test('doctor: ANTHROPIC_API_KEY overrides the subscription and says so', async () => {
+test('doctor: an API key reaches the agent and is said to be what pays', async () => {
     const result = await doctor(TOOLS, { ANTHROPIC_API_KEY: 'sk-x' })
     const claude = row(result, 'claude')
-    expect(claude.ok).toBe(false)
-    expect(claude.detail).toContain('ANTHROPIC_API_KEY')
+    expect(claude.ok).toBe(true)
+    expect(claude.detail).toContain('your API key')
     expect(JSON.stringify(result)).not.toContain('sk-x')
 })
 

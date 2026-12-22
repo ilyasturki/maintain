@@ -10,6 +10,7 @@ import {
     pauseAll,
     setStop,
 } from './actions.ts'
+import { pickEngine } from './ai.ts'
 import { changeOf, requireChange } from './change.ts'
 import { homeOf, projectOf } from './home.ts'
 import { liveResponse } from './live.ts'
@@ -106,6 +107,8 @@ async function post(
             answer = await pauseAll(env, id === 'pause')
         else if (head === 'ai' && id === 'stop')
             answer = await setStop(env, body)
+        else if (head === 'ai' && id === 'engine')
+            answer = await pickEngine(env, body)
     } else if (length === 3 && id && action) {
         if (head === 'projects')
             answer = await actOnProject(env, id, action, body)

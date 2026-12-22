@@ -22,7 +22,7 @@ import { FOCUSES, type Focus, type Watcher } from '../core/types.ts'
 import { findRepos } from '../daemon/discover.ts'
 import { DETECTORS } from '../detectors/index.ts'
 import { type Body, focusOf, freedomOf, textOf } from './actions.ts'
-import { aiOf } from './ai.ts'
+import { aiOf, enginesOf } from './ai.ts'
 import { projectOf } from './home.ts'
 import type { FoundApp, Plan, PlanSentence, Project, Setup } from './product.ts'
 import type { QueryEnv } from './queries.ts'
@@ -258,14 +258,16 @@ export async function setupOf(
     const path = query.get('path')
     const focus = (query.get('focus') ?? 'maintain') as Focus
     if (!FOCUSES.includes(focus)) focusOf({ focus })
-    const [{ ai }, apps, plan] = await Promise.all([
+    const [{ ai }, engines, apps, plan] = await Promise.all([
         aiOf(env),
+        enginesOf(env),
         foundApps(env, query.getAll('dir').filter(Boolean)),
         path ? planOf(env, path, focus) : null,
     ])
     return {
         needed: !listApps(env.db).some((app) => app.focus),
         ai,
+        engines,
         apps,
         plan,
     }

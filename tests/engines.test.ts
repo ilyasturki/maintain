@@ -1,5 +1,11 @@
 import { expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import {
+    chmodSync,
+    mkdtempSync,
+    readFileSync,
+    rmSync,
+    writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { claudeEngine, parseUsage } from '../src/agent/claude.ts'
@@ -8,8 +14,22 @@ import {
     parseLimits,
     parseRetry,
     unwrapShell,
+    strictSchema,
 } from '../src/agent/codex.ts'
+import {
+    claudeSecrets,
+    codexSecrets,
+    holdSecrets,
+} from '../src/agent/credentials.ts'
 import type { Engine, EngineEvent, RunRequest } from '../src/agent/engine.ts'
+import {
+    chooseEngine,
+    chosenId,
+    engineNamed,
+    noteOutcome,
+} from '../src/agent/select.ts'
+import { openDb } from '../src/core/db.ts'
+import { DEFAULT_AI } from '../src/core/settings.ts'
 import { FIX_SCHEMA, type JsonSchema } from '../src/agent/schema.ts'
 import {
     type FakeCtx,
@@ -278,6 +298,89 @@ function loose(schema: JsonSchema, at = '$'): string[] {
 
 test('every answer schema is one codex accepts', () => {
     expect(
-        [FIX_SCHEMA, REVIEW_SCHEMA, JOB_SCHEMA].flatMap((s) => loose(s)),
+        [FIX_SCHEMA, REVIEW_SCHEMA, JOB_SCHEMA].flatMap((s) =>
+            loose(strictSchema(s)),
+        ),
     ).toEqual([])
+})
+
+const AI_ENV = (files: Record<string, string> = {}) => {
+    const db = openDb(':memory:')
+    const ctx = fakeCtx({
+        files,
+        exec: {
+            'claude --version': { stdout: '2.1.0' },
+            'claude auth status': {
+                code: 1,
+                stdout: '{"loggedIn":false}',
+            },
+            'codex --version': { stdout: 'codex-cli 1' },
+            'codex app-server': { code: 1 },
+        },
+    })
+    return { db, ctx, configDir: '/c' }
+}
+
+test('the named engine wins over the order of preference', async () => {
+    const env = AI_ENV({ '/c/config.toml': '[ai]\nengine = "codex"\n' })
+    expect(await chosenId(env)).toBe('codex')
+    chooseEngine(env.db, 'claude')
+    expect(await chosenId(env)).toBe('claude')
+})
+
+test('a key file others can read is refused, with the command that fixes it', async () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'key-')), 'key')
+    writeFileSync(file, 'TEST-key\n', { mode: 0o644 })
+    const settings = { ...DEFAULT_AI, claude: { apiKeyFile: file } }
+    const open = await claudeSecrets(settings)
+    expect(open.secrets).toEqual({})
+    expect(open.problem?.command).toBe(`chmod 600 '${file}'`)
+    chmodSync(file, 0o600)
+    expect((await claudeSecrets(settings)).secrets).toEqual({
+        apiKey: 'TEST-key',
+    })
+})
+
+test('keys in the environment are taken out before anything else is started', async () => {
+    const env = { CODEX_API_KEY: 'TEST-c', PATH: '/bin' }
+    holdSecrets(env)
+    expect(env).toEqual({ PATH: '/bin' } as typeof env)
+    expect((await codexSecrets(DEFAULT_AI)).secrets).toEqual({
+        apiKey: 'TEST-c',
+    })
+})
+
+test('a claude that drops the plan sign-in is said in plain words until it changes', async () => {
+    let version = '9.0.0'
+    const env = AI_ENV()
+    const engine: Engine = {
+        ...claudeEngine(env.ctx),
+        status: async () => ({
+            engine: 'claude',
+            installed: true,
+            version,
+            signedIn: true,
+            account: null,
+            plan: 'max',
+            billing: 'plan',
+            models: [],
+            expiresAt: null,
+            problem: null,
+        }),
+    }
+    const ctx = fakeCtx({
+        exec: {
+            'claude --version': () => ({ stdout: version }),
+            'claude auth status': {
+                stdout: '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max"}',
+            },
+        },
+    })
+    await noteOutcome(env.db, engine, { ok: false, failure: 'signed-out' })
+    const named = await engineNamed({ ...env, ctx }, 'claude')
+    const before = await named.status()
+    expect(before.signedIn).toBe(false)
+    expect(before.problem?.sentence).toContain('no longer works on your plan')
+    version = '9.0.1'
+    expect((await named.status()).signedIn).toBe(true)
 })

@@ -32,6 +32,7 @@ import {
     transition,
     waitsForOwner,
 } from '../core/finding.ts'
+import { engineReady } from '../agent/select.ts'
 import { aiStop, overShare } from '../core/allowance.ts'
 import { setMeta } from '../core/meta.ts'
 import {
@@ -266,6 +267,11 @@ async function startAttempt(
         && overShare(db, app.id, ctx.now())
     )
         return skipped('this app has used its share of the week')
+    if (
+        (finding.fix === 'agent' || finding.fix === 'feature')
+        && !(await engineReady(env))
+    )
+        return skipped('the AI is not connected')
     const refusal = await sandboxRefusal(env)
     if (refusal) {
         if (!hasEvent(env, finding.id, 'needs_sandbox'))

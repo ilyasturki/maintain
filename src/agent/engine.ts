@@ -29,6 +29,8 @@ export type RunRequest = {
     graceMs?: number
     signal?: AbortSignal
     onRaw?: (line: string) => void
+    // Called as soon as the session exists, so a run that is cut can go on.
+    onSession?: (sessionId: string) => void
 }
 
 export type Tokens = { input: number; output: number; cached: number }

@@ -31,6 +31,7 @@ export const GLOBAL_SECTIONS = [
     'daemon',
     'prod',
     'review',
+    'ai',
 ] as const
 export const REPO_SECTIONS = [
     'schedule',
@@ -75,7 +76,22 @@ export const DEFAULT_REVIEW: ReviewSettings = {
     timeoutMinutes: 20,
 }
 
+export type AiSettings = {
+    engine: 'claude' | 'codex' | null
+    dailyUsd: number
+    claude: { apiKeyFile?: string; tokenFile?: string }
+    codex: { apiKeyFile?: string }
+}
+
+export const DEFAULT_AI: AiSettings = {
+    engine: null,
+    dailyUsd: 5,
+    claude: {},
+    codex: {},
+}
+
 export type GlobalSettings = Sections & {
+    ai: AiSettings
     notify: NotifySettings
     baseUrl: string | null
     retentionDays: number
@@ -215,6 +231,38 @@ function parseReview(file: string, value: Table): ReviewSettings {
     return out
 }
 
+function parseAi(file: string, value: Table): AiSettings {
+    rejectUnknown(file, value, 'ai.', Object.keys(DEFAULT_AI))
+    const files = <K extends string>(
+        name: 'claude' | 'codex',
+        keys: readonly K[],
+    ): Partial<Record<K, string>> => {
+        const table = section(file, value, name)
+        if (!table) return {}
+        rejectUnknown(file, table, `ai.${name}.`, keys)
+        return Object.fromEntries(
+            keys.flatMap((key) => {
+                if (table[key] === undefined) return []
+                const path = string(file, `ai.${name}.${key}`, table[key])
+                if (!/^(\/|~\/)/.test(path))
+                    fail(file, `ai.${name}.${key}`, 'a full path or ~/…')
+                return [[key, path]]
+            }),
+        ) as Partial<Record<K, string>>
+    }
+    const { engine, dailyUsd = DEFAULT_AI.dailyUsd } = value
+    if (engine !== undefined && engine !== 'claude' && engine !== 'codex')
+        fail(file, 'ai.engine', '"claude" or "codex"')
+    if (typeof dailyUsd !== 'number' || !(dailyUsd >= 0))
+        fail(file, 'ai.dailyUsd', 'a number of dollars, 0 or more')
+    return {
+        engine: (engine as AiSettings['engine']) ?? null,
+        dailyUsd: dailyUsd as number,
+        claude: files('claude', ['apiKeyFile', 'tokenFile']),
+        codex: files('codex', ['apiKeyFile']),
+    }
+}
+
 export function parseSections(
     file: string,
     table: Table,
@@ -258,6 +306,8 @@ export function parseSections(
     }
     const review = section(file, table, 'review')
     if (review) out.review = parseReview(file, review)
+    const ai = section(file, table, 'ai')
+    if (ai) out.ai = parseAi(file, ai)
     const daemon = section(file, table, 'daemon')
     if (daemon) {
         rejectUnknown(file, daemon, 'daemon.', ['retentionDays', 'appsAtOnce'])
@@ -294,6 +344,7 @@ export const DEFAULT_SETTINGS: GlobalSettings = {
     retentionDays: 30,
     appsAtOnce: 2,
     review: DEFAULT_REVIEW,
+    ai: DEFAULT_AI,
 }
 
 export type Effective = {

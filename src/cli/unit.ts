@@ -14,6 +14,7 @@ const TOOLS = [
     'osv-scanner',
     'gitleaks',
     'claude',
+    'codex',
     'sh',
     'bun',
     'node',
@@ -31,6 +32,7 @@ const CARRIED = [
     'XDG_STATE_HOME',
     'GH_CONFIG_DIR',
     'CLAUDE_CONFIG_DIR',
+    'CODEX_HOME',
 ]
 
 function whichIn(io: CliIo, tool: string): string | null {

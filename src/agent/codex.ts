@@ -17,7 +17,7 @@ import {
     codexOwn,
     serversOff,
 } from './hands-flags.ts'
-import { validate } from './schema.ts'
+import { type JsonSchema, validate } from './schema.ts'
 import {
     DONE,
     LIMIT,
@@ -93,6 +93,23 @@ const sandbox = (write: boolean): string[] => [
     'shell_environment_policy.set={CI="1"}',
     'shell_environment_policy.exclude=["CODEX_API_KEY","OPENAI_API_KEY"]',
 ]
+
+// Codex refuses a schema that leaves any property optional.
+export const strictSchema = (schema: JsonSchema): JsonSchema => ({
+    ...schema,
+    ...(schema.properties ?
+        {
+            required: Object.keys(schema.properties),
+            properties: Object.fromEntries(
+                Object.entries(schema.properties).map(([key, child]) => [
+                    key,
+                    strictSchema(child),
+                ]),
+            ),
+        }
+    :   {}),
+    ...(schema.items ? { items: strictSchema(schema.items) } : {}),
+})
 
 const ownTools = (request: RunRequest, own: CodexOwn): string[] =>
     request.access === 'shell' && request.hands ?
@@ -242,7 +259,7 @@ async function* execCodex(
 ): AsyncGenerator<EngineEvent> {
     const bin = request.bin ?? 'codex'
     const schemaFile = join(scratch, 'schema.json')
-    writeFileSync(schemaFile, JSON.stringify(request.schema))
+    writeFileSync(schemaFile, JSON.stringify(strictSchema(request.schema)))
     const own = await codexOwn(ctx, {
         bin,
         env,
@@ -466,7 +483,7 @@ async function statusOfCodex(
             ...status,
             problem: {
                 sentence: 'Codex is not installed on this computer.',
-                command: null,
+                command: 'curl -fsSL https://chatgpt.com/codex/install.sh | sh',
             },
         }
     status.installed = true

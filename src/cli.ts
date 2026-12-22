@@ -1,10 +1,13 @@
 #!/usr/bin/env bun
 import { createInterface } from 'node:readline/promises'
 import pkg from '../package.json' with { type: 'json' }
+import { holdSecrets } from './agent/credentials.ts'
 import { runCli } from './cli/run.ts'
 import { realCtx } from './core/ctx.ts'
 import { configDir, homeDir } from './core/db.ts'
 import { join } from 'node:path'
+
+holdSecrets(process.env)
 
 const code = await runCli(process.argv.slice(2), {
     env: process.env,

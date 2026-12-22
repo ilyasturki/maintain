@@ -1,0 +1,155 @@
+import { loadGlobalSettings } from '../daemon/global.ts'
+import type { Ctx } from '../core/ctx.ts'
+import type { Db } from '../core/db.ts'
+import { getMeta, setMeta } from '../core/meta.ts'
+import { claudeEngine } from './claude.ts'
+import { codexEngine } from './codex.ts'
+import { claudeSecrets, codexSecrets, ignoredKey } from './credentials.ts'
+import {
+    ENGINES,
+    type Engine,
+    type EngineId,
+    type EngineStatus,
+} from './engine.ts'
+
+export type EngineEnv = {
+    db: Db
+    ctx: Ctx
+    configDir: string
+    claudeBin?: string
+    engine?: Engine
+}
+
+const CHOICE = 'ai_engine'
+const FRESH_MS = 60_000
+// Short while something is missing, so that installing or signing in is noticed.
+const RECHECK_MS = 3_000
+
+export const chooseEngine = (db: Db, id: EngineId): void =>
+    setMeta(db, CHOICE, id)
+
+export async function engineNamed(
+    env: EngineEnv,
+    id: EngineId,
+): Promise<Engine> {
+    if (env.engine?.id === id) return env.engine
+    const { ai } = await loadGlobalSettings(env.ctx, env.configDir)
+    const made =
+        id === 'claude' ?
+            await claudeSecrets(ai).then(({ secrets, problem }) => ({
+                problem,
+                engine: claudeEngine(env.ctx, {
+                    ...(env.claudeBin ? { bin: env.claudeBin } : {}),
+                    secrets,
+                }),
+            }))
+        :   await codexSecrets(ai).then(({ secrets, problem }) => ({
+                problem,
+                engine: codexEngine(env.ctx, {
+                    ...(process.env.MAINTAIN_CODEX_BIN ?
+                        { bin: process.env.MAINTAIN_CODEX_BIN }
+                    :   {}),
+                    secrets,
+                }),
+            }))
+    const { engine, problem } = made
+    return {
+        ...engine,
+        async status() {
+            const found = await engine.status()
+            const status = id === 'claude' ? withDropped(env.db, found) : found
+            if (problem) return { ...status, problem }
+            if (id === 'codex' && !status.signedIn && ignoredKey())
+                return {
+                    ...status,
+                    problem: {
+                        sentence:
+                            'Codex ignores OPENAI_API_KEY. Name the key CODEX_API_KEY.',
+                        command: 'codex login',
+                    },
+                }
+            return status
+        },
+    }
+}
+
+type Seen = { at: number; status: Promise<EngineStatus>; last?: EngineStatus }
+const seen = new WeakMap<Db, Map<EngineId, Seen>>()
+
+export const connected = (status: EngineStatus): boolean =>
+    status.installed && status.signedIn
+
+export function statusOf(env: EngineEnv, id: EngineId): Promise<EngineStatus> {
+    const known = seen.get(env.db) ?? new Map<EngineId, Seen>()
+    seen.set(env.db, known)
+    const now = env.ctx.now().getTime()
+    const entry = known.get(id)
+    const ready = entry?.last !== undefined && connected(entry.last)
+    if (entry && now - entry.at < (ready ? FRESH_MS : RECHECK_MS))
+        return ready ?
+                Promise.resolve(entry.last as EngineStatus)
+            :   entry.status
+    const next: Seen = {
+        at: now,
+        last: entry?.last,
+        status: engineNamed(env, id).then((engine) => engine.status()),
+    }
+    known.set(id, next)
+    next.status.then(
+        (status) => void (next.last = status),
+        (error: unknown) => {
+            known.delete(id)
+            env.ctx.log('warn', `AI status: ${String(error)}`)
+        },
+    )
+    return ready ? Promise.resolve(entry.last as EngineStatus) : next.status
+}
+
+const DROPPED = 'ai_plan_dropped'
+const signInOf = (status: EngineStatus): string =>
+    `${status.version} ${status.expiresAt}`
+
+// A claude that says it is signed in by plan and then refuses to work on it: `-p` no longer takes the sign-in.
+export async function noteOutcome(
+    db: Db,
+    engine: Engine,
+    outcome: { ok: boolean; failure?: string },
+): Promise<void> {
+    if (engine.id !== 'claude') return
+    if (outcome.ok) return void setMeta(db, DROPPED, '')
+    if (outcome.failure !== 'signed-out') return
+    const status = await engine.status()
+    if (status.billing === 'plan' && status.signedIn)
+        setMeta(db, DROPPED, signInOf(status))
+    seen.get(db)?.delete('claude')
+}
+
+function withDropped(db: Db, status: EngineStatus): EngineStatus {
+    if (getMeta(db, DROPPED) !== signInOf(status) || status.billing !== 'plan')
+        return status
+    return {
+        ...status,
+        signedIn: false,
+        problem: {
+            sentence:
+                'This version of Claude no longer works on your plan here. Sign in again, or use an API key.',
+            command: 'claude auth login',
+        },
+    }
+}
+
+export async function chosenId(env: EngineEnv): Promise<EngineId> {
+    if (env.engine) return env.engine.id
+    const { ai } = await loadGlobalSettings(env.ctx, env.configDir)
+    const picked = (getMeta(env.db, CHOICE) as EngineId | null) ?? ai.engine
+    if (picked) return picked
+    for (const id of ENGINES) if (connected(await statusOf(env, id))) return id
+    return 'claude'
+}
+
+export const chosenEngine = async (env: EngineEnv): Promise<Engine> =>
+    env.engine ?? engineNamed(env, await chosenId(env))
+
+export async function engineReady(env: EngineEnv): Promise<boolean> {
+    return connected(await statusOf(env, await chosenId(env)))
+}

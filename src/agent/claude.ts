@@ -477,7 +477,7 @@ async function statusOfClaude(
             ...status,
             problem: {
                 sentence: 'Claude Code is not installed on this computer.',
-                command: null,
+                command: 'curl -fsSL https://claude.ai/install.sh | bash',
             },
         }
     status.installed = true

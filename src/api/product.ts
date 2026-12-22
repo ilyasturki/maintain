@@ -45,8 +45,14 @@ export type Ai = {
     usedPercent: number | null
     stopAtPercent: number
     resetsAt: Iso | null
+    note: string | null
     problem: { sentence: string; command: string | null } | null
 }
+
+export type EngineChoice = Pick<
+    Ai,
+    'engine' | 'connected' | 'account' | 'plan' | 'billing' | 'note' | 'problem'
+> & { chosen: boolean }
 
 // `retryAt` is set only while the program that will try again is running.
 export type Failure = { sentence: string; next: string; retryAt: Iso | null }
@@ -191,6 +197,8 @@ export type FoundApp = {
 export type Setup = {
     needed: boolean
     ai: Ai
+    // Every AI this can work with; a missing or signed-out one carries the command to run.
+    engines: EngineChoice[]
     apps: FoundApp[]
     plan: Plan | null
 }
@@ -210,6 +218,7 @@ export type GetRoutes = {
 }
 
 export type PostRoutes = {
+    '/api/ai/engine': { body: { engine: EngineChoice['engine'] }; answer: Ai }
     '/api/setup/start': {
         body: { path: string; focus: Focus; freedom?: Freedom; url?: string }
         answer: Project

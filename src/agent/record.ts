@@ -2,9 +2,9 @@ import { appendFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Db } from '../core/db.ts'
 import type { FixEnv } from '../fix/env.ts'
-import { claudeEngine } from './claude.ts'
 import type { EngineId, RunRequest, Tokens } from './engine.ts'
 import { type AgentResult, runAgent } from './run.ts'
+import { chosenEngine, noteOutcome } from './select.ts'
 
 export type RunStatus = 'running' | 'done' | 'failed' | 'limited' | 'stopped'
 
@@ -124,13 +124,20 @@ function rawLog(path: string): (line: string) => void {
     }
 }
 
+const startedSession = (db: Db, id: number): string | null =>
+    db
+        .query<{ sessionId: string | null }, [number]>(
+            'SELECT session_id AS sessionId FROM agent_runs WHERE id = ?',
+        )
+        .get(id)?.sessionId ?? null
+
 export async function runRecorded<T>(
     env: FixEnv,
     subject: RunSubject,
     request: RunRequest,
 ): Promise<AgentResult<T>> {
     const { db, ctx } = env
-    const engine = env.engine ?? claudeEngine(ctx, { bin: env.claudeBin })
+    const engine = await chosenEngine(env)
     const id = startAgentRun(db, {
         ...subject,
         engine: engine.id,
@@ -151,6 +158,12 @@ export async function runRecorded<T>(
                 ...(env.signal ? { signal: env.signal } : {}),
                 ...request,
                 onRaw,
+                onSession(sessionId) {
+                    db.query(
+                        'UPDATE agent_runs SET session_id = ? WHERE id = ?',
+                    ).run(sessionId, id)
+                    request.onSession?.(sessionId)
+                },
             },
             engine,
         )
@@ -163,9 +176,13 @@ export async function runRecorded<T>(
                 : 'failed',
             tokens: result.done.tokens,
             costUsd: result.done.costUsd,
-            sessionId: result.sessionId,
+            sessionId: result.sessionId ?? startedSession(db, id),
             resumeAt: result.limitResetAt,
             error: result.error,
+        })
+        await noteOutcome(db, engine, {
+            ok: result.ok,
+            failure: result.done.failure,
         })
         return result
     } catch (error) {

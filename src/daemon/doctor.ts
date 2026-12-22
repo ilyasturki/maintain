@@ -1,5 +1,8 @@
 import { statfsSync } from 'node:fs'
 import { join } from 'node:path'
+import { claudeSecrets, codexSecrets } from '../agent/credentials.ts'
+import { type AiSettings, DEFAULT_AI } from '../core/settings.ts'
+import { loadGlobalSettings } from './global.ts'
 import { SCHEMA_VERSION, type Db, schemaVersion } from '../core/db.ts'
 import type { Ctx } from '../core/ctx.ts'
 import { getMeta } from '../core/meta.ts'
@@ -74,6 +77,15 @@ function tool(
     }
 }
 
+async function aiSettings(env: DoctorEnv): Promise<AiSettings> {
+    if (!env.configDir) return DEFAULT_AI
+    try {
+        return (await loadGlobalSettings(env.ctx, env.configDir)).ai
+    } catch {
+        return DEFAULT_AI
+    }
+}
+
 async function claudeCheck(env: DoctorEnv): Promise<HealthCheck> {
     const base = { id: 'claude', label: 'claude', required: false }
     const version = await probe(env.ctx, 'claude', ['--version'])
@@ -97,21 +109,24 @@ async function claudeCheck(env: DoctorEnv): Promise<HealthCheck> {
     } catch {
         // an older claude prints text: the exit code is the answer
     }
-    const apiKey = Boolean(env.env.ANTHROPIC_API_KEY)
-    if (apiKey && loggedIn)
+    const { secrets, problem } = await claudeSecrets(await aiSettings(env))
+    if (problem)
         return {
             ...base,
             ok: false,
-            detail: 'ANTHROPIC_API_KEY is set: fixes would be billed to that key, not to your subscription login',
-            fix: 'unset ANTHROPIC_API_KEY in the daemon environment to bill the subscription',
+            detail: problem.sentence,
+            fix: problem.command,
         }
-    if (apiKey)
-        return {
-            ...base,
-            ok: true,
-            detail: 'billing: ANTHROPIC_API_KEY (no subscription login)',
-            fix: null,
-        }
+    const paid = (detail: string): HealthCheck => ({
+        ...base,
+        ok: true,
+        detail,
+        fix: null,
+    })
+    if (secrets.apiKey ?? env.env.ANTHROPIC_API_KEY)
+        return paid('billing: your API key, not a subscription')
+    if (secrets.setupToken)
+        return paid('billing: subscription, through your setup token')
     if (!loggedIn)
         return {
             ...base,
@@ -119,12 +134,39 @@ async function claudeCheck(env: DoctorEnv): Promise<HealthCheck> {
             detail: `not logged in (looked in ${claudeConfigDir(env.env)})`,
             fix: 'run `claude auth login`',
         }
-    return {
-        ...base,
-        ok: true,
-        detail: `logged in (${method}, read from ${claudeConfigDir(env.env)}), billing: subscription`,
-        fix: null,
-    }
+    return paid(
+        `logged in (${method}, read from ${claudeConfigDir(env.env)}), billing: subscription`,
+    )
+}
+
+async function codexCheck(env: DoctorEnv): Promise<HealthCheck | null> {
+    const base = { id: 'codex', label: 'codex', required: false }
+    const version = await probe(env.ctx, 'codex', ['--version'])
+    if (!version.present) return null
+    const { secrets, problem } = await codexSecrets(await aiSettings(env))
+    if (problem)
+        return {
+            ...base,
+            ok: false,
+            detail: problem.sentence,
+            fix: problem.command,
+        }
+    if (secrets.apiKey)
+        return {
+            ...base,
+            ok: true,
+            detail: 'billing: your API key, not a subscription',
+            fix: null,
+        }
+    const auth = await probe(env.ctx, 'codex', ['login', 'status'])
+    return auth.code === 0 ?
+            { ...base, ok: true, detail: 'logged in', fix: null }
+        :   {
+                ...base,
+                ok: false,
+                detail: 'not logged in',
+                fix: 'run `codex login`',
+            }
 }
 
 function databaseCheck(db: Db): HealthCheck {
@@ -336,6 +378,7 @@ export async function runDoctor(env: DoctorEnv): Promise<HealthResponse> {
         ),
         await sandboxCheck(env),
         await claudeCheck(env),
+        ...(await codexCheck(env).then((c) => (c ? [c] : []))),
         ...(await configCheck(env).then((c) => (c ? [c] : []))),
         databaseCheck(env.db),
         tickCheck(env),
