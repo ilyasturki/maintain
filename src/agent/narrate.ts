@@ -3,6 +3,7 @@ import type { Ctx } from '../core/ctx.ts'
 import type { Db } from '../core/db.ts'
 import { type LiveKind, recordRunEvent } from '../core/live.ts'
 import type { Json } from '../core/types.ts'
+import { type Doing, doingOf, failedCheck, readsOf } from './command.ts'
 import type { EngineEvent } from './engine.ts'
 
 // Shared by every run, so that one page never gets more than two of these a second.
@@ -68,27 +69,6 @@ export function thingAt(path: string): string {
     return `the ${name} ${page ? 'page' : 'part'}`
 }
 
-type Doing = 'check' | 'install' | 'build' | 'tidy' | 'look' | 'read' | 'other'
-
-function doingOf(command: string): Doing {
-    if (
-        /\b(test|tests|check|vitest|jest|pytest|playwright|e2e)\b/.test(command)
-    )
-        return 'check'
-    if (
-        /\b(npm|pnpm|bun|yarn|cargo|pip|uv|go)\s+(i|install|add|ci|get|sync)\b/.test(
-            command,
-        )
-    )
-        return 'install'
-    if (/\b(build|tsc|typecheck|compile)\b/.test(command)) return 'build'
-    if (/\b(lint|oxlint|eslint|prettier|format|fmt|clippy)\b/.test(command))
-        return 'tidy'
-    if (/^\s*(cat|head|tail|sed -n|nl)\b/.test(command)) return 'read'
-    if (/^\s*(rg|grep|find|ls|fd|tree|wc|git)\b/.test(command)) return 'look'
-    return 'other'
-}
-
 const RUNNING: Record<Doing, string> = {
     check: 'Running the checks',
     install: 'Installing what the app needs',
@@ -111,9 +91,9 @@ function toolSentence(name: string, target: string | null): string {
     if (tool === 'run' || tool === 'bash') {
         const command = target ?? ''
         const doing = doingOf(command)
-        const file = command.trim().split(/\s+/).at(-1) ?? ''
-        return doing === 'read' && /\.\w+$/.test(file) ?
-                `Reading ${thingAt(file.replace(/['"]/g, ''))}`
+        const things = [...new Set(readsOf(command).map(thingAt))]
+        return doing === 'read' && things.length === 1 ?
+                `Reading ${things[0]}`
             :   RUNNING[doing]
     }
     if (tool === 'glob' || tool === 'grep') return 'Looking around the app'
@@ -138,10 +118,10 @@ export function sentenceOf(
         case 'tool':
             return said('tool', toolSentence(event.name, event.target))
         case 'command': {
-            const doing = doingOf(event.command)
             if (!event.exitCode) return null
-            if (doing === 'check')
+            if (failedCheck(event.command, event.exitCode))
                 return said('command', 'The checks found a problem')
+            const doing = doingOf(event.command)
             return doing === 'install' || doing === 'build' ?
                     said('command', 'That did not work, trying another way')
                 :   null
