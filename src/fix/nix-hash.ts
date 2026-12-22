@@ -1,5 +1,5 @@
 import type { Ctx, ExecResult } from '../core/ctx.ts'
-import { CI_ENV, type FixEnv } from './env.ts'
+import { CI_ENV } from './env.ts'
 import { DEPS_HASH } from '../detectors/deps/nix-hash.ts'
 
 export const FAKE_HASH = 'sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
@@ -86,11 +86,11 @@ export async function runHashScript(
 }
 
 export function buildFlake(
-    env: Pick<FixEnv, 'ctx'>,
-    still: string,
+    ctx: Ctx,
+    dir: string,
     timeoutMs: number,
 ): Promise<ExecResult> {
-    return env.ctx.exec(
+    return ctx.exec(
         'nix',
         [
             'build',
@@ -99,6 +99,6 @@ export function buildFlake(
             '--no-accept-flake-config',
             '.#default',
         ],
-        { cwd: still, env: CI_ENV, timeoutMs, group: true },
+        { cwd: dir, env: CI_ENV, timeoutMs, group: true },
     )
 }

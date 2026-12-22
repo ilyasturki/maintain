@@ -1,13 +1,8 @@
-import {
-    existsSync,
-    mkdirSync,
-    renameSync,
-    rmSync,
-    writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { isCopy, refreshCopy } from '../core/copies.ts'
 import type { ExecResult } from '../core/ctx.ts'
+import { discard } from '../core/discard.ts'
 import type { Finding } from '../core/finding.ts'
 import { safeGit } from '../core/git.ts'
 import { outputPatterns } from '../core/outputs.ts'
@@ -113,10 +108,9 @@ async function withSaved(env: FixEnv, app: App, dir: string): Promise<string> {
 async function openVault(env: FixEnv, app: App, dir: string): Promise<void> {
     const vault = vaultOf(dir)
     if (existsSync(join(vault, 'config'))) return
-    for (const old of [dir, stillOf(dir), vault])
-        rmSync(old, { recursive: true, force: true })
+    for (const old of [dir, stillOf(dir), vault]) discard(old)
     const making = `${vault}.new`
-    rmSync(making, { recursive: true, force: true })
+    discard(making)
     mkdirSync(dirname(vault), { recursive: true })
     const format = await readOwnerOut(env, app.path, [
         'rev-parse',

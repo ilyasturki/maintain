@@ -4,6 +4,7 @@ import { loadConfigs, resolveFixLimits } from '../core/policy.ts'
 import type { App } from '../core/registry.ts'
 import { FixError, type FixEnv } from './env.ts'
 import { computeDiff, scanClone } from './gates.ts'
+import { prepareFlake } from './flake.ts'
 import { checkTree, layTree } from './folder.ts'
 import { gitOut, stillOf } from './git.ts'
 import {
@@ -55,6 +56,7 @@ export async function reprove(
         installDependencies(installCtx, dir, timeout, app.stacks, still)
     try {
         await layTree(env, dir, base, 'all')
+        await prepareFlake(env, app, dir, sandbox)
         const command = await detectProof(
             ctx,
             still,
@@ -149,6 +151,7 @@ export async function breaksWithout(
     const installCtx = cloneCtx(env, { network: true, sandbox })
     const check = async (ref: string): Promise<ProofRun | null> => {
         await layTree(env, dir, ref, 'all')
+        await prepareFlake(env, app, dir, sandbox)
         const command = await detectProof(
             ctx,
             stillOf(dir),

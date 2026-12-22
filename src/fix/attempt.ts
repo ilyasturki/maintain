@@ -90,6 +90,8 @@ import {
     pathPolicyFor,
     scanClone,
 } from './gates.ts'
+import { ownScripts } from '../jobs/load.ts'
+import { prepareFlake } from './flake.ts'
 import {
     amendTree,
     commitTree,
@@ -510,6 +512,7 @@ async function runLocked(
             how === 'recipe' && finding.recipe?.network === true
         const proofCtx = cloneCtx(env, { network: recipeNetwork, sandbox })
         const installCtx = cloneCtx(env, { network: true, sandbox })
+        await prepareFlake(env, app, dir, sandbox)
         const command: ProofCommand = await detectProof(
             ctx,
             still,
@@ -780,6 +783,13 @@ async function runLocked(
             const recipeCtx = cloneCtx(env, {
                 network: finding.recipe?.network === true,
                 sandbox,
+                files:
+                    finding.watcher === 'jobs' ?
+                        ownScripts(
+                            env.configDir,
+                            (finding.recipe?.commands ?? []).flat(),
+                        )
+                    :   [],
             })
             const apply = async (commands: string[][], optional = false) => {
                 let hashByScript = false
@@ -817,12 +827,8 @@ async function runLocked(
                                     )
                                     await putFile(env, dir, file, text)
                                 },
-                                build: async () =>
-                                    await buildFlake(
-                                        env,
-                                        await layStill(env, dir, current),
-                                        timeout,
-                                    ),
+                                build: () =>
+                                    buildFlake(installCtx, dir, timeout),
                             },
                             argv.slice(1),
                         )

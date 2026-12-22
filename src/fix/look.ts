@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import {
-    cpSync,
-    lstatSync,
+    closeSync,
+    fstatSync,
     mkdirSync,
     readFileSync,
     realpathSync,
@@ -10,15 +10,17 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import type { Ctx } from '../core/ctx.ts'
+import { discard } from '../core/discard.ts'
 import type { Proof } from '../core/attempts.ts'
 import type { App } from '../core/registry.ts'
 import type { FixEnv } from './env.ts'
 import { stillOf } from './git.ts'
 import { INSIDE_DIR, INSIDE_PORT, openOutside } from './outside.ts'
 import { appFolder, tail, usesBun } from './proof.ts'
-import { cloneCtx, scratchDir } from './sandbox.ts'
+import { cloneCtx, openScratch, scratchDir } from './sandbox.ts'
 import { type Settings, settingsOf } from './settings.ts'
 import { notOpened, troubleOf } from './trouble.ts'
+import { openMade } from './view.ts'
 
 export type Start = { ways: string[]; folder: string }
 
@@ -66,6 +68,8 @@ export async function startOf(
     return null
 }
 
+const COPY_MS = 5 * 60_000
+
 const BROWSERS = [
     'chromium',
     'chromium-browser',
@@ -82,17 +86,15 @@ export function findBrowser(env: FixEnv): string | null {
     return null
 }
 
-// The app could have put anything at this path: a link, a pipe, another format.
 function takePicture(path: string): Buffer | null {
+    const fd = openMade(path)
+    if (fd === null) return null
     try {
-        const stat = lstatSync(path)
-        if (!stat.isFile() || stat.size > PICTURE_LIMIT) return null
-        const bytes = readFileSync(path)
+        if (fstatSync(fd).size > PICTURE_LIMIT) return null
+        const bytes = readFileSync(fd)
         return bytes.subarray(0, 4).equals(PNG) ? bytes : null
-    } catch {
-        return null
     } finally {
-        rmSync(path, { force: true, recursive: true })
+        closeSync(fd)
     }
 }
 
@@ -100,6 +102,23 @@ const redacted = (text: string, settings: Settings): string =>
     Object.values(settings)
         .filter((value) => value.length >= 3)
         .reduce((out, value) => out.replaceAll(value, '•••'), text)
+
+async function copyInside(
+    env: FixEnv,
+    from: string,
+    to: string,
+): Promise<void> {
+    mkdirSync(to, { recursive: true })
+    await cloneCtx(env, {
+        network: false,
+        sandbox: true,
+        files: [from],
+    }).exec('cp', ['-a', '--', `${from}/.`, '.'], {
+        cwd: to,
+        timeoutMs: COPY_MS,
+        group: true,
+    })
+}
 
 export async function look(
     env: FixEnv,
@@ -116,11 +135,11 @@ export async function look(
     const closed = options.closed && Object.keys(settings).length > 0
     const dir = closed ? `${options.dir}.closed` : options.dir
     if (closed) {
-        rmSync(dir, { recursive: true, force: true })
-        cpSync(options.dir, dir, { recursive: true, verbatimSymlinks: true })
+        discard(dir)
+        await copyInside(env, options.dir, dir)
     }
     const scratch = scratchDir(env.home, dir)
-    mkdirSync(scratch, { recursive: true })
+    openScratch(scratch)
     const picture = join(scratch, `${randomUUID()}.png`)
     const { resolve } = env.ctx
     const outside =
@@ -131,11 +150,14 @@ export async function look(
             })
         : !start && resolve ? await openOutside({ resolve, site: page })
         : undefined
+    const browser = findBrowser(env)
     const ctx = cloneCtx(env, {
         network: true,
         sandbox: true,
         scratch,
+        ...(browser ? { programs: [browser] } : {}),
         ...(outside ? { outside } : {}),
+        ...(closed ? { copyOf: options.dir } : {}),
     })
     const result = await ctx
         .exec(
@@ -148,7 +170,7 @@ export async function look(
                     ...(start ?? { ways: [], folder: '' }),
                     page,
                     picture,
-                    chrome: findBrowser(env),
+                    chrome: browser,
                     proxyPort: INSIDE_PORT,
                     seconds: LOOK_SECONDS,
                 }),
@@ -162,9 +184,10 @@ export async function look(
         )
         .finally(() => {
             outside?.stop()
-            if (closed) rmSync(dir, { recursive: true, force: true })
+            if (closed) discard(dir)
         })
     const bytes = takePicture(picture)
+    discard(closed ? scratch : picture)
     type Said = { status: number | null; crashed: boolean; output: string }
     let said: Said = { status: null, crashed: false, output: result.stderr }
     try {

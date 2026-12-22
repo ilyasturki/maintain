@@ -16,7 +16,7 @@ import { attemptFix, processIntent, processQueue } from '../src/fix/index.ts'
 import { matchesAutoMerge } from '../src/fix/eligibility.ts'
 import { skippedOncePerReason } from '../src/fix/phase.ts'
 import { detectProof } from '../src/fix/proof.ts'
-import { bwrapArgv, commandEnv, sandboxPath } from '../src/fix/sandbox.ts'
+import { commandEnv } from '../src/fix/sandbox.ts'
 import { prBody } from '../src/fix/body.ts'
 import {
     type World,
@@ -332,65 +332,6 @@ test('a second attempt reuses the open pull request of its branch and updates it
     )
 })
 
-test('the sandbox hides the home and the tool data, drops the network unless asked, and keeps only the clone writable', () => {
-    const present = new Set([
-        '/home/me/.bun/bin',
-        '/home/me/.bun/bin/bun',
-        '/home/me/my-scripts',
-        '/home/me/.rustup',
-        '/run',
-        '/nix/var/nix/daemon-socket',
-    ])
-    const options = {
-        cwd: '/clone',
-        scratch: '/clone.scratch',
-        vault: '/clone.git',
-        realHome: '/home/me',
-        maintainHome: '/home/me/.local/state/maintain',
-        path: '/usr/bin:/home/me/.bun/bin:/home/me/.cache/other:/home/me/my-scripts',
-        exists: (path: string) => present.has(path),
-        resolve: (path: string) => path,
-    }
-    const offline = bwrapArgv('sh', ['-c', 'x'], options)
-    const text = offline.join(' ')
-    expect(offline).toContain('--unshare-net')
-    expect(text).toContain(
-        '--tmpfs /home/me --tmpfs /home/me/.local/state/maintain',
-    )
-    expect(text).toContain('--tmpfs /run ')
-    expect(text).toContain('--tmpfs /nix/var/nix/daemon-socket')
-    expect(text).toContain('--ro-bind /home/me/.bun/bin /home/me/.bun/bin')
-    expect(text).toContain('--ro-bind /home/me/.rustup /home/me/.rustup')
-    expect(text).not.toContain('.cache/other')
-    expect(text).not.toContain('my-scripts')
-    expect(text).toContain('--ro-bind / /')
-    expect(text).toContain('--bind /clone /clone')
-    expect(text).toContain('--ro-bind /clone.git /clone/.git')
-    expect(text.indexOf('--tmpfs /home/me')).toBeLessThan(
-        text.indexOf('--bind /clone /clone'),
-    )
-    expect(offline.slice(-4)).toEqual(['--', 'sh', '-c', 'x'])
-    const nix = bwrapArgv('sh', [], { ...options, nix: true }).join(' ')
-    expect(nix).not.toContain('daemon-socket')
-    const signedIn = bwrapArgv('sh', [], {
-        ...options,
-        path: '/home/me/.claude/bin:/home/me/.bun/bin',
-        signIns: ['/home/me/.bun/bin/auth', '/opt/sign-in'],
-        exists: (path: string) => path === '/opt/sign-in' || present.has(path),
-    }).join(' ')
-    expect(signedIn).toContain('--tmpfs /opt/sign-in')
-    expect(signedIn).not.toContain('--ro-bind /home/me/.bun/bin')
-    const inTmp = bwrapArgv('sh', [], {
-        ...options,
-        path: '/tmp/bin:/usr/bin',
-        exists: (path: string) => path === '/tmp/bin' || present.has(path),
-    }).join(' ')
-    expect(inTmp).toContain('--ro-bind /tmp/bin /tmp/bin')
-    expect(inTmp.indexOf('--tmpfs /tmp')).toBeLessThan(
-        inTmp.indexOf('--ro-bind /tmp/bin'),
-    )
-})
-
 test('a command gets an allow list of the environment, a scratch home and CI=1', async () => {
     const w = await setup()
     const env = commandEnv(
@@ -584,19 +525,4 @@ test('no-gitignore is merged alone by default', () => {
             evidence: {},
         }),
     ).toBe(true)
-})
-
-const resolve = (path: string): string =>
-    path === '/home/me/.profile/bin' ? '/nix/store/abc-env/bin'
-    : path === '/home/me/.bun/bin' ? '/home/me/.bun/bin'
-    : path
-
-test('a PATH entry under the home that is only a link into the store is swapped for its real path, so no home folder is bound', () => {
-    expect(
-        sandboxPath(
-            '/home/me',
-            '/usr/bin:/home/me/.profile/bin:/home/me/.bun/bin',
-            resolve,
-        ),
-    ).toBe('/usr/bin:/nix/store/abc-env/bin:/home/me/.bun/bin')
 })

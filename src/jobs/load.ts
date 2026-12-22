@@ -31,6 +31,22 @@ export function jobsDir(configDir: string): string {
     return join(configDir, 'jobs')
 }
 
+// The scripts of the owner that a command of their own job names, for the sandbox to show them alone.
+export function ownScripts(
+    configDir: string,
+    argv: readonly string[],
+): string[] {
+    const place = `${jobsDir(configDir)}/`
+    return argv.flatMap((arg) =>
+        arg
+            .split(place)
+            .slice(1)
+            .map((rest) => /^[\w.\-/]*/.exec(rest)?.[0] ?? '')
+            .filter((name) => name && !name.split('/').includes('..'))
+            .map((name) => place + name),
+    )
+}
+
 function beside(job: Job): string[] {
     if (job.kind === 'agent') return [job.prompt]
     if (job.source !== 'repo') return []

@@ -203,7 +203,7 @@ describe('refreshNixHashes with the same hash on two lines', () => {
                     read: async (file) => readFileSync(join(dir, file), 'utf8'),
                     write: async (file, text) =>
                         writeFileSync(join(dir, file), text),
-                    build: () => buildFlake({ ctx }, dir, 1000),
+                    build: () => buildFlake(ctx, dir, 1000),
                 },
                 ['pkg.nix'],
             )

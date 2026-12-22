@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, realpathSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Ctx, ExecOptions } from '../core/ctx.ts'
-import { allowsUnsandboxed } from '../core/policy.ts'
+import { ownerFix } from '../core/policy.ts'
 import type { FixEnv } from './env.ts'
 import { vaultOf } from './git.ts'
 import {
@@ -12,78 +12,30 @@ import {
     outsideOf,
     throughOutside,
 } from './outside.ts'
+import { programOf } from './proof.ts'
+import {
+    type Flake,
+    type Tools,
+    basics,
+    flakeOf,
+    systemBinds,
+    toolBinds,
+    toolsOn,
+} from './view.ts'
 
 const ENV_ALLOW = [
     'PATH',
     'LANG',
     'LC_ALL',
     'LC_CTYPE',
+    'LOCALE_ARCHIVE',
     'TZ',
     'TMPDIR',
     'SSL_CERT_FILE',
     'NIX_SSL_CERT_FILE',
-    'NIX_PATH',
-    'NIX_REMOTE',
-    'NIX_PROFILES',
 ]
-
-const TOOLCHAIN_DIRS = [
-    '.rustup',
-    '.volta',
-    '.nvm',
-    '.asdf',
-    '.pyenv',
-    '.rbenv',
-    '.local/share/fnm',
-    '.local/share/mise',
-]
-
-const TOOLCHAINS = [
-    'node',
-    'npm',
-    'pnpm',
-    'yarn',
-    'bun',
-    'deno',
-    'go',
-    'cargo',
-    'python3',
-    'pip',
-    'uv',
-    'poetry',
-    'ruby',
-    'php',
-    'java',
-    'dotnet',
-    'nix',
-]
-
-const HIDDEN_SYSTEM_DIRS = ['/run', '/mnt', '/media', '/srv']
-const NEEDED_IN_RUN = ['/run/current-system', '/run/opengl-driver']
-const NIX_SOCKET_DIR = '/nix/var/nix/daemon-socket'
-
-function signInDirs(source: Record<string, string | undefined>): string[] {
-    const home = source.HOME
-    return [
-        source.CLAUDE_CONFIG_DIR,
-        source.CODEX_HOME,
-        ...(home ?
-            [
-                '.claude',
-                '.codex',
-                '.config/claude',
-                '.config/gh',
-                '.ssh',
-                '.gnupg',
-            ].map((dir) => join(home, dir))
-        :   []),
-    ].filter((dir) => dir !== undefined)
-}
 
 export type Handling = 'read' | 'write'
-
-const holds = (dir: string, inner: string): boolean =>
-    dir === inner || inner.startsWith(`${dir}/`)
 
 export function scratchDir(home: string, dir: string): string {
     if (dir === home || dir.startsWith(`${home}/`)) return `${dir}.scratch`
@@ -91,10 +43,11 @@ export function scratchDir(home: string, dir: string): string {
     return join(home, 'scratch', key)
 }
 
-export function scratchHome(scratch: string): string {
-    const dir = join(scratch, 'home')
-    mkdirSync(dir, { recursive: true })
-    return dir
+// Made once, before any code of the app could put a link in the way.
+export function openScratch(scratch: string): string {
+    const home = join(scratch, 'home')
+    if (!existsSync(scratch)) mkdirSync(home, { recursive: true })
+    return home
 }
 
 export function commandEnv(
@@ -110,7 +63,7 @@ export function commandEnv(
     }
     for (const [key, value] of Object.entries(extra))
         if (value !== undefined) out[key] = value
-    out.HOME = scratchHome(scratch)
+    out.HOME = openScratch(scratch)
     out.CI = '1'
     return out
 }
@@ -124,8 +77,7 @@ export function sandboxProbeArgv(): string[] {
     return bwrapArgv('/bin/sh', ['-c', 'true'], {
         cwd,
         scratch,
-        realHome: process.env.HOME,
-        path: process.env.PATH,
+        tools: { show: [], links: [], path: '/bin', env: {} },
     })
 }
 
@@ -156,134 +108,93 @@ export async function sandboxRefusal(env: FixEnv): Promise<string | null> {
     if (await sandboxActive(env)) return null
     const allowed =
         env.allowUnsandboxed
-        ?? (await allowsUnsandboxed(env.ctx, env.configDir))
+        ?? (await ownerFix(env.ctx, env.configDir)).allowUnsandboxed
     return allowed ? null : NEEDS_SANDBOX
 }
 
-export function sandboxPath(
-    realHome: string,
-    path: string | undefined,
-    resolve: (path: string) => string = realpathSync,
-): string | undefined {
-    if (path === undefined) return undefined
-    const under = (dir: string): boolean =>
-        dir === realHome || dir.startsWith(`${realHome}/`)
-    return path
-        .split(':')
-        .map((dir) => {
-            if (!dir || !under(dir)) return dir
-            try {
-                const real = resolve(dir)
-                return under(real) ? dir : real
-            } catch {
-                return dir
-            }
-        })
-        .join(':')
-}
-
-export function toolchainDirs(
-    realHome: string,
-    path: string | undefined,
-    exists: (path: string) => boolean = existsSync,
-): string[] {
-    const under = (dir: string): boolean =>
-        dir !== realHome && dir.startsWith(`${realHome}/`)
-    const found = [
-        ...(path ?? '')
-            .split(':')
-            .filter(
-                (dir) =>
-                    dir
-                    && under(dir)
-                    && TOOLCHAINS.some((name) => exists(join(dir, name))),
-            ),
-        ...TOOLCHAIN_DIRS.map((dir) => join(realHome, dir)),
-    ]
-    return [...new Set(found)].filter((dir) => exists(dir))
+export type View = {
+    cwd: string
+    scratch: string
+    tools: Tools
+    source?: Record<string, string | undefined>
+    binds?: readonly string[]
+    // The app's code sees the history as `.git`; the tool's own git sees it where it is.
+    vault?: string
+    // Nix marks its lock file in the history: it gets one that forgets what is written.
+    marks?: boolean
+    handling?: Handling
+    flake?: Flake
+    filter?: boolean
+    from?: string
 }
 
 export function bwrapArgv(
     cmd: string,
     args: readonly string[],
-    options: {
-        cwd: string
-        scratch: string
-        realHome?: string
-        maintainHome?: string
-        path?: string
-        nix?: boolean
-        signIns?: readonly string[]
-        binds?: readonly string[]
-        // The app's code sees the history as `.git`; the tool's own git sees it where it is.
-        vault?: string
-        handling?: Handling
-        exists?: (path: string) => boolean
-        resolve?: (path: string) => string
-    },
+    view: View,
 ): string[] {
-    const exists = options.exists ?? existsSync
-    const resolveLink =
-        options.resolve ?? ((path: string) => realpathSync(path))
-    const signIns = options.signIns ?? []
-    const hide = [
-        ...(options.realHome ? [options.realHome] : []),
-        ...(options.maintainHome ? [options.maintainHome] : []),
-        ...HIDDEN_SYSTEM_DIRS.filter((dir) => exists(dir)),
-        ...(options.nix || !exists(NIX_SOCKET_DIR) ? [] : [NIX_SOCKET_DIR]),
-        ...signIns.filter(
-            (dir) =>
-                exists(dir)
-                && !(options.realHome && holds(options.realHome, dir)),
-        ),
-    ]
-    const tools = (
-        options.realHome ?
-            toolchainDirs(options.realHome, options.path, exists)
-        :   []).filter((dir) => !signIns.some((inner) => holds(dir, inner)))
-    const tmpTools = (options.path ?? '')
-        .split(':')
-        .filter((dir) => dir.startsWith('/tmp/') && exists(dir))
+    const { cwd, scratch, tools, vault, handling, flake } = view
+    const env = { ...tools.env, ...flake?.env, PATH: tools.path }
+    if (flake?.env.PATH) env.PATH = `${flake.env.PATH}:${tools.path}`
     return [
         '--die-with-parent',
         '--new-session',
+        '--unshare-user-try',
         '--unshare-pid',
         '--unshare-ipc',
         '--unshare-net',
-        '--ro-bind',
-        '/',
-        '/',
+        '--unshare-uts',
+        '--unshare-cgroup-try',
+        '--hostname',
+        'app',
+        '--cap-drop',
+        'ALL',
+        ...(view.filter ? ['--seccomp', '3'] : []),
         '--dev',
         '/dev',
         '--proc',
         '/proc',
         '--tmpfs',
         '/tmp',
-        ...hide.flatMap((dir) => ['--tmpfs', dir]),
-        ...NEEDED_IN_RUN.flatMap((dir) => ['--ro-bind-try', dir, dir]),
-        ...tmpTools.flatMap((dir) => ['--ro-bind', dir, dir]),
-        ...tools.flatMap((dir) => ['--ro-bind', resolveLink(dir), dir]),
-        options.handling === 'read' ? '--ro-bind' : '--bind',
-        options.cwd,
-        options.cwd,
-        ...(options.vault ?
+        ...systemBinds(view.source ?? process.env),
+        ...(flake ?
             [
-                '--ro-bind',
-                options.vault,
-                options.handling ? options.vault : join(options.cwd, '.git'),
+                '--overlay-src',
+                '/nix/store',
+                '--overlay-src',
+                flake.store,
+                '--ro-overlay',
+                '/nix/store',
             ]
         :   []),
+        ...toolBinds(tools),
+        handling === 'read' ? '--ro-bind' : '--bind',
+        cwd,
+        cwd,
+        ...(!vault ? []
+        : handling ? ['--ro-bind', vault, vault]
+        : view.marks ?
+            ['--overlay-src', vault, '--tmp-overlay', join(cwd, '.git')]
+        :   ['--ro-bind', vault, join(cwd, '.git')]),
         '--bind',
-        options.scratch,
-        options.scratch,
-        ...(options.binds ?? []),
+        scratch,
+        scratch,
+        ...(view.binds ?? []),
+        ...Object.entries(env).flatMap(([name, value]) => [
+            '--setenv',
+            name,
+            value,
+        ]),
         '--chdir',
-        options.binds ? '/tmp' : options.cwd,
+        view.from ?? cwd,
         '--',
         cmd,
         ...args,
     ]
 }
+
+const NIX_SETTINGS =
+    'experimental-features = nix-command flakes\nsandbox = true\nsandbox-fallback = false'
 
 export function cloneCtx(
     env: FixEnv,
@@ -291,9 +202,13 @@ export function cloneCtx(
         network: boolean
         sandbox: boolean
         scratch?: string
-        nix?: boolean
         outside?: Outside
         handling?: Handling
+        // Programs outside the system that this command needs, the browser for one.
+        programs?: string[]
+        files?: string[]
+        // The folder a copy was made from: its history and its tools serve the copy too.
+        copyOf?: string
     },
 ): Ctx {
     const { ctx } = env
@@ -307,44 +222,58 @@ export function cloneCtx(
             const clean = commandEnv(env, opts.env, process.env, scratch)
             if (options.sandbox && !opts.cwd)
                 throw new Error('a sandboxed command needs a cwd')
-            if (!options.sandbox || !opts.cwd)
+            if (!options.sandbox || !opts.cwd || !scratch)
                 return ctx.exec(cmd, args, {
                     ...opts,
                     env: clean,
                     cleanEnv: true,
                 })
             clean.TMPDIR = '/tmp'
-            const home = process.env.HOME
-            if (home && clean.PATH !== undefined)
-                clean.PATH = sandboxPath(home, clean.PATH) ?? clean.PATH
-            mkdirSync(scratch as string, { recursive: true })
+            clean.NIX_CONFIG = NIX_SETTINGS
+            const nix = programOf(cmd, args) === 'nix'
+            // Nix fetches what it builds with; what it then builds has no network of its own.
+            const network = options.network || nix
             const way =
-                options.network ?
+                network ?
                     throughOutside(
                         (options.outside ?? (await outsideOf(ctx))).dir,
                         opts.cwd,
                         cmd,
                         args,
                     )
-                :   { binds: undefined, cmd, args }
-            if (options.network) Object.assign(clean, OUTSIDE_ENV)
+                :   { binds: [], cmd, args }
+            if (network) Object.assign(clean, OUTSIDE_ENV)
+            const known = options.copyOf ?? opts.cwd
+            const vault = vaultOf(known)
+            const { binds, filter } = basics(env.home)
+            const flake = options.handling ? null : flakeOf(env.home, known)
             return ctx.exec(
                 'bwrap',
                 bwrapArgv(way.cmd, way.args, {
                     cwd: opts.cwd,
-                    scratch: scratch as string,
-                    realHome: home,
-                    maintainHome: env.home,
-                    path: clean.PATH,
-                    signIns: signInDirs(process.env),
-                    ...(existsSync(vaultOf(opts.cwd)) ?
-                        { vault: vaultOf(opts.cwd) }
-                    :   {}),
+                    scratch,
+                    tools: toolsOn(process.env, options.programs),
+                    binds: [
+                        ...binds,
+                        ...(options.files ?? []).flatMap((file) => [
+                            '--ro-bind-try',
+                            file,
+                            file,
+                        ]),
+                        ...way.binds,
+                    ],
+                    filter: filter !== undefined,
+                    ...(network ? { from: '/tmp' } : {}),
+                    ...(existsSync(vault) ? { vault, marks: nix } : {}),
                     ...(options.handling ? { handling: options.handling } : {}),
-                    nix: options.nix ?? existsSync(join(opts.cwd, 'flake.nix')),
-                    ...(way.binds ? { binds: way.binds } : {}),
+                    ...(flake ? { flake } : {}),
                 }),
-                { ...opts, env: clean, cleanEnv: true },
+                {
+                    ...opts,
+                    env: clean,
+                    cleanEnv: true,
+                    ...(filter ? { fd3: filter } : {}),
+                },
             )
         },
     }

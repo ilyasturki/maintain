@@ -13,6 +13,7 @@ import { loadGlobalSettings } from '../daemon/global.ts'
 import { syncClone } from '../fix/clone.ts'
 import { isPaused } from '../fix/eligibility.ts'
 import type { FixEnv } from '../fix/env.ts'
+import { prepareFlake } from '../fix/flake.ts'
 import { layStill, layTree } from '../fix/folder.ts'
 import { gitOut, readOwner, stillOf } from '../fix/git.ts'
 import { engineReady } from '../agent/select.ts'
@@ -183,6 +184,7 @@ async function ownErrors(
     const sandbox = await sandboxActive(env)
     const timeout = 5 * 60_000
     await layTree(env, dir, head, 'all')
+    await prepareFlake(env, app, dir, sandbox)
     const still = stillOf(dir)
     const command = await detectProof(env.ctx, still, repo.verify, app.stacks)
     await installDependencies(

@@ -1,5 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
+import type { Ctx } from '../core/ctx.ts'
 import { engineReady } from '../agent/select.ts'
 import { runRecorded } from '../agent/record.ts'
 import { recordEvent } from '../core/events.ts'
@@ -25,7 +26,6 @@ import {
     sandboxActive,
     sandboxRefusal,
     scratchDir,
-    scratchHome,
 } from '../fix/sandbox.ts'
 import { buildDossier } from '../review/dossier.ts'
 import { gitAt } from '../review/grounding.ts'
@@ -40,7 +40,7 @@ import {
     jobPrompt,
 } from './agent.ts'
 import { type CheckFinding, execCheck } from './check.ts'
-import { REPO_JOBS_DIR, type LoadedJob, trustHash } from './load.ts'
+import { REPO_JOBS_DIR, type LoadedJob, ownScripts, trustHash } from './load.ts'
 import { expandArg, sha256 } from './parse.ts'
 import { finishRun, getState, saveState, startRun } from './store.ts'
 import {
@@ -112,14 +112,16 @@ function noneDir(env: FixEnv, app: App): string {
 export const jobScratch = (env: FixEnv, app: App): string =>
     scratchDir(env.home, join(env.home, 'jobs-scratch', app.id))
 
-export function stateDir(env: FixEnv, job: Job, app: App): string {
-    const dir = join(
-        scratchHome(jobScratch(env, app)),
-        'jobs',
-        job.name,
-        app.id,
-    )
-    mkdirSync(dir, { recursive: true })
+// Made by a command of the job's own place: its earlier runs could have put a link on the way.
+export async function openState(
+    run: Ctx,
+    env: FixEnv,
+    job: Job,
+    app: App,
+    cwd: string,
+): Promise<string> {
+    const dir = join(jobScratch(env, app), 'home', 'jobs', job.name, app.id)
+    await run.exec('mkdir', ['-p', dir], { cwd })
     return dir
 }
 
@@ -467,13 +469,14 @@ async function runCheck(
         network: job.network,
         sandbox,
         scratch: jobScratch(env, app),
+        files: ownScripts(env.configDir, argv),
     })
     const outcome = await execCheck(run, job, argv, {
         cwd,
         env: {
             MAINTAIN_JOB: job.name,
             MAINTAIN_APP: app.id,
-            MAINTAIN_STATE: stateDir(env, job, app),
+            MAINTAIN_STATE: await openState(run, env, job, app, cwd),
         },
     })
     let result = outcome

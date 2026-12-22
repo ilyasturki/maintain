@@ -8,7 +8,7 @@ import type { Ctx } from '../core/ctx.ts'
 import { getMeta } from '../core/meta.ts'
 import type { HealthCheck, HealthResponse } from '../api/types.ts'
 import { ConfigError } from '../core/errors.ts'
-import { allowsUnsandboxed, parseGlobalFull } from '../core/policy.ts'
+import { ownerFix, parseGlobalFull } from '../core/policy.ts'
 import { sandboxAvailable } from '../fix/sandbox.ts'
 import { readLock, lockPath } from './lock.ts'
 
@@ -303,7 +303,9 @@ async function sandboxCheck(env: DoctorEnv): Promise<HealthCheck> {
         }
     const allowed =
         env.configDir ?
-            await allowsUnsandboxed(env.ctx, env.configDir).catch(() => false)
+            await ownerFix(env.ctx, env.configDir)
+                .then((fix) => fix.allowUnsandboxed === true)
+                .catch(() => false)
         :   false
     return allowed ?
             {

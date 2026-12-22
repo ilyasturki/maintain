@@ -5,9 +5,9 @@ import type { FixEnv } from '../fix/env.ts'
 import { folderOf } from '../fix/git.ts'
 import { cloneCtx, sandboxActive } from '../fix/sandbox.ts'
 import { execCheck } from './check.ts'
-import { REPO_JOBS_DIR, jobByName, loadJobs } from './load.ts'
+import { REPO_JOBS_DIR, jobByName, loadJobs, ownScripts } from './load.ts'
 import { expandArg } from './parse.ts'
-import { checkRaw, detectorIdOf, jobScratch, stateDir } from './run.ts'
+import { checkRaw, detectorIdOf, jobScratch, openState } from './run.ts'
 import { join } from 'node:path'
 
 export async function detectorsFor(
@@ -33,27 +33,24 @@ export async function detectorsFor(
                 throw new Error(
                     `the job ${name} is not there any more or is not trusted`,
                 )
+            const cwd = folderOf(app.path)
+            const dir =
+                job.source === 'repo' ? join(cwd, REPO_JOBS_DIR) : job.dir
+            const argv = job.run.map((arg) => expandArg(arg, { dir }))
             const run = cloneCtx(env, {
                 network: job.network,
                 sandbox: await sandboxActive(env),
                 scratch: jobScratch(env, app),
+                files: ownScripts(env.configDir, argv),
             })
-            const cwd = folderOf(app.path)
-            const dir =
-                job.source === 'repo' ? join(cwd, REPO_JOBS_DIR) : job.dir
-            const outcome = await execCheck(
-                run,
-                job,
-                job.run.map((arg) => expandArg(arg, { dir })),
-                {
-                    cwd,
-                    env: {
-                        MAINTAIN_JOB: job.name,
-                        MAINTAIN_APP: finding.appId,
-                        MAINTAIN_STATE: stateDir(env, job, app),
-                    },
+            const outcome = await execCheck(run, job, argv, {
+                cwd,
+                env: {
+                    MAINTAIN_JOB: job.name,
+                    MAINTAIN_APP: finding.appId,
+                    MAINTAIN_STATE: await openState(run, env, job, app, cwd),
                 },
-            )
+            })
             if (outcome.status === 'broken') throw new Error(outcome.reason)
             return outcome.status === 'green' ?
                     []

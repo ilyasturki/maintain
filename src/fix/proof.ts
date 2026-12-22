@@ -299,6 +299,9 @@ const IN_FOLDER = 'cd "$0" && exec "$@"'
 export const inFolder = (folder: string, argv: string[]): string[] =>
     folder ? ['sh', '-c', IN_FOLDER, folder, ...argv] : argv
 
+export const programOf = (cmd: string, args: readonly string[]): string =>
+    args[1] === IN_FOLDER ? (args[3] ?? cmd) : cmd
+
 export function displayCommand(argv: string[]): string {
     if (argv[2] === IN_FOLDER) return displayCommand(argv.slice(4))
     return argv[0] === 'sh' && argv[1] === '-c' && argv.length === 3 ?

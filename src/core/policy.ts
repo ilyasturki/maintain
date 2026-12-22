@@ -71,7 +71,12 @@ export type RepoConfig = {
 export type GlobalConfig = {
     policy: Partial<Policy>
     fix: Partial<FixLimits>
+} & OwnerFix
+
+export type OwnerFix = {
     allowUnsandboxed?: boolean
+    // The apps whose code runs with the tools its flake.nix names.
+    flakeApps?: string[]
 }
 
 export function parsePolicyTable(
@@ -194,19 +199,27 @@ function parseFixTable(
     file: string,
     value: unknown,
     global = false,
-): Partial<FixLimits> & { allowUnsandboxed?: boolean } {
+): Partial<FixLimits> & OwnerFix {
     if (!isTable(value)) return fail(file, 'fix', 'a table')
     rejectUnknown(
         file,
         value,
         'fix.',
-        global ? [...FIX_KEYS, 'allowUnsandboxed'] : FIX_KEYS,
+        global ? [...FIX_KEYS, 'allowUnsandboxed', 'flakeApps'] : FIX_KEYS,
     )
-    const out: Partial<FixLimits> & { allowUnsandboxed?: boolean } = {}
+    const out: Partial<FixLimits> & OwnerFix = {}
     if (global && value.allowUnsandboxed !== undefined) {
         if (typeof value.allowUnsandboxed !== 'boolean')
             fail(file, 'fix.allowUnsandboxed', 'true or false')
         out.allowUnsandboxed = value.allowUnsandboxed
+    }
+    if (global && value.flakeApps !== undefined) {
+        if (
+            !Array.isArray(value.flakeApps)
+            || !value.flakeApps.every((id) => typeof id === 'string')
+        )
+            return fail(file, 'fix.flakeApps', 'a list of app names')
+        out.flakeApps = value.flakeApps as string[]
     }
     for (const key of FIX_KEYS) {
         const entry = value[key]
@@ -288,13 +301,14 @@ export function parseGlobalFull(file: string, text: string): GlobalConfig {
         ...(parsed?.allowUnsandboxed === undefined ?
             {}
         :   { allowUnsandboxed: parsed.allowUnsandboxed }),
+        ...(parsed?.flakeApps ? { flakeApps: parsed.flakeApps } : {}),
     }
 }
 
 function fixLimitsOnly(
-    parsed: (Partial<FixLimits> & { allowUnsandboxed?: boolean }) | undefined,
+    parsed: (Partial<FixLimits> & OwnerFix) | undefined,
 ): Partial<FixLimits> {
-    const { allowUnsandboxed: _, ...limits } = parsed ?? {}
+    const { allowUnsandboxed: _, flakeApps: __, ...limits } = parsed ?? {}
     return limits
 }
 
@@ -396,15 +410,13 @@ export async function resolvePolicy(
     }
 }
 
-export async function allowsUnsandboxed(
+export async function ownerFix(
     ctx: Ctx,
     configDirectory: string,
-): Promise<boolean> {
+): Promise<OwnerFix> {
     const file = join(configDirectory, 'config.toml')
     const text = await ctx.readFile(file)
-    return text === null ? false : (
-            parseGlobalFull(file, text).allowUnsandboxed === true
-        )
+    return text === null ? {} : parseGlobalFull(file, text)
 }
 
 export async function resolveFixLimits(

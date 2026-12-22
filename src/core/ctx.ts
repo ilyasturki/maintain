@@ -1,3 +1,4 @@
+import { closeSync, openSync } from 'node:fs'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { lookup } from 'node:dns/promises'
 import { connect, checkServerIdentity } from 'node:tls'
@@ -16,6 +17,8 @@ export type ExecOptions = {
     onLine?: (line: string) => void
     // stdin stays open after `input` until a stdout line satisfies this.
     closeInputOn?: (line: string) => boolean
+    // A file the program finds open for reading as descriptor 3.
+    fd3?: string
 }
 
 export type ExecResult = {
@@ -169,16 +172,19 @@ export function realCtx(
                 tied ?
                     [setpriv, '--pdeathsig', 'KILL', '--', cmd, ...args]
                 :   [cmd, ...args]
+            const fd3 = opts.fd3 ? openSync(opts.fd3, 'r') : null
             const spawn = () =>
                 Bun.spawn(argv, {
                     cwd: opts.cwd,
                     env,
-                    stdin:
+                    stdio: [
                         opts.input === undefined ? 'ignore'
                         : opts.closeInputOn ? 'pipe'
                         : new Blob([opts.input as BlobPart]),
-                    stdout: 'pipe',
-                    stderr: 'pipe',
+                        'pipe',
+                        'pipe',
+                        ...(fd3 === null ? [] : [fd3]),
+                    ],
                     detached: opts.group === true,
                 })
             let proc: ReturnType<typeof spawn>
@@ -194,6 +200,8 @@ export function realCtx(
                         missing: cmd,
                     }
                 throw error
+            } finally {
+                if (fd3 !== null) closeSync(fd3)
             }
             const signal = (name: NodeJS.Signals): void => {
                 try {

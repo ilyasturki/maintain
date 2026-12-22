@@ -267,7 +267,6 @@ export function openHands(
     const ctx = cloneCtx(env, {
         network: true,
         sandbox: true,
-        nix: false,
         ...(options.scratch ? { scratch: options.scratch } : {}),
     })
     const tools = toolsFor(
