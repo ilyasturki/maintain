@@ -359,7 +359,7 @@ The limits of this arrangement:
 - System files that every user of the computer can read stay readable, and so do the toolchain folders listed above.
 - What the code prints is read by the AI, so a hostile app can try to talk it into something. It can then only do what the sandbox allows, and its change still has to pass every check below.
 - Codex still reads your own global `AGENTS.md`.
-- With `allowUnsandboxed = true` and no `bwrap`, the agent gets no shell: only its program's file tools (`Read`, `Edit`, `Write`, `Glob`, `Grep`), limited to the clone, `.git` denied.
+- With `allowUnsandboxed = true` and no `bwrap`, the agent gets no shell: only its program's file tools (`Read`, `Edit`, `Write`, `Glob`, `Grep`), limited to the clone, `.git` denied. A script it writes to show a bug is not run, so that bug counts as not shown. The app's own checks still run on its change, on your machine, with your files readable.
 
 Text from a repository, advisory, pull request or log reaches the agent escaped (tags turned into plain text), capped in length and with secret-looking values redacted. Your own rules for an app are given to it apart from that text, as orders.
 

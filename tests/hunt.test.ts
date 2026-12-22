@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setFreedom, setFocus } from '../src/core/registry.ts'
 import { projectOf } from '../src/api/home.ts'
@@ -15,6 +15,9 @@ import { runReview } from '../src/review/run.ts'
 import { listReviews } from '../src/review/store.ts'
 import type { ReviewItem, ReviewKind } from '../src/review/types.ts'
 import type { Focus, Freedom } from '../src/core/types.ts'
+import { sandboxAvailable } from '../src/fix/sandbox.ts'
+import { realCtx } from '../src/core/ctx.ts'
+import { type Turn, scriptedEngine } from './scripted-engine.ts'
 import { type World, makeWorld, noLicense, proofNames } from './fixkit.ts'
 import { git } from './kit.ts'
 
@@ -31,6 +34,9 @@ process.exit(total([2, 3]) === 5 ? 0 : 3)
 `,
 }
 const DAY = 86_400_000
+const sandboxed = test.skipIf(
+    !(await sandboxAvailable(realCtx({ quiet: true }))),
+)
 
 let world: World | null = null
 afterEach(() => {
@@ -111,86 +117,128 @@ const later = (w: World, days: number) => {
     w.clock.at = new Date(w.clock.at.getTime() + days * DAY)
 }
 
-test('a hunt keeps the bug its script shows, drops the one it disproves, and keeps only the lines of a broken script', async () => {
+async function boxed(freedom: Freedom): Promise<World> {
+    const w = await setup('fix', freedom)
+    w.env.sandbox = undefined
+    w.env.allowUnsandboxed = undefined
+    return w
+}
+
+const write =
+    (content: string): Turn =>
+    async (_, hand) => {
+        await hand('write', { path: 'src/total.ts', content })
+        return {}
+    }
+const repair = write(SUM.replace('price, 1)', 'price, 0)'))
+const comment = write(`${SUM}// looked\n`)
+
+test("without the sandbox the AI's script is not run, whatever the owner allows", async () => {
     const w = await setup('fix')
+    const mark = join(w.home.path, 'ran')
     answer(w, [
-        bug({ check: CHECK }),
         bug({
-            title: 'An empty list shows nothing.',
-            file: 'src/first.ts',
-            quote: "items[0] ?? 'nothing yet'",
-            check: { runtime: 'bun', script: 'process.exit(0)' },
-        }),
-        bug({
-            title: 'The total ignores the currency.',
-            lineStart: 1,
-            lineEnd: 1,
-            quote: 'export const total = (prices: number[])',
-            check: { runtime: 'bun', script: 'import "./missing.ts"' },
+            check: {
+                runtime: 'bun',
+                script: `await Bun.write(${JSON.stringify(mark)}, 'x'); process.exit(3)`,
+            },
         }),
     ])
-    const outcome = await hunt(w, 'bugs')
-    expect(outcome.drops).toEqual({ refuted: 1 })
-    expect(
-        stored(w).map((f) => [f.title, 'check' in JSON.parse(f.evidence)]),
-    ).toEqual([
-        ['The total is one more than the prices add up to.', true],
-        ['The total ignores the currency.', false],
+    await hunt(w, 'bugs')
+    expect(existsSync(mark)).toBe(false)
+    expect(stored(w).map((f) => 'check' in JSON.parse(f.evidence))).toEqual([
+        false,
     ])
 })
 
+sandboxed(
+    'a hunt keeps the bug its script shows, drops the one it disproves, and keeps only the lines of a broken script',
+    async () => {
+        const w = await boxed('ask')
+        answer(w, [
+            bug({ check: CHECK }),
+            bug({
+                title: 'An empty list shows nothing.',
+                file: 'src/first.ts',
+                quote: "items[0] ?? 'nothing yet'",
+                check: { runtime: 'bun', script: 'process.exit(0)' },
+            }),
+            bug({
+                title: 'The total ignores the currency.',
+                lineStart: 1,
+                lineEnd: 1,
+                quote: 'export const total = (prices: number[])',
+                check: { runtime: 'bun', script: 'import "./missing.ts"' },
+            }),
+        ])
+        const outcome = await hunt(w, 'bugs')
+        expect(outcome.drops).toEqual({ refuted: 1 })
+        expect(
+            stored(w).map((f) => [f.title, 'check' in JSON.parse(f.evidence)]),
+        ).toEqual([
+            ['The total is one more than the prices add up to.', true],
+            ['The total ignores the currency.', false],
+        ])
+    },
+)
+
 async function fixed(freedom: Freedom, item: Partial<ReviewItem>) {
-    const w = await setup('fix', freedom)
+    const w = await boxed(freedom)
     answer(w, [item])
     await hunt(w, 'bugs')
-    w.stub.mode(
-        'success',
-        "sed -i 's/sum + price, 1)/sum + price, 0)/' src/total.ts",
-    )
+    w.env.engine = scriptedEngine(repair)
     const id = stored(w)[0]?.id as string
     const result = await attemptFix(w.env, id)
     return { w, id, result }
 }
 
-test('a bug whose script fails before the change and passes after it goes online alone', async () => {
-    const { w, id, result } = await fixed('small', bug({ check: CHECK }))
-    expect(result.status).toBe('merged')
-    expect(proofNames(w.db, id).map((p) => p.name)).toContain('gate:bug')
-    expect(w.online('src/total.ts')).toContain('sum + price, 0)')
-    expect(
-        git(w.repo.remotePath as string, 'ls-tree', '--name-only', 'main'),
-    ).not.toContain('.bug-check')
-})
+sandboxed(
+    'a bug whose script fails before the change and passes after it goes online alone',
+    async () => {
+        const { w, id, result } = await fixed('small', bug({ check: CHECK }))
+        expect(result.status).toBe('merged')
+        expect(proofNames(w.db, id).map((p) => p.name)).toContain('gate:bug')
+        expect(w.online('src/total.ts')).toContain('sum + price, 0)')
+        expect(
+            git(w.repo.remotePath as string, 'ls-tree', '--name-only', 'main'),
+        ).not.toContain('.bug-check')
+    },
+)
 
-test('the same bug waits for the owner under ask, and without a script under any freedom', async () => {
-    const asked = await fixed('ask', bug({ check: CHECK }))
-    expect(asked.result.status).toBe('proposed')
-    asked.w.cleanup()
-    const unproven = await fixed('everything', bug())
-    expect(unproven.result.status).toBe('proposed')
-    expect(unproven.result.reason).toContain('never merged without the owner')
-})
+sandboxed(
+    'the same bug waits for the owner under ask, and without a script under any freedom',
+    async () => {
+        const asked = await fixed('ask', bug({ check: CHECK }))
+        expect(asked.result.status).toBe('proposed')
+        asked.w.cleanup()
+        const unproven = await fixed('everything', bug())
+        expect(unproven.result.status).toBe('proposed')
+        expect(unproven.result.reason).toContain(
+            'never merged without the owner',
+        )
+    },
+)
 
-test('a change that leaves the bug goes back to the AI, which can still repair it', async () => {
-    const w = await setup('fix', 'small')
+sandboxed(
+    'a change that leaves the bug goes back to the AI, which can still repair it',
+    async () => {
+        const w = await boxed('small')
+        answer(w, [bug({ check: CHECK })])
+        await hunt(w, 'bugs')
+        w.env.engine = scriptedEngine(comment, repair)
+        const id = stored(w)[0]?.id as string
+        expect((await attemptFix(w.env, id)).status).toBe('merged')
+        const proofs = proofNames(w.db, id).map((p) => p.name)
+        expect(proofs).toContain('try-again')
+        expect(proofs.filter((name) => name === 'gate:bug')).toHaveLength(1)
+    },
+)
+
+sandboxed('a change that leaves the bug is thrown away', async () => {
+    const w = await boxed('small')
     answer(w, [bug({ check: CHECK })])
     await hunt(w, 'bugs')
-    w.stub.mode(
-        'success',
-        "if grep -q looked src/total.ts; then sed -i 's/price, 1)/price, 0)/' src/total.ts; else echo '// looked' >> src/total.ts; fi",
-    )
-    const id = stored(w)[0]?.id as string
-    expect((await attemptFix(w.env, id)).status).toBe('merged')
-    const proofs = proofNames(w.db, id).map((p) => p.name)
-    expect(proofs).toContain('try-again')
-    expect(proofs.filter((name) => name === 'gate:bug')).toHaveLength(1)
-})
-
-test('a change that leaves the bug is thrown away', async () => {
-    const w = await setup('fix', 'small')
-    answer(w, [bug({ check: CHECK })])
-    await hunt(w, 'bugs')
-    w.stub.mode('success', 'echo "// looked" >> src/total.ts')
+    w.env.engine = scriptedEngine(comment)
     const result = await attemptFix(w.env, stored(w)[0]?.id as string)
     expect(result.status).toBe('failed_gate')
     expect(result.reason).toContain('the bug is still there')
