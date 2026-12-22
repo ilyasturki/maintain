@@ -3,6 +3,7 @@
 </script>
 
 <script lang="ts">
+    import type { Change } from '../../../src/api/product.ts'
     import Poster from './Poster.svelte'
 
     type Props = {
@@ -13,6 +14,7 @@
         shape?: number | undefined
         alt?: string
         pane?: string | undefined
+        spot?: Change['spot']
     }
     let {
         name,
@@ -22,6 +24,7 @@
         shape = $bindable(),
         alt = '',
         pane,
+        spot = null,
     }: Props = $props()
 
     let broken = $state<string | null>(null)
@@ -35,11 +38,16 @@
     style:view-transition-name={pane}
 >
     <span class="hole">
-        <span class="pane" style:aspect-ratio={shape}>
+        <span class="pane" style:aspect-ratio={spot?.ratio ?? shape}>
             {#if pictured}
                 <img
                     src={picture}
                     {alt}
+                    class:close={spot}
+                    style:width={spot && `${100 / spot.width}%`}
+                    style:height={spot && `${100 / spot.height}%`}
+                    style:left={spot && `${(-100 * spot.x) / spot.width}%`}
+                    style:top={spot && `${(-100 * spot.y) / spot.height}%`}
                     draggable="false"
                     onload={(event) => {
                         const img = event.currentTarget as HTMLImageElement
@@ -100,6 +108,10 @@
         height: 100%;
         object-fit: cover;
         object-position: top;
+    }
+    img.close {
+        inset: auto;
+        object-fit: fill;
     }
     .veil {
         position: absolute;

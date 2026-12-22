@@ -15,9 +15,9 @@ import type { Next } from '../fix/eligibility.ts'
 import { nextCandidates } from '../fix/queue.ts'
 import {
     costShareOf,
+    isChecked,
     failureFor,
     isIdea,
-    pictureUrl,
     shownState,
     summaryOf,
     toQuestion,
@@ -45,6 +45,7 @@ import type {
     StoppedBecause,
 } from './product.ts'
 import type { QueryEnv } from './queries.ts'
+import { pictureUrl } from './pictures.ts'
 import { NO_SCANNER, noScanner, purposeWords, whatOf } from './sentences.ts'
 import { settingsOf } from '../fix/settings.ts'
 import { startState } from '../fix/starts.ts'
@@ -172,6 +173,7 @@ function needsYouOf(
                         shownState(env, finding),
                         outlook,
                     ),
+                    checked: type === 'ready' && isChecked(env.db, finding.id),
                     costShare: costShareOf(env.db, finding.id),
                 },
             ]

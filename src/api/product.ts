@@ -98,6 +98,7 @@ export type NeedsYou = {
     since: Iso
     question: Question | null
     failure: Failure | null
+    checked: boolean
     costShare: number | null
 }
 
@@ -179,7 +180,7 @@ export type Technical = {
     link: string | null
     commit: string | null
     files: { path: string; added: number; removed: number }[]
-    checks: { name: string; ok: boolean; detail: string }[]
+    checks: { name: string; result: 'passed' | 'failed' | 'not run' }[]
     error: string | null
     runs: AgentRun[]
 }
@@ -187,13 +188,22 @@ export type Technical = {
 export type Change = ChangeSummary & {
     step: Step | null
     stepStartedAt: Iso | null
-    checks: string[]
+    // What was checked, in a sentence or two; null when nothing could be.
+    proof: string | null
     // One sentence when the app could not be opened with this change in it.
     notOpened: string | null
     // One sentence when something in the app tried to give the AI orders.
     warning: string | null
     before: string | null
     after: string | null
+    // The small part of the page the change touched, as shares of the picture; null when it is not small.
+    spot: {
+        x: number
+        y: number
+        width: number
+        height: number
+        ratio: number
+    } | null
     // An estimate, in percent of the week's allowance; null when it cannot be told.
     costShare: number | null
     costUsd: number | null

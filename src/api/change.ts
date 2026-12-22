@@ -22,11 +22,13 @@ import { nextCandidates } from '../fix/queue.ts'
 import { ended } from './headline.ts'
 import { type Outlook, holdWords, loadOutlook, whenIn } from './outlook.ts'
 import type { Change, ChangeSummary, Failure, Question } from './product.ts'
+import { seenOf } from './pictures.ts'
 import type { QueryEnv } from './queries.ts'
 import {
-    checksOf,
+    checkName,
     deliveryOf,
     failureOf,
+    proofOf,
     purposeWords,
     whatOf,
     whyOf,
@@ -82,9 +84,6 @@ export const isIdea = (finding: Finding, change: ChangeRow): boolean =>
     && finding.intent === null
     && finding.attempts === 0
     && change.acceptedAt === null
-
-export const pictureUrl = (name: string | null | undefined): string | null =>
-    name ? `/api/pictures/${encodeURIComponent(name)}` : null
 
 export const toQuestion = (row: QuestionRow | null): Question | null =>
     row && {
@@ -208,6 +207,9 @@ export function summaryOf(
     }
 }
 
+export const isChecked = (db: Db, id: string): boolean =>
+    proofOf(listAttempts(db, id).at(-1)?.proofs ?? [], false) !== null
+
 const sum = (values: (number | null)[]): number | null => {
     const known = values.filter((value) => value !== null)
     return known.length > 0 ? known.reduce((a, b) => a + b, 0) : null
@@ -242,15 +244,13 @@ export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
     const last = attempts.at(-1) ?? null
     const runs = agentRunsOf(db, id)
     const moving = !['planned', 'failed', 'tried'].includes(summary.state)
+    const seen = seenOf(env.home, change.beforePicture, change.afterPicture)
     const proven = ['merged', 'proposed'].includes(last?.outcome ?? '')
     return {
         ...summary,
         step: moving ? change.step : null,
         stepStartedAt: moving ? change.stepStartedAt : null,
-        checks:
-            last && (proven || summary.state === 'working') ?
-                checksOf(last.proofs)
-            :   [],
+        proof: proven && last ? proofOf(last.proofs, seen.same) : null,
         notOpened:
             (proven
                 && last?.proofs.find((proof) => proof.name === 'start:unopened')
@@ -264,8 +264,9 @@ export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
             ) ?
                 PLANTED
             :   null,
-        before: pictureUrl(change.beforePicture),
-        after: pictureUrl(change.afterPicture),
+        before: seen.before,
+        after: seen.after,
+        spot: seen.spot,
         costShare: sum(runs.map((run) => run.weekShare)),
         costUsd:
             sum(runs.map((run) => run.costUsd))
@@ -284,10 +285,12 @@ export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
             link: finding.prUrl,
             commit: finding.mergedSha,
             files: last?.diff?.files ?? [],
-            checks: (last?.proofs ?? []).map(({ name, ok, detail }) => ({
-                name,
-                ok,
-                detail,
+            checks: (last?.proofs ?? []).map((proof) => ({
+                name: checkName(proof),
+                result:
+                    proof.level === 'not-run' ? 'not run'
+                    : proof.ok ? 'passed'
+                    : 'failed',
             })),
             error: last?.error ?? null,
             runs: runs.map((run) => ({

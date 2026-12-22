@@ -34,11 +34,6 @@ export function lasting(iso: string, now: number): string {
 export const capital = (text: string): string =>
     text.charAt(0).toUpperCase() + text.slice(1)
 
-export const small = (text: string): string =>
-    /^[A-Z][a-z' ]/.test(text) ?
-        text.charAt(0).toLowerCase() + text.slice(1)
-    :   text
-
 export const stop = (text: string): string =>
     /[.!?…]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`
 

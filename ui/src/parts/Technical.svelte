@@ -26,8 +26,10 @@
         {/if}
         {#if tech.files.length > 0}
             <p>
-                {count(tech.files.length, 'file')} changed, {total('added')} lines
-                added,
+                {count(tech.files.length, 'file')} changed, {count(
+                    total('added'),
+                    'line',
+                )} added,
                 {total('removed')} removed
             </p>
             <ul>
@@ -44,7 +46,7 @@
                 {#each tech.checks as check, i (i)}
                     <li>
                         <span>{check.name}</span><span>
-                            {check.ok ? 'passed' : 'failed'}
+                            {check.result}
                         </span>
                     </li>
                 {/each}

@@ -52,7 +52,8 @@
         {#if need.type === 'question'}
             {stop(need.question?.text ?? need.what)}
         {:else if need.type === 'ready'}
-            {stop(need.what)} Checked, ready for your yes.
+            {stop(need.what)}
+            {need.checked ? 'Checked, ready' : 'Ready'} for your yes.
         {:else if need.type === 'idea'}
             {stop(need.what)}
             {bare ? stop(need.why) : 'An idea, waiting for your yes.'}

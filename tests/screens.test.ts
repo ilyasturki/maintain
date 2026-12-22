@@ -4,7 +4,7 @@ import type { Ai } from '../src/api/product.ts'
 import { whenOf } from '../src/api/when.ts'
 import { outage, visit } from '../ui/src/lib/headline.ts'
 import { posterOf } from '../ui/src/lib/poster.ts'
-import { at, day, lasting, needing, small, stop } from '../ui/src/lib/words.ts'
+import { at, day, lasting, needing, stop } from '../ui/src/lib/words.ts'
 
 const NOW = new Date(2026, 2, 11, 12, 0).getTime()
 const from = (days: number, hours = 0): string =>
@@ -141,8 +141,6 @@ test('sentences are put together without a double stop or a lost capital', () =>
     ])
     expect(stop('Is it done?')).toBe('Is it done?')
     expect(stop('Done ')).toBe('Done.')
-    expect(small('The app installs')).toBe('the app installs')
-    expect(small('PDF export works')).toBe('PDF export works')
 })
 
 test('an app without a picture keeps its own window, whatever its name', () => {

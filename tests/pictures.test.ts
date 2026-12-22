@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { changeOf } from '../src/api/change.ts'
 import { createRequest, getChange } from '../src/core/changes.ts'
 import { realCtx } from '../src/core/ctx.ts'
 import { listApps } from '../src/core/registry.ts'
@@ -120,11 +121,15 @@ sandboxed(
         expect(seen(w, code.afterPicture)).toBe('<h1>Shop</h1>\nserved')
 
         const unseen = await build(w, edit('notes.txt', 'nothing to see\n'))
-        expect(getChange(w.db, unseen)).toMatchObject({
-            beforePicture: null,
-            afterPicture: null,
-            failure: null,
-        })
+        const same = getChange(w.db, unseen)
+        expect(same.afterPicture).not.toBeNull()
+        expect(same.beforePicture).toBe(same.afterPicture)
+        const shown = await changeOf(
+            { ...w.env, version: '', configDir: w.env.configDir },
+            unseen,
+        )
+        expect([shown.before, shown.after]).toEqual([null, null])
+        expect(shown.proof).toEndWith('Nothing you can see has changed.')
 
         w.env.browser = null
         const blind = await build(w, edit('page.html', '<h1>Blind</h1>\n'))

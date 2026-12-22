@@ -31,6 +31,20 @@ const WHY: Record<Lane, string> = {
     other: 'It makes the app more reliable.',
 }
 
+// A change is named by what it does; these are found under the name of the problem.
+const REPAIR: Record<string, string> = {
+    'ci/missing': 'Check the app each time it changes',
+    'ci/red': 'Repair the checks of the app',
+    'ci/update-branch-red': 'Make automatic updates work again',
+    'ci/deprecated-runtime': 'Keep the checks of the app running',
+    'deps/lockfile-missing': 'Record the exact versions the app uses',
+    'deps/lockfile-drift': 'Bring the recorded versions up to date',
+    'deps/nix-hash-stale': 'Make the app build again',
+    'deps/flake-input-stale': 'Renew the tools the app is built with',
+    'deps/runtime-eol': 'Move the app to a version that gets security repairs',
+    'security/workflow-risk': 'Fix the version of the outside tools it uses',
+}
+
 const NO_CHECKS =
     'Without them, a change that breaks the app is only noticed by the people using it.'
 
@@ -43,6 +57,8 @@ export function whatOf(finding: Finding, change: ChangeRow): string {
         return finding.title
     if (change.what) return change.what
     if (change.asked) return finding.title
+    const repair = REPAIR[finding.detector]
+    if (repair && !['none', 'manual'].includes(finding.fix)) return repair
     return isPlain(finding.title) ? finding.title : WHAT[laneOf(finding)]
 }
 
@@ -154,34 +170,53 @@ const passedCount = (detail: string): number | null => {
     return found ? Number(found[1] ?? found[2]) : null
 }
 
-function checkWords(proof: Proof): string | null {
-    if (proof.name === 'install') return 'The app installs'
-    if (proof.name === 'gate:proof') {
-        const count = passedCount(proof.detail)
-        return (
-            count === null ? "The app's own checks passed"
-            : count === 1 ? '1 check passed'
-            : `${count} checks passed`
-        )
-    }
-    if (proof.name === 'gate:bug') return 'The bug no longer happens'
-    if (proof.name === 'gate:start')
-        return 'The app installs, builds and starts, and its page opens'
-    if (proof.name === 'gate:rules') return 'Your rules are respected'
-    if (proof.name === 'gate:no-secret') return 'No password was left inside'
-    if (proof.name === 'gate:detector-clean')
-        return /has no detector/.test(proof.detail) ? null : (
-                'The problem is gone'
-            )
-    if (proof.name === 'gate:no-new-findings') return 'No new problem appeared'
-    return null
+const CHECK: Record<string, string> = {
+    install: 'The app installs',
+    'gate:proof': "The app's own checks",
+    'gate:bug': 'The bug no longer happens',
+    'gate:start': 'The app installs, builds and starts, and its page opens',
+    'gate:rules': 'Your rules are respected',
+    'gate:no-secret': 'No password was left inside',
+    'gate:detector-clean': 'The problem is gone',
+    'gate:no-new-findings': 'No new problem appeared',
 }
 
-export function checksOf(proofs: Proof[]): string[] {
-    const words = proofs
-        .filter((p) => p.ok && p.level !== 'not-run')
-        .flatMap((p) => checkWords(p) ?? [])
-    return [...new Set(words)]
+export const checkName = (proof: Proof): string =>
+    CHECK[proof.name] ?? proof.name
+
+export function proofOf(proofs: Proof[], same: boolean): string | null {
+    const passed = new Map(
+        proofs
+            .filter((proof) => proof.ok && proof.level !== 'not-run')
+            .map((proof) => [proof.name, proof.detail]),
+    )
+    const own = passed.get('gate:proof')
+    const count = own === undefined ? null : passedCount(own)
+    const checks =
+        own === undefined ? null
+        : count === null ? 'own checks pass'
+        : count === 1 ? 'one check passes'
+        : `${count} checks pass`
+    const app =
+        passed.has('gate:start') ?
+            `the app opens${checks ? ` and its ${checks}` : ''}`
+        : checks ? `the app's ${checks}`
+        : passed.has('install') ? 'the app installs'
+        : null
+    const gone =
+        passed.has('gate:bug') ? 'the bug no longer happens'
+        : (
+            passed.has('gate:detector-clean')
+            && !/has no detector/.test(passed.get('gate:detector-clean') ?? '')
+        ) ?
+            'the problem is gone'
+        :   null
+    const told = [gone, app]
+        .filter((part) => part !== null)
+        .join(app?.includes(' and ') ? ', ' : ' and ')
+    if (!told) return null
+    const sentence = `${told.charAt(0).toUpperCase()}${told.slice(1)}.`
+    return same ? `${sentence} Nothing you can see has changed.` : sentence
 }
 
 const PURPOSE: Record<string, string> = {

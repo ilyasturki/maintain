@@ -108,7 +108,9 @@ test('a newcomer goes from nothing to an undone change, first run by keyboard al
         change: { what: 'A list of what to water today' },
         attempts: [{ how: 'agent', outcome: 'proposed', proofs: passed(7) }],
     })
-    await expect(page.getByText(/^Proven: .*7 checks passed/)).toBeVisible()
+    await expect(
+        page.getByText('The app opens and its 7 checks pass.'),
+    ).toBeVisible()
     await page.getByRole('button', { name: 'Put it online' }).click()
     await expect(page.getByText('Going online.')).toBeVisible()
 

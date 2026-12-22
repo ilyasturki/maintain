@@ -4,10 +4,14 @@ import { join } from 'node:path'
 import type { EngineStatus } from '../src/agent/engine.ts'
 import type { Change, Home, Plan, Project, Setup } from '../src/api/product.ts'
 import { startAgentRun } from '../src/agent/record.ts'
-import { isPlain } from '../src/api/sentences.ts'
+import { isPlain, proofOf } from '../src/api/sentences.ts'
 import { startServer } from '../src/api/server.ts'
 import { recordAllowance } from '../src/core/allowance.ts'
-import { insertAttempt, updateAttempt } from '../src/core/attempts.ts'
+import {
+    type Proof,
+    insertAttempt,
+    updateAttempt,
+} from '../src/core/attempts.ts'
 import {
     askQuestion,
     createRequest,
@@ -355,7 +359,7 @@ test('a change: its step, checks, cost and what can be done', async () => {
         projectId: 'lunchbox',
         kind: 'update',
         state: 'working',
-        checks: ['42 checks passed'],
+        proof: null,
         step: 'checking',
         stepStartedAt: NOW.toISOString(),
         costShare: null,
@@ -800,4 +804,33 @@ test('a title typed by the owner stays while the work is done', async () => {
     db.query("UPDATE changes SET what = 'Search across menus'").run()
     db.query("UPDATE findings SET state = 'fixing' WHERE id = ?").run(id)
     expect((await get<Change>(`/changes/${id}`)).what).toBe('Add a search box')
+})
+
+const proof = (name: string, detail = '', level?: 'not-run'): Proof => ({
+    name,
+    ok: true,
+    detail,
+    durationMs: 1,
+    ...(level ? { level } : {}),
+})
+
+test('the proof of a change says first what matters to its user', () => {
+    const opens = proof('gate:start')
+    const checks = proof('gate:proof', 'exit 0, 12 tests pass (baseline 12)')
+    const rules = proof('gate:rules')
+    expect(proofOf([rules, checks, opens], false)).toBe(
+        'The app opens and its 12 checks pass.',
+    )
+    expect(proofOf([proof('gate:bug'), checks, opens], true)).toBe(
+        'The bug no longer happens, the app opens and its 12 checks pass. Nothing you can see has changed.',
+    )
+    expect(proofOf([proof('gate:proof', '1 tests pass')], false)).toBe(
+        "The app's one check passes.",
+    )
+    expect(proofOf([proof('gate:proof', 'exit 0')], false)).toBe(
+        "The app's own checks pass.",
+    )
+    expect(
+        proofOf([proof('gate:proof', '', 'not-run'), rules], true),
+    ).toBeNull()
 })

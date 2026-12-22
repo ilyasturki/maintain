@@ -8,7 +8,6 @@ import {
     writeFileSync,
 } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { crc32, deflateSync } from 'node:zlib'
 import { type Page, test as base, expect } from '@playwright/test'
 import {
     type Home,
@@ -19,6 +18,7 @@ import {
     makeRepo,
     seed,
 } from '../tests/kit.ts'
+import { type Color, drawn } from '../tests/drawn.ts'
 import type { SeedApp, SeedFinding, SeedMove, SeedSpec } from '../tests/seed.ts'
 
 const root = resolve(import.meta.dirname, '..')
@@ -204,40 +204,32 @@ export function onGithub(served: Served, name: string): void {
     )
 }
 
-function chunk(type: string, data: Buffer): Buffer {
-    const body = Buffer.concat([Buffer.from(type), data])
-    const size = Buffer.alloc(4)
-    size.writeUInt32BE(data.length)
-    const sum = Buffer.alloc(4)
-    sum.writeUInt32BE(crc32(body))
-    return Buffer.concat([size, body, sum])
-}
+const band = (color: Color) =>
+    drawn([{ x: 0, y: 0, width: 640, height: 60, color }])
 
-// A white page with a coloured band on top, drawn here so that no picture has to live in the tree.
-function drawnPage(rgb: [number, number, number]): Buffer {
-    const [width, height] = [640, 400]
-    const rows = Buffer.alloc((width * 3 + 1) * height, 0xff)
-    for (let y = 0; y < height; y++) {
-        const at = y * (width * 3 + 1)
-        rows[at] = 0
-        if (y >= 60) continue
-        for (let x = 0; x < width; x++) rows.set(rgb, at + 1 + x * 3)
-    }
-    const head = Buffer.alloc(13)
-    head.writeUInt32BE(width, 0)
-    head.writeUInt32BE(height, 4)
-    head.set([8, 2, 0, 0, 0], 8)
-    return Buffer.concat([
-        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-        chunk('IHDR', head),
-        chunk('IDAT', deflateSync(rows)),
-        chunk('IEND', Buffer.alloc(0)),
-    ])
-}
+const TEXT = { x: 100, y: 320, width: 420, height: 14 }
+const shopPage = (label: Color, width: number) =>
+    drawn(
+        [
+            { x: 0, y: 0, width: 1280, height: 56, color: [32, 82, 122] },
+            { ...TEXT, y: 140, width: 700, height: 30, color: [40, 44, 52] },
+            ...[0, 1, 2, 3, 4].map((n) => ({
+                ...TEXT,
+                y: 240 + n * 40,
+                width: 900 - n * 90,
+                color: [190, 195, 202] as Color,
+            })),
+            { x: 900, y: 600, width, height: 40, color: label },
+        ],
+        1280,
+        800,
+    )
 
-const DRAWN: Record<string, [number, number, number]> = {
-    'before.png': [32, 82, 122],
-    'after.png': [40, 122, 82],
+const DRAWN: Record<string, Buffer> = {
+    'before.png': band([32, 82, 122]),
+    'after.png': band([40, 122, 82]),
+    'small-before.png': shopPage([205, 210, 216], 120),
+    'small-after.png': shopPage([40, 122, 82], 170),
 }
 
 export type World = Omit<SeedSpec, 'findings'> & {
@@ -286,8 +278,8 @@ export async function serve(world: World = {}): Promise<Served> {
     })
     const pictures = join(state, 'pictures')
     mkdirSync(pictures, { recursive: true })
-    for (const [name, rgb] of Object.entries(DRAWN))
-        writeFileSync(join(pictures, name), drawnPage(rgb))
+    for (const [name, bytes] of Object.entries(DRAWN))
+        writeFileSync(join(pictures, name), bytes)
     for (const [name, from] of Object.entries(world.pictures ?? {}))
         copyFileSync(from, join(pictures, name))
     if (running) holdDaemon(state)
@@ -352,6 +344,12 @@ export const passed = (tests: number) => [
         ok: true,
         detail: `${tests} tests pass`,
         durationMs: 4000,
+    },
+    {
+        name: 'gate:start',
+        ok: true,
+        detail: 'the app starts',
+        durationMs: 3000,
     },
     {
         name: 'gate:no-secret',

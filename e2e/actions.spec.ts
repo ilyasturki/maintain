@@ -360,6 +360,59 @@ test('a change shows its pictures large and its technical details closed', async
     await expect(sheet(page)).toHaveCount(0)
 })
 
+test('a small change opens on its part, the whole page one tap away', async ({
+    page,
+    start,
+}) => {
+    const change = {
+        ...FINDINGS.ready.change,
+        beforePicture: 'small-before.png',
+        afterPicture: 'small-after.png',
+    }
+    const served = await start(
+        house({
+            findings: {
+                seen: { ...FINDINGS.ready, change },
+                same: {
+                    ...FINDINGS.ready,
+                    title: 'Tidy the code',
+                    change: { ...change, afterPicture: 'small-before.png' },
+                },
+            },
+        }),
+    )
+    await page.goto(`${served.url}/#/changes/${served.ids.seen}`)
+    const picture = page.getByRole('img', { name: /after this change$/ })
+    await expect
+        .poll(async () => {
+            const box = await picture.boundingBox()
+            return (box?.width ?? 0) > 1000
+        })
+        .toBe(true)
+    const pane = page.getByRole('button', { name: /this change After$/ })
+    const [shown, whole] = [
+        await pane.boundingBox(),
+        await picture.boundingBox(),
+    ]
+    const button = {
+        x: (whole?.x ?? 0) + ((whole?.width ?? 0) * 960) / 1280,
+        y: (whole?.y ?? 0) + ((whole?.height ?? 0) * 620) / 800,
+    }
+    expect(button.x).toBeGreaterThan(shown?.x ?? 0)
+    expect(button.x).toBeLessThan((shown?.x ?? 0) + (shown?.width ?? 0))
+    expect(button.y).toBeGreaterThan(shown?.y ?? 0)
+    expect(button.y).toBeLessThan((shown?.y ?? 0) + (shown?.height ?? 0))
+    await noSideways(page)
+    await pane.click()
+    await expect(sheet(page).getByRole('img')).toHaveCount(2)
+
+    await page.goto(`${served.url}/#/changes/${served.ids.same}`)
+    await expect(
+        page.getByText('Nothing you can see has changed.'),
+    ).toBeVisible()
+    await expect(page.getByText('Before', { exact: true })).toHaveCount(0)
+})
+
 test('a setting an app lacks is given on its page, then changed or removed', async ({
     page,
     start,

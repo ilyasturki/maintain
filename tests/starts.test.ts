@@ -89,9 +89,7 @@ sandboxed(
             'proposed',
         )
         const change = await changeOf(api(w), finding!.id)
-        expect(change.checks).toContain(
-            'The app installs, builds and starts, and its page opens',
-        )
+        expect(change.proof).toContain('the app opens')
         setIntent(w.db, finding!.id, 'approve', {
             actor: 'user',
             now: w.clock.at,

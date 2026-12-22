@@ -9,7 +9,6 @@
         lasting,
         moment,
         since,
-        small,
         stop,
     } from '../lib/words.ts'
     import Back from '../parts/Back.svelte'
@@ -81,7 +80,6 @@
             STEPS.filter((step) => step.id !== 'waiting')
         :   STEPS,
     )
-    let proven = $derived((change?.checks ?? []).map(small).join(', '))
     let headline = $derived.by((): string => {
         if (!change || (store.lost && (moving || change.state === 'planned')))
             return ''
@@ -130,13 +128,14 @@
                 <p class="why q">{change.why}</p>
             </div>
             {#if pair}
-                <div class="pair">
+                <div class="pair" class:close={change.spot}>
                     {#each views as { label, picture } (label)}
                         <button onclick={() => openSheet('pictures')}>
                             <Glass
                                 {name}
                                 picture={picture ?? null}
                                 bind:shape
+                                spot={change.spot}
                                 look="bright"
                                 alt="{name}, {label.toLowerCase()} this change"
                             />
@@ -159,9 +158,8 @@
             <div class="verdict" data-state={change.state}>
                 {#if change.state === 'ready'}
                     <p class="proof">
-                        {proven ?
-                            `Proven: ${proven}.`
-                        :   'No check could prove this one, so look at it before you say yes.'}
+                        {change.proof
+                            ?? 'No check could prove this one, so look at it before you say yes.'}
                     </p>
                 {:else if change.state === 'working'}
                     <ol class="steps">
@@ -215,12 +213,12 @@
                     {:else if change.delivery?.note}
                         <p class="q">{stop(change.delivery.note)}</p>
                     {/if}
-                    {#if change.state === 'online' && (change.delivery || proven)}
+                    {#if change.state === 'online' && (change.delivery || change.proof)}
                         <p class="q small">
                             {change.delivery ?
                                 `${capital(moment(change.delivery.at, store.now))}.`
                             :   ''}
-                            {proven ? `Proven: ${proven}.` : ''}
+                            {change.proof ?? ''}
                         </p>
                     {/if}
                 {/if}
@@ -448,6 +446,11 @@
         width: 100%;
         border-radius: 2px;
         box-shadow: 0 0 0 1px var(--line);
+    }
+    @media (max-width: 999px) {
+        .close {
+            grid-template-columns: minmax(0, 1fr);
+        }
     }
     figcaption {
         padding-top: 8px;

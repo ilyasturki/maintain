@@ -54,12 +54,13 @@ export async function keepPictures(
             await goTo(change.branch)
         }
     }
-    if (before?.picture?.equals(after)) return
-    patchChange(env.db, change.id, {
-        beforePicture:
-            before?.picture ? keepPicture(env.home, before.picture) : null,
-        afterPicture: keepPicture(env.home, after),
-    })
+    const afterPicture = keepPicture(env.home, after)
+    // One name on both sides says that nothing visible changed.
+    const beforePicture =
+        before?.picture?.equals(after) ? afterPicture
+        : before?.picture ? keepPicture(env.home, before.picture)
+        : null
+    patchChange(env.db, change.id, { beforePicture, afterPicture })
 }
 
 function prune(env: FixEnv): void {
