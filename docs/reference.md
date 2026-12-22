@@ -38,7 +38,7 @@ Each app has one mode, stored by the tool (never in your repositories), and `mai
 | `propose`  | prepares a fix and opens a branch or pull request, and waits for `maintain approve`              |
 | `auto`     | merges alone what a safe recipe changed, with a strong proof and green checks; proposes the rest |
 
-Set it with `maintain mode [<app>… | --all | --tier <tier>] <report|propose|auto>`, or on the app's page in the web app, for example `maintain mode --tier side propose`. Tiers: `prod` (something people use: nothing merges without you unless you say so), `side` (a project of yours) and `archived` (only security is watched).
+Set it with `maintain mode [<app>… | --all | --tier <tier>] <report|propose|auto>`, for example `maintain mode --tier side propose`. Tiers: `prod` (something people use: nothing merges without you unless you say so), `side` (a project of yours) and `archived` (only security is watched).
 
 What a repository's own `.maintain.toml` may change is in [What a repository may set](#what-a-repository-may-set): it can lower a mode, never raise it.
 
@@ -591,7 +591,7 @@ minReleaseAgeDays = 5
 
 ### The API
 
-`maintain start` answers JSON under `/api`: `GET /status`, `/apps`, `/apps/:id`, `/findings` (filters `app`, `state`, `watcher`, `severity`), `/findings/:id`, `/events`; `POST /findings/:id/{dismiss,reopen,approve,reject,undo,fix}`, `/apps/:id/{pause,resume,mode,tier}`, `/pause`, `/resume`; `GET /findings/:id/diff` serves the real unified diff of a proposed fix per file. Approve, reject, undo and fix run at once when no daemon is running and queue for the next pass when one is; the answer is `{finding, outcome}`.
+`maintain start` answers JSON under `/api`: `GET /home`, `/projects/:id`, `/changes/:id`, `/changes/:id/runs/:run`, `/setup`, `/ai`, `/repositories`, `/pictures/:name`, `/idle`, `/export`, and the event streams `/live` and `/changes/:id/live`; `POST` routes do what a button of the web app does. Their shapes are the types of `src/api/product.ts` (`GetRoutes`, `PostRoutes`).
 A POST needs the header `x-maintain: 1` and an `Origin` that matches the host, so another site open in the browser cannot trigger one.
 A request whose `Host` is not loopback is refused while the server is bound to loopback, which stops DNS rebinding.
 Errors are `{ "error": "..." }` with 400, 403, 404 or 409.
