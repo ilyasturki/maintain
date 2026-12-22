@@ -217,6 +217,21 @@ test('a busy machine delays the scans, says so, and still does what was asked', 
     await until('the scans run anyway', () => (scans() as { n: number }).n > 0)
 }, 30_000)
 
+test('work now looks again, at what was only planned for later too', async () => {
+    const b = await bench({ started: false })
+    const runs = (): number =>
+        b.world.db
+            .query<{ n: number }, []>('SELECT count(*) AS n FROM runs')
+            .get()?.n ?? 0
+    await until('both were looked at', () => runs() > 0)
+    await Bun.sleep(200)
+    const before = runs()
+    await Bun.sleep(100)
+    expect(runs()).toBe(before)
+    b.runner.workNow()
+    await until('both are looked at again', () => runs() === before * 2)
+}, 30_000)
+
 test('an app with no job chosen is never worked on', async () => {
     const b = await bench({ started: false })
     await until('both were looked at', () =>

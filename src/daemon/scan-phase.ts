@@ -168,7 +168,7 @@ export async function dueRows(
 
 export const scanPhase: Phase = {
     name: 'scan',
-    async run({ db, ctx, home, configDir, detectors, stop }) {
+    async run({ db, ctx, home, configDir, detectors, stop, lookNow }) {
         const global = await loadGlobalSettings(ctx, configDir)
         const did: string[] = []
         const guarded = withoutNix({ ...ctx, configDir, scheduled: true })
@@ -185,7 +185,7 @@ export const scanPhase: Phase = {
                 apps: [plan.due],
                 runs: recentRuns(db, app.id),
                 now: ctx.now(),
-            }).filter((row) => row.due)
+            }).filter((row) => row.due || (lookNow && row.nextRun !== null))
             if (dueNow.length > 0 && isCopy(home, app.path))
                 await refreshCopy(ctx, app)
             for (const row of dueNow) {

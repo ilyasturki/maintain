@@ -8,6 +8,7 @@ import { giveUpIntent } from '../fix/intents.ts'
 import { processQueue } from '../fix/queue.ts'
 import { recoverInterrupted } from '../fix/recover.ts'
 import { jobsPhase } from '../jobs/phase.ts'
+import { checkAgain } from '../fix/starts.ts'
 import { notifyPhase } from '../notify/phase.ts'
 import { reviewPhase } from '../review/phase.ts'
 import { prodPhase } from './prod-phase.ts'
@@ -83,6 +84,7 @@ export function startRunner(options: RunnerOptions): Runner {
     const said = new Map<string, string>()
     const work = waiter(signal)
     const scans = waiter(signal)
+    let asked = false
 
     const hasOrders = (appId: string): boolean =>
         db
@@ -210,14 +212,18 @@ export function startRunner(options: RunnerOptions): Runner {
                     fixEnvOf({ ...env, stop: () => signal.aborted }),
                     IDLE_REFRESH_MS,
                 )
+                const lookNow = asked && !held
+                if (lookNow) asked = false
                 const report = await runTick(
                     {
                         ...env,
+                        lookNow,
                         stop: () => signal.aborted,
                         load: () => ({ load1: 0, cpus: 1 }),
                     },
                     held ? [notifyPhase] : [scanPhase, prodPhase, notifyPhase],
                 )
+                if (lookNow && report.status !== 'ran') asked = true
                 if (!held) waitingSince = null
                 const lines = describeTick(report)
                 if (
@@ -255,6 +261,8 @@ export function startRunner(options: RunnerOptions): Runner {
     return {
         nudge,
         workNow() {
+            asked = true
+            for (const app of listApps(db)) checkAgain(db, app.id)
             nudge()
             scans.wake()
         },

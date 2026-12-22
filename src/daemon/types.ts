@@ -12,6 +12,8 @@ export type TickEnv = {
     stop(): boolean
     load(): { load1: number; cpus: number }
     app?: string
+    // The owner asked for a look: what is only scheduled is run too.
+    lookNow?: boolean
     fix?: Partial<FixEnv>
 }
 

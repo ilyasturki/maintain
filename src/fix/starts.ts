@@ -39,6 +39,16 @@ export function startState(db: Db, appId: string): StartState | null {
 export const lookAgain = (db: Db, appId: string): void =>
     setMeta(db, stateKey(appId), null)
 
+export function checkAgain(db: Db, appId: string): void {
+    const state = startState(db, appId)
+    if (state)
+        setMeta(
+            db,
+            stateKey(appId),
+            JSON.stringify({ ...state, at: new Date(0).toISOString() }),
+        )
+}
+
 function due(env: FixEnv, appId: string): boolean {
     const state = startState(env.db, appId)
     if (!state) return true
