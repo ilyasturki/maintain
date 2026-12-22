@@ -35,6 +35,7 @@ type EventRow = {
 
 export const IMMEDIATE_REASONS: Record<string, string> = {
     needs_you: 'needs_you',
+    proposed: 'ready',
     reverted: 'reverted',
 }
 

@@ -43,6 +43,11 @@ const WORDS: Record<
         many: (n) => `${n} things need you`,
         said: needsSentence,
     },
+    ready: {
+        one: 'a change is ready',
+        many: (n) => `${n} changes are ready`,
+        said: needsSentence,
+    },
     reverted: {
         one: 'a change was undone',
         many: (n) => `${n} changes were undone`,
@@ -74,6 +79,10 @@ function immediateMessage(
 }
 
 const PROD_ACTIONS = new Set(['detected', 'reappeared', 'resolved'])
+
+const hasJob = (db: Db, appId: string): boolean =>
+    db.query('SELECT 1 FROM apps WHERE id = ? AND focus IS NOT NULL').get(appId)
+    !== null
 
 function sinceOf(finding: Finding): string | null {
     const since = (finding.evidence as { since?: unknown } | null)?.since
@@ -167,7 +176,16 @@ export function queueImmediate(
         if (!reason || !event.findingId) continue
         const finding = getFinding(db, event.findingId)
         if (!finding) continue
-        if (reason === 'needs_you' && options.tierOf(finding.appId) !== 'prod')
+        if (
+            reason === 'needs_you'
+            && options.tierOf(finding.appId) !== 'prod'
+            && !hasJob(db, finding.appId)
+        )
+            continue
+        if (
+            reason === 'ready'
+            && (finding.state !== 'proposed' || !hasJob(db, finding.appId))
+        )
             continue
         const claimed = db
             .query('SELECT 1 FROM pushed WHERE finding_id = ? AND reason = ?')

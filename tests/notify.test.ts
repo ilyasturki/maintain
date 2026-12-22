@@ -213,6 +213,30 @@ test('immediate: needs_you pushes only on prod, a revert pushes anywhere', async
     expect(titles).toContain('toy: a change was undone')
 })
 
+test('immediate: an app with a job hears of a ready change and a question at once', async () => {
+    const ctx = ctxAt(NOON)
+    db.query("UPDATE apps SET focus = 'build' WHERE id = 'toy'").run()
+    const ready = finding('toy', 'r', 'medium', NOON)
+    walk(ready, ['queued', 'fixing', 'proposed'], NOON)
+    const asked = finding('toy', 'q', 'medium', NOON)
+    walk(asked, ['queued', 'fixing', 'needs_you'], NOON)
+    const gone = finding('toy', 'm', 'medium', NOON)
+    walk(gone, ['queued', 'fixing', 'proposed', 'merged'], NOON)
+    ctx.advance(60_000)
+    await notifyPhase.run(env(ctx))
+    const titles = requests
+        .filter((r) => r.url === '/')
+        .map((r) => r.body.title)
+    expect(titles.filter((t) => t === 'toy: a change is ready')).toHaveLength(1)
+    expect(titles).toContain('toy: needs you')
+    const digest = buildDigest(db, {
+        cursor: 0,
+        sinceIso: null,
+        baseUrl: null,
+    })
+    expect(JSON.stringify(digest ?? null)).not.toContain('needs you')
+})
+
 test('digest is sent once a day at the set hour, skipping what was pushed at once', async () => {
     const early = new Date(2026, 2, 2, 8, 0)
     const ctx = ctxAt(early)

@@ -306,7 +306,7 @@ A merge is not finished until production shows it. For an app with a `[prod]` ta
 The first scan of an app is a baseline: it sends nothing at once, and the first digest has at most one line per app plus the three most worthwhile things. After that:
 
 - **Digest:** at most one a day, at `digestHour` local time (default 9), built by code from the events since the last one, ranked by severity then tier, in plain words. Sections: needs you, done, did not work, also found (serious problems), one sentence each with its page. Each section is capped at 5 lines, then "and 12 more" with a link to the web app. A check that could not run is one line ("3 checks could not run on 12 apps: GitHub is not signed in."). Nothing changed means nothing sent.
-- **Immediate pushes:** only for a new critical, a revert, and a needs_you on a `prod` app; grouped per app in each tick, and a finding is pushed once per reason.
+- **Immediate pushes:** for a new critical and a revert on any app; a needs_you on a `prod` app or an app with a job (every app added from the page); a change waiting for your yes on an app with a job; grouped per app in each tick, and a finding is pushed once per reason.
 - A failed send is retried on the next tick and recorded. `heartbeat = true` sends a short "running" line when a week passes with nothing sent; the first tick's heartbeat does not use up that day's digest.
 
 ```toml
