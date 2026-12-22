@@ -1,0 +1,518 @@
+import { afterEach, expect, test } from 'bun:test'
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { EngineStatus } from '../src/agent/engine.ts'
+import type { Change, Home, Project, Setup } from '../src/api/product.ts'
+import { isPlain } from '../src/api/sentences.ts'
+import { startServer } from '../src/api/server.ts'
+import { recordAllowance } from '../src/core/allowance.ts'
+import {
+    askQuestion,
+    createRequest,
+    getChange,
+    setStep,
+} from '../src/core/changes.ts'
+import { realCtx } from '../src/core/ctx.ts'
+import { type Db, openDb } from '../src/core/db.ts'
+import { getFinding } from '../src/core/finding.ts'
+import { getMeta } from '../src/core/meta.ts'
+import { acquireLock } from '../src/fix/lock.ts'
+import { requireApp } from '../src/core/registry.ts'
+import type { Focus, Freedom } from '../src/core/types.ts'
+import { holdDaemon, makeHome, makeRepo } from './kit.ts'
+import { type SeedFinding, type SeedSpec, seedDb } from './seed.ts'
+import { stubEngine } from './stub-engine.ts'
+
+const cleanups: (() => unknown)[] = []
+afterEach(async () => {
+    for (const clean of cleanups.splice(0).toReversed()) await clean()
+})
+
+const NOW = new Date('2026-03-10T12:00:00.000Z')
+
+type Options = {
+    focus?: Focus | null
+    freedom?: Freedom
+    ai?: Partial<EngineStatus>
+    running?: boolean
+}
+
+function setup(findings: SeedFinding[] = [], options: Options = {}) {
+    const home = makeHome()
+    cleanups.push(() => home.cleanup())
+    const state = home.env.MAINTAIN_HOME as string
+    if (options.running !== false) holdDaemon(state)
+    const db = openDb(':memory:')
+    const spec: SeedSpec = {
+        apps: [
+            { id: 'lunchbox', name: 'Lunchbox' },
+            { id: 'fern', name: 'Fern' },
+        ],
+        findings,
+    }
+    const ids = seedDb(db, spec)
+    const focus = options.focus === undefined ? 'maintain' : options.focus
+    db.query(
+        "UPDATE apps SET focus = ?, freedom = ? WHERE id = 'lunchbox'",
+    ).run(focus, options.freedom ?? 'ask')
+    const nudged: (string | undefined)[] = []
+    const server = startServer({
+        env: {
+            db,
+            ctx: { ...realCtx({ quiet: true }), now: () => NOW },
+            configDir: home.env.XDG_CONFIG_HOME as string,
+            home: state,
+            version: '1',
+            engine: stubEngine(options.ai),
+            runner: { nudge: (id) => nudged.push(id), working: () => [] },
+        },
+        port: 0,
+        host: '127.0.0.1',
+        uiDir: null,
+        token: null,
+    })
+    cleanups.push(() => server.stop(true))
+    const base = `http://127.0.0.1:${server.port}`
+    const get = async <T>(path: string): Promise<T> => {
+        const response = await fetch(`${base}/api${path}`)
+        const body = await response.json()
+        if (!response.ok) throw new Error(JSON.stringify(body))
+        return body as T
+    }
+    const send = (path: string, body?: unknown): Promise<Response> =>
+        fetch(`${base}/api${path}`, {
+            method: 'POST',
+            headers: { 'x-maintain': '1', origin: base },
+            body: body === undefined ? undefined : JSON.stringify(body),
+        })
+    const post = async <T>(path: string, body?: unknown): Promise<T> => {
+        const response = await send(path, body)
+        const answer = await response.json()
+        if (!response.ok) throw new Error(JSON.stringify(answer))
+        return answer as T
+    }
+    return { db, ids, base, get, send, post, home, state, nudged }
+}
+
+const update: SeedFinding = {
+    app: 'lunchbox',
+    watcher: 'deps',
+    title: '3 updates in bun.lock',
+    detail: 'The lockfile at /srv/lunchbox is behind.',
+    fix: 'deterministic',
+}
+const idea: SeedFinding = {
+    app: 'lunchbox',
+    watcher: 'review',
+    kind: 'idea',
+    title: 'Let people share a menu',
+    detail: 'A link would do.',
+    fix: 'feature',
+}
+
+// Every sentence of an answer, the technical part of a change aside.
+function sentences(value: unknown): string[] {
+    if (typeof value === 'string') return [value]
+    if (Array.isArray(value)) return value.flatMap(sentences)
+    if (!value || typeof value !== 'object') return []
+    return Object.entries(value).flatMap(([key, v]) =>
+        ['technical', 'path', 'picture', 'url', 'command'].includes(key) ?
+            []
+        :   sentences(v),
+    )
+}
+
+function question(db: Db, id: string): number {
+    db.query("UPDATE findings SET state = 'needs_you' WHERE id = ?").run(id)
+    return askQuestion(db, id, 'Which colour?', ['Red', 'Blue'], NOW)
+}
+
+test('home: what is happening, who needs you, each app and what was done', async () => {
+    const s = setup(
+        [
+            { ...update, subject: 'ready', state: 'proposed', branch: 'b' },
+            { ...update, subject: 'asks' },
+            {
+                ...update,
+                subject: 'done',
+                state: 'merged',
+                mergedSha: 'abc',
+                mergedAt: '2026-03-10T08:00:00.000Z',
+                events: [{ ts: '2026-03-10T08:00:00.000Z', action: 'merged' }],
+            },
+            { ...idea },
+        ],
+        { focus: 'build' },
+    )
+    question(s.db, s.ids[1] as string)
+    const home = await s.get<Home>('/home')
+    expect(home.now).toBe(NOW.toISOString())
+    expect(home.ai).toMatchObject({
+        engine: 'claude',
+        connected: true,
+        plan: 'Max',
+        billing: 'plan',
+        stopAtPercent: 60,
+        problem: null,
+    })
+    expect(home.needsYou.map((n) => n.type)).toEqual([
+        'question',
+        'ready',
+        'idea',
+    ])
+    expect(home.needsYou[0]?.question).toMatchObject({
+        text: 'Which colour?',
+        options: ['Red', 'Blue'],
+        answer: null,
+    })
+    expect(home.apps).toMatchObject([
+        { id: 'fern', state: 'new', focus: null },
+        { id: 'lunchbox', state: 'calling', focus: 'build', freedom: 'ask' },
+    ])
+    expect(home.done).toMatchObject([
+        { id: s.ids[2], state: 'online', kind: 'update', canUndo: true },
+    ])
+    expect(sentences(home).filter((text) => !isPlain(text))).toEqual([])
+})
+
+test.each([
+    ['no-app', { focus: null }, 'Choose an app to start'],
+    [
+        'no-ai',
+        { ai: { signedIn: false } },
+        'Claude is not connected, so only what needs no AI is done',
+    ],
+] as [string, Options, string][])(
+    'home says why it is stopped: %s',
+    async (reason, options, sentence) => {
+        const { status } = await setup([], options).get<Home>('/home')
+        expect(status.stoppedBecause).toBe(reason as never)
+        expect([
+            sentence,
+            'No change can be made yet: install bubblewrap, which keeps the work away from your files',
+        ]).toContain(status.sentence)
+    },
+)
+
+test('home says when the program is stopped, and promises nothing then', async () => {
+    const s = setup([update], { running: false })
+    const { status, apps } = await s.get<Home>('/home')
+    expect(status).toMatchObject({ running: false, next: null })
+    expect(status.sentence).toContain('is not running')
+    expect(apps.find((a) => a.id === 'lunchbox')?.line).toContain('stopped')
+})
+
+test('the share of the week the owner allows stops the AI until the week ends', async () => {
+    const s = setup([update])
+    const resetsAt = '2026-03-14T00:00:00.000Z'
+    recordAllowance(s.db, {
+        engine: 'claude',
+        span: 'week',
+        usedPercent: 55,
+        spentUsd: null,
+        resetsAt,
+        readAt: NOW.toISOString(),
+    })
+    expect((await s.get<Home>('/home')).status.stoppedBecause).toBeNull()
+    const home = await s.post<Home>('/ai/stop', { percent: 50 })
+    expect(home.ai).toMatchObject({
+        stopAtPercent: 50,
+        usedPercent: 55,
+        resetsAt,
+    })
+    expect(home.status).toMatchObject({
+        stoppedBecause: 'limit',
+        next: { at: resetsAt },
+    })
+    for (const percent of [0, 101, 'all', null])
+        expect((await s.send('/ai/stop', { percent })).status).toBe(400)
+})
+
+test('pausing everything and resuming answer the new home', async () => {
+    const s = setup([update])
+    const paused = await s.post<Home>('/home/pause')
+    expect(paused.status).toMatchObject({
+        stoppedBecause: 'paused',
+        next: null,
+    })
+    expect(paused.apps.map((a) => a.state)).toEqual(['paused', 'paused'])
+    const resumed = await s.post<Home>('/home/resume')
+    expect(resumed.status.stoppedBecause).toBeNull()
+})
+
+test('an app: its job, freedom, rules and pause, each answering the new state', async () => {
+    const s = setup([update])
+    const project = await s.get<Project>('/projects/lunchbox')
+    expect(project).toMatchObject({
+        name: 'Lunchbox',
+        focus: 'maintain',
+        rules: [],
+        pausedAt: null,
+    })
+    expect(project.coming).toMatchObject([{ id: s.ids[0], state: 'planned' }])
+    expect(project.next?.sentence).toStartWith('Next for Lunchbox')
+    const post = (action: string, body?: unknown) =>
+        s.post<Project>(`/projects/lunchbox/${action}`, body)
+    expect((await post('focus', { focus: 'fix' })).coming).toEqual([])
+    expect((await post('freedom', { freedom: 'everything' })).freedom).toBe(
+        'everything',
+    )
+    const rules = ['Never touch the prices', 'Keep it green']
+    expect((await post('rules', { rules })).rules).toEqual(rules)
+    expect(await post('pause')).toMatchObject({
+        state: 'paused',
+        pausedAt: NOW.toISOString(),
+        next: null,
+    })
+    expect((await post('resume')).pausedAt).toBeNull()
+    expect(
+        await s.post<Project>('/projects/fern/start', { focus: 'build' }),
+    ).toMatchObject({ focus: 'build', startedAt: NOW.toISOString() })
+    expect(new Set(s.nudged)).toEqual(new Set(['lunchbox', 'fern']))
+})
+
+test('what the owner types becomes a change; an app not started takes none', async () => {
+    const s = setup()
+    const change = await s.post<Change>('/projects/lunchbox/ask', {
+        text: 'Print the menu on a branch /of/basil',
+    })
+    expect(change).toMatchObject({
+        what: 'Print the menu on a branch /of/basil',
+        why: 'You asked for it.',
+        kind: 'new',
+        state: 'planned',
+        asked: true,
+        failure: null,
+    })
+    expect((await s.send('/projects/fern/ask', { text: 'x' })).status).toBe(409)
+    expect((await s.send('/projects/lunchbox/ask', {})).status).toBe(400)
+})
+
+test('a change: its step, checks, cost and what can be done', async () => {
+    const s = setup([
+        {
+            ...update,
+            state: 'fixing',
+            attempts: [
+                {
+                    n: 1,
+                    how: 'recipe',
+                    proofs: [
+                        {
+                            name: 'gate:proof',
+                            ok: true,
+                            detail: 'the 42 tests pass',
+                            level: 'strong',
+                        },
+                    ],
+                } as never,
+            ],
+        },
+    ])
+    const id = s.ids[0] as string
+    expect((await s.get<Change>(`/changes/${id}`)).state).toBe('planned')
+    const lock = acquireLock(join(s.state, 'work', 'lunchbox.lock'), new Date())
+    cleanups.push(() => lock?.release())
+    setStep(s.db, getFinding(s.db, id)!, 'checking', NOW)
+    const change = await s.get<Change>(`/changes/${id}`)
+    expect(change).toMatchObject({
+        id,
+        projectId: 'lunchbox',
+        kind: 'update',
+        state: 'working',
+        checks: ['42 checks passed'],
+        step: 'checking',
+        stepStartedAt: NOW.toISOString(),
+        costShare: null,
+        canUndo: false,
+    })
+    expect(change.technical.title).toBe('3 updates in bun.lock')
+    expect(sentences(change).filter((text) => !isPlain(text))).toEqual([])
+})
+
+test('an idea is accepted or refused, once', async () => {
+    const s = setup([idea, { ...idea, subject: 'other' }, update], {
+        focus: 'build',
+    })
+    const [first, second, third] = s.ids as [string, string, string]
+    await s.post<Change>(`/changes/${first}/accept`)
+    expect(getChange(s.db, first).acceptedAt).toBe(NOW.toISOString())
+    expect((await s.send(`/changes/${first}/accept`)).status).toBe(409)
+    expect(
+        (await s.post<Change>(`/changes/${second}/refuse`, { reason: 'no' }))
+            .state,
+    ).toBe('refused')
+    expect((await s.send(`/changes/${second}/refuse`)).status).toBe(409)
+    expect((await s.send(`/changes/${third}/accept`)).status).toBe(409)
+    expect((await s.get<Home>('/home')).needsYou).toEqual([])
+    const coming = (await s.get<Project>('/projects/lunchbox')).coming
+    expect(coming.map((c) => c.id)).toEqual([first])
+})
+
+test('a question is answered once and its change goes back in line', async () => {
+    const s = setup([update])
+    const id = s.ids[0] as string
+    const questionId = question(s.db, id)
+    expect((await s.get<Change>(`/changes/${id}`)).state).toBe('question')
+    expect((await s.send(`/changes/${id}/answer`, { questionId })).status).toBe(
+        400,
+    )
+    const answered = await s.post<Change>(`/changes/${id}/answer`, {
+        questionId,
+        answer: 'Blue',
+    })
+    expect(answered.state).toBe('planned')
+    expect(answered.question?.answer).toBe('Blue')
+    expect(
+        (await s.send(`/changes/${id}/answer`, { questionId, answer: 'Red' }))
+            .status,
+    ).toBe(409)
+})
+
+test('putting online, undoing and trying again are taken at once and refused when they make no sense', async () => {
+    const s = setup([
+        { ...update, subject: 'ready', state: 'proposed', branch: 'b' },
+        {
+            ...update,
+            subject: 'online',
+            state: 'merged',
+            mergedSha: 'abc',
+            mergedAt: '2026-03-10T08:00:00.000Z',
+        },
+        { ...update, subject: 'tried', state: 'gave_up' },
+        { ...update, subject: 'planned' },
+    ])
+    const [ready, online, tried, planned] = s.ids as [
+        string,
+        string,
+        string,
+        string,
+    ]
+    expect((await s.post<Change>(`/changes/${ready}/online`)).state).toBe(
+        'going-online',
+    )
+    expect((await s.post<Change>(`/changes/${online}/undo`)).state).toBe(
+        'undoing',
+    )
+    expect(getFinding(s.db, online)?.intent).toBe('undo')
+    const again = await s.post<Change>(`/changes/${tried}/retry`)
+    expect(again).toMatchObject({ state: 'planned', failure: null })
+    for (const action of ['online', 'undo', 'retry']) {
+        const refused = await s.send(`/changes/${planned}/${action}`)
+        expect(refused.status).toBe(409)
+        const { error } = (await refused.json()) as { error: string }
+        expect(isPlain(error)).toBe(true)
+    }
+})
+
+test('setup finds the apps of this machine and plans without starting anything', async () => {
+    const s = setup([], { focus: null })
+    const root = join(s.home.path, 'code')
+    const app = makeRepo({
+        parent: root,
+        name: 'TEST-menu',
+        files: { 'package.json': '{"name":"menu"}', 'index.js': '1\n' },
+    })
+    mkdirSync(join(root, 'notes'))
+    const query = new URLSearchParams({ dir: root })
+    const found = await s.get<Setup>(`/setup?${query}`)
+    expect(found).toMatchObject({ needed: true, plan: null })
+    expect(found.apps).toMatchObject([{ name: 'TEST-menu', projectId: null }])
+    query.set('path', app.path)
+    query.set('focus', 'build')
+    const { plan } = await s.get<Setup>(`/setup?${query}`)
+    expect(plan?.focus).toBe('build')
+    expect(plan?.sentences.length).toBeGreaterThan(1)
+    expect(sentences(plan?.sentences).every(isPlain)).toBe(true)
+    expect(s.db.query('SELECT count(*) AS n FROM apps').get()).toEqual({ n: 2 })
+
+    const started = await s.post<Project>('/setup/start', {
+        path: app.path,
+        focus: 'build',
+        freedom: 'small',
+        url: 'https://menu.example.org',
+    })
+    expect(started).toMatchObject({
+        name: 'TEST-menu',
+        focus: 'build',
+        freedom: 'small',
+        url: 'https://menu.example.org/',
+    })
+    expect(requireApp(s.db, started.id).path).toBe(realpathSync(app.path))
+    expect((await s.get<Setup>(`/setup?dir=${root}`)).needed).toBe(false)
+    expect(s.nudged).toEqual([started.id])
+    for (const path of ['relative', '/does/not/exist', join(root, 'notes')])
+        expect(
+            (await s.send('/setup/start', { path, focus: 'fix' })).status,
+        ).toBe(400)
+})
+
+async function readEvents(
+    response: Response,
+    count: number,
+): Promise<{ id: number; sentence: string; changeId: string }[]> {
+    const reader = response.body!.getReader()
+    const decoder = new TextDecoder()
+    let text = ''
+    while ((text.match(/^data: /gm) ?? []).length < count) {
+        const { value, done } = await reader.read()
+        if (done) break
+        text += decoder.decode(value)
+    }
+    await reader.cancel()
+    return [...text.matchAll(/^data: (.*)$/gm)].map((m) =>
+        JSON.parse(m[1] as string),
+    )
+}
+
+test('the live feed replays from a number, then follows, for all or for one change', async () => {
+    const s = setup()
+    const one = createRequest(s.db, 'lunchbox', 'One', NOW)
+    const two = createRequest(s.db, 'lunchbox', 'Two', NOW)
+    setStep(s.db, getFinding(s.db, one)!, 'understanding', NOW)
+    const past = await readEvents(await fetch(`${s.base}/api/live?after=0`), 3)
+    expect(new Set(past.map((e) => e.changeId))).toEqual(new Set([one, two]))
+    const live = await fetch(`${s.base}/api/live`)
+    expect(live.headers.get('content-type')).toContain('text/event-stream')
+    setStep(s.db, getFinding(s.db, two)!, 'changing', NOW)
+    const [next] = await readEvents(live, 1)
+    expect(next?.changeId).toBe(two)
+    expect(next!.id).toBeGreaterThan(past.at(-1)!.id)
+    const own = await readEvents(
+        await fetch(`${s.base}/api/changes/${one}/live`, {
+            headers: { 'last-event-id': '0' },
+        }),
+        2,
+    )
+    expect(own.every((e) => e.changeId === one)).toBe(true)
+    expect((await fetch(`${s.base}/api/changes/nope/live`)).status).toBe(404)
+})
+
+test('pictures come from the home only', async () => {
+    const s = setup()
+    mkdirSync(join(s.state, 'pictures'), { recursive: true })
+    writeFileSync(join(s.state, 'pictures', 'a.png'), 'x')
+    writeFileSync(join(s.state, 'secret.png'), 'x')
+    const picture = await fetch(`${s.base}/api/pictures/a.png`)
+    expect(picture.headers.get('content-type')).toBe('image/png')
+    for (const name of ['b.png', '..%2Fsecret.png', 'a.svg'])
+        expect((await fetch(`${s.base}/api/pictures/${name}`)).status).toBe(404)
+})
+
+test('actions need the page, unknown things are said plainly, and visits are remembered', async () => {
+    const s = setup([update])
+    const bare = await fetch(`${s.base}/api/home/pause`, { method: 'POST' })
+    expect(bare.status).toBe(403)
+    for (const path of ['/projects/nope', '/changes/nope', '/home/x/y']) {
+        const response = await fetch(`${s.base}/api${path}`)
+        expect(response.status).toBe(404)
+        const { error } = (await response.json()) as { error: string }
+        expect(isPlain(error)).toBe(true)
+    }
+    expect(
+        (await s.send('/projects/lunchbox/focus', { focus: 'x' })).status,
+    ).toBe(400)
+    expect((await s.send('/projects/lunchbox/nope')).status).toBe(404)
+    await s.get('/home')
+    expect(getMeta(s.db, 'visit_seen')).toBe(NOW.toISOString())
+})

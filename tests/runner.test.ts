@@ -1,0 +1,231 @@
+import { afterEach, expect, test } from 'bun:test'
+import { startServer } from '../src/api/server.ts'
+import type { Change, Home } from '../src/api/product.ts'
+import { createRequest, getChange } from '../src/core/changes.ts'
+import { getFinding } from '../src/core/finding.ts'
+import { runEventsAfter } from '../src/core/live.ts'
+import { getMeta } from '../src/core/meta.ts'
+import {
+    addApp,
+    setFocus,
+    setFreedom,
+    setPaused,
+    type App,
+} from '../src/core/registry.ts'
+import { acquireLock, daemonLockPath } from '../src/daemon/lock.ts'
+import {
+    type Runner,
+    SCANS_WAITING_KEY,
+    startRunner,
+} from '../src/daemon/runner.ts'
+import { BASE_FILES, type World, makeWorld, staleVersion } from './fixkit.ts'
+import { type Repo, makeRepo } from './kit.ts'
+import { type StubEngine, stubEngine, until } from './stub-engine.ts'
+
+const cleanups: (() => unknown)[] = []
+afterEach(async () => {
+    for (const clean of cleanups.splice(0).toReversed()) await clean()
+})
+
+type Bench = {
+    world: World
+    engine: StubEngine
+    runner: Runner
+    second: { app: App; repo: Repo }
+    lines: string[]
+    stop(): Promise<void>
+}
+
+async function bench(
+    options: { load?: number; globalConfig?: string; started?: boolean } = {},
+): Promise<Bench> {
+    const world = await makeWorld({
+        detectors: [staleVersion(undefined, 'agent')],
+        globalConfig: options.globalConfig,
+        mode: null,
+    })
+    cleanups.push(() => world.cleanup())
+    const repo = makeRepo({ files: BASE_FILES, remote: true, name: 'second' })
+    cleanups.push(() => repo.cleanup())
+    let { app } = await addApp(world.db, world.ctx, repo.path)
+    repo.git('checkout', '-q', '-b', 'wip')
+    for (const one of options.started === false ? [] : [world.app, app]) {
+        const chosen = setFocus(world.db, world.ctx, one, 'maintain')
+        const free = setFreedom(world.db, world.ctx, chosen, 'ask')
+        if (one.id === app.id) app = free
+    }
+    const engine = stubEngine()
+    engine.hold()
+    const controller = new AbortController()
+    const lines: string[] = []
+    const { home, configDir, db, ctx, detectors } = world.env
+    const lock = acquireLock(daemonLockPath(home), new Date())
+    const runner = startRunner({
+        env: {
+            db,
+            ctx,
+            home,
+            configDir,
+            detectors,
+            load: () => ({ load1: options.load ?? 0, cpus: 1 }),
+            fix: {
+                engine,
+                sandbox: false,
+                allowUnsandboxed: true,
+                sleep: async () => {},
+            },
+        },
+        signal: controller.signal,
+        intervalMs: 20,
+        pollMs: 5,
+        log: (level, line) => lines.push(`${level} ${line}`),
+    })
+    const stop = async (): Promise<void> => {
+        controller.abort()
+        await runner.stopped
+        lock?.release()
+    }
+    cleanups.push(stop)
+    return { world, engine, runner, second: { app, repo }, lines, stop }
+}
+
+function serve({ world, engine, runner }: Bench): string {
+    const server = startServer({
+        env: {
+            db: world.db,
+            ctx: world.ctx,
+            home: world.env.home,
+            configDir: world.env.configDir,
+            version: '1',
+            engine,
+            runner,
+        },
+        port: 0,
+        host: '127.0.0.1',
+        uiDir: null,
+        token: null,
+    })
+    cleanups.push(() => server.stop(true))
+    return `http://127.0.0.1:${server.port}`
+}
+
+test('two apps are worked on at once, one agent each, and the page answers meanwhile', async () => {
+    const b = await bench()
+    const base = serve(b)
+    const owners = (): string[] =>
+        [b.world.repo, b.second.repo].map((repo) =>
+            [
+                repo.git('status', '--porcelain'),
+                repo.git('rev-parse', 'HEAD', 'main'),
+            ].join('\n'),
+        )
+    const before = owners()
+    createRequest(b.world.db, b.world.app.id, 'Add search', new Date())
+    await until('both agents run', () => b.engine.runs.length === 2)
+    await Bun.sleep(100)
+    expect(b.engine.runs).toHaveLength(2)
+    expect(b.runner.working().toSorted()).toEqual(
+        [b.world.app.id, b.second.app.id].toSorted(),
+    )
+    const home = (await (await fetch(`${base}/api/home`)).json()) as Home
+    expect(home.status.running).toBe(true)
+    expect(home.status.sentence).toBe('Working on 2 apps')
+    expect(home.status.now.map((n) => n.step)).toEqual(['changing', 'changing'])
+    expect(home.apps.map((a) => a.state)).toEqual(['working', 'working'])
+
+    b.engine.release()
+    await until('both changes are ready', async () => {
+        const now = (await (await fetch(`${base}/api/home`)).json()) as Home
+        return now.needsYou.filter((n) => n.type === 'ready').length >= 2
+    })
+    expect(owners()).toEqual(before)
+}, 30_000)
+
+test('one app at a time when the owner says so', async () => {
+    const b = await bench({ globalConfig: '[daemon]\nappsAtOnce = 1\n' })
+    await until('an agent runs', () => b.engine.runs.length === 1)
+    await Bun.sleep(150)
+    expect(b.engine.runs).toHaveLength(1)
+}, 30_000)
+
+test('what is typed becomes a change whose steps move, on the page alone', async () => {
+    const b = await bench()
+    const base = serve(b)
+    b.engine.release()
+    const answer = await fetch(`${base}/api/projects/${b.world.app.id}/ask`, {
+        method: 'POST',
+        headers: { 'x-maintain': '1', origin: base },
+        body: JSON.stringify({ text: 'Add search' }),
+    })
+    const asked = (await answer.json()) as Change
+    expect(asked).toMatchObject({ kind: 'new', state: 'planned', asked: true })
+    const read = async () =>
+        (await (
+            await fetch(`${base}/api/changes/${asked.id}`)
+        ).json()) as Change
+    await until('it is ready', async () => (await read()).state === 'ready')
+    expect((await read()).step).toBe('waiting')
+    const steps = runEventsAfter(b.world.db, 0, asked.id, 100)
+        .filter((e) => e.kind === 'step')
+        .map((e) => e.step)
+    expect(steps).toEqual(['understanding', 'changing', 'checking', 'waiting'])
+}, 30_000)
+
+test('pausing an app stops its agent and leaves the other one working', async () => {
+    const b = await bench()
+    await until('both agents run', () => b.engine.runs.length === 2)
+    setPaused(b.world.db, b.world.ctx, b.world.app, true)
+    b.runner.nudge()
+    await until(
+        'the paused one stopped',
+        () => !b.runner.working().includes(b.world.app.id),
+    )
+    const id = b.world.db
+        .query<{ id: string }, [string]>(
+            'SELECT id FROM findings WHERE app_id = ?',
+        )
+        .get(b.world.app.id)?.id as string
+    expect(getFinding(b.world.db, id)).toMatchObject({
+        state: 'open',
+        attempts: 0,
+    })
+    expect(getChange(b.world.db, id).failure).toBeNull()
+    expect(b.runner.working()).toEqual([b.second.app.id])
+    await Bun.sleep(100)
+    expect(b.engine.runs).toHaveLength(2)
+}, 30_000)
+
+test('stopping the program stops the agents and puts their work back in line', async () => {
+    const b = await bench()
+    await until('both agents run', () => b.engine.runs.length === 2)
+    await b.stop()
+    expect(
+        b.world.db.query('SELECT DISTINCT state FROM findings').all(),
+    ).toEqual([{ state: 'open' }])
+}, 30_000)
+
+test('a busy machine delays the scans, says so, and still does what was asked', async () => {
+    const b = await bench({ load: 50 })
+    b.engine.release()
+    createRequest(b.world.db, b.world.app.id, 'Add search', new Date())
+    await until('the request is worked on', () => b.engine.runs.length === 1)
+    expect(getMeta(b.world.db, SCANS_WAITING_KEY)).not.toBeNull()
+    const scans = (): unknown =>
+        b.world.db.query('SELECT count(*) AS n FROM runs').get()
+    expect(scans()).toEqual({ n: 0 })
+    b.world.clock.at = new Date(b.world.clock.at.getTime() + 31 * 60_000)
+    await until('the scans run anyway', () => (scans() as { n: number }).n > 0)
+}, 30_000)
+
+test('an app with no job chosen is never worked on', async () => {
+    const b = await bench({ started: false })
+    await until('both were looked at', () =>
+        Boolean(
+            b.world.db
+                .query('SELECT count(DISTINCT app_id) = 2 AS ok FROM findings')
+                .get(),
+        ),
+    )
+    await Bun.sleep(200)
+    expect(b.engine.runs).toHaveLength(0)
+}, 30_000)

@@ -578,6 +578,7 @@ const MERGE_KINDS: Record<string, string> = {
     'deps/lockfile-drift': 'lockfile repairs',
     'security/vuln': 'security updates',
     'hygiene/no-gitignore': 'a missing .gitignore',
+    '*': 'everything it changes itself, within the freedom you gave',
     'ci/bot-pr:patch': 'robot pull requests (patch)',
     'ci/bot-pr:minor': 'robot pull requests (minor)',
     'ci/bot-pr:close': 'closing replaced robot pull requests',

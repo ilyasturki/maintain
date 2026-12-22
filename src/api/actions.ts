@@ -1,0 +1,230 @@
+import { setStopPercent } from '../core/allowance.ts'
+import {
+    answerQuestion,
+    createRequest,
+    getChange,
+    openQuestion,
+    patchChange,
+    recordState,
+} from '../core/changes.ts'
+import { UsageError } from '../core/errors.ts'
+import {
+    type Finding,
+    TransitionError,
+    setIntent,
+    transition,
+} from '../core/finding.ts'
+import { setGlobalPause } from '../core/meta.ts'
+import {
+    type App,
+    setFocus,
+    setFreedom,
+    setPaused,
+    setRules,
+} from '../core/registry.ts'
+import {
+    FOCUSES,
+    FREEDOMS,
+    type Focus,
+    type Freedom,
+    type Intent,
+} from '../core/types.ts'
+import { changeOf, isIdea, requireChange, shownState } from './change.ts'
+import { homeOf, projectOf, requireProject } from './home.ts'
+import { actNow } from './now.ts'
+import type { Change, Home, Project } from './product.ts'
+import type { QueryEnv } from './queries.ts'
+
+export type Body = Record<string, unknown>
+
+export function textOf(body: Body, key: string, missing: string): string {
+    const value = body[key]
+    if (typeof value !== 'string' || !value.trim())
+        throw new UsageError(missing)
+    return value.trim()
+}
+
+function reasonOf(body: Body): string | undefined {
+    const { reason } = body
+    if (reason === undefined || reason === null) return undefined
+    if (typeof reason !== 'string' || reason.length > 500)
+        throw new UsageError('Keep the reason under 500 characters')
+    return reason.trim() || undefined
+}
+
+export function focusOf(body: Body): Focus {
+    if (!FOCUSES.includes(body.focus as Focus))
+        throw new UsageError('Choose a job: maintain, fix or build')
+    return body.focus as Focus
+}
+
+export function freedomOf(body: Body): Freedom {
+    if (!FREEDOMS.includes(body.freedom as Freedom))
+        throw new UsageError(
+            'Choose how much it may do alone: ask, small or everything',
+        )
+    return body.freedom as Freedom
+}
+
+type ProjectAction = (env: QueryEnv, app: App, body: Body) => void
+
+const PROJECT: Record<string, ProjectAction> = {
+    start(env, app, body) {
+        setFocus(env.db, env.ctx, app, focusOf(body))
+        if (app.paused) setPaused(env.db, env.ctx, app, false)
+    },
+    focus: (env, app, body) =>
+        void setFocus(env.db, env.ctx, app, focusOf(body)),
+    freedom: (env, app, body) =>
+        void setFreedom(env.db, env.ctx, app, freedomOf(body)),
+    rules(env, app, { rules }) {
+        if (!Array.isArray(rules) || rules.some((r) => typeof r !== 'string'))
+            throw new UsageError('Write one rule per line')
+        setRules(env.db, env.ctx, app, rules as string[])
+    },
+    pause: (env, app) => void setPaused(env.db, env.ctx, app, true),
+    resume: (env, app) => void setPaused(env.db, env.ctx, app, false),
+}
+
+export async function actOnProject(
+    env: QueryEnv,
+    id: string,
+    action: string,
+    body: Body,
+): Promise<Project | Change | null> {
+    const app = requireProject(env, id)
+    if (action === 'ask') {
+        if (!app.focus)
+            throw new TransitionError('Choose a job for this app first')
+        const text = textOf(body, 'text', 'Write what you would like first')
+        const change = createRequest(env.db, app.id, text, env.ctx.now())
+        env.runner?.nudge(app.id)
+        return changeOf(env, change)
+    }
+    const run = Object.hasOwn(PROJECT, action) ? PROJECT[action] : undefined
+    if (!run) return null
+    run(env, app, body)
+    env.runner?.nudge(app.id)
+    return projectOf(env, app.id)
+}
+
+const refuseWith = (message: string): never => {
+    throw new TransitionError(message)
+}
+
+function intend(
+    env: QueryEnv,
+    finding: Finding,
+    intent: Intent,
+    reason?: string,
+): void {
+    const now = env.ctx.now()
+    patchChange(env.db, finding.id, { failure: null, failureNext: null })
+    setIntent(env.db, finding.id, intent, { actor: 'user', now, reason })
+    recordState(env.db, finding.id, now)
+    void actNow(env, finding.id).catch((error: unknown) =>
+        env.ctx.log('error', `${intent}: ${String(error)}`),
+    )
+}
+
+type ChangeAction = (env: QueryEnv, finding: Finding, body: Body) => void
+
+const CHANGE: Record<string, ChangeAction> = {
+    accept(env, finding) {
+        if (!isIdea(finding, getChange(env.db, finding.id)))
+            refuseWith('This is not an idea waiting for your answer')
+        const now = env.ctx.now()
+        patchChange(env.db, finding.id, { acceptedAt: now.toISOString() })
+        recordState(env.db, finding.id, now)
+        env.runner?.nudge(finding.appId)
+    },
+    refuse(env, finding, body) {
+        const reason = reasonOf(body)
+        const state = shownState(env, finding)
+        if (state === 'working')
+            refuseWith(
+                'It is being worked on. Wait until it is ready, or pause this app',
+            )
+        if (['online', 'going-online', 'undoing'].includes(state))
+            refuseWith('It is online or on its way. Undo it instead')
+        if (state === 'refused') refuseWith('You said no to this already')
+        if (finding.state === 'proposed')
+            return intend(env, finding, 'reject', reason)
+        const now = env.ctx.now()
+        transition(env.db, finding.id, 'dismissed', {
+            actor: 'user',
+            now,
+            reason,
+        })
+        patchChange(env.db, finding.id, { refusedAt: now.toISOString() })
+        recordState(env.db, finding.id, now)
+    },
+    answer(env, finding, body) {
+        if (!Number.isInteger(body.questionId))
+            throw new UsageError('Say which question this answers')
+        const answer = textOf(body, 'answer', 'Choose or write an answer first')
+        if (answer.length > 2000)
+            throw new UsageError('Keep the answer under 2000 characters')
+        answerQuestion(
+            env.db,
+            finding.id,
+            body.questionId as number,
+            answer,
+            env.ctx.now(),
+        )
+        env.runner?.nudge(finding.appId)
+    },
+    online(env, finding) {
+        if (shownState(env, finding) !== 'ready')
+            refuseWith('This change is not waiting to go online')
+        intend(env, finding, 'approve')
+    },
+    undo(env, finding, body) {
+        if (finding.intent === 'undo') refuseWith('It is being undone already')
+        if (finding.state !== 'merged' || !finding.mergedSha)
+            refuseWith(
+                'This change cannot be undone here. Ask for the opposite change',
+            )
+        intend(env, finding, 'undo', reasonOf(body))
+    },
+    retry(env, finding) {
+        const state = shownState(env, finding)
+        if (openQuestion(env.db, finding.id))
+            refuseWith('Answer its question first')
+        if (
+            !['failed', 'tried', 'undone', 'refused'].includes(state)
+            || finding.intent
+        )
+            refuseWith('There is nothing to try again here')
+        const now = env.ctx.now()
+        if (finding.state === 'dismissed')
+            transition(env.db, finding.id, 'open', { actor: 'user', now })
+        patchChange(env.db, finding.id, { retryAt: null })
+        intend(env, finding, 'fix')
+    },
+}
+
+export function actOnChange(
+    env: QueryEnv,
+    id: string,
+    action: string,
+    body: Body,
+): Change | null {
+    const finding = requireChange(env.db, id)
+    const run = Object.hasOwn(CHANGE, action) ? CHANGE[action] : undefined
+    if (!run) return null
+    run(env, finding, body)
+    return changeOf(env, id)
+}
+
+export async function pauseAll(env: QueryEnv, paused: boolean): Promise<Home> {
+    setGlobalPause(env.db, paused, env.ctx.now())
+    env.runner?.nudge()
+    return homeOf(env)
+}
+
+export async function setStop(env: QueryEnv, body: Body): Promise<Home> {
+    setStopPercent(env.db, body.percent)
+    env.runner?.nudge()
+    return homeOf(env)
+}

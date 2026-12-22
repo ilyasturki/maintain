@@ -48,7 +48,8 @@ export type Ai = {
     problem: { sentence: string; command: string | null } | null
 }
 
-export type Failure = { sentence: string; next: string }
+// `retryAt` is set only while the program that will try again is running.
+export type Failure = { sentence: string; next: string; retryAt: Iso | null }
 
 export type Question = {
     id: number

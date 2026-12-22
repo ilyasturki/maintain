@@ -25,7 +25,7 @@ export function daemonState(env: QueryEnv): DaemonState {
     }
 }
 
-function fixEnv(env: QueryEnv): FixEnv {
+export function fixEnv(env: QueryEnv): FixEnv {
     return {
         db: env.db,
         ctx: env.ctx,
@@ -33,6 +33,7 @@ function fixEnv(env: QueryEnv): FixEnv {
         configDir: env.configDir,
         detectors: DETECTORS,
         claudeBin: process.env.MAINTAIN_CLAUDE_BIN,
+        engine: env.engine,
     }
 }
 
@@ -80,13 +81,15 @@ export async function actNow(
     const finding = getFinding(env.db, id)
     if (!finding?.intent) return { ran: false, status: 'queued', reason: null }
     const daemon = daemonState(env)
-    if (daemon.running)
+    if (daemon.running) {
+        env.runner?.nudge(finding.appId)
         return {
             ran: false,
             status: 'queued',
             reason: null,
             nextPassSeconds: daemon.nextPassSeconds,
         }
+    }
     const long =
         finding.intent === 'fix'
         || (finding.intent === 'approve'

@@ -1,0 +1,190 @@
+import { agentRunsOf } from '../agent/record.ts'
+import { listAttempts } from '../core/attempts.ts'
+import {
+    type ChangeRow,
+    type ChangeState,
+    type QuestionRow,
+    changeState,
+    getChange,
+    lastQuestion,
+} from '../core/changes.ts'
+import type { Db } from '../core/db.ts'
+import { UserError } from '../core/errors.ts'
+import { type Finding, getFinding } from '../core/finding.ts'
+import { kindOf } from '../core/focus.ts'
+import { isLocked } from '../fix/lock.ts'
+import { daemonState } from './now.ts'
+import type { Change, ChangeSummary, Failure, Question } from './product.ts'
+import type { QueryEnv } from './queries.ts'
+import {
+    checksOf,
+    failureOf,
+    purposeWords,
+    whatOf,
+    whyOf,
+} from './sentences.ts'
+
+export function requireChange(db: Db, id: string): Finding {
+    const finding = getFinding(db, id)
+    if (!finding) throw new UserError('This change does not exist')
+    return finding
+}
+
+export const isWorkedOn = (env: QueryEnv, appId: string): boolean =>
+    isLocked(`${env.home}/work/${appId}.lock`)
+
+// A stop in the middle of the work leaves it stored as being worked on.
+export function shownState(env: QueryEnv, finding: Finding): ChangeState {
+    const state = changeState(env.db, finding)
+    return state === 'working' && !isWorkedOn(env, finding.appId) ?
+            'planned'
+        :   state
+}
+
+export const isIdea = (finding: Finding, change: ChangeRow): boolean =>
+    finding.fix === 'feature'
+    && finding.state === 'open'
+    && !finding.hold
+    && finding.intent === null
+    && finding.attempts === 0
+    && change.acceptedAt === null
+
+export const pictureUrl = (name: string | null | undefined): string | null =>
+    name ? `/api/pictures/${encodeURIComponent(name)}` : null
+
+export const toQuestion = (row: QuestionRow | null): Question | null =>
+    row && {
+        id: row.id,
+        text: row.text,
+        options: row.options,
+        answer: row.answer,
+        askedAt: row.askedAt,
+        answeredAt: row.answeredAt,
+    }
+
+function lastMoved(db: Db, finding: Finding): string {
+    if (finding.state === 'merged' || finding.state === 'resolved')
+        return finding.mergedAt ?? finding.resolvedAt ?? finding.firstSeen
+    return (
+        db
+            .query<{ ts: string }, [string]>(
+                "SELECT ts FROM events WHERE finding_id = ? AND actor != 'watcher' ORDER BY id DESC LIMIT 1",
+            )
+            .get(finding.id)?.ts ?? finding.firstSeen
+    )
+}
+
+export function failureFor(
+    env: QueryEnv,
+    finding: Finding,
+    change: ChangeRow,
+    state: ChangeState,
+): Failure | null {
+    return failureOf(
+        state,
+        change,
+        listAttempts(env.db, finding.id).at(-1) ?? null,
+        finding.state === 'open' && daemonState(env).running,
+    )
+}
+
+export function summaryOf(env: QueryEnv, finding: Finding): ChangeSummary {
+    const change = getChange(env.db, finding.id)
+    const state = shownState(env, finding)
+    return {
+        id: finding.id,
+        projectId: finding.appId,
+        what: whatOf(finding, change),
+        why: whyOf(finding, change),
+        kind: kindOf(finding),
+        state,
+        at: lastMoved(env.db, finding),
+        asked: change.asked !== null,
+        canUndo:
+            state === 'online'
+            && finding.state === 'merged'
+            && finding.mergedSha !== null,
+        failure: failureFor(env, finding, change, state),
+    }
+}
+
+const sum = (values: (number | null)[]): number | null => {
+    const known = values.filter((value) => value !== null)
+    return known.length > 0 ? known.reduce((a, b) => a + b, 0) : null
+}
+
+export const costShareOf = (db: Db, id: string): number | null =>
+    sum(agentRunsOf(db, id).map((run) => run.weekShare))
+
+function ifItGoesWrong(state: ChangeState, canUndo: boolean): string {
+    if (state === 'online')
+        return canUndo ?
+                'Undo puts your app back as it was before this change.'
+            :   'It has been online for a while. Ask for the opposite change to go back.'
+    if (state === 'undone' || state === 'refused')
+        return 'Your app does not have this change.'
+    return 'Your app stays as it is until this is online. After that, Undo puts it back as it was.'
+}
+
+export function changeOf(env: QueryEnv, id: string): Change {
+    const { db } = env
+    const finding = requireChange(db, id)
+    const change = getChange(db, id)
+    const summary = summaryOf(env, finding)
+    const attempts = listAttempts(db, id)
+    const last = attempts.at(-1) ?? null
+    const runs = agentRunsOf(db, id)
+    const moving = !['planned', 'failed', 'tried'].includes(summary.state)
+    const proven = ['merged', 'proposed'].includes(last?.outcome ?? '')
+    return {
+        ...summary,
+        step: moving ? change.step : null,
+        stepStartedAt: moving ? change.stepStartedAt : null,
+        checks:
+            last && (proven || summary.state === 'working') ?
+                checksOf(last.proofs)
+            :   [],
+        before: pictureUrl(change.beforePicture),
+        after: pictureUrl(change.afterPicture),
+        costShare: sum(runs.map((run) => run.weekShare)),
+        costUsd:
+            sum(runs.map((run) => run.costUsd))
+            ?? sum(attempts.map((attempt) => attempt.costUsd)),
+        ifItGoesWrong: ifItGoesWrong(summary.state, summary.canUndo),
+        question: toQuestion(lastQuestion(db, id)),
+        technical: {
+            title: finding.title,
+            detail: finding.detail,
+            branch: finding.branch,
+            link: finding.prUrl,
+            commit: finding.mergedSha,
+            files: last?.diff?.files ?? [],
+            checks: (last?.proofs ?? []).map(({ name, ok, detail }) => ({
+                name,
+                ok,
+                detail,
+            })),
+            error: last?.error ?? null,
+            runs: runs.map((run) => ({
+                id: run.id,
+                purpose: purposeWords(run.purpose),
+                engine: run.engine,
+                model: run.model,
+                startedAt: run.startedAt,
+                endedAt: run.endedAt,
+                status: run.status,
+                tokens:
+                    run.inputTokens === null ?
+                        null
+                    :   {
+                            input: run.inputTokens,
+                            output: run.outputTokens ?? 0,
+                            cached: run.cachedTokens ?? 0,
+                        },
+                costUsd: run.costUsd,
+                weekShare: run.weekShare,
+                resumeAt: run.resumeAt,
+            })),
+        },
+    }
+}

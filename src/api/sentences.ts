@@ -1,0 +1,130 @@
+import type { Attempt, Proof } from '../core/attempts.ts'
+import type { ChangeRow, ChangeState } from '../core/changes.ts'
+import type { Finding } from '../core/finding.ts'
+import { type Lane, laneOf } from '../core/focus.ts'
+import type { Outcome } from '../core/types.ts'
+import type { Failure } from './product.ts'
+
+const TECHNICAL =
+    /\b(branch(es)?|pull requests?|PRs?|merg(e|es|ed|ing)|commit(s|ted)?|lockfiles?|CI|test suites?|findings?|watchers?|detectors?|tiers?|polic(y|ies)|sandbox(ed)?|repositor(y|ies)|repos?|workflows?|stderr|exit code)\b|(^|\s)[~.]?\/\S+|\w+\/\w+\/|`/i
+
+export const isPlain = (text: string): boolean => !TECHNICAL.test(text)
+
+const WHAT: Record<Lane, string> = {
+    security: 'Close a security hole',
+    breakage: 'Repair something that stopped working',
+    bug: 'Repair a bug',
+    update: 'Update the building blocks',
+    upkeep: 'Tidy up the app',
+    new: 'Add something new',
+    other: 'Improve the app',
+}
+
+const WHY: Record<Lane, string> = {
+    security: 'Someone could use it against you or the people using your app.',
+    breakage: 'Something in this app does not work as it should.',
+    bug: 'People using your app can run into it.',
+    update: 'Newer versions bring repairs and keep the app safe.',
+    upkeep: 'It makes the next changes safer.',
+    new: 'It could be useful to the people using your app.',
+    other: 'It makes the app more reliable.',
+}
+
+const firstSentence = (text: string): string =>
+    /^.*?[.!?](?=\s|$)/s.exec(text.trim())?.[0].replace(/\s+/g, ' ') ?? ''
+
+export function whatOf(finding: Finding, change: ChangeRow): string {
+    if (change.what) return change.what
+    if (change.asked) return finding.title
+    return isPlain(finding.title) ? finding.title : WHAT[laneOf(finding)]
+}
+
+export function whyOf(finding: Finding, change: ChangeRow): string {
+    if (change.why) return change.why
+    if (change.asked) return 'You asked for it.'
+    const said = firstSentence(finding.detail)
+    return said && said.length <= 200 && isPlain(said) ?
+            said
+        :   WHY[laneOf(finding)]
+}
+
+const OUTCOME: Record<Outcome, string | null> = {
+    failed_gate: 'The checks failed, so nothing was changed.',
+    agent_failed: 'The AI did not finish the work. Nothing was changed.',
+    error: 'Something went wrong on the way. Your app was not changed.',
+    merged: null,
+    proposed: null,
+    parked: null,
+    question: null,
+}
+
+export function failureOf(
+    state: ChangeState,
+    change: ChangeRow,
+    last: Attempt | null,
+    retries: boolean,
+): Failure | null {
+    const ended = state === 'failed' || state === 'tried'
+    const sentence =
+        change.failure
+        ?? (ended ?
+            ((last?.outcome && OUTCOME[last.outcome])
+            ?? 'It did not work. Nothing was changed.')
+        :   null)
+    if (!sentence) return null
+    if (state === 'failed' && retries && change.retryAt)
+        return {
+            sentence,
+            next: 'It will try again by itself.',
+            retryAt: change.retryAt,
+        }
+    return {
+        sentence,
+        next:
+            change.failureNext
+            ?? (state === 'tried' ?
+                'It stopped there. Ask it to try again, or say no to it.'
+            :   'Ask it to try again, or say no to it.'),
+        retryAt: null,
+    }
+}
+
+const passedCount = (detail: string): number | null => {
+    const found = /(\d+) tests pass|\((\d+) tests\)/.exec(detail)
+    return found ? Number(found[1] ?? found[2]) : null
+}
+
+function checkWords(proof: Proof): string | null {
+    if (proof.name === 'install') return 'The app installs'
+    if (proof.name === 'gate:proof') {
+        const count = passedCount(proof.detail)
+        return (
+            count === null ? "The app's own checks passed"
+            : count === 1 ? '1 check passed'
+            : `${count} checks passed`
+        )
+    }
+    if (proof.name === 'gate:no-secret') return 'No password was left inside'
+    if (proof.name === 'gate:detector-clean') return 'The problem is gone'
+    if (proof.name === 'gate:no-new-findings') return 'No new problem appeared'
+    return null
+}
+
+export function checksOf(proofs: Proof[]): string[] {
+    const words = proofs
+        .filter((p) => p.ok && p.level !== 'not-run')
+        .flatMap((p) => checkWords(p) ?? [])
+    return [...new Set(words)]
+}
+
+const PURPOSE: Record<string, string> = {
+    fix: 'Repairing',
+    build: 'Making it',
+    'review:security': 'Looking for security problems',
+    'review:ideas': 'Looking for ideas',
+    'review:health': 'Looking for what could break',
+    'review:bugs': 'Looking for bugs',
+}
+
+export const purposeWords = (purpose: string): string =>
+    PURPOSE[purpose] ?? 'Looking at the app'

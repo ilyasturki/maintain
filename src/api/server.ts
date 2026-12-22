@@ -2,6 +2,7 @@ import { expiryFrom } from '../core/expiry.ts'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { existsSync, statSync } from 'node:fs'
 import { extname, join, normalize, sep } from 'node:path'
+import { BRAND } from '../core/brand.ts'
 import { UsageError, UserError } from '../core/errors.ts'
 import { runDoctor } from '../daemon/doctor.ts'
 import {
@@ -22,6 +23,7 @@ import {
 } from '../core/types.ts'
 import { getFindingDiff } from './diff.ts'
 import { actNow } from './now.ts'
+import { productApi } from './product-routes.ts'
 import {
     type QueryEnv,
     getAppDetail,
@@ -100,7 +102,7 @@ function secured(response: Response): Response {
 
 function html(body: string, status = 200): Response {
     return new Response(
-        `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>maintain</title></head><body>${body}</body></html>`,
+        `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${BRAND}</title></head><body>${body}</body></html>`,
         {
             status,
             headers: {
@@ -111,8 +113,7 @@ function html(body: string, status = 200): Response {
     )
 }
 
-const LOGIN_FORM =
-    '<h1>maintain</h1><form method="post" action="/login"><label>Token <input type="password" name="token" autocomplete="current-password" autofocus required></label> <button type="submit">Log in</button></form>'
+const LOGIN_FORM = `<h1>${BRAND}</h1><form method="post" action="/login"><label>Token <input type="password" name="token" autocomplete="current-password" autofocus required></label> <button type="submit">Log in</button></form>`
 
 const LOCKED_PAGE =
     '<h1>Locked</h1><p>This page is locked. <a href="/login">Log in</a> with the token first.</p>'
@@ -287,6 +288,11 @@ async function api(
     const query = url.searchParams
 
     if (request.method === 'GET') {
+        const answer = await productApi(env, request, url, parts)
+        if (answer) return answer
+    }
+
+    if (request.method === 'GET') {
         if (parts[0] === 'status' && parts.length === 1)
             return json(await getStatus(env))
         if (parts[0] === 'inbox' && parts.length === 1)
@@ -370,6 +376,8 @@ async function api(
                 },
                 403,
             )
+        const answer = await productApi(env, request, url, parts)
+        if (answer) return answer
         const now = ctx.now()
         if (parts[0] === 'findings' && parts.length === 3) {
             const finding = resolveFindingId(db, parts[1] as string)
@@ -499,6 +507,14 @@ export function startServer(options: ServerOptions): Bun.Server<undefined> {
         try {
             if (gate && url.pathname === '/login')
                 return await gate.login(request, url)
+            if (
+                gate
+                && url.pathname === '/login/link'
+                && request.method === 'POST'
+            )
+                return gate.valid(request) ?
+                        json({ path: gate.issueLink() })
+                    :   json({ error: 'unauthorized' }, 401)
             if (gate && url.pathname.startsWith('/login/'))
                 return gate.useLink(request, url)
             if (gate && !gate.valid(request))
@@ -539,7 +555,9 @@ export function startServer(options: ServerOptions): Bun.Server<undefined> {
     return Bun.serve({
         port: options.port,
         hostname: options.host,
-        async fetch(request) {
+        async fetch(request, server) {
+            if (new URL(request.url).pathname.endsWith('/live'))
+                server.timeout(request, 0)
             return secured(await handle(request))
         },
     })

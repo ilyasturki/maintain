@@ -1,5 +1,6 @@
 import { loadProdConfig } from '../core/prod-config.ts'
 import { listAttempts } from '../core/attempts.ts'
+import type { Engine } from '../agent/engine.ts'
 import type { Ctx } from '../core/ctx.ts'
 import type { Db } from '../core/db.ts'
 import { UsageError, UserError } from '../core/errors.ts'
@@ -10,6 +11,7 @@ import { compareRanked } from '../core/rank.ts'
 import { DEFAULT_POLICY, resolvePolicy } from '../core/policy.ts'
 import { type Effective, effective, loadAppSettings } from '../core/settings.ts'
 import { loadGlobalSettings } from '../daemon/global.ts'
+import type { Runner } from '../daemon/runner.ts'
 import { type App, listApps, requireApp } from '../core/registry.ts'
 import {
     ACTIVE_STATES,
@@ -51,6 +53,8 @@ export type QueryEnv = {
     configDir: string
     version: string
     home: string
+    engine?: Engine
+    runner?: Pick<Runner, 'nudge' | 'working'> | null
 }
 
 export function emptyCounts(): SeverityCounts {
