@@ -335,7 +335,7 @@ test('fix, attempts, approve, undo and reject run the pipeline from the command 
         expect(repo.git('status', '--porcelain')).toBe(before)
         const queue = cli(home, ['fix', '--pending', '--dry-run'])
         expect(queue.code).toBe(0)
-        expect(queue.stdout).toContain('would run')
+        expect(queue.stdout).toContain('nothing to do')
         expect(repo.git('status', '--porcelain')).toBe(before)
         expect(repo.git('branch', '--list', 'maintain/*')).toBe('')
         expect(cli(home, ['attempts', short]).stdout).toContain('no attempts')

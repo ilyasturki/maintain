@@ -15,7 +15,6 @@ const WHAT: Record<Lane, string> = {
     breakage: 'Repair something that stopped working',
     bug: 'Repair a bug',
     update: 'Update the building blocks',
-    upkeep: 'Tidy up the app',
     new: 'Add something new',
     other: 'Improve the app',
 }
@@ -25,7 +24,6 @@ const WHY: Record<Lane, string> = {
     breakage: 'Something in this app does not work as it should.',
     bug: 'People using your app can run into it.',
     update: 'Newer versions bring repairs and keep the app safe.',
-    upkeep: 'It makes the next changes safer.',
     new: 'It could be useful to the people using your app.',
     other: 'It makes the app more reliable.',
 }

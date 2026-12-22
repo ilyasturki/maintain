@@ -1,6 +1,7 @@
 import type { Ctx } from '../../core/ctx.ts'
 import type { Detector, Known } from '../../core/detector.ts'
 import type { RawFinding } from '../../core/finding.ts'
+import type { Recipe } from '../../core/recipe.ts'
 import { resolveDepsConfig } from '../../core/policy.ts'
 import { isCooledDown, waitingNote } from './cooldown.ts'
 import { collectGo } from './ecosystems/go.ts'
@@ -10,6 +11,7 @@ import { collectRust } from './ecosystems/rust.ts'
 import type { Collector, Entry, Manifest, Pkg, Release } from './types.ts'
 import { repoFiles } from './files.ts'
 import { refreshingNixHash } from './nix-hash.ts'
+import { titles } from '../titles.ts'
 import {
     compareVersions,
     parseVersion,
@@ -124,6 +126,114 @@ const byName = <T extends { name: string }>(a: T, b: T): number =>
     : a.name > b.name ? 1
     : 0
 
+type Part = {
+    manifest: Manifest
+    all: Classified['entries']['patch']
+    entries: Classified['entries']['patch']
+    coverage: Map<string, string | null>
+    waiting: Classified['waiting']['patch']
+}
+
+function partOf(
+    manifest: Manifest,
+    classified: Classified,
+    classes: UpdateClass[],
+    known: Known | undefined,
+): Part {
+    const all = classes
+        .flatMap((cls) => classified.entries[cls])
+        .toSorted(byName)
+    const coverage = new Map(
+        all.map((entry) => [
+            entry.name,
+            known?.vulnerable(entry.name, entry.current) ?? null,
+        ]),
+    )
+    return {
+        manifest,
+        all,
+        entries: all.filter((entry) => !coverage.get(entry.name)),
+        coverage,
+        waiting: classes
+            .flatMap((cls) => classified.waiting[cls])
+            .toSorted(byName),
+    }
+}
+
+function mergedRecipe(parts: Part[]): Recipe {
+    const recipes = parts.map((part) => part.manifest.recipe(part.entries))
+    const writes = recipes.flatMap((recipe) => recipe.writes ?? [])
+    return {
+        ...(writes.length > 0 ? { writes } : {}),
+        commands: recipes.flatMap((recipe) => recipe.commands),
+        allowedPaths: [
+            ...new Set(recipes.flatMap((recipe) => recipe.allowedPaths)),
+        ],
+        network: recipes.some((recipe) => recipe.network),
+    }
+}
+
+function updateFinding(
+    subject: string,
+    cls: UpdateClass,
+    parts: Part[],
+): RawFinding | null {
+    const used = parts.filter((part) => part.entries.length > 0)
+    if (used.length === 0) return null
+    const entries = used.flatMap((part) => part.entries)
+    const names = [...new Set(entries.map((entry) => entry.name))]
+    const covered = parts.reduce(
+        (n, part) => n + part.all.length - part.entries.length,
+        0,
+    )
+    const major = cls === 'major'
+    const [first] = entries as [Part['entries'][number]]
+    const listed = `${names.slice(0, 5).join(', ')}${names.length > 5 ? ` and ${names.length - 5} more` : ''}`
+    const detail = [
+        major ?
+            `A new major version of ${listed} can change how your app works, so it is done on its own.`
+        :   `Newer versions of ${listed} should not change how your app works.`,
+        covered > 0 ?
+            `${covered} more ${covered === 1 ? 'is' : 'are'} handled with the security holes.`
+        :   null,
+    ]
+    return {
+        kind: 'outdated',
+        subject,
+        severity: major ? 'low' : 'info',
+        title:
+            !major ? titles.updates(names.length)
+            : names.length === 1 ? titles.newVersion(first.name, first.target)
+            : titles.newVersions(names.length),
+        detail: detail.filter(Boolean).join(' '),
+        evidence: {
+            manifest: parts.map((part) => part.manifest.path).join(', '),
+            ecosystem: [
+                ...new Set(parts.map((part) => part.manifest.ecosystem)),
+            ].join(', '),
+            class: cls,
+            packages: parts.flatMap((part) =>
+                part.all.map((entry) => ({
+                    name: entry.name,
+                    manifest: part.manifest.path,
+                    group: entry.group,
+                    current: entry.current,
+                    wanted: entry.wanted,
+                    latest: entry.latest,
+                    target: entry.target,
+                    targetReleased:
+                        entry.release.releasedAt?.slice(0, 10) ?? null,
+                    coveredBy: part.coverage.get(entry.name) ?? null,
+                })),
+            ),
+            waiting: parts.flatMap((part) => part.waiting),
+        },
+        ...(major && used.some((part) => part.manifest.ecosystem !== 'npm') ?
+            { fix: 'agent' as const }
+        :   { fix: 'deterministic' as const, recipe: mergedRecipe(used) }),
+    }
+}
+
 export async function outdatedFindings(
     manifests: Manifest[],
     ctx: Ctx,
@@ -131,61 +241,27 @@ export async function outdatedFindings(
     known?: Known,
 ): Promise<RawFinding[]> {
     const now = ctx.now()
-    const findings: RawFinding[] = []
+    const small: Part[] = []
+    const big: RawFinding[] = []
+    let minor = false
     for (const manifest of manifests) {
         const classified = classify(manifest.packages, now, minReleaseAgeDays)
-        for (const cls of CLASSES) {
-            const all = classified.entries[cls].toSorted(byName)
-            const coverage = new Map(
-                all.map((entry) => [
-                    entry.name,
-                    known?.vulnerable(entry.name, entry.current) ?? null,
-                ]),
+        for (const item of CLASSES.flatMap((cls) => classified.waiting[cls]))
+            ctx.log(
+                'info',
+                `${manifest.path}: ${item.name} ${item.version} ${waitingNote(item.released, now)}`,
             )
-            const entries = all.filter((entry) => !coverage.get(entry.name))
-            const waiting = classified.waiting[cls].toSorted(byName)
-            for (const item of waiting)
-                ctx.log(
-                    'info',
-                    `${manifest.path}: ${item.name} ${item.version} ${waitingNote(item.released, now)}`,
-                )
-            if (entries.length === 0) continue
-            const covered = all.length - entries.length
-            const count = all.length
-            const names = all.map((entry) => entry.name)
-            findings.push({
-                kind: 'outdated',
-                subject: `${manifest.path}:${cls}`,
-                severity: cls === 'major' ? 'low' : 'info',
-                title: `${count} ${manifest.ecosystem} ${count === 1 ? 'package has' : 'packages have'} a ${cls} update in ${manifest.path}`,
-                detail: `${manifest.path}: ${names.slice(0, 8).join(', ')}${count > 8 ? ` and ${count - 8} more` : ''} can move to a newer ${cls} release.${covered > 0 ? ` ${covered} of them ${covered === 1 ? 'is' : 'are'} already part of a vulnerability finding, so this fix does not touch ${covered === 1 ? 'it' : 'them'}.` : ''}`,
-                evidence: {
-                    manifest: manifest.path,
-                    ecosystem: manifest.ecosystem,
-                    class: cls,
-                    packages: all.map((entry) => ({
-                        name: entry.name,
-                        group: entry.group,
-                        current: entry.current,
-                        wanted: entry.wanted,
-                        latest: entry.latest,
-                        target: entry.target,
-                        targetReleased:
-                            entry.release.releasedAt?.slice(0, 10) ?? null,
-                        coveredBy: coverage.get(entry.name) ?? null,
-                    })),
-                    waiting,
-                },
-                ...(cls === 'major' && manifest.ecosystem !== 'npm' ?
-                    { fix: 'agent' as const }
-                :   {
-                        fix: 'deterministic' as const,
-                        recipe: manifest.recipe(entries),
-                    }),
-            })
-        }
+        const part = partOf(manifest, classified, ['patch', 'minor'], known)
+        if (part.all.length > 0) small.push(part)
+        minor ||= classified.entries.minor.length > 0
+        const major = updateFinding(`${manifest.path}:major`, 'major', [
+            partOf(manifest, classified, ['major'], known),
+        ])
+        if (major) big.push(major)
     }
-    return findings
+    // Small updates of every manifest make one change, so the subject names no file.
+    const updates = updateFinding('small', minor ? 'minor' : 'patch', small)
+    return [...(updates ? [updates] : []), ...big]
 }
 
 const COLLECTORS: { stack: string; collect: Collector }[] = [

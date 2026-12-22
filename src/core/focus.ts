@@ -1,8 +1,7 @@
 import type { Finding } from './finding.ts'
 import type { Focus, Freedom, Mode } from './types.ts'
 
-export type Lane =
-    'security' | 'breakage' | 'bug' | 'update' | 'upkeep' | 'new' | 'other'
+export type Lane = 'security' | 'breakage' | 'bug' | 'update' | 'new' | 'other'
 
 type Sorted = Pick<Finding, 'watcher' | 'detector' | 'kind' | 'fix'>
 
@@ -10,7 +9,7 @@ export function laneOf(finding: Sorted): Lane {
     if (finding.fix === 'feature') return 'new'
     switch (finding.watcher) {
         case 'security':
-            return 'security'
+            return finding.kind === 'unpinned-actions' ? 'other' : 'security'
         case 'review':
             return (
                 finding.kind === 'security' ? 'security'
@@ -27,12 +26,12 @@ export function laneOf(finding: Sorted): Lane {
         case 'release':
             return 'update'
         case 'hygiene':
-            return 'upkeep'
+            return 'other'
     }
 }
 
 const LANES: Record<Focus, Lane[]> = {
-    maintain: ['security', 'breakage', 'update', 'upkeep'],
+    maintain: ['security', 'breakage', 'update'],
     fix: ['breakage', 'bug'],
     build: ['breakage', 'security'],
 }

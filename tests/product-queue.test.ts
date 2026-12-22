@@ -41,6 +41,13 @@ const FOUND: Record<string, SeedFinding> = {
     bug: { app: 'a', watcher: 'review', kind: 'bug', fix: 'agent' },
     idea: { app: 'a', watcher: 'review', kind: 'idea', fix: 'feature' },
     accepted: { app: 'a', watcher: 'review', kind: 'idea', fix: 'feature' },
+    readme: { app: 'a', watcher: 'hygiene', fix: 'deterministic' },
+    actions: {
+        app: 'a',
+        watcher: 'security',
+        kind: 'unpinned-actions',
+        fix: 'deterministic',
+    },
 }
 
 test.each([

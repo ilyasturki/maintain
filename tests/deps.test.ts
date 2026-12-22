@@ -184,25 +184,25 @@ function npmWorld() {
     )
 }
 
-test('outdated groups npm packages per update class with cooldown and explicit-target recipes', async () => {
+test('outdated makes one change of the small updates and keeps major ones apart, with cooldown and explicit-target recipes', async () => {
     const findings = await outdated.run(app(['bun']), npmWorld())
     expect(findings.map((f) => f.subject)).toEqual([
-        'package.json:patch',
-        'package.json:minor',
+        'small',
         'package.json:major',
     ])
-    const [patch, minor, major] = findings as [
-        (typeof findings)[0],
+    const [small, major] = findings as [
         (typeof findings)[0],
         (typeof findings)[0],
     ]
-    expect(patch).toMatchObject({
+    expect(small).toMatchObject({
         severity: 'info',
         fix: 'deterministic',
-        evidence: { class: 'patch' },
+        title: 'Update 2 building blocks',
+        evidence: { class: 'minor' },
     })
-    expect(patch.evidence).toMatchObject({
+    expect(small.evidence).toMatchObject({
         packages: [
+            { name: 'a', target: '1.1.0' },
             {
                 name: 'b',
                 current: '1.2.0',
@@ -212,23 +212,10 @@ test('outdated groups npm packages per update class with cooldown and explicit-t
                 targetReleased: ago(5).slice(0, 10),
             },
         ],
-        waiting: [
-            { name: '@t/d', version: '2.0.1', released: ago(1).slice(0, 10) },
-            {
-                name: 'b',
-                version: '1.2.2',
-                released: ago(4, 23).slice(0, 10),
-            },
-        ].toSorted((x, y) => (x.name < y.name ? -1 : 1)),
     })
-    expect(patch.recipe).toEqual({
-        commands: [['bun', 'add', 'b@1.2.1']],
-        allowedPaths: ['package.json', 'bun.lock'],
-        network: true,
-    })
-    expect(minor.evidence).toMatchObject({
-        packages: [{ name: 'a', target: '1.1.0' }],
-    })
+    expect(small.recipe!.commands).toEqual([
+        ['bun', 'add', 'a@1.1.0', 'b@1.2.1'],
+    ])
     expect(major).toMatchObject({ severity: 'low', fix: 'deterministic' })
     expect(major.recipe).toEqual({
         commands: [['bun', 'add', 'a@3.0.0', 'c@0.4.0']],
@@ -256,7 +243,7 @@ test('a package that security/vuln already covers is listed as covered and left 
     }
     const findings = await outdated.run(app(['bun']), npmWorld(), known)
     expect(findings.map((f) => f.subject)).toEqual([
-        'package.json:minor',
+        'small',
         'package.json:major',
     ])
 })
@@ -267,9 +254,7 @@ test('a covered package next to an uncovered one is named in the detail and abse
     }
     const findings = await outdated.run(app(['bun']), npmWorld(), known)
     const major = findings.find((f) => f.subject === 'package.json:major')!
-    expect(major.detail).toContain(
-        '1 of them is already part of a vulnerability finding',
-    )
+    expect(major.detail).toContain('1 more is handled with the security holes')
     expect(major.evidence).toMatchObject({
         packages: [
             { name: 'a', coveredBy: 'bun.lock' },
@@ -307,7 +292,7 @@ test('an exact-pinned dev dependency is bumped with --dev --exact', async () => 
     const ctx = npmWorld()
     ctx.advance(4 * DAY)
     const patch = (await outdated.run(app(['bun']), ctx)).find(
-        (f) => f.subject === 'package.json:patch',
+        (f) => f.subject === 'small',
     )!
     expect(patch.recipe!.commands).toContainEqual([
         'bun',
@@ -344,7 +329,7 @@ test('outdated reads go list output, skips indirect modules and applies the cool
     const findings = await outdated.run(app(['go']), ctx)
     expect(findings).toHaveLength(1)
     expect(findings[0]).toMatchObject({
-        subject: 'go.mod:patch',
+        subject: 'small',
         recipe: {
             commands: [
                 ['go', 'get', 'github.com/x/lib@v1.2.5'],
@@ -410,7 +395,7 @@ test('outdated reads Cargo.toml and Cargo.lock against the crates.io listing', a
     )
     const findings = await outdated.run(app(['rust']), ctx)
     expect(findings.map((f) => f.subject)).toEqual([
-        'Cargo.toml:patch',
+        'small',
         'Cargo.toml:major',
     ])
     expect(findings[0]!.recipe!.commands).toEqual([
@@ -462,7 +447,7 @@ test('outdated reads pyproject.toml and uv.lock against PyPI', async () => {
     )
     const findings = await outdated.run(app(['python']), ctx)
     expect(findings.map((f) => f.subject)).toEqual([
-        'pyproject.toml:minor',
+        'small',
         'pyproject.toml:major',
     ])
     expect(findings[0]!.recipe!.commands).toEqual([
