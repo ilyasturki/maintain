@@ -1,0 +1,175 @@
+import type { Locator, Page } from '@playwright/test'
+import type { Home, Project } from '../src/api/product.ts'
+import {
+    ago,
+    allowance,
+    api,
+    expect,
+    makeFolder,
+    noSideways,
+    passed,
+    test,
+} from './support.ts'
+
+async function tabTo(page: Page, target: Locator): Promise<void> {
+    for (let i = 0; i < 40; i++) {
+        if (await target.evaluate((node) => node === document.activeElement))
+            return
+        await page.keyboard.press('Tab')
+    }
+    throw new Error('The keyboard never reached it')
+}
+
+async function press(page: Page, target: Locator): Promise<void> {
+    await expect(target).toBeVisible()
+    await tabTo(page, target)
+    await page.keyboard.press('Enter')
+}
+
+const heading = (page: Page, name: string | RegExp) =>
+    page.getByRole('heading', { level: 1, name })
+
+test('a newcomer goes from nothing to an undone change, first run by keyboard alone', async ({
+    page,
+    start,
+}) => {
+    const served = await start({ allowance: allowance(12) })
+    makeFolder(served, 'garden-diary')
+    makeFolder(served, 'recipe-box')
+
+    await page.goto(served.url)
+    await expect(heading(page, 'Which AI does the work?')).toBeVisible()
+    await expect(
+        page.getByText('Your Max plan, nothing more to pay'),
+    ).toBeVisible()
+    await noSideways(page)
+    await press(page, page.getByRole('link', { name: 'Use Claude' }))
+
+    await expect(heading(page, 'Which app should it look after?')).toBeVisible()
+    await press(page, page.getByRole('button', { name: /^garden-diary/ }))
+    await tabTo(page, page.getByLabel('Its web address, if it has one'))
+    await page.keyboard.type('garden.example')
+    await noSideways(page)
+    await press(page, page.getByRole('link', { name: 'Choose garden-diary' }))
+
+    await expect(heading(page, 'What is its job?')).toBeVisible()
+    await press(page, page.getByRole('button', { name: /^Build/ }))
+    await press(page, page.getByRole('link', { name: 'See the plan' }))
+
+    await expect(heading(page, 'Nothing has started yet.')).toBeVisible()
+    await expect(page.getByRole('listitem').first()).toHaveText(
+        'Develop what you ask for',
+    )
+    await expect(page.getByRole('listitem')).toHaveCount(3)
+    await noSideways(page)
+    expect((await api<Home>(served, '/api/home')).apps).toEqual([])
+    await press(
+        page,
+        page.getByRole('button', { name: 'Start looking after garden-diary' }),
+    )
+
+    await expect(heading(page, /Nothing needs you/)).toBeVisible()
+    const [app] = (await api<Home>(served, '/api/home')).apps
+    expect(app).toMatchObject({
+        name: 'garden-diary',
+        focus: 'build',
+        freedom: 'ask',
+    })
+    expect(app?.url).toContain('garden.example')
+
+    await page.getByRole('link', { name: /^garden-diary/ }).click()
+    await page.getByLabel('Ask for something').fill('A list of what to water')
+    await page.getByRole('button', { name: 'Ask', exact: true }).click()
+    await page.getByRole('link', { name: 'Follow it' }).click()
+    await expect(heading(page, 'A list of what to water')).toBeVisible()
+    await expect(page.getByText('In line.')).toBeVisible()
+
+    const project = await api<Project>(served, `/api/projects/${app?.id}`)
+    const id = project.coming[0]?.id as string
+    served.work(app?.id as string)
+    served.move(id, {
+        state: 'fixing',
+        change: { step: 'changing', stepStartedAt: ago(3) },
+    })
+    await expect(page.locator('[aria-current=step]')).toContainText(
+        'Making the change',
+    )
+    served.move(id, { say: 'Reading the page of the plants' })
+    await expect(page.getByText('Reading the page of the plants')).toBeVisible()
+
+    served.move(id, {
+        state: 'proposed',
+        change: { what: 'A list of what to water today' },
+        attempts: [{ how: 'agent', outcome: 'proposed', proofs: passed(7) }],
+    })
+    await expect(page.getByText(/^Proven: .*7 checks passed/)).toBeVisible()
+    await page.getByRole('button', { name: 'Put it online' }).click()
+    await expect(page.getByText('Going online.')).toBeVisible()
+
+    served.move(id, {
+        state: 'merged',
+        intent: null,
+        mergedSha: 'b'.repeat(40),
+        mergedAt: ago(0),
+    })
+    await expect(page.getByText(/^Online since/)).toBeVisible()
+    await page.getByRole('button', { name: 'Undo' }).click()
+    await expect(page.getByText(/^Being undone\./)).toBeVisible()
+
+    served.move(id, {
+        state: 'reverted',
+        intent: null,
+        change: { undoneAt: ago(0) },
+    })
+    await expect(page.getByText(/^Undone\. garden-diary/)).toBeVisible()
+})
+
+test('the page sees by itself that the AI is signed in', async ({
+    page,
+    start,
+}) => {
+    const served = await start({ ai: 'out' })
+    await page.goto(served.url)
+    await expect(page.getByText('claude auth login')).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Use Claude' })).toHaveCount(0)
+    served.ai('in')
+    await expect(page.getByRole('link', { name: 'Use Claude' })).toBeVisible()
+})
+
+test('no app found and a wrong folder both say what to do', async ({
+    page,
+    start,
+}) => {
+    const served = await start({})
+    await page.goto(`${served.url}/#/start/app`)
+    await expect(
+        page.getByText('No app was found on this computer.'),
+    ).toBeVisible()
+    await page.getByLabel('Or its folder on this computer').fill('/nowhere')
+    await page.getByRole('button', { name: 'Use it' }).click()
+    await expect(page.getByRole('alert')).toHaveText(
+        'This folder does not exist on this computer.',
+    )
+    const { path } = makeFolder(served, 'recipe-box')
+    await page.getByLabel('Or its folder on this computer').fill(path)
+    await page.getByRole('button', { name: 'Use it' }).click()
+    await expect(heading(page, 'What is its job?')).toBeVisible()
+})
+
+test('without an AI the plan says so, and still starts', async ({
+    page,
+    start,
+}) => {
+    const served = await start({ ai: 'absent' })
+    makeFolder(served, 'garden-diary')
+    await page.goto(served.url)
+    await expect(page.getByText('Claude Code is not installed')).toBeVisible()
+    await page.getByRole('link', { name: 'Go on without it for now' }).click()
+    await page.getByRole('button', { name: /^garden-diary/ }).click()
+    await page.getByRole('link', { name: 'Choose garden-diary' }).click()
+    await page.getByRole('button', { name: /^Maintain/ }).click()
+    await page.getByRole('link', { name: 'See the plan' }).click()
+    await expect(page.getByText('Claude is not connected yet')).toBeVisible()
+    await page.getByRole('button', { name: /^Start looking after/ }).click()
+    await expect(heading(page, /Claude is not connected/)).toBeVisible()
+})

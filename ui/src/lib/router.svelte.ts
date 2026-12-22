@@ -1,53 +1,108 @@
-export type Route =
-    | { name: 'inbox' }
-    | { name: 'finding'; id: string }
-    | { name: 'apps' }
-    | { name: 'app'; id: string }
-    | { name: 'activity' }
+import { tick } from 'svelte'
+import { leave, loadChange, loadProject } from './store.svelte.ts'
 
-function parse(hash: string): { path: string; query: URLSearchParams } {
-    const raw = hash.replace(/^#/, '') || '/'
-    const [path = '/', search = ''] = raw.split('?', 2)
-    return { path, query: new URLSearchParams(search) }
+export const START_STEPS = ['ai', 'app', 'job', 'plan'] as const
+export type StartStep = (typeof START_STEPS)[number]
+
+export type Route = {
+    page: 'home' | 'app' | 'change' | 'start'
+    id: string
+    open: string | null
 }
 
-function toRoute(path: string): Route {
-    const parts = path.split('/').filter(Boolean).map(decodeURIComponent)
-    if (parts[0] === 'f' && parts[1]) return { name: 'finding', id: parts[1] }
-    if (parts[0] === 'apps' && parts[1]) return { name: 'app', id: parts[1] }
-    if (parts[0] === 'apps') return { name: 'apps' }
-    if (parts[0] === 'activity') return { name: 'activity' }
-    return { name: 'inbox' }
+export function parse(hash: string): Route {
+    const [path = '', query = ''] = hash.replace(/^#\/?/, '').split('?')
+    const [head, id = ''] = path.split('/').map(decodeURIComponent)
+    const open = new URLSearchParams(query).get('open')
+    if (head === 'apps' && id) return { page: 'app', id, open }
+    if (head === 'changes' && id) return { page: 'change', id, open }
+    if (head === 'start') return { page: 'start', id: id || 'ai', open }
+    return { page: 'home', id: '', open }
 }
 
-const state = $state({ hash: location.hash })
-addEventListener('hashchange', () => {
-    state.hash = location.hash
-})
-
-export const router = {
-    get route(): Route {
-        return toRoute(parse(state.hash).path)
-    },
-    get query(): URLSearchParams {
-        return parse(state.hash).query
-    },
-    get path(): string {
-        return parse(state.hash).path
-    },
+class Router {
+    route = $state.raw(parse(location.hash))
+    pane = $state<string | null>(null)
 }
+export const router = new Router()
 
-export function go(path: string): void {
-    location.hash = path
-}
+const still = matchMedia('(prefers-reduced-motion: reduce)')
+const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
 
-export function setQuery(values: Record<string, string | null>): void {
-    const { path, query } = parse(location.hash)
-    for (const [key, value] of Object.entries(values)) {
-        if (value) query.set(key, value)
-        else query.delete(key)
+let homeScroll = 0
+let turn = 0
+let openedHere = false
+
+const fetchFor = (route: Route): Promise<void> =>
+    route.page === 'app' ? loadProject(route.id)
+    : route.page === 'change' ? loadChange(route.id)
+    : Promise.resolve(leave())
+
+async function moved(): Promise<void> {
+    const from = router.route
+    const next = parse(location.hash)
+    if (from.page === next.page && from.id === next.id) {
+        router.route = next
+        if (!next.open) openedHere = false
+        return
     }
-    const search = query.toString()
-    history.replaceState(null, '', `#${path}${search ? `?${search}` : ''}`)
-    state.hash = location.hash
+    const mine = ++turn
+    openedHere = false
+    if (from.page === 'home') homeScroll = scrollY
+    const ready = fetchFor(next).catch(() => {})
+    await Promise.race([ready, sleep(150)])
+    if (mine !== turn) return
+    const draw = async (): Promise<void> => {
+        router.route = next
+        await tick()
+        scrollTo(0, next.page === 'home' ? homeScroll : 0)
+        const came =
+            next.page === 'home' && from.page === 'app' ?
+                document.querySelector<HTMLElement>(
+                    `[data-app="${CSS.escape(from.id)}"]`,
+                )
+            :   null
+        const target = came ?? document.querySelector<HTMLElement>('h1')
+        target?.focus({ preventScroll: true })
+    }
+    const pair = [from, next]
+        .map((route) => route.page)
+        .toSorted()
+        .join()
+    if (pair !== 'app,home' || still.matches || !document.startViewTransition)
+        return draw()
+    router.pane = from.id || next.id
+    await tick()
+    try {
+        await document.startViewTransition(draw).finished
+    } catch {
+    } finally {
+        if (mine === turn) router.pane = null
+    }
 }
+
+export function watch(): () => void {
+    void fetchFor(router.route).catch(() => {})
+    const go = (): void => void moved()
+    addEventListener('hashchange', go)
+    return () => removeEventListener('hashchange', go)
+}
+
+const pathOf = (): string => location.hash.split('?')[0] || '#/'
+
+export function openSheet(name: string): void {
+    openedHere = true
+    location.hash = `${pathOf()}?open=${name}`
+}
+
+export function closeSheet(): void {
+    if (!router.route.open) return
+    if (openedHere) history.back()
+    else location.replace(pathOf())
+}
+
+export const go = (hash: string): void => {
+    location.hash = hash
+}
+
+export const replace = (hash: string): void => location.replace(hash)

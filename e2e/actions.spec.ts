@@ -1,0 +1,219 @@
+import type { Page } from '@playwright/test'
+import type { Change, Home, Project } from '../src/api/product.ts'
+import { api, expect, house, noSideways, test } from './support.ts'
+
+const sheet = (page: Page) => page.getByRole('dialog')
+const lunchbox = '/#/apps/lunchbox'
+
+test('home decides one thing at a time', async ({ page, start }) => {
+    const served = await start(house())
+    const { ids } = served
+    const home = () => api<Home>(served, '/api/home')
+    const change = (name: string) =>
+        api<Change>(served, `/api/changes/${ids[name]}`)
+    await page.goto(served.url)
+    const need = page.getByRole('region', { name: 'Needs you' })
+    await expect(page.getByRole('heading', { level: 1 })).toContainText(
+        'Three things need you.',
+    )
+    await expect(page).toHaveTitle(/^\(3\)/)
+    await need.getByRole('button', { name: 'Waiting list' }).click()
+    await expect(need).toContainText('Sign in with Google')
+    expect((await change('question')).question?.answer).toBe('Waiting list')
+
+    await need.getByRole('button', { name: /^(Next one|Previous)$/ }).click()
+    await need.getByRole('button', { name: 'Accept' }).click()
+    await expect(page.getByRole('heading', { level: 1 })).toContainText(
+        'One thing needs you.',
+    )
+    expect((await home()).needsYou.map((n) => n.changeId)).toEqual([ids.ready])
+
+    await need.getByRole('link', { name: 'Look and decide' }).click()
+    await expect(page.getByText('Before', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Not this' }).click()
+    await expect.poll(async () => (await home()).needsYou).toEqual([])
+    await expect(page).toHaveTitle(/^(?!\()/)
+})
+
+test('what was done since the last visit is one tap away, with Undo', async ({
+    page,
+    start,
+}) => {
+    const served = await start(house())
+    await page.goto(served.url)
+    await page.getByRole('button', { name: /^Since/ }).click()
+    await expect(sheet(page)).toContainText(
+        'Closed a security hole in the PDF export',
+    )
+    await sheet(page).getByRole('button', { name: 'Undo' }).click()
+    await expect(sheet(page)).toContainText('Being undone.')
+    expect(
+        await api<Change>(served, `/api/changes/${served.ids.online}`),
+    ).toMatchObject({ state: 'undoing' })
+    await page.keyboard.press('Escape')
+    await expect(sheet(page)).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /^Since/ })).toBeFocused()
+})
+
+test('the AI, its allowance and its stop are behind the corner', async ({
+    page,
+    start,
+}) => {
+    const served = await start(house())
+    await page.goto(served.url)
+    await page.getByRole('button', { name: 'Claude, your Max plan' }).click()
+    await expect(sheet(page)).toContainText('sam@example.org')
+    await expect(sheet(page)).toContainText('38% of this week used.')
+    const mark = page.getByRole('slider')
+    await mark.focus()
+    for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowRight')
+    await expect(sheet(page)).toContainText('It stops by itself at 80%.')
+    await expect
+        .poll(
+            async () => (await api<Home>(served, '/api/home')).ai.stopAtPercent,
+        )
+        .toBe(80)
+    await page.getByRole('button', { name: 'Pause everything' }).click()
+    await expect(page.getByText('Everything is paused.')).toBeVisible()
+    expect((await api<Home>(served, '/api/home')).status.paused).toBe(true)
+    await page.getByRole('button', { name: 'Close' }).click()
+    await page.getByRole('button', { name: 'Resume' }).click()
+    await expect(page.getByRole('heading', { level: 1 })).toContainText(
+        'Running.',
+    )
+    expect((await api<Home>(served, '/api/home')).status.paused).toBe(false)
+})
+
+test('an app changes job, rules and what goes online alone', async ({
+    page,
+    start,
+}) => {
+    const served = await start(house())
+    const project = () => api<Project>(served, '/api/projects/lunchbox')
+    await page.goto(`${served.url}${lunchbox}`)
+    const job = page.getByRole('group', { name: 'Its job' })
+    await expect(job.getByRole('button', { name: 'Build' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+    )
+    await job.getByRole('button', { name: 'Fix' }).click()
+    await expect(
+        page.getByText('Looks for bugs and repairs them.'),
+    ).toBeVisible()
+    await expect.poll(async () => (await project()).focus).toBe('fix')
+    await job.getByRole('button', { name: 'Paused' }).click()
+    await expect(page.getByText(/^Paused by you since/)).toBeVisible()
+    expect((await project()).state).toBe('paused')
+    await job.getByRole('button', { name: 'Build' }).click()
+    await expect.poll(async () => (await project()).pausedAt).toBeNull()
+
+    await page.getByRole('button', { name: /^Your rules/ }).click()
+    await page.getByLabel('New rule').fill('Never change the logo')
+    await page.getByRole('button', { name: 'Add' }).click()
+    await expect
+        .poll(async () => (await project()).rules)
+        .toEqual(['The week starts on Monday', 'Never change the logo'])
+    await page
+        .getByRole('button', { name: 'Edit: The week starts on Monday' })
+        .click()
+    await page
+        .getByLabel('Rule', { exact: true })
+        .fill('The week starts on Sunday')
+    await page.getByRole('button', { name: 'Save' }).click()
+    await expect
+        .poll(async () => (await project()).rules[0])
+        .toBe('The week starts on Sunday')
+    await page
+        .getByRole('button', { name: 'Remove: Never change the logo' })
+        .click()
+    await expect
+        .poll(async () => (await project()).rules)
+        .toEqual(['The week starts on Sunday'])
+    await page.keyboard.press('Escape')
+
+    await page.getByRole('button', { name: /^Before going online/ }).click()
+    await expect(sheet(page)).toContainText(
+        'New features go online too, without asking you',
+    )
+    await page.getByRole('radio', { name: /^Everything alone/ }).check()
+    await expect.poll(async () => (await project()).freedom).toBe('everything')
+    await page.keyboard.press('Escape')
+    await expect(
+        page.getByRole('button', { name: /^Before going online/ }),
+    ).toContainText('Everything alone')
+})
+
+test('asking, refusing an idea and reading what was done', async ({
+    page,
+    start,
+}) => {
+    const served = await start(house())
+    const project = (id: string) => api<Project>(served, `/api/projects/${id}`)
+    await page.goto(`${served.url}${lunchbox}`)
+    await page.getByLabel('Ask for something').fill('Print the week')
+    await page.getByLabel('Ask for something').press('Enter')
+    await expect(page.getByText('Added to Coming up.')).toBeVisible()
+    expect((await project('lunchbox')).coming.map((c) => c.what)).toContain(
+        'Print the week',
+    )
+    await page.getByRole('button', { name: /^Coming up/ }).click()
+    await expect(sheet(page)).toContainText('Print the week')
+    await sheet(page).getByRole('button', { name: 'No' }).click()
+    await expect(sheet(page)).not.toContainText('share their week')
+    expect(
+        await api<Change>(served, `/api/changes/${served.ids.idea}`),
+    ).toMatchObject({ state: 'refused' })
+
+    await page.goto(`${served.url}/#/apps/tidyinvoice?open=done`)
+    await expect(sheet(page)).toContainText('Closed a security hole')
+    await expect(sheet(page)).toContainText('Nothing was changed.')
+})
+
+test('a question takes an answer in one’s own words', async ({
+    page,
+    start,
+}) => {
+    const served = await start(house())
+    const path = `/api/changes/${served.ids.question}`
+    await page.goto(`${served.url}/#/changes/${served.ids.question}`)
+    await page.getByLabel('Answer in your own words').fill('Ask them both')
+    await page.getByRole('button', { name: 'Answer', exact: true }).click()
+    await expect(page.getByLabel('Answer in your own words')).toHaveCount(0)
+    expect((await api<Change>(served, path)).question?.answer).toBe(
+        'Ask them both',
+    )
+})
+
+test('a change that did not work can be tried again', async ({
+    page,
+    start,
+}) => {
+    const served = await start(house())
+    await page.goto(`${served.url}/#/changes/${served.ids.tried}`)
+    await expect(page.getByText('Nothing was changed.')).toBeVisible()
+    await page.getByRole('button', { name: 'Try again' }).click()
+    await expect(page.getByText('In line.')).toBeVisible()
+    expect(
+        (await api<Change>(served, `/api/changes/${served.ids.tried}`)).failure,
+    ).toBeNull()
+})
+
+test('a change shows its pictures large and its technical details closed', async ({
+    page,
+    start,
+}) => {
+    const served = await start(house())
+    await page.goto(`${served.url}/#/changes/${served.ids.ready}`)
+    await expect(
+        page.getByRole('button', { name: 'Put it online' }),
+    ).toBeInViewport()
+    await expect(page.getByText(/Undo puts it back/)).toBeInViewport()
+    await expect(page.getByText('maintain/google')).toBeHidden()
+    await page.getByText('Technical details').click()
+    await expect(page.getByText('maintain/google')).toBeVisible()
+    await noSideways(page)
+    await page.getByRole('button', { name: /this change After$/ }).click()
+    await expect(sheet(page).getByRole('img')).toHaveCount(2)
+    await page.goBack()
+    await expect(sheet(page)).toHaveCount(0)
+})

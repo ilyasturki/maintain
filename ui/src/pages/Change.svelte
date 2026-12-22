@@ -1,0 +1,584 @@
+<script lang="ts">
+    import type { LiveEvent, PostRoutes } from '../../../src/api/product.ts'
+    import { on, post } from '../lib/api.ts'
+    import { openSheet, router } from '../lib/router.svelte.ts'
+    import { Action, isIdea, loadHome, store } from '../lib/store.svelte.ts'
+    import { STEPS, at, lasting, since, small, stop } from '../lib/words.ts'
+    import Back from '../parts/Back.svelte'
+    import Glass from '../parts/Glass.svelte'
+    import Sheet from '../parts/Sheet.svelte'
+    import Technical from '../parts/Technical.svelte'
+
+    let { id }: { id: string } = $props()
+
+    let change = $derived(store.change?.id === id ? store.change : null)
+    let app = $derived(change && store.card(change.projectId))
+    let name = $derived(app?.name ?? 'your app')
+    let stage = $derived(change?.state)
+    let idea = $derived(change ? isIdea(change) : false)
+    let making = $derived(stage === 'working' && store.alive)
+    let moving = $derived(
+        ['working', 'going-online', 'undoing'].includes(stage ?? ''),
+    )
+    let pair = $derived(Boolean(change?.before && change.after))
+
+    let views = $derived([
+        { label: 'Before', picture: change?.before },
+        { label: 'After', picture: change?.after },
+    ] as const)
+    let shape = $state<number | undefined>()
+
+    const act = new Action()
+    let words = $state('')
+
+    type ChangePost = Extract<keyof PostRoutes, `/api/changes/${string}`>
+    type Verb = ChangePost extends `/api/changes/:id/${infer V}` ? V : never
+    const send = (verb: Verb, body: object | null) =>
+        act.run(async () => {
+            store.change = await post<ChangePost>(
+                `/api/changes/${on(id)}/${verb}` as never,
+                body as never,
+            )
+            await loadHome()
+        })
+    const answer = (text: string) =>
+        send('answer', { questionId: change?.question?.id, answer: text })
+
+    let lines = $state.raw<{ id: number; sentence: string }[]>([])
+    $effect(() => {
+        if (!making) return
+        const kept: { id: number; sentence: string }[] = []
+        const source = new EventSource(`/api/changes/${on(id)}/live?after=0`)
+        source.addEventListener('message', (message) => {
+            const event = JSON.parse(message.data as string) as LiveEvent
+            if (['state', 'done', 'step'].includes(event.kind)) return
+            if (kept.at(-1)?.sentence === event.sentence) return
+            kept.push({ id: event.id, sentence: event.sentence })
+            if (kept.length > 5) kept.shift()
+            lines = [...kept]
+        })
+        return () => source.close()
+    })
+
+    let current = $derived(
+        STEPS.findIndex(
+            (step) => step.id === (change?.step ?? 'understanding'),
+        ),
+    )
+    let steps = $derived(
+        (
+            app?.freedom === 'everything'
+                || (app?.freedom === 'small' && change?.kind !== 'new')
+        ) ?
+            STEPS.filter((step) => step.id !== 'waiting')
+        :   STEPS,
+    )
+    let proven = $derived((change?.checks ?? []).map(small).join(', '))
+    let headline = $derived.by((): string => {
+        if (!change) return ''
+        const now = store.now
+        switch (change.state) {
+            case 'planned':
+                return idea ?
+                        'An idea, waiting for your yes.'
+                    :   'In line. It starts when its turn comes.'
+            case 'question':
+                return change.question?.text ?? ''
+            case 'going-online':
+                return 'Going online.'
+            case 'online':
+                return `Online ${since(change.at, now)}.`
+            case 'undoing':
+                return `Being undone. ${name} goes back to how it was.`
+            case 'undone':
+                return `Undone. ${name} does not have this change.`
+            case 'refused':
+                return `Set aside. ${name} has not changed.`
+            case 'failed':
+            case 'tried':
+                return stop(change.failure?.sentence ?? 'It did not work')
+            default:
+                return ''
+        }
+    })
+</script>
+
+{#if store.missing && !change}
+    <main class="page">
+        <Back href="#/" label="All apps" />
+        <h1 tabindex="-1">{stop(store.missing)}</h1>
+    </main>
+{:else if change}
+    <main class="page">
+        <Back href="#/apps/{on(change.projectId)}" label={name} />
+        <div class="change" class:plain={!pair}>
+            <div class="intro">
+                <h1 tabindex="-1">{change.what}</h1>
+                <p class="why q">{change.why}</p>
+            </div>
+            {#if pair}
+                <div class="pair">
+                    {#each views as { label, picture } (label)}
+                        <button onclick={() => openSheet('pictures')}>
+                            <Glass
+                                {name}
+                                picture={picture ?? null}
+                                bind:shape
+                                look="bright"
+                                alt="{name}, {label.toLowerCase()} this change"
+                            />
+                            <span class="small q">{label}</span>
+                        </button>
+                    {/each}
+                </div>
+            {:else}
+                <div class="alone">
+                    <Glass
+                        {name}
+                        picture={app?.picture ?? null}
+                        look={making ? 'bright'
+                        : app?.state === 'paused' ? 'closed'
+                        : 'dimmed'}
+                        calls={stage === 'ready' || stage === 'question'}
+                    />
+                </div>
+            {/if}
+            <div class="verdict" data-state={change.state}>
+                {#if change.state === 'ready'}
+                    <p class="proof">
+                        {proven ?
+                            `Proven: ${proven}.`
+                        :   'No check could prove this one, so look at it before you say yes.'}
+                    </p>
+                {:else if change.state === 'working'}
+                    <ol class="steps">
+                        {#each steps as step (step.id)}
+                            {@const place = STEPS.indexOf(step)}
+                            <li
+                                class:past={place < current}
+                                class:current={place === current}
+                                aria-current={place === current ? 'step' : (
+                                    undefined
+                                )}
+                            >
+                                <span>
+                                    {step.name}{#if place < current}<span
+                                            class="sr"
+                                        >
+                                            , done
+                                        </span>{/if}
+                                </span>
+                                {#if place === current && change.stepStartedAt}
+                                    <span class="small q">
+                                        {lasting(
+                                            change.stepStartedAt,
+                                            store.now,
+                                        )}
+                                    </span>
+                                {/if}
+                            </li>
+                        {/each}
+                    </ol>
+                    <ul class="live small q" aria-label="What it is doing">
+                        {#each lines as line (line.id)}<li>
+                                {line.sentence}
+                            </li>{/each}
+                    </ul>
+                {:else}
+                    <p role="status" class:ask={change.state === 'question'}>
+                        {headline}
+                    </p>
+                    {#if change.failure}
+                        <p class="q">
+                            {change.failure.retryAt ?
+                                `It will try again by itself ${at(change.failure.retryAt, store.now)}.`
+                            :   stop(change.failure.next)}
+                        </p>
+                    {:else if change.state === 'online' && proven}
+                        <p class="q small">Proven: {proven}.</p>
+                    {/if}
+                {/if}
+
+                {#if !store.lost && !moving}
+                    <div class="decide">
+                        {#if change.state === 'question' && change.question}
+                            <div class="answers">
+                                {#each change.question.options as option (option)}
+                                    <button
+                                        class="btn call"
+                                        disabled={act.busy}
+                                        onclick={() => answer(option)}
+                                    >
+                                        {option}
+                                    </button>
+                                {/each}
+                                <form
+                                    class="field"
+                                    onsubmit={(event) => {
+                                        event.preventDefault()
+                                        if (words.trim())
+                                            void answer(words.trim())
+                                    }}
+                                >
+                                    <input
+                                        aria-label="Answer in your own words"
+                                        placeholder="Or say it in your words"
+                                        autocomplete="off"
+                                        enterkeyhint="send"
+                                        maxlength="2000"
+                                        bind:value={words}
+                                    />
+                                    <button class="btn" disabled={act.busy}>
+                                        Answer
+                                    </button>
+                                </form>
+                            </div>
+                        {:else if change.state === 'ready'}
+                            <div class="acts">
+                                <button
+                                    class="btn call"
+                                    disabled={act.busy}
+                                    onclick={() => send('online', null)}
+                                >
+                                    Put it online
+                                </button>
+                                <button
+                                    class="btn"
+                                    disabled={act.busy}
+                                    onclick={() => send('refuse', {})}
+                                >
+                                    Not this
+                                </button>
+                            </div>
+                        {:else if idea}
+                            <div class="acts">
+                                <button
+                                    class="btn call"
+                                    disabled={act.busy}
+                                    onclick={() => send('accept', null)}
+                                >
+                                    Accept
+                                </button>
+                                <button
+                                    class="btn"
+                                    disabled={act.busy}
+                                    onclick={() => send('refuse', {})}
+                                >
+                                    No
+                                </button>
+                            </div>
+                        {:else if change.state === 'planned'}
+                            <div class="acts">
+                                <button
+                                    class="btn"
+                                    disabled={act.busy}
+                                    onclick={() => send('refuse', {})}
+                                >
+                                    Not this
+                                </button>
+                                <a class="btn solid" href="#/">All apps</a>
+                            </div>
+                        {:else if change.state === 'online'}
+                            <div class="acts">
+                                {#if change.canUndo}
+                                    <button
+                                        class="btn"
+                                        disabled={act.busy}
+                                        onclick={() => send('undo', {})}
+                                    >
+                                        Undo
+                                    </button>
+                                {/if}
+                                <a class="btn solid" href="#/">All apps</a>
+                            </div>
+                        {:else}
+                            <div class="acts">
+                                {#if change.state === 'failed' || change.state === 'tried'}
+                                    <button
+                                        class="btn call"
+                                        disabled={act.busy}
+                                        onclick={() => send('retry', null)}
+                                    >
+                                        {change.failure?.retryAt ?
+                                            'Try now'
+                                        :   'Try again'}
+                                    </button>
+                                    {#if change.canUndo}
+                                        <button
+                                            class="btn"
+                                            disabled={act.busy}
+                                            onclick={() => send('undo', {})}
+                                        >
+                                            Undo
+                                        </button>
+                                    {:else}
+                                        <button
+                                            class="btn"
+                                            disabled={act.busy}
+                                            onclick={() => send('refuse', {})}
+                                        >
+                                            Not this
+                                        </button>
+                                    {/if}
+                                {:else}
+                                    <button
+                                        class="btn"
+                                        disabled={act.busy}
+                                        onclick={() => send('retry', null)}
+                                    >
+                                        {change.state === 'undone' ?
+                                            'Do it again'
+                                        :   'Bring it back'}
+                                    </button>
+                                    <a class="btn solid" href="#/">All apps</a>
+                                {/if}
+                            </div>
+                        {/if}
+                        {#if act.error}
+                            <p class="wrong" role="alert">{stop(act.error)}</p>
+                        {/if}
+                        {#if ['ready', 'online', 'planned'].includes(change.state)}
+                            <p class="small q">{change.ifItGoesWrong}</p>
+                        {/if}
+                    </div>
+                {/if}
+            </div>
+            <div class="more"><Technical {change} /></div>
+        </div>
+    </main>
+    {#if pair && router.route.open === 'pictures'}
+        <Sheet title="Before and after" wide>
+            <div class="large">
+                {#each views as { label, picture } (label)}
+                    <figure>
+                        <img
+                            src={picture}
+                            alt="{name}, {label.toLowerCase()} this change"
+                        />
+                        <figcaption class="small q">{label}</figcaption>
+                    </figure>
+                {/each}
+            </div>
+        </Sheet>
+    {/if}
+{/if}
+
+<style>
+    .page {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        justify-items: start;
+        align-content: start;
+    }
+    .change {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 18px;
+        margin-top: 8px;
+        width: 100%;
+    }
+    h1 {
+        overflow-wrap: anywhere;
+    }
+    .why {
+        margin-top: 8px;
+        max-width: 48ch;
+        text-wrap: pretty;
+    }
+    .pair {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+        width: 100%;
+        align-items: start;
+        --gap: 5px;
+    }
+    .pair button {
+        min-width: 0;
+        cursor: zoom-in;
+    }
+    .pair button > .small {
+        display: block;
+        padding-top: 12px;
+    }
+    .large {
+        display: grid;
+        gap: 20px;
+    }
+    .large img {
+        display: block;
+        width: 100%;
+        border-radius: 2px;
+        box-shadow: 0 0 0 1px var(--line);
+    }
+    figcaption {
+        padding-top: 8px;
+    }
+    .alone {
+        width: 100%;
+        max-width: 300px;
+        justify-self: center;
+    }
+    .verdict {
+        display: grid;
+        gap: 12px;
+        align-content: start;
+        text-wrap: pretty;
+    }
+    .ask {
+        font-size: 1.25rem;
+        line-height: 1.3;
+        font-weight: 500;
+    }
+    .steps {
+        list-style: none;
+    }
+    .steps li {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 12px;
+        padding: 9px 0;
+        border-top: 1px solid var(--line);
+        color: var(--ink-2);
+    }
+    .steps li:last-child {
+        border-bottom: 1px solid var(--line);
+    }
+    .steps .past > span:first-child::after {
+        content: '';
+        display: inline-block;
+        width: 5px;
+        height: 9px;
+        margin-left: 9px;
+        border: solid currentColor;
+        border-width: 0 1.5px 1.5px 0;
+        transform: rotate(45deg) translate(-1px, -1px);
+    }
+    .steps .current > span:first-child {
+        color: var(--ink);
+        font-weight: 500;
+    }
+    .live {
+        list-style: none;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        height: 7.1rem;
+        overflow: hidden;
+    }
+    .live li {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        flex: none;
+    }
+    .live li:last-child {
+        color: var(--ink);
+    }
+    .decide {
+        display: grid;
+        gap: 10px;
+        position: sticky;
+        bottom: 0;
+        z-index: 5;
+        margin: 0 -24px;
+        padding: 14px 24px calc(16px + env(safe-area-inset-bottom));
+        background: var(--raised);
+        box-shadow: 0 -1px 0 var(--line);
+    }
+    .acts {
+        display: flex;
+        gap: 10px;
+    }
+    .acts .btn {
+        flex: 1;
+    }
+    .acts .btn.call {
+        flex: 1.6;
+    }
+    .answers {
+        display: grid;
+        gap: 10px;
+    }
+    @media (max-width: 999px) {
+        .page {
+            min-height: calc(100dvh - 58px);
+            grid-template-rows: auto 1fr;
+            padding-bottom: 0;
+        }
+        .change {
+            align-content: start;
+            grid-template-rows: repeat(8, auto) 1fr;
+            gap: 0;
+        }
+        .change > :global(*),
+        .verdict > * {
+            margin-bottom: 18px;
+        }
+        .verdict {
+            display: contents;
+        }
+        .proof {
+            font-size: 0.875rem;
+            line-height: 1.45;
+        }
+        .change > .more {
+            margin-bottom: 8px;
+            order: 8;
+        }
+        .verdict > .decide {
+            order: 9;
+            grid-row: 9;
+            align-self: end;
+            margin-bottom: 0;
+        }
+    }
+    @media (min-width: 1000px) {
+        .change {
+            grid-template-columns: minmax(0, 1fr) 360px;
+            column-gap: 72px;
+            grid-template-rows: auto auto 1fr;
+        }
+        .intro {
+            grid-column: 2;
+            grid-row: 1;
+        }
+        .pair,
+        .alone {
+            grid-column: 1;
+            grid-row: 1 / span 3;
+            gap: 24px;
+            max-width: 740px;
+            align-self: start;
+            justify-self: start;
+        }
+        .alone {
+            max-width: 610px;
+        }
+        .verdict {
+            grid-column: 2;
+            grid-row: 2;
+            margin-top: 12px;
+        }
+        .more {
+            grid-column: 2;
+            grid-row: 3;
+        }
+        .decide {
+            position: static;
+            margin: 0;
+            padding: 0;
+            background: none;
+            box-shadow: none;
+        }
+        .large {
+            grid-template-columns: 1fr 1fr;
+        }
+    }
+    @media (max-height: 480px) {
+        .decide {
+            position: static;
+        }
+    }
+</style>

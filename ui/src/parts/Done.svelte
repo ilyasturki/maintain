@@ -1,0 +1,56 @@
+<script lang="ts">
+    import type { ChangeSummary } from '../../../src/api/product.ts'
+    import { on, post } from '../lib/api.ts'
+    import { Action, reload, store } from '../lib/store.svelte.ts'
+    import { ENDED, at, capital, moment, stop } from '../lib/words.ts'
+
+    type Props = { change: ChangeSummary; name?: string | null }
+    let { change, name = null }: Props = $props()
+
+    const act = new Action()
+    const undo = () =>
+        act.run(async () => {
+            await post<'/api/changes/:id/undo'>(
+                `/api/changes/${on(change.id)}/undo`,
+                {},
+            )
+            await reload()
+        })
+    let when = $derived(capital(moment(change.at, store.now)))
+</script>
+
+<li class="item">
+    <p class="small q">
+        {name ? `${name}, ${moment(change.at, store.now)}` : when}
+    </p>
+    <a href="#/changes/{on(change.id)}">{change.what}</a>
+    {#if change.failure}
+        <p class="small q">
+            {stop(change.failure.sentence)}
+            {change.failure.retryAt ?
+                `It will try again ${at(change.failure.retryAt, store.now)}.`
+            :   ''}
+        </p>
+    {:else if ENDED[change.state]}
+        <p class="small q">{ENDED[change.state]}.</p>
+    {/if}
+    {#if change.canUndo && change.state !== 'undoing'}
+        <button class="lnk" disabled={act.busy} onclick={undo}>Undo</button>
+    {/if}
+    {#if act.error}<p class="wrong" role="alert">{stop(act.error)}</p>{/if}
+</li>
+
+<style>
+    li {
+        list-style: none;
+    }
+    a {
+        text-wrap: pretty;
+    }
+    @media (hover: hover) {
+        a:hover {
+            text-decoration: underline;
+            text-underline-offset: 4px;
+        }
+    }
+</style>

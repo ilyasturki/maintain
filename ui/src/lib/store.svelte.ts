@@ -1,75 +1,205 @@
-import type { InboxResponse } from '../../../src/api/types.ts'
-import { type HealthCheck, loadHealth, loadInbox } from './api.ts'
+import { untrack } from 'svelte'
+import type {
+    Change,
+    ChangeSummary,
+    Home,
+    LiveEvent,
+    NeedsYou,
+    Project,
+    ProjectCard,
+} from '../../../src/api/product.ts'
+import { Refused, get, on } from './api.ts'
 
-export const store = $state<{
-    inbox: InboxResponse | null
-    health: HealthCheck[] | null
-    error: string | null
-    offline: boolean
-    lastOk: string | null
-    tick: number
-}>({
-    inbox: null,
-    health: null,
-    error: null,
-    offline: false,
-    lastOk: null,
-    tick: 0,
-})
+type Said = { sentence: string; changeId: string | null }
 
-let last = ''
+class Store {
+    home = $state.raw<Home | null>(null)
+    project = $state.raw<Project | null>(null)
+    change = $state.raw<Change | null>(null)
+    missing = $state<string | null>(null)
+    lost = $state<'service' | 'network' | null>(null)
+    answeredAt = $state(Date.now())
+    said = $state<Record<string, Said>>({})
+    skew = $state(0)
+    tick = $state(Date.now())
 
-export async function refreshShared(): Promise<void> {
+    get now(): number {
+        return this.tick + this.skew
+    }
+
+    card(id: string): ProjectCard | null {
+        return (
+            (this.project?.id === id ? this.project : null)
+            ?? this.home?.apps.find((app) => app.id === id)
+            ?? null
+        )
+    }
+
+    needs(id: string): NeedsYou[] {
+        return this.home?.needsYou.filter((need) => need.projectId === id) ?? []
+    }
+
+    // False as soon as nobody answers: a window never pretends that work goes on.
+    get alive(): boolean {
+        return this.lost === null && this.home?.status.running === true
+    }
+}
+
+export const store = new Store()
+
+let asked = 0
+export async function loadHome(): Promise<void> {
+    const mine = ++asked
+    const home = await get<Home>('/api/home')
+    if (mine !== asked) return
+    putHome(home)
+}
+
+export function putHome(home: Home): void {
+    asked++
+    store.home = home
+    store.tick = Date.now()
+    store.skew = Date.parse(home.now) - Date.now()
+    store.answeredAt = Date.now()
+    store.lost = null
+}
+
+async function load<T>(path: string, put: (value: T) => void): Promise<void> {
     try {
-        const inbox = await loadInbox()
-        const text = JSON.stringify(inbox)
-        if (text !== last) {
-            last = text
-            store.inbox = inbox
-        }
-        store.error = null
-        store.offline = false
-        store.lastOk = new Date().toISOString()
+        put(await get<T>(path))
+        store.missing = null
+        store.lost = null
     } catch (error) {
-        store.error = error instanceof Error ? error.message : String(error)
-        store.offline = true
-        store.tick++
-        return
+        if (error instanceof Refused && error.status === 404)
+            store.missing = error.message
+        else throw error
     }
+}
+
+let wanted: { path: string; put(value: never): void } | null = null
+
+export function loadProject(id: string): Promise<void> {
+    const path = `/api/projects/${on(id)}`
+    const put = (project: Project): void => {
+        if (wanted?.path === path) store.project = project
+    }
+    wanted = { path, put }
+    return load(path, put)
+}
+
+export function loadChange(id: string): Promise<void> {
+    const path = `/api/changes/${on(id)}`
+    const put = (change: Change): void => {
+        if (wanted?.path === path) store.change = change
+    }
+    wanted = { path, put }
+    return load(path, put)
+}
+
+export function leave(): void {
+    wanted = null
+    store.missing = null
+}
+
+export const reload = async (): Promise<void> => {
+    await Promise.all([
+        loadHome(),
+        wanted ?
+            load(wanted.path, wanted.put as (value: unknown) => void)
+        :   null,
+    ])
+}
+
+let soon: ReturnType<typeof setTimeout> | undefined
+const reloadSoon = (): void => {
+    clearTimeout(soon)
+    soon = setTimeout(() => void reload().catch(failed), 150)
+}
+
+let retry: ReturnType<typeof setTimeout> | undefined
+let source: EventSource | null = null
+
+function failed(error?: unknown): void {
+    if (error instanceof Refused) return
+    store.lost = navigator.onLine ? 'service' : 'network'
+    clearTimeout(retry)
+    retry = setTimeout(() => void check(), 3000)
+}
+
+async function check(): Promise<void> {
     try {
-        store.health = await loadHealth()
-    } catch {
-        store.health = null
+        await reload()
+        if (source?.readyState === EventSource.CLOSED) listen()
+    } catch (error) {
+        failed(error)
     }
-    store.tick++
 }
 
-function busy(): boolean {
-    const inbox = store.inbox
-    if (!inbox) return false
-    return (
-        [...inbox.proposed, ...inbox.needsYou, ...inbox.done].some(
-            (item) => item.intent,
-        ) || inbox.attention.some((row) => row.intent)
+function heard({ kind, projectId, changeId, sentence }: LiveEvent): void {
+    if (projectId && !['state', 'done'].includes(kind))
+        store.said[projectId] = { sentence, changeId }
+    if (!['say', 'tool', 'command'].includes(kind)) reloadSoon()
+}
+
+function listen(): void {
+    source?.close()
+    source = new EventSource('/api/live')
+    source.addEventListener('message', (event) =>
+        heard(JSON.parse(event.data as string) as LiveEvent),
     )
+    source.addEventListener('error', () => void check())
 }
 
-export function startRefreshing(): () => void {
-    void refreshShared()
-    const timer = setInterval(() => void refreshShared(), 30_000)
-    const quick = setInterval(() => {
-        if (store.offline || busy()) void refreshShared()
-    }, 4_000)
-    const onFocus = () => void refreshShared()
-    const onVisible = () => {
-        if (document.visibilityState === 'visible') void refreshShared()
+export function follow(): () => void {
+    void check()
+    listen()
+    const clock = setInterval(() => {
+        store.tick = Date.now()
+        if (document.visibilityState === 'visible' && !store.lost) reloadSoon()
+    }, 30_000)
+    const back = (): void => {
+        store.tick = Date.now()
+        if (document.visibilityState === 'visible') void check()
     }
-    addEventListener('focus', onFocus)
-    document.addEventListener('visibilitychange', onVisible)
+    document.addEventListener('visibilitychange', back)
+    addEventListener('online', back)
+    addEventListener('offline', back)
     return () => {
-        clearInterval(timer)
-        clearInterval(quick)
-        removeEventListener('focus', onFocus)
-        document.removeEventListener('visibilitychange', onVisible)
+        source?.close()
+        clearInterval(clock)
+        clearTimeout(retry)
+        document.removeEventListener('visibilitychange', back)
+        removeEventListener('online', back)
+        removeEventListener('offline', back)
     }
 }
+
+export const saidOf = (id: string, changeId: string | null): string | null => {
+    const said = store.said[id]
+    return said && said.changeId === changeId ? said.sentence : null
+}
+
+export class Action {
+    busy = $state(false)
+    error = $state<string | null>(null)
+
+    async run(work: () => Promise<unknown>): Promise<boolean> {
+        if (untrack(() => this.busy)) return false
+        this.busy = true
+        this.error = null
+        try {
+            await work()
+            return true
+        } catch (error) {
+            this.error = error instanceof Error ? error.message : String(error)
+            return false
+        } finally {
+            this.busy = false
+        }
+    }
+}
+
+export const isIdea = (change: ChangeSummary | Change): boolean =>
+    store.home?.needsYou.some(
+        (need) => need.type === 'idea' && need.changeId === change.id,
+    ) ?? false

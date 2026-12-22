@@ -1,0 +1,209 @@
+import type { Page } from '@playwright/test'
+import {
+    E2E_TOKEN,
+    type World,
+    allowance,
+    expect,
+    house,
+    noSideways,
+    test,
+} from './support.ts'
+
+const head = (page: Page) => page.getByRole('heading', { level: 1 })
+const app = (page: Page, id: string) => page.locator(`[data-app="${id}"]`)
+
+test('a window says bright, resting, paused and waiting, together when true', async ({
+    page,
+    start,
+}) => {
+    const served = await start(house())
+    await page.goto(served.url)
+    for (const [id, look, calls] of [
+        ['lunchbox', 'bright', 'true'],
+        ['clubcalendar', 'dimmed', 'true'],
+        ['tidyinvoice', 'dimmed', 'false'],
+        ['fern', 'closed', 'false'],
+    ] as const) {
+        await expect(app(page, id)).toHaveAttribute('data-look', look)
+        await expect(app(page, id)).toHaveAttribute('data-calls', calls)
+    }
+})
+
+const WHOLE: [string, World, RegExp, RegExp][] = [
+    [
+        'stopped at the allowance',
+        { allowance: allowance(64), working: [] },
+        /Claude is stopped until \w+day/,
+        /It reached your 60% limit\. Your apps stay online\./,
+    ],
+    [
+        'paused by the user',
+        { paused: true, working: [] },
+        /Paused by you\./,
+        /Your apps stay online\./,
+    ],
+    [
+        'AI signed out',
+        { ai: 'out', working: [] },
+        /Claude is not connected\./,
+        /claude auth login/,
+    ],
+    [
+        'the service stopped',
+        { running: false },
+        /Stopped\./,
+        /Nothing is being done\./,
+    ],
+]
+for (const [name, world, said, detail] of WHOLE)
+    test(`the whole says: ${name}`, async ({ page, start }) => {
+        const served = await start(house(world))
+        await page.goto(served.url)
+        await expect(head(page)).toContainText(said)
+        await expect(page.getByRole('main')).toContainText(detail)
+        await expect(page.locator('[data-look=bright]')).toHaveCount(0)
+        await noSideways(page)
+    })
+
+test('a service that stops answering is said at once, the last content kept', async ({
+    page,
+    start,
+}) => {
+    const served = await start(house())
+    await page.goto(served.url)
+    await expect(page.locator('[data-look=bright]')).toHaveCount(1)
+    await served.stopServer()
+    await expect(head(page)).toContainText('no longer answers.')
+    await expect(page.locator('[data-app]')).toHaveCount(4)
+    await expect(page.locator('[data-look=bright]')).toHaveCount(0)
+    await expect(page.getByRole('region', { name: 'Needs you' })).toHaveCount(0)
+    await served.startServer()
+    await expect(head(page)).toContainText('Running.')
+    await expect(page.locator('[data-look=bright]')).toHaveCount(1)
+})
+
+test('no network is told apart from a stopped service', async ({
+    page,
+    context,
+    start,
+}) => {
+    const served = await start(house())
+    await page.goto(served.url)
+    await expect(head(page)).toContainText('Running.')
+    await context.setOffline(true)
+    await expect(head(page)).toContainText('No connection.')
+    await expect(page.locator('[data-app]')).toHaveCount(4)
+    await context.setOffline(false)
+    await expect(head(page)).toContainText('Running.')
+})
+
+test('the page follows the work by itself, without a reload or a jump', async ({
+    page,
+    start,
+}) => {
+    const served = await start(house({ findings: {}, working: [] }))
+    await page.goto(served.url)
+    await expect(head(page)).toContainText('Nothing needs you.')
+    await expect(page).toHaveTitle(/^(?!\()/)
+    const icon = page.locator('link[rel=icon]')
+    const calm = await icon.getAttribute('href')
+    await page.evaluate(() => Object.assign(window, { same: true }))
+    const place = () => app(page, 'tidyinvoice').boundingBox()
+    const before = await place()
+    const response = await page.request.post(
+        `${served.url}/api/projects/tidyinvoice/ask`,
+        {
+            headers: { 'x-maintain': '1', origin: served.url },
+            data: { text: 'Late fees' },
+        },
+    )
+    const { id } = (await response.json()) as { id: string }
+    served.move(id, {
+        state: 'needs_you',
+        question: { text: 'After how many days?', options: ['14', '30'] },
+    })
+    await expect(head(page)).toContainText('One thing needs you.')
+    await expect(app(page, 'tidyinvoice')).toHaveAttribute('data-calls', 'true')
+    await expect(page).toHaveTitle(/^\(1\)/)
+    expect(await icon.getAttribute('href')).not.toBe(calm)
+    expect(await place()).toEqual(before)
+    expect(await page.evaluate(() => 'same' in window)).toBe(true)
+})
+
+test('a visitor without the key gets one door, and it opens', async ({
+    browser,
+    start,
+}) => {
+    const served = await start(house())
+    const context = await browser.newContext({ extraHTTPHeaders: {} })
+    const page = await context.newPage()
+    await page.goto(served.url)
+    await expect(page.locator('[data-app]')).toHaveCount(0)
+    await page.locator('input').fill(E2E_TOKEN)
+    await page.getByRole('button').click()
+    await expect(page.locator('[data-app]')).toHaveCount(4)
+    await context.close()
+})
+
+test('every page holds at 320 pixels with long names and forty apps', async ({
+    page,
+    start,
+}) => {
+    const long =
+        'The Extraordinarily Long Named Neighbourhood Library Reservations Desk'
+    const word = 'Donaudampfschifffahrtsgesellschaftskapitänsmützenabzeichen'
+    const world = house()
+    const apps = [
+        ...(world.apps ?? []).map((one, i) =>
+            i === 0 ? { ...one, name: word } : one,
+        ),
+        ...Array.from({ length: 36 }, (_unused, i) => ({
+            id: `more${i}`,
+            name: i % 2 ? `${long} ${i}` : `Shop ${i}`,
+            focus: 'maintain' as const,
+        })),
+    ]
+    const served = await start({ ...world, apps })
+    await page.setViewportSize({ width: 320, height: 640 })
+    for (const path of [
+        '#/',
+        '#/?open=ai',
+        '#/?open=since',
+        '#/apps/lunchbox',
+        '#/apps/lunchbox?open=rules',
+        '#/apps/lunchbox?open=free',
+        '#/start/ai',
+        '#/start/app',
+        ...Object.values(served.ids).map((id) => `#/changes/${id}`),
+    ]) {
+        await page.goto('about:blank')
+        await page.goto(`${served.url}/${path}`)
+        await expect(head(page)).toBeVisible()
+        await noSideways(page)
+    }
+    await page.goto(served.url)
+    await expect(page.locator('[data-app]')).toHaveCount(40)
+})
+
+test('no page speaks of the inside', async ({ page, start }) => {
+    const served = await start(house())
+    const words =
+        /\b(finding|watcher|detector|tier|policy|branch|pull request|merge|commit|lockfile|sandbox|test suite|CI)s?\b/i
+    for (const path of [
+        '#/',
+        '#/?open=ai',
+        '#/?open=since',
+        '#/apps/lunchbox',
+        '#/apps/lunchbox?open=next',
+        '#/apps/tidyinvoice?open=done',
+        '#/apps/lunchbox?open=free',
+        '#/start/ai',
+        '#/start/app',
+        ...Object.values(served.ids).map((id) => `#/changes/${id}`),
+    ]) {
+        await page.goto('about:blank')
+        await page.goto(`${served.url}/${path}`)
+        await expect(head(page)).toBeVisible()
+        expect(await page.locator('body').innerText()).not.toMatch(words)
+    }
+})
