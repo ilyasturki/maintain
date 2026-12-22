@@ -37,6 +37,7 @@ type Candidate = Pick<Finding, 'watcher' | 'detector' | 'kind' | 'fix'> & {
     acceptedAt: string | null
     unblockedAt: string | null
     focus: Focus | null
+    intent: string | null
 }
 
 const ASKED = 0
@@ -44,22 +45,30 @@ const UNBLOCKED = 1
 const JOB = 2
 
 function turn(row: Candidate): number | null {
-    if (row.asked !== null || (row.acceptedAt && !row.unblockedAt)) return ASKED
+    if (!row.focus) return null
+    if (
+        row.intent === 'fix'
+        || row.asked !== null
+        || (row.acceptedAt && !row.unblockedAt)
+    )
+        return ASKED
     if (row.unblockedAt) return UNBLOCKED
-    const lane = laneRank(row.focus ?? 'maintain', row)
+    const lane = laneRank(row.focus, row)
     return lane === null ? null : JOB + lane
 }
 
 export function nextCandidates(
     db: Db,
-    options: { skipApps?: string[]; app?: string } = {},
+    // `orders` adds what the owner asked to try again, which the queue takes as an intent.
+    options: { skipApps?: string[]; app?: string; orders?: boolean } = {},
 ): string[] {
     return db
         .query<Candidate, [string | null, string | null]>(
             `SELECT f.id, f.severity, f.app_id AS appId, f.watcher, f.detector, f.kind, f.fix,
-                c.asked, c.accepted_at AS acceptedAt, c.unblocked_at AS unblockedAt, a.focus
+                c.asked, c.accepted_at AS acceptedAt, c.unblocked_at AS unblockedAt, a.focus, f.intent
              FROM findings f JOIN apps a ON a.id = f.app_id LEFT JOIN changes c ON c.id = f.id
-             WHERE f.state = 'open' AND f.hold = 0 AND f.intent IS NULL
+             WHERE (f.state = 'open' AND f.hold = 0 AND f.intent IS NULL
+                    ${options.orders ? "OR f.intent = 'fix'" : ''})
                AND f.fix IN ('deterministic', 'agent', 'merge-pr', 'feature')
                AND (? IS NULL OR f.app_id = ?)
              ORDER BY (f.fix = 'merge-pr' AND json_extract(f.evidence, '$.action') = 'close') DESC,
@@ -91,11 +100,13 @@ export async function processQueue(
         parkedUntil: null,
         unchosen: [],
     }
-    if (isGloballyPaused(env.db)) return result
-    result.watched = await watchMerged(env, opts.app)
+    // While paused, only what the owner ordered is carried out.
+    const paused = isGloballyPaused(env.db)
+    if (!paused) result.watched = await watchMerged(env, opts.app)
     const pending = env.db
         .query<{ id: string }, [string | null, string | null]>(
-            'SELECT id FROM findings WHERE intent IS NOT NULL AND (? IS NULL OR app_id = ?) ORDER BY first_seen, id',
+            `SELECT id FROM findings WHERE intent IS NOT NULL ${paused ? "AND intent != 'fix'" : ''}
+             AND (? IS NULL OR app_id = ?) ORDER BY first_seen, id`,
         )
         .all(opts.app ?? null, opts.app ?? null)
     for (const row of pending) {
@@ -110,6 +121,7 @@ export async function processQueue(
             })
         }
     }
+    if (paused) return result
     const unchosen: string[] = []
     for (const app of listApps(env.db)) {
         if (opts.app && app.id !== opts.app) continue

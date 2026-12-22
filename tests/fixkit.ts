@@ -209,7 +209,9 @@ case "$1 $2" in
 esac
 case "$1" in
   --version) echo "stub 1.0"; exit 0 ;;
-  auth) echo '{"loggedIn":true,"authMethod":"claude.ai"}'; exit 0 ;;
+  auth)
+    if [ -f "$d/signed-out" ]; then echo '{"loggedIn":false}'; exit 1; fi
+    echo '{"loggedIn":true,"authMethod":"claude.ai"}'; exit 0 ;;
 esac
 mode=$(cat "$d/mode" 2>/dev/null || echo success)
 echo "$@" > "$d/last-args"

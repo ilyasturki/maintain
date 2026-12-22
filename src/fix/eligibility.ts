@@ -1,3 +1,4 @@
+import { aiStop, shareBackAt } from '../core/allowance.ts'
 import type { Db } from '../core/db.ts'
 import { getChange, openQuestion } from '../core/changes.ts'
 import type { Finding } from '../core/finding.ts'
@@ -12,8 +13,26 @@ import { allowedBy } from '../detectors/ci/bot-pr-gates.ts'
 
 export { tierDefaults }
 
-export type Eligibility =
-    { ok: true; budgetUsd: number } | { ok: false; reason: string }
+export type Hold = 'backoff' | 'tries' | 'money' | 'limit' | 'share'
+export type WaitFor = 'paused' | 'answer' | 'sandbox' | 'sign-in'
+
+// What the queue will really do next with a change; the sentences read the same answer.
+export type Next =
+    | { will: 'run'; budgetUsd: number }
+    | { will: 'later'; hold: Hold; until: string | null; reason: string }
+    | { will: 'wait'; waitFor: WaitFor; reason: string }
+    | { will: 'never'; reason: string }
+
+export type Conditions = {
+    force?: boolean
+    review?: ReviewSettings
+    promisedUsd?: number
+    signedIn?: boolean
+    sandboxed?: boolean
+}
+
+export const usesAi = (finding: Pick<Finding, 'fix'>): boolean =>
+    finding.fix === 'agent' || finding.fix === 'feature'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -38,8 +57,46 @@ export function spentToday(db: Db, now: Date): number {
     )
 }
 
-function count(db: Db, sql: string, ...params: string[]): number {
-    return db.query<{ n: number }, string[]>(sql).get(...params)?.n ?? 0
+const leavesTheDay = (startedAt: string): string =>
+    new Date(Date.parse(startedAt) + DAY_MS).toISOString()
+
+// The agent's own tries of the last 24 hours, oldest first: what the owner typed is not counted.
+function ownTries(
+    db: Db,
+    now: Date,
+    where: string,
+    ...params: string[]
+): string[] {
+    const since = new Date(now.getTime() - DAY_MS).toISOString()
+    return db
+        .query<{ at: string }, string[]>(
+            `SELECT a.started_at AS at FROM attempts a JOIN findings f ON f.id = a.finding_id
+             LEFT JOIN changes c ON c.id = f.id
+             WHERE a.started_at > ? AND c.asked IS NULL AND ${where} ORDER BY a.started_at`,
+        )
+        .all(since, ...params)
+        .map((row) => row.at)
+}
+
+function moneyBackAt(
+    db: Db,
+    now: Date,
+    budgetUsd: number,
+    promisedUsd: number,
+): string | null {
+    const since = new Date(now.getTime() - DAY_MS).toISOString()
+    const rows = db
+        .query<{ at: string; cost: number }, [string]>(
+            `SELECT started_at AS at, cost_usd AS cost FROM attempts
+             WHERE started_at > ? AND cost_usd > 0 ORDER BY started_at`,
+        )
+        .all(since)
+    let spent = rows.reduce((total, row) => total + row.cost, 0)
+    for (const row of rows) {
+        spent -= row.cost
+        if (spent + promisedUsd < budgetUsd) return leavesTheDay(row.at)
+    }
+    return null
 }
 
 export function matchesAutoMerge(
@@ -71,93 +128,153 @@ export function matchesAutoMerge(
     return keys.some((key) => list.includes(key))
 }
 
-const no = (reason: string): Eligibility => ({ ok: false, reason })
+const never = (reason: string): Next => ({ will: 'never', reason })
 
-export function checkEligibility(
+const waits = (waitFor: WaitFor, reason: string): Next => ({
+    will: 'wait',
+    waitFor,
+    reason,
+})
+
+export function nextStep(
     db: Db,
     now: Date,
     app: App,
     finding: Finding,
     policy: Policy,
     limits: FixLimits,
-    force: boolean,
-    review?: ReviewSettings,
-    promisedUsd = 0,
-): Eligibility {
-    const paused = isPaused(db, app.id)
-    if (paused) return no(paused)
-    if (openQuestion(db, finding.id)) return no('it waits for your answer')
-    const accepted = getChange(db, finding.id).acceptedAt !== null
-    if (policy.mode === 'report' && !accepted)
-        return no('the policy mode is report')
+    conditions: Conditions = {},
+): Next {
+    const { force = false, review, promisedUsd = 0 } = conditions
+    if (!app.focus) return never('no mode chosen yet: `maintain mode`')
     if (
         !['deterministic', 'agent', 'feature', 'merge-pr'].includes(finding.fix)
     )
-        return no(`the finding's fix is ${finding.fix}`)
+        return never(`the finding's fix is ${finding.fix}`)
     if (finding.fix === 'deterministic' && !finding.recipe)
-        return no('a deterministic finding without a recipe')
+        return never('a deterministic finding without a recipe')
     if (finding.fix === 'merge-pr' && allowedBy(policy) === 'report')
-        return no('bot pull requests are set to report only')
+        return never('bot pull requests are set to report only')
     const startable = ['open', 'queued', 'needs_you', 'gave_up']
     if (!startable.includes(finding.state))
-        return no(`a ${finding.state} finding cannot be fixed now`)
+        return never(`a ${finding.state} finding cannot be fixed now`)
+    const change = getChange(db, finding.id)
+    const accepted = change.acceptedAt !== null
+    if (openQuestion(db, finding.id))
+        return waits('answer', 'it waits for your answer')
     if (!force) {
-        if (!accepted && laneRank(app.focus ?? 'maintain', finding) === null)
-            return no(
+        if (!accepted && laneRank(app.focus, finding) === null)
+            return never(
                 `${finding.fix === 'feature' ? 'something new' : 'this kind of work'} waits for the owner to ask`,
             )
         if (finding.state !== 'open' && finding.state !== 'queued')
-            return no(`a ${finding.state} finding waits for the fix intent`)
+            return never(`a ${finding.state} finding waits for the fix intent`)
         if (finding.hold)
-            return no(
+            return never(
                 'a rejected or undone fix is not retried without the fix intent',
             )
         if (finding.attempts >= policy.maxAttempts)
-            return no(
+            return never(
                 `${finding.attempts} attempts made, the limit is ${policy.maxAttempts}`,
             )
+    }
+    const paused = isPaused(db, app.id)
+    if (paused) return waits('paused', paused)
+
+    const holds: {
+        hold: Hold
+        until: string | null
+        reason: string
+    }[] = []
+    if (!force) {
         const last = db
             .query<{ at: string | null }, [string]>(
                 "SELECT MAX(finished_at) AS at FROM attempts WHERE finding_id = ? AND outcome NOT IN ('parked', 'question')",
             )
             .get(finding.id)?.at
-        if (
-            last
-            && now.getTime() - Date.parse(last) < limits.backoffMinutes * 60_000
-        )
-            return no(
-                `the last attempt ended less than ${limits.backoffMinutes} minutes ago`,
+        const backoffEnd =
+            last ? Date.parse(last) + limits.backoffMinutes * 60_000 : 0
+        if (now.getTime() < backoffEnd)
+            holds.push({
+                hold: 'backoff',
+                until: new Date(backoffEnd).toISOString(),
+                reason: `the last attempt ended less than ${limits.backoffMinutes} minutes ago`,
+            })
+        if (change.asked === null) {
+            const fixes = ownTries(
+                db,
+                now,
+                "f.app_id = ? AND a.outcome IN ('merged', 'proposed')",
+                app.id,
             )
-        const since = new Date(now.getTime() - DAY_MS).toISOString()
-        const fixes = count(
-            db,
-            `SELECT COUNT(*) AS n FROM attempts a JOIN findings f ON f.id = a.finding_id
-             WHERE f.app_id = ? AND a.started_at > ? AND a.outcome IN ('merged', 'proposed')`,
-            app.id,
-            since,
-        )
-        if (!accepted && fixes >= policy.maxFixesPerDay)
-            return no(
-                `${fixes} fixes in 24 hours, the limit is ${policy.maxFixesPerDay}`,
+            const most = policy.maxFixesPerDay
+            if (!accepted && fixes.length >= most) {
+                if (most <= 0) return never('no fixes are allowed in a day')
+                holds.push({
+                    hold: 'tries',
+                    until: leavesTheDay(fixes[fixes.length - most] as string),
+                    reason: `${fixes.length} fixes in 24 hours, the limit is ${most}`,
+                })
+            }
+            const tries = ownTries(
+                db,
+                now,
+                "(a.outcome IS NULL OR a.outcome != 'parked')",
             )
-        const attempts = count(
-            db,
-            `SELECT COUNT(*) AS n FROM attempts WHERE started_at > ? AND (outcome IS NULL OR outcome != 'parked')`,
-            since,
-        )
-        if (attempts >= limits.dailyAttempts)
-            return no(
-                `${attempts} attempts in 24 hours, the limit is ${limits.dailyAttempts}`,
-            )
+            const allowed = limits.dailyAttempts
+            if (tries.length >= allowed) {
+                if (allowed <= 0)
+                    return never('no attempts are allowed in a day')
+                holds.push({
+                    hold: 'tries',
+                    until: leavesTheDay(
+                        tries[tries.length - allowed] as string,
+                    ),
+                    reason: `${tries.length} attempts in 24 hours, the limit is ${allowed}`,
+                })
+            }
+        }
     }
-    const spent = spentToday(db, now)
-    const left = limits.dailyBudgetUsd - spent - promisedUsd
-    if ((finding.fix === 'agent' || finding.fix === 'feature') && left <= 0)
-        return no(
-            `the daily agent budget of ${limits.dailyBudgetUsd} $ is spent`,
-        )
+    const left = limits.dailyBudgetUsd - spentToday(db, now) - promisedUsd
+    if (usesAi(finding)) {
+        if (left <= 0) {
+            if (limits.dailyBudgetUsd <= 0)
+                return never('the daily agent budget is 0 $')
+            holds.push({
+                hold: 'money',
+                until: moneyBackAt(db, now, limits.dailyBudgetUsd, promisedUsd),
+                reason: `the daily agent budget of ${limits.dailyBudgetUsd} $ is spent`,
+            })
+        }
+        const stop = aiStop(db, now)
+        if (stop)
+            holds.push({
+                hold: stop.reason === 'daily' ? 'money' : stop.reason,
+                until: stop.guessed ? null : stop.until,
+                reason: `the agent queue is parked until ${stop.until}`,
+            })
+    }
+    const shareBack =
+        finding.watcher === 'review' && finding.fix === 'agent' ?
+            shareBackAt(db, app.id, now)
+        :   null
+    if (shareBack)
+        holds.push({
+            hold: 'share',
+            until: shareBack,
+            reason: 'this app has used its share of the week',
+        })
+    if (conditions.sandboxed === false)
+        return waits('sandbox', 'bubblewrap is missing')
+    if (usesAi(finding) && conditions.signedIn === false)
+        return waits('sign-in', 'the AI is not signed in')
+    // The one that ends last decides when the work goes on.
+    const [longest] = holds.toSorted((a, b) =>
+        (b.until ?? '9').localeCompare(a.until ?? '9'),
+    )
+    if (longest) return { will: 'later', ...longest }
     return {
-        ok: true,
+        will: 'run',
         budgetUsd: Math.max(
             0,
             Math.min(

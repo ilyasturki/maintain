@@ -8,14 +8,14 @@ import type { InboxResponse } from '../src/api/types.ts'
 import { getFinding, setIntent, transition } from '../src/core/finding.ts'
 import { fakeCtx, realCtx } from '../src/core/ctx.ts'
 import { getMeta } from '../src/core/meta.ts'
-import { checkEligibility } from '../src/fix/eligibility.ts'
+import { nextStep } from '../src/fix/eligibility.ts'
 import { DEFAULT_POLICY } from '../src/core/policy.ts'
 import { attemptFix } from '../src/fix/index.ts'
 import { execCheck, parseOutput } from '../src/jobs/check.ts'
 import { nextRunAt, planJobs } from '../src/jobs/due.ts'
 import { type LoadedJob, jobByName, loadJobs } from '../src/jobs/load.ts'
 import { parseJob } from '../src/jobs/parse.ts'
-import { PARKED_KEY } from '../src/review/run.ts'
+import { LIMIT_KEY } from '../src/core/allowance.ts'
 import { runJob } from '../src/jobs/run.ts'
 import { getState, listRuns, trust } from '../src/jobs/store.ts'
 import { spentThisMonth } from '../src/review/store.ts'
@@ -619,9 +619,8 @@ exit 1
 void getMeta
 void setIntent
 void rmSync
-void checkEligibility
 void DEFAULT_POLICY
-void PARKED_KEY
+
 void spentThisMonth
 
 const REVIEW_DIR = join(import.meta.dirname, 'fixtures/review')
@@ -745,18 +744,18 @@ test('a finding of an agent job waits for the owner and is never fixed alone', a
     await run(w, 'auth')
     const finding = getFinding(w.db, jobFindings(w, 'auth')[0]?.id as string)
     if (!finding) throw new Error('no finding')
-    const eligible = (force: boolean) =>
-        checkEligibility(
+    const next = (force: boolean) =>
+        nextStep(
             w.db,
             w.ctx.now(),
             w.app,
             finding,
             { ...DEFAULT_POLICY, mode: 'auto', autoMerge: ['job/auth'] },
             { perDay: 5, perApp: 5 } as never,
-            force,
+            { force },
         )
-    expect(eligible(false)).toMatchObject({ ok: false })
-    expect(eligible(true)).toMatchObject({ ok: true })
+    expect(next(false)).toMatchObject({ will: 'never' })
+    expect(next(true)).toMatchObject({ will: 'run' })
     const queued = await import('../src/fix/queue.ts')
     const result = await queued.processQueue(w.env.ctx, w.env)
     expect(result.attempts).toEqual([])
@@ -780,9 +779,9 @@ test('a usage limit parks agents until the reset, and the month budget is shared
     w.stub.mode('limit')
     const limited = await run(w, 'auth')
     expect(limited.status).toBe('limited')
-    expect(getMeta(w.db, PARKED_KEY)).toBeTruthy()
+    expect(getMeta(w.db, LIMIT_KEY)).toBeTruthy()
     expect((await run(w, 'auth')).reason).toContain('parked')
-    w.db.query('DELETE FROM meta WHERE key = ?').run(PARKED_KEY)
+    w.db.query('DELETE FROM meta WHERE key = ?').run(LIMIT_KEY)
     agentAnswer(w, [agentItem()], 0.3)
     expect((await run(w, 'auth')).status).toBe('findings')
     expect(spentThisMonth(w.db, w.ctx.now())).toBeCloseTo(0.3)

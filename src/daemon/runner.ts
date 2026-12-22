@@ -1,8 +1,6 @@
 import { IDLE_REFRESH_MS, tryRefresh } from '../agent/allowance.ts'
 import { loadGlobalSettings } from './global.ts'
 import { isGloballyPaused, setMeta } from '../core/meta.ts'
-import { ConfigError } from '../core/errors.ts'
-import { resolvePolicy } from '../core/policy.ts'
 import { type App, listApps } from '../core/registry.ts'
 import { isPaused } from '../fix/eligibility.ts'
 import { describeQueue } from '../fix/phase.ts'
@@ -75,7 +73,10 @@ export function startRunner(options: RunnerOptions): Runner {
     const { db } = env
     const intervalMs = options.intervalMs ?? MINUTE
     const pollMs = options.pollMs ?? SECOND
-    const working = new Map<string, AbortController>()
+    const working = new Map<
+        string,
+        { controller: AbortController; ordersOnly: boolean }
+    >()
     const passes = new Set<Promise<void>>()
     const nextPass = new Map<string, number>()
     const again = new Set<string>()
@@ -83,15 +84,12 @@ export function startRunner(options: RunnerOptions): Runner {
     const work = waiter(signal)
     const scans = waiter(signal)
 
-    async function modeInConfig(app: App): Promise<boolean> {
-        try {
-            const policy = await resolvePolicy(env.ctx, app, env.configDir)
-            return policy.modeChosen
-        } catch (error) {
-            if (error instanceof ConfigError) return false
-            throw error
-        }
-    }
+    const hasOrders = (appId: string): boolean =>
+        db
+            .query(
+                "SELECT 1 FROM findings WHERE app_id = ? AND intent IN ('approve', 'reject', 'undo') LIMIT 1",
+            )
+            .get(appId) !== null
 
     // Resolves to whether something was done, so more may be waiting behind it.
     async function pass(app: App, stop: AbortSignal): Promise<boolean> {
@@ -115,7 +113,7 @@ export function startRunner(options: RunnerOptions): Runner {
         const worked = queue.attempts.some((a) =>
             ['merged', 'proposed', 'needs_you'].includes(a.status),
         )
-        if (!worked && (app.focus !== null || (await modeInConfig(app))))
+        if (!worked && app.focus && !isPaused(db, app.id))
             for (const phase of [reviewPhase, jobsPhase]) {
                 if (stop.aborted) break
                 lines.push(...(await phase.run(tick)).did)
@@ -142,11 +140,11 @@ export function startRunner(options: RunnerOptions): Runner {
         setMeta(db, SCANS_WAITING_KEY, null)
     }
 
-    function begin(app: App): void {
+    function begin(app: App, ordersOnly: boolean): void {
         const controller = new AbortController()
         const stop = (): void => controller.abort()
         signal.addEventListener('abort', stop)
-        working.set(app.id, controller)
+        working.set(app.id, { controller, ordersOnly })
         const running = finish(app, controller.signal).finally(() => {
             signal.removeEventListener('abort', stop)
             working.delete(app.id)
@@ -160,26 +158,28 @@ export function startRunner(options: RunnerOptions): Runner {
         while (!signal.aborted) {
             try {
                 const apps = new Map(listApps(db).map((app) => [app.id, app]))
-                for (const [id, controller] of working)
-                    if (!apps.has(id) || isPaused(db, id)) controller.abort()
+                for (const [id, { controller, ordersOnly }] of working)
+                    if (!apps.has(id) || (!ordersOnly && isPaused(db, id)))
+                        controller.abort()
                 const { appsAtOnce } = await loadGlobalSettings(
                     env.ctx,
                     env.configDir,
                 )
                 const turn = (app: App): number => nextPass.get(app.id) ?? 0
-                const ready = [...apps.values()]
+                const due = [...apps.values()]
                     .filter(
                         (app) =>
-                            !working.has(app.id)
-                            && turn(app) <= Date.now()
-                            && !isPaused(db, app.id),
+                            !working.has(app.id) && turn(app) <= Date.now(),
                     )
                     .toSorted((a, b) => turn(a) - turn(b))
-                for (const app of ready.slice(
-                    0,
-                    Math.max(0, appsAtOnce - working.size),
-                ))
-                    begin(app)
+                // The owner's orders on a paused app do not wait for a free place.
+                for (const next of due)
+                    if (isPaused(db, next.id) && hasOrders(next.id))
+                        begin(next, true)
+                for (const next of due
+                    .filter((other) => !isPaused(db, other.id))
+                    .slice(0, Math.max(0, appsAtOnce - working.size)))
+                    begin(next, false)
             } catch (error) {
                 log('error', `work: ${message(error)}`)
             }

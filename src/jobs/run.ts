@@ -1,5 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { engineReady } from '../agent/select.ts'
 import { runRecorded } from '../agent/record.ts'
 import { recordEvent } from '../core/events.ts'
 import {
@@ -9,7 +10,7 @@ import {
     resolveMissing,
     upsertDetected,
 } from '../core/finding.ts'
-import { setMeta } from '../core/meta.ts'
+import { parkAi } from '../core/allowance.ts'
 import type { App } from '../core/registry.ts'
 import { SEVERITIES, type Severity } from '../core/types.ts'
 import { loadGlobalSettings } from '../daemon/global.ts'
@@ -28,7 +29,7 @@ import {
 import { buildDossier } from '../review/dossier.ts'
 import { gitAt } from '../review/grounding.ts'
 import { subjectOf } from '../review/identity.ts'
-import { PARKED_KEY, budgetLeft, parkedUntil } from '../review/run.ts'
+import { budgetLeft, parkedUntil } from '../review/run.ts'
 import {
     type JobDrops,
     type JobItem,
@@ -359,6 +360,8 @@ export async function runJob(
         if (job.kind === 'agent') {
             const parked = parkedUntil(env)
             if (parked) return refused(`agents are parked until ${parked}`)
+            if (!(await engineReady(env)))
+                return refused('the AI is not signed in')
             const settings = (await loadGlobalSettings(ctx, env.configDir))
                 .review
             const { left, spent } = budgetLeft(env, settings)
@@ -634,10 +637,7 @@ async function runAgentJob(
             )
         }
         if (result.limited) {
-            const until =
-                result.limitResetAt
-                ?? new Date(ctx.now().getTime() + 30 * 60_000).toISOString()
-            setMeta(db, PARKED_KEY, until)
+            const until = parkAi(db, result.limitResetAt, ctx.now())
             return finish('limited', {
                 reason: `the agent hit its usage limit until ${until}`,
             })

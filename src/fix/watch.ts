@@ -241,7 +241,7 @@ export async function watchMerged(
         if (!current?.mergedSha) continue
         if (only && current.appId !== only) continue
         const owner = apps.find((a) => a.id === current.appId)
-        if (!owner?.remote) continue
+        if (!owner?.focus || !owner.remote) continue
         const app = targetApp(owner, current)
         const lock = acquireLock(
             `${env.home}/work/${app.id}.lock`,

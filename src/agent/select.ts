@@ -158,6 +158,12 @@ export async function chosenId(env: EngineEnv): Promise<EngineId> {
 export const chosenEngine = async (env: EngineEnv): Promise<Engine> =>
     env.engine ?? engineNamed(env, await chosenId(env))
 
-export async function engineReady(env: EngineEnv): Promise<boolean> {
-    return connected(await statusOf(env, await chosenId(env)))
+// `fresh` asks again, for after a run that may have failed because the sign-in is gone.
+export async function engineReady(
+    env: EngineEnv,
+    fresh = false,
+): Promise<boolean> {
+    const id = await chosenId(env)
+    if (fresh) seen.get(env.db)?.delete(id)
+    return connected(await statusOf(env, id))
 }

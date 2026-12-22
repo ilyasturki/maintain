@@ -9,7 +9,6 @@ import type { Intent } from '../core/types.ts'
 import { patchChange, recordState } from '../core/changes.ts'
 import type { App } from '../core/registry.ts'
 import { type AttemptResult, appById, attemptFix, note } from './attempt.ts'
-import { isPaused } from './eligibility.ts'
 import type { FixEnv } from './env.ts'
 import { git, gitOut } from './git.ts'
 import { acquireLock } from './lock.ts'
@@ -111,8 +110,6 @@ export async function approve(
     finding: Finding,
     app: App,
 ): Promise<IntentResult> {
-    const paused = isPaused(env.db, app.id)
-    if (paused) return skipped(finding, 'approve', paused)
     const branch = finding.branch
     if (!branch) return skipped(finding, 'approve', 'the finding has no branch')
     const outcome = await withLock(
@@ -465,8 +462,6 @@ export async function undo(
     finding: Finding,
     app: App,
 ): Promise<IntentResult> {
-    const paused = isPaused(env.db, app.id)
-    if (paused) return skipped(finding, 'undo', paused)
     const reason = finding.intentReason
     const outcome = await withLock(
         env,
@@ -601,8 +596,14 @@ export function giveUpIntent(env: FixEnv, result: IntentResult): void {
     const intent = finding?.intent
     const unable = intent && UNABLE[intent]
     if (!finding || !unable || result.status === 'done') return
-    if (intent === 'approve' && finding.state !== 'proposed') return
-    if (result.reason === LATER || isPaused(env.db, finding.appId)) return
+    // An idea approved from the command line is still to be built.
+    if (
+        intent === 'approve'
+        && finding.fix === 'feature'
+        && finding.state !== 'proposed'
+    )
+        return
+    if (result.reason === LATER) return
     const now = env.ctx.now()
     note(env, finding, 'intent_failed', { intent, reason: result.reason })
     setIntent(env.db, finding.id, null, { actor: 'runner', now })

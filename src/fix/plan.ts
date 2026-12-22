@@ -5,10 +5,10 @@ import type { Finding } from '../core/finding.ts'
 import { tierDefaults } from '../core/policy-defaults.ts'
 import { loadGlobalSettings } from '../daemon/global.ts'
 import { buildLimits } from '../review/build.ts'
-import { appById, parkedUntil } from './attempt.ts'
+import { appById } from './attempt.ts'
 import { targetApp } from './clone.ts'
 import { branchFor } from './clone.ts'
-import { checkEligibility } from './eligibility.ts'
+import { nextStep } from './eligibility.ts'
 import { FixError, type FixEnv } from './env.ts'
 import { evidenceOf, holdReasons } from './merge-pr.ts'
 import { detectProof, displayCommand, proofFocus } from './proof.ts'
@@ -52,25 +52,27 @@ export async function planFix(
     const limits =
         finding.fix === 'feature' ? buildLimits(fixLimits, review) : fixLimits
     const unchosen = !resolved.modeChosen && !modeOverride
+    // A mode tried on for size previews an app that has no job yet.
+    const previewed: typeof app =
+        modeOverride && !app.focus ? { ...app, focus: 'maintain' } : app
     const policy =
         modeOverride ?
             { ...resolved.policy, mode: modeOverride }
         :   resolved.policy
     const { repo } = await loadConfigs(env.ctx, app, env.configDir)
-    const base = checkEligibility(
+    const next = nextStep(
         env.db,
         env.ctx.now(),
-        app,
+        previewed,
         finding,
         policy,
         limits,
-        force,
-        review,
+        { force, review },
     )
     const eligibility =
-        unchosen && !force ?
-            { ok: false as const, reason: 'no mode chosen yet' }
-        :   base
+        next.will === 'run' ?
+            { ok: true, reason: null }
+        :   { ok: false, reason: next.reason }
     if (finding.fix === 'merge-pr')
         return botPrPlan(finding, policy, !unchosen, eligibility, limits)
     const proof = await detectProof(
@@ -81,7 +83,6 @@ export async function planFix(
         proofFocus(finding),
     )
     const how = finding.fix === 'agent' || !finding.recipe ? 'agent' : 'recipe'
-    const parked = how === 'agent' ? parkedUntil(env) : null
     const verdict = decide({
         finding,
         policy,
@@ -97,16 +98,11 @@ export async function planFix(
                 'merged alone once the pull request checks are green'
             :   'merged alone'
         :   `proposed only: ${reasons.join('; ')}`
-    const eligible = eligibility.ok && !parked
     return {
         findingId,
-        eligible,
-        alone: eligible && verdict.action === 'merge-alone',
-        reason:
-            eligibility.ok ?
-                parked ? `the agent queue is parked until ${parked}`
-                :   null
-            :   eligibility.reason,
+        eligible: eligibility.ok,
+        alone: eligibility.ok && verdict.action === 'merge-alone',
+        reason: eligibility.reason,
         how,
         branch: branchFor(finding.kind, finding.id),
         proof: {
@@ -136,7 +132,7 @@ function botPrPlan(
     finding: Finding,
     policy: Policy,
     modeChosen: boolean,
-    eligibility: { ok: boolean; reason?: string | null },
+    eligibility: { ok: boolean; reason: string | null },
     limits: Record<string, number>,
 ): Plan {
     const evidence = evidenceOf(finding)
@@ -151,7 +147,7 @@ function botPrPlan(
         findingId: finding.id,
         eligible: eligibility.ok,
         alone: eligibility.ok && reasons.length === 0,
-        reason: eligibility.ok ? null : (eligibility.reason ?? null),
+        reason: eligibility.reason,
         how: 'recipe',
         branch: String((evidence as { headRef?: string }).headRef ?? ''),
         proof: {

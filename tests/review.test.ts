@@ -52,9 +52,6 @@ async function setup(settings = ''): Promise<World> {
         config: CONFIG,
         detectors: [noLicense],
     })
-    // These drive reviews by hand; tests/hunt.test.ts has the schedule of the jobs.
-    world.db.query('UPDATE apps SET focus = NULL').run()
-    world.app.focus = null
     if (settings) {
         const dir = join(world.home.path, 'config')
         await Bun.write(join(dir, 'config.toml'), settings)
@@ -519,6 +516,8 @@ test('an agent that fails leaves a failed record and no findings', async () => {
 
 test('an app with no job is never reviewed on its own, and a review by hand still is kept', async () => {
     const w = await setup()
+    w.db.query('UPDATE apps SET focus = NULL').run()
+    w.app.focus = null
     process.env.MAINTAIN_CLAUDE_BIN = w.stub.bin
     try {
         recorded(w, 'security')

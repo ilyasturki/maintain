@@ -3,6 +3,7 @@ import { runRecorded } from '../agent/record.ts'
 import { UserError } from '../core/errors.ts'
 import { recordEvent } from '../core/events.ts'
 import { getFinding, transition, upsertDetected } from '../core/finding.ts'
+import { parkAi } from '../core/allowance.ts'
 import { setMeta } from '../core/meta.ts'
 import { loadConfigs } from '../core/policy.ts'
 import type { App } from '../core/registry.ts'
@@ -13,6 +14,7 @@ import { syncClone } from '../fix/clone.ts'
 import { isPaused } from '../fix/eligibility.ts'
 import type { FixEnv } from '../fix/env.ts'
 import { git, gitOut } from '../fix/git.ts'
+import { engineReady } from '../agent/select.ts'
 import { parkedUntil } from '../fix/attempt.ts'
 import { acquireLock } from '../fix/lock.ts'
 import { installDependencies } from '../fix/install.ts'
@@ -33,8 +35,6 @@ import {
     type ReviewItem,
     type ReviewKind,
 } from './types.ts'
-
-export const PARKED_KEY = 'fix_parked_until'
 
 export type ReviewOutcome = {
     status: 'ok' | 'failed' | 'limited' | 'refused' | 'unchanged' | 'dry'
@@ -227,6 +227,7 @@ export async function runReview(
         if (paused) return refused(paused)
         const parked = parkedUntil(env)
         if (parked) return refused(`reviews are parked until ${parked}`)
+        if (!(await engineReady(env))) return refused('the AI is not signed in')
         const { left, spent } = budgetLeft(env, settings)
         if (left <= 0)
             return refused(
@@ -484,10 +485,7 @@ export async function runReview(
                 }
             }
             if (result.limited) {
-                const until =
-                    result.limitResetAt
-                    ?? new Date(finished.getTime() + 30 * 60_000).toISOString()
-                setMeta(db, PARKED_KEY, until)
+                const until = parkAi(db, result.limitResetAt, finished)
                 return close('limited', {
                     error: `the agent hit its usage limit until ${until}`,
                 })

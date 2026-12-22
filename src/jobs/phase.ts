@@ -25,7 +25,10 @@ export const jobsPhase: Phase = {
         const now = ctx.now()
         const due = planJobs(db, loaded.jobs, apps, now)
             .filter(
-                (plan) => plan.due && (!tick.app || plan.app.id === tick.app),
+                (plan) =>
+                    plan.due
+                    && plan.app.focus
+                    && (!tick.app || plan.app.id === tick.app),
             )
             .toSorted(
                 (a, b) =>

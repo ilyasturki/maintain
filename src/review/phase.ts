@@ -20,7 +20,7 @@ export const reviewPhase: Phase = {
         const now = ctx.now()
         const due: (KindSchedule & { appId: string })[] = []
         const apps = listApps(db).filter(
-            (app) => !tick.app || app.id === tick.app,
+            (app) => app.focus && (!tick.app || app.id === tick.app),
         )
         for (const app of apps) {
             const plan = reviewPlan(

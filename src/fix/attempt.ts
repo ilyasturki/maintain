@@ -33,8 +33,7 @@ import {
     waitsForOwner,
 } from '../core/finding.ts'
 import { engineReady } from '../agent/select.ts'
-import { aiStop, overShare } from '../core/allowance.ts'
-import { setMeta } from '../core/meta.ts'
+import { aiStop, parkAi } from '../core/allowance.ts'
 import {
     type FixLimits,
     loadConfigs,
@@ -68,7 +67,7 @@ import {
 import { installDependencies } from './install.ts'
 import { type Opening, openingOf, pageOf } from './look.ts'
 import { forgetWork, rescueWork, restoreWork, saveWork } from './work.ts'
-import { checkEligibility, isPaused, tierDefaults } from './eligibility.ts'
+import { isPaused, nextStep, tierDefaults, usesAi } from './eligibility.ts'
 import { CI_ENV, FixError, type FixEnv } from './env.ts'
 import { cloneCtx, sandboxActive, sandboxRefusal } from './sandbox.ts'
 import { BIG_JUMP, decide } from './verdict.ts'
@@ -237,28 +236,20 @@ export async function attemptFix(
         env.configDir,
         tierDefaults,
     )
-    if (!modeChosen && !options.force)
-        return skipped('no mode chosen yet: `maintain mode`')
+    if (!modeChosen) return skipped('no mode chosen yet: `maintain mode`')
     const review = (await loadGlobalSettings(ctx, env.configDir)).review
     const resolved = await resolveFixLimits(ctx, app, env.configDir)
     const limits =
         finding.fix === 'feature' ? buildLimits(resolved, review) : resolved
-    const eligible = checkEligibility(
-        db,
-        ctx.now(),
-        app,
-        finding,
-        policy,
-        limits,
-        options.force ?? false,
+    const signedIn = !usesAi(finding) || (await engineReady(env))
+    const next = nextStep(db, ctx.now(), app, finding, policy, limits, {
+        force: options.force,
         review,
-        promised.get(db),
-    )
-    if (!eligible.ok) return skipped(eligible.reason)
-    const held =
-        finding.fix === 'agent' || finding.fix === 'feature' ?
-            eligible.budgetUsd
-        :   0
+        promisedUsd: promised.get(db),
+        signedIn,
+    })
+    if (next.will !== 'run') return skipped(next.reason)
+    const held = usesAi(finding) ? next.budgetUsd : 0
     promise(db, held)
     try {
         return await startAttempt(
@@ -268,7 +259,7 @@ export async function attemptFix(
             policy,
             tier,
             limits,
-            eligible.budgetUsd,
+            next.budgetUsd,
         )
     } finally {
         promise(db, -held)
@@ -291,23 +282,6 @@ async function startAttempt(
         reason,
         attempt: null,
     })
-    if (
-        (finding.fix === 'agent' || finding.fix === 'feature')
-        && parkedUntil(env)
-    )
-        return skipped(`the agent queue is parked until ${parkedUntil(env)}`)
-    if (
-        finding.watcher === 'review'
-        && finding.fix === 'agent'
-        && app.focus
-        && overShare(db, app.id, ctx.now())
-    )
-        return skipped('this app has used its share of the week')
-    if (
-        (finding.fix === 'agent' || finding.fix === 'feature')
-        && !(await engineReady(env))
-    )
-        return skipped('the AI is not connected')
     const refusal = await sandboxRefusal(env)
     if (refusal) {
         if (!hasEvent(env, finding.id, 'needs_sandbox'))
@@ -358,11 +332,7 @@ async function runLocked(
     const enter = (name: Parameters<typeof setStep>[2]): void =>
         setStep(db, finding, name, ctx.now())
     enter('understanding')
-    patchChange(db, finding.id, {
-        failure: null,
-        failureNext: null,
-        retryAt: null,
-    })
+    patchChange(db, finding.id, { failure: null, failureNext: null })
     const n = insertAttempt(db, {
         findingId: finding.id,
         how,
@@ -469,12 +439,6 @@ async function runLocked(
         })
         if (['failed_gate', 'agent_failed', 'error'].includes(outcome))
             patchChange(db, finding.id, detail.ending ?? ENDINGS.stuck)
-        if (state === 'open' && counted)
-            patchChange(db, finding.id, {
-                retryAt: new Date(
-                    ctx.now().getTime() + limits.backoffMinutes * 60_000,
-                ).toISOString(),
-            })
         if (outcome !== 'question') recordState(db, finding.id, ctx.now())
         const status: AttemptResult['status'] =
             (
@@ -698,16 +662,20 @@ async function runLocked(
                 'agent',
             )
             if (result.limited) {
-                const until =
-                    result.limitResetAt
-                    ?? new Date(ctx.now().getTime() + 30 * 60_000).toISOString()
-                setMeta(db, 'fix_parked_until', until)
+                const until = parkAi(db, result.limitResetAt, ctx.now())
                 throw new Parked(
                     `the agent hit its usage limit until ${until}`,
                     until,
                 )
             }
             checkPause()
+            // Signed out in the middle of the work: that is no try.
+            if (
+                !result.ok
+                && (result.done.failure === 'signed-out'
+                    || !(await engineReady(env, true)))
+            )
+                throw new Parked('the AI is not signed in')
             if (!result.ok) {
                 add({
                     name: 'agent',
@@ -1012,7 +980,11 @@ async function runLocked(
                 diff = checked
                 break
             }
-            if (returns >= MAX_RETURNS || !mayReturn(checked))
+            if (
+                returns >= MAX_RETURNS
+                || !mayReturn(checked)
+                || !(await engineReady(env))
+            )
                 return await conclude(
                     'failed_gate',
                     agentTouched ? 'gave_up' : 'open',
@@ -1145,11 +1117,15 @@ async function runLocked(
 
         if (reasons.includes(BIG_JUMP))
             patchChange(db, finding.id, { why: BIG_JUMP })
-        if (reasons.length > 0)
-            return await conclude('proposed', 'proposed', {
+        if (reasons.length > 0) {
+            const proposed = await conclude('proposed', 'proposed', {
                 reason: reasons.join('; '),
                 patch: { branch, prUrl },
             })
+            if (policy.freedom === 'everything')
+                patchChange(db, finding.id, heldBack(mergeBlocked !== null))
+            return proposed
+        }
 
         const waits = async (
             reason: string,
@@ -1243,6 +1219,14 @@ async function runLocked(
         })
     }
 }
+
+const heldBack = (online: boolean): Ending => ({
+    failure:
+        online ?
+            'It did not go online by itself: the checks that run online have not passed.'
+        :   'It did not go online by itself: it could not be proven safe enough for that.',
+    failureNext: 'Put it online when you are ready, or say no to it.',
+})
 
 function hasEvent(env: FixEnv, findingId: string, action: string): boolean {
     return (
