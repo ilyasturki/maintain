@@ -55,8 +55,11 @@ export type QueryEnv = {
     version: string
     home: string
     engine?: Engine
-    runner?: Pick<Runner, 'nudge' | 'working'> | null
+    runner?:
+        | (Pick<Runner, 'nudge' | 'working'> & Partial<Pick<Runner, 'workNow'>>)
+        | null
     detectors?: Detector[]
+    erase?: () => void
 }
 
 export function emptyCounts(): SeverityCounts {

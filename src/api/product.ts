@@ -206,7 +206,31 @@ export type Setup = {
     plan: Plan | null
 }
 
-export type SetupQuery = { dir?: string[]; path?: string; focus?: Focus }
+export type SetupQuery = {
+    dir?: string[]
+    path?: string
+    project?: string
+    focus?: Focus
+}
+
+// `address` is what `/api/projects/add` takes.
+export type Repository = {
+    address: string
+    name: string
+    description: string | null
+    private: boolean
+    pushedAt: Iso | null
+    url: string | null
+    projectId: string | null
+}
+
+export type Repositories = {
+    connected: boolean
+    problem: { sentence: string; command: string | null } | null
+    repositories: Repository[]
+}
+
+export type Idle = { idle: boolean; nextWorkAt: Iso | null }
 
 // The Last-Event-ID header works as `after`: later events are replayed, then live ones follow.
 export type LiveQuery = { after?: number }
@@ -216,6 +240,8 @@ export type GetRoutes = {
     '/api/projects/:id': Project
     '/api/changes/:id': Change
     '/api/setup': Setup
+    '/api/repositories': Repositories
+    '/api/idle': Idle
     '/api/live': LiveEvent
     '/api/changes/:id/live': LiveEvent
 }
@@ -223,8 +249,25 @@ export type GetRoutes = {
 export type PostRoutes = {
     '/api/ai/engine': { body: { engine: EngineChoice['engine'] }; answer: Ai }
     '/api/setup/start': {
-        body: { path: string; focus: Focus; freedom?: Freedom; url?: string }
+        body: { focus: Focus; freedom?: Freedom; url?: string } & (
+            { path: string } | { address: string }
+        )
         answer: Project
+    }
+    '/api/projects/add': {
+        body: {
+            address: string
+            focus?: Focus
+            freedom?: Freedom
+            url?: string
+        }
+        answer: Project
+    }
+    '/api/projects/:id/url': { body: { url: string | null }; answer: Project }
+    '/api/work': { body: null; answer: Idle }
+    '/api/delete': {
+        body: { confirm: 'delete everything' }
+        answer: { deleted: true }
     }
     '/api/projects/:id/start': { body: { focus: Focus }; answer: Project }
     '/api/projects/:id/focus': { body: { focus: Focus }; answer: Project }

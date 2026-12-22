@@ -36,6 +36,7 @@ export type RunnerOptions = {
 export type Runner = {
     nudge(appId?: string): void
     working(): string[]
+    workNow(): void
     stopped: Promise<void>
 }
 
@@ -253,6 +254,10 @@ export function startRunner(options: RunnerOptions): Runner {
         log('info', `put ${recovered} interrupted changes back in line`)
     return {
         nudge,
+        workNow() {
+            nudge()
+            scans.wake()
+        },
         working: () => [...working.keys()],
         stopped: run(),
     }

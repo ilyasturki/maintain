@@ -156,6 +156,7 @@ export async function addApp(
     db: Db,
     ctx: Ctx,
     path: string,
+    given: { name?: string; remote?: string | null } = {},
 ): Promise<{ app: App; created: boolean }> {
     const absolute = resolve(path)
     let real: string
@@ -171,8 +172,8 @@ export async function addApp(
     if (existing) return { app: existing, created: false }
 
     const remoteUrl = await git(ctx, root, ['remote', 'get-url', 'origin'])
-    const name = basename(root)
-    const base = slugify(name)
+    const name = given.name ?? basename(root)
+    const base = slugify(basename(root))
     const taken = (candidate: string): boolean =>
         db.query('SELECT 1 FROM apps WHERE id = ?').get(candidate) !== null
     let id = base
@@ -190,7 +191,10 @@ export async function addApp(
         }
         for (let n = 2; taken(id); n++) id = `${prefix}-${base}-${n}`
     }
-    const parsedRemote = remoteUrl ? parseRemote(remoteUrl) : null
+    const parsedRemote =
+        given.remote !== undefined ? given.remote
+        : remoteUrl ? parseRemote(remoteUrl)
+        : null
     const guess = await guessRepoTier(
         ctx,
         root,

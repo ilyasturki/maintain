@@ -104,8 +104,6 @@ function underTemp(path: string): boolean {
     return roots.some((root) => path === root || path.startsWith(`${root}/`))
 }
 
-const TEST_NAME = /^TEST(?![a-z])/
-
 const git = (ctx: Ctx, cwd: string, args: string[]): Promise<string | null> =>
     safeGitOut(ctx, cwd, args, 15_000)
 
@@ -139,10 +137,6 @@ export async function discover(
     for (const path of found) {
         if (seen.has(path)) continue
         seen.add(path)
-        if (TEST_NAME.test(path.split('/').at(-1) as string)) {
-            skipped.push({ path, why: 'test repository' })
-            continue
-        }
         if (underTemp(path) && !underTemp(rootOf.get(path) ?? path)) {
             skipped.push({ path, why: 'temp directory' })
             continue

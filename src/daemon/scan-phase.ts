@@ -1,3 +1,4 @@
+import { isCopy, refreshCopy } from '../core/copies.ts'
 import type { Ctx } from '../core/ctx.ts'
 import type { Db } from '../core/db.ts'
 import type { Detector } from '../core/detector.ts'
@@ -167,7 +168,7 @@ export async function dueRows(
 
 export const scanPhase: Phase = {
     name: 'scan',
-    async run({ db, ctx, configDir, detectors, stop }) {
+    async run({ db, ctx, home, configDir, detectors, stop }) {
         const global = await loadGlobalSettings(ctx, configDir)
         const did: string[] = []
         const guarded = withoutNix({ ...ctx, configDir, scheduled: true })
@@ -185,6 +186,8 @@ export const scanPhase: Phase = {
                 runs: recentRuns(db, app.id),
                 now: ctx.now(),
             }).filter((row) => row.due)
+            if (dueNow.length > 0 && isCopy(home, app.path))
+                await refreshCopy(ctx, app)
             for (const row of dueNow) {
                 if (stop()) break
                 const enabled = detectors.filter(

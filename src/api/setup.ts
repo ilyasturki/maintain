@@ -6,8 +6,10 @@ import { appShare } from '../core/allowance.ts'
 import { type Db, openDb } from '../core/db.ts'
 import type { Finding } from '../core/finding.ts'
 import { type Lane, laneOf } from '../core/focus.ts'
+import { addCopy, guessAddress, isAddress } from '../core/copies.ts'
 import { safeGitOut } from '../core/git.ts'
 import {
+    type App,
     addApp,
     detectStacks,
     findApp,
@@ -24,7 +26,7 @@ import { findRepos } from '../daemon/discover.ts'
 import { DETECTORS } from '../detectors/index.ts'
 import { type Body, focusOf, freedomOf, textOf } from './actions.ts'
 import { aiOf, enginesOf } from './ai.ts'
-import { projectOf } from './home.ts'
+import { projectOf, requireProject } from './home.ts'
 import type { FoundApp, Plan, PlanSentence, Project, Setup } from './product.ts'
 import type { QueryEnv } from './queries.ts'
 
@@ -252,11 +254,41 @@ function appFolder(path: string): string {
     }
 }
 
+export async function addProject(env: QueryEnv, body: Body): Promise<Project> {
+    const { db, ctx, home } = env
+    const address = textOf(body, 'address', 'Paste the address of your app')
+    const focus = body.focus === undefined ? null : focusOf(body)
+    const freedom = body.freedom === undefined ? null : freedomOf(body)
+    const url =
+        body.url === undefined || body.url === null || body.url === '' ?
+            null
+        :   webAddress(textOf(body, 'url', 'This is not a web address'))
+    let app: App
+    if (isAddress(address)) app = (await addCopy(db, ctx, home, address)).app
+    else {
+        const added = await addApp(db, ctx, appFolder(address)).catch(
+            (error: unknown) => {
+                throw error instanceof UserError ?
+                        new UsageError(NO_HISTORY)
+                    :   error
+            },
+        )
+        app = await guessAddress(db, ctx, added.app)
+    }
+    if (url) app = setUrl(db, app, url)
+    if (focus) app = setFocus(db, ctx, app, focus)
+    if (freedom) app = setFreedom(db, ctx, app, freedom)
+    if (focus && app.paused) setPaused(db, ctx, app, false)
+    env.runner?.nudge(app.id)
+    return projectOf(env, app.id)
+}
+
 export async function setupOf(
     env: QueryEnv,
     query: URLSearchParams,
 ): Promise<Setup> {
-    const path = query.get('path')
+    const project = query.get('project')
+    const path = project ? requireProject(env, project).path : query.get('path')
     const focus = (query.get('focus') ?? 'maintain') as Focus
     if (!FOCUSES.includes(focus)) focusOf({ focus })
     const [{ ai }, engines, apps, plan] = await Promise.all([
@@ -275,21 +307,7 @@ export async function setupOf(
 }
 
 export async function startSetup(env: QueryEnv, body: Body): Promise<Project> {
-    const { db, ctx } = env
     const focus = focusOf(body)
-    const freedom = body.freedom === undefined ? null : freedomOf(body)
-    const folder = appFolder(textOf(body, 'path', 'Choose an app first'))
-    const url =
-        body.url === undefined || body.url === null || body.url === '' ?
-            null
-        :   webAddress(textOf(body, 'url', 'This is not a web address'))
-    let { app } = await addApp(db, ctx, folder).catch((error: unknown) => {
-        throw error instanceof UserError ? new UsageError(NO_HISTORY) : error
-    })
-    if (url) app = setUrl(db, app, url)
-    app = setFocus(db, ctx, app, focus)
-    if (freedom) app = setFreedom(db, ctx, app, freedom)
-    if (app.paused) setPaused(db, ctx, app, false)
-    env.runner?.nudge(app.id)
-    return projectOf(env, app.id)
+    const address = body.address ?? textOf(body, 'path', 'Choose an app first')
+    return addProject(env, { ...body, address, focus })
 }

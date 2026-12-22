@@ -385,6 +385,43 @@ function statusOf(
     }
 }
 
+export async function workAhead(
+    env: QueryEnv,
+): Promise<{ busy: boolean; nextAt: string | null }> {
+    const [{ ai, sandboxed }, looks] = await Promise.all([
+        aiOf(env),
+        nextLooks(env),
+    ])
+    const { now, next, running } = statusOf(
+        env,
+        listApps(env.db),
+        ai,
+        sandboxed,
+        looks,
+    )
+    const busy =
+        now.length > 0
+        || runningAgents(env.db).some((run) =>
+            env.runner?.working().includes(run.appId ?? ''),
+        )
+    if (!running || isGloballyPaused(env.db)) return { busy, nextAt: null }
+    const at = env.ctx.now().toISOString()
+    // Still watching what just went online, or about to take the next change.
+    const watching = env.db
+        .query(
+            "SELECT 1 FROM findings f JOIN apps a ON a.id = f.app_id WHERE f.watch = 'open' AND a.paused = 0",
+        )
+        .get()
+    if (watching || (next && next.at === null)) return { busy, nextAt: at }
+    const retry = env.db
+        .query<{ at: string | null }, [string]>(
+            'SELECT min(retry_at) AS at FROM changes WHERE retry_at > ?',
+        )
+        .get(at)?.at
+    const times = [next?.at, retry].filter((t): t is string => Boolean(t))
+    return { busy, nextAt: times.toSorted()[0] ?? null }
+}
+
 const iso = (at: number): string => new Date(at).toISOString()
 
 function visit(env: QueryEnv): string {

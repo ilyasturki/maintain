@@ -1,0 +1,49 @@
+import { Database } from 'bun:sqlite'
+import { mkdirSync, mkdtempSync } from 'node:fs'
+import { cp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { workAhead } from './home.ts'
+import type { Idle } from './product.ts'
+import type { QueryEnv } from './queries.ts'
+
+export async function idleOf(env: QueryEnv): Promise<Idle> {
+    const { busy, nextAt } = await workAhead(env)
+    return {
+        idle:
+            !busy && (!nextAt || Date.parse(nextAt) > env.ctx.now().getTime()),
+        nextWorkAt: nextAt,
+    }
+}
+
+// Clones are fetched again from their address, and no sign-in of any kind is included.
+export async function exportData(env: QueryEnv): Promise<Uint8Array> {
+    const staging = mkdtempSync(join(tmpdir(), 'maintain-export-'))
+    try {
+        const data = join(staging, 'data')
+        mkdirSync(data)
+        const copy = (from: string, to: string) =>
+            cp(from, join(data, to), { recursive: true }).catch(
+                (error: NodeJS.ErrnoException) => {
+                    if (error.code !== 'ENOENT') throw error
+                },
+            )
+        await copy(join(env.home, 'pictures'), 'pictures')
+        await copy(join(env.configDir, 'config.toml'), 'config/config.toml')
+        await copy(join(env.configDir, 'jobs'), 'config/jobs')
+        const snapshot = join(data, 'maintain.db')
+        env.db.query('VACUUM INTO ?').run(snapshot)
+        const db = new Database(snapshot)
+        db.query("DELETE FROM meta WHERE key = 'web_sessions'").run()
+        db.close()
+        const files: Record<string, Uint8Array> = {}
+        for (const path of new Bun.Glob('**').scanSync({
+            cwd: data,
+            dot: true,
+        }))
+            files[path] = await readFile(join(data, path))
+        return await new Bun.Archive(files, { compress: 'gzip' }).bytes()
+    } finally {
+        await rm(staging, { recursive: true, force: true })
+    }
+}

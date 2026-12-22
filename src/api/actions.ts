@@ -21,6 +21,7 @@ import {
     setFreedom,
     setPaused,
     setRules,
+    setUrl,
 } from '../core/registry.ts'
 import {
     FOCUSES,
@@ -87,6 +88,11 @@ const PROJECT: Record<string, ProjectAction> = {
         if (!Array.isArray(rules) || rules.some((r) => typeof r !== 'string'))
             throw new UsageError('Write one rule per line')
         setRules(env.db, env.ctx, app, rules as string[])
+    },
+    url(env, app, { url }) {
+        if (url !== null && typeof url !== 'string')
+            throw new UsageError('This is not a web address')
+        setUrl(env.db, app, url)
     },
     pause: (env, app) => void setPaused(env.db, env.ctx, app, true),
     resume: (env, app) => void setPaused(env.db, env.ctx, app, false),

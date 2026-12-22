@@ -1,5 +1,5 @@
 import { expiryFrom } from '../core/expiry.ts'
-import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { existsSync, statSync } from 'node:fs'
 import { extname, join, normalize, sep } from 'node:path'
 import { BRAND } from '../core/brand.ts'
@@ -11,7 +11,8 @@ import {
     setIntent,
     transition,
 } from '../core/finding.ts'
-import { setGlobalPause } from '../core/meta.ts'
+import type { Db } from '../core/db.ts'
+import { getMeta, setGlobalPause, setMeta } from '../core/meta.ts'
 import { requireApp, setMode, setPaused, setTier } from '../core/registry.ts'
 import {
     INTENTS,
@@ -137,8 +138,46 @@ function loginOriginOk(request: Request): boolean {
     return !request.headers.get('origin') || sameOrigin(request)
 }
 
-function createGate(token: string, env: QueryEnv) {
+const SESSIONS_KEY = 'web_sessions'
+
+const hashOf = (text: string): string =>
+    createHash('sha256').update(text).digest('hex')
+
+// Only hashes are stored, and a new token ends every session the old one opened.
+function keptSessions(db: Db, token: string) {
+    const by = hashOf(token)
     const sessions = new Map<string, number>()
+    const read = JSON.parse(getMeta(db, SESSIONS_KEY) ?? 'null') as {
+        by: string
+        sessions: [string, number][]
+    } | null
+    if (read?.by === by)
+        for (const [id, expires] of read.sessions) sessions.set(id, expires)
+    const save = (): void =>
+        setMeta(
+            db,
+            SESSIONS_KEY,
+            JSON.stringify({ by, sessions: [...sessions] }),
+        )
+    return {
+        get: (id: string) => sessions.get(hashOf(id)),
+        set(id: string, expires: number) {
+            sessions.set(hashOf(id), expires)
+            save()
+        },
+        delete(id: string) {
+            sessions.delete(hashOf(id))
+            save()
+        },
+        prune(now: number) {
+            for (const [key, expires] of sessions)
+                if (expires <= now) sessions.delete(key)
+        },
+    }
+}
+
+function createGate(token: string, env: QueryEnv) {
+    const sessions = keptSessions(env.db, token)
     let attempts: number[] = []
 
     const links = new Set<string>()
@@ -150,6 +189,7 @@ function createGate(token: string, env: QueryEnv) {
     }
 
     function open(request: Request, url: URL, now: number): Response {
+        sessions.prune(now)
         const id = randomBytes(32).toString('hex')
         sessions.set(id, now + SESSION_MS)
         const secure =
@@ -175,11 +215,15 @@ function createGate(token: string, env: QueryEnv) {
         return open(request, url, env.ctx.now().getTime())
     }
 
-    function valid(request: Request): boolean {
-        const bearer = /^Bearer (.+)$/.exec(
+    const bearer = (request: Request): boolean => {
+        const given = /^Bearer (.+)$/.exec(
             request.headers.get('authorization') ?? '',
         )?.[1]
-        if (bearer && equal(bearer, token)) return true
+        return Boolean(given) && equal(given as string, token)
+    }
+
+    function valid(request: Request): boolean {
+        if (bearer(request)) return true
         const id = cookieOf(request, COOKIE)
         if (!id) return false
         const expires = sessions.get(id)
@@ -215,12 +259,11 @@ function createGate(token: string, env: QueryEnv) {
                 '<p>Wrong token. <a href="/login">Try again</a>.</p>',
                 401,
             )
-        for (const [id, expires] of sessions)
-            if (expires <= now) sessions.delete(id)
+        sessions.prune(now)
         return open(request, url, now)
     }
 
-    return { valid, login, issueLink, useLink }
+    return { valid, bearer, login, issueLink, useLink }
 }
 
 async function readBody(
@@ -282,6 +325,7 @@ async function api(
     request: Request,
     url: URL,
     env: QueryEnv,
+    hasToken: boolean,
 ): Promise<Response> {
     const { db, ctx } = env
     const parts = url.pathname.split('/').filter(Boolean).slice(1)
@@ -369,7 +413,12 @@ async function api(
     }
 
     if (request.method === 'POST') {
-        if (request.headers.get('x-maintain') !== '1' || !sameOrigin(request))
+        // A host that calls with the token is no browser, so no page can forge it.
+        if (
+            !hasToken
+            && (request.headers.get('x-maintain') !== '1'
+                || !sameOrigin(request))
+        )
             return json(
                 {
                     error: 'forbidden: a same-origin request with the x-maintain header is required',
@@ -498,6 +547,8 @@ function serveUi(uiDir: string | null, pathname: string): Response {
     })
 }
 
+const LONG = /\/(live|add|start|export)$/
+
 export function startServer(options: ServerOptions): Bun.Server<undefined> {
     requireTokenFor(options.host, options.token ?? null)
     const gate = options.token ? createGate(options.token, options.env) : null
@@ -505,6 +556,10 @@ export function startServer(options: ServerOptions): Bun.Server<undefined> {
     async function handle(request: Request): Promise<Response> {
         const url = new URL(request.url)
         try {
+            if (url.pathname === '/healthz') {
+                options.env.db.query('SELECT 1').get()
+                return json({ ok: true })
+            }
             if (gate && url.pathname === '/login')
                 return await gate.login(request, url)
             if (
@@ -535,7 +590,12 @@ export function startServer(options: ServerOptions): Bun.Server<undefined> {
                         { error: 'forbidden: unexpected Host header' },
                         403,
                     )
-                return await api(request, url, options.env)
+                return await api(
+                    request,
+                    url,
+                    options.env,
+                    gate?.bearer(request) ?? false,
+                )
             }
             if (request.method !== 'GET' && request.method !== 'HEAD')
                 return new Response('Method not allowed', { status: 405 })
@@ -556,7 +616,8 @@ export function startServer(options: ServerOptions): Bun.Server<undefined> {
         port: options.port,
         hostname: options.host,
         async fetch(request, server) {
-            if (new URL(request.url).pathname.endsWith('/live'))
+            // Live feeds stay open, and copying an app can take minutes.
+            if (LONG.test(new URL(request.url).pathname))
                 server.timeout(request, 0)
             return secured(await handle(request))
         },

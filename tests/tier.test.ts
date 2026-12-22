@@ -294,7 +294,7 @@ test('discover shows why each repo got its tier', () => {
     }
 })
 
-test('discover never proposes a TEST repo, and lists archived ones as skipped with the way to add them', () => {
+test('discover proposes a repo named TEST like any other, and lists archived ones as skipped with the way to add them', () => {
     const home = makeHome()
     try {
         const first = repo({ name: 'shop', files: { 'railway.json': '{}' } })
@@ -316,8 +316,7 @@ test('discover never proposes a TEST repo, and lists archived ones as skipped wi
         repos.push(demo, old)
         const out = cli(home, ['discover', parent, '--depth', '1']).stdout
         expect(out).toContain('shop')
-        expect(out).not.toContain('TEST-demo ')
-        expect(out).toContain('skipped 1 (test repository)')
+        expect(out).toContain('TEST-demo')
         expect(out).toContain('skipped: archived (1)')
         expect(out).toContain('maintain add <path>')
         expect(out).toContain(`old-site: no commit for`)

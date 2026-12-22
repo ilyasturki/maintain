@@ -1,3 +1,4 @@
+import { isCopy, refreshCopy } from '../core/copies.ts'
 import type { ExecResult } from '../core/ctx.ts'
 import type { App } from '../core/registry.ts'
 import { CI_ENV, type FixEnv } from './env.ts'
@@ -229,6 +230,8 @@ export async function fastForwardDefault(
     branch: string,
 ): Promise<ForwardResult> {
     const sha = (await git(env, dir, ['rev-parse', branch])).stdout.trim()
+    if (isCopy(env.home, app.path))
+        return await deliverFromCopy(env, app, branch, sha)
     const checkout = await checkedOutAt(env, app.path, app.defaultBranch)
     if (checkout === null) {
         const pushed = await git(env, dir, [
@@ -260,6 +263,47 @@ export async function fastForwardDefault(
             command,
         }
     return { ok: true, sha }
+}
+
+// The copy is the tool's own, so it moves at once and the change goes on to the address.
+async function deliverFromCopy(
+    env: FixEnv,
+    app: App,
+    branch: string,
+    sha: string,
+): Promise<ForwardResult> {
+    const command = `git -C ${app.path} push origin ${app.defaultBranch}`
+    await refreshCopy(env.ctx, app)
+    const merged = await git(env, app.path, [
+        'merge',
+        '-q',
+        '--ff-only',
+        branch,
+    ])
+    if (merged.code !== 0)
+        return {
+            ok: false,
+            reason: `${app.defaultBranch} moved since the change was made`,
+            command,
+        }
+    const pushed = await git(env, app.path, [
+        'push',
+        '-q',
+        'origin',
+        app.defaultBranch,
+    ])
+    if (pushed.code === 0) return { ok: true, sha }
+    await git(env, app.path, [
+        'reset',
+        '--hard',
+        '-q',
+        `origin/${app.defaultBranch}`,
+    ])
+    return {
+        ok: false,
+        reason: `the address refused the change: ${pushed.stderr.trim().slice(0, 200)}`,
+        command,
+    }
 }
 
 export async function defaultBranchCiRed(

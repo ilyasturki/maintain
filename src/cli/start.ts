@@ -1,3 +1,6 @@
+import { readdir, rm } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join, resolve as absolute } from 'node:path'
 import type { QueryEnv } from '../api/queries.ts'
 import {
     type ServerOptions,
@@ -92,6 +95,24 @@ function listen(options: ServerOptions): Bun.Server<undefined> {
     }
 }
 
+// With MAINTAIN_DATA, one directory holds the whole install, sign-ins included.
+async function eraseData(
+    env: CliIo['env'],
+    home: string,
+    configDir: string,
+): Promise<void> {
+    const data = env.MAINTAIN_DATA
+    const gone =
+        data ?
+            (await readdir(data)).map((entry) => join(data, entry))
+        :   [home, configDir]
+    for (const path of gone) {
+        const full = absolute(path)
+        if (full === '/' || full === homedir()) continue
+        await rm(full, { recursive: true, force: true })
+    }
+}
+
 export async function startProgram(
     io: CliIo,
     env: QueryEnv,
@@ -130,10 +151,18 @@ export async function startProgram(
             `${journal ? `<${priority[level]}>` : `${ctx.now().toISOString()} ${level} `}${line}\n`,
         )
     let server: Bun.Server<undefined> | null = null
+    let erase = false
     let runner: Runner | null = null
     try {
         let link = ''
-        const page: QueryEnv = { ...env }
+        const page: QueryEnv = {
+            ...env,
+            // After the answer has left.
+            erase: () => {
+                erase = true
+                setTimeout(stop, 200)
+            },
+        }
         server = listen({
             env: page,
             port: options.port,
@@ -176,5 +205,10 @@ export async function startProgram(
         lock?.release()
         process.off('SIGTERM', stop)
         process.off('SIGINT', stop)
+        if (erase) {
+            db.close()
+            await eraseData(io.env, home, configDir)
+            io.out('Everything this install held was deleted.\n')
+        }
     }
 }

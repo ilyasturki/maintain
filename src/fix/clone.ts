@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { isCopy, refreshCopy } from '../core/copies.ts'
 import type { Finding } from '../core/finding.ts'
 import type { App } from '../core/registry.ts'
 import { FixError, type FixEnv } from './env.ts'
@@ -33,6 +34,7 @@ export async function syncClone(
     app: App,
     dir = workDir(env, app),
 ): Promise<{ dir: string; baseRef: string }> {
+    if (isCopy(env.home, app.path)) await refreshCopy(env.ctx, app)
     if (!existsSync(join(dir, '.git'))) {
         mkdirSync(dirname(dir), { recursive: true })
         await gitOut(env, dirname(dir), ['clone', '-q', '--', app.path, dir])

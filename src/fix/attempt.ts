@@ -1,3 +1,4 @@
+import { isCopy } from '../core/copies.ts'
 import { resolveInside } from '../core/inside.ts'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
@@ -946,7 +947,7 @@ async function runLocked(
         const workflow = await hasWorkflow(env, dir)
         const watch = Boolean(app.remote) && workflow
         const ownerCheckout =
-            !app.remote ?
+            !app.remote && !isCopy(env.home, app.path) ?
                 await checkedOutAt(env, app.path, app.defaultBranch)
             :   null
         const reasons = decide({

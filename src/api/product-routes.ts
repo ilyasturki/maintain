@@ -1,6 +1,7 @@
 import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { agentRunsOf } from '../agent/record.ts'
+import { BRAND } from '../core/brand.ts'
 import { UsageError, UserError } from '../core/errors.ts'
 import { TransitionError } from '../core/finding.ts'
 import {
@@ -13,10 +14,12 @@ import {
 import { pickEngine } from './ai.ts'
 import { changeOf, requireChange } from './change.ts'
 import { homeOf, projectOf } from './home.ts'
+import { exportData, idleOf } from './host.ts'
 import { liveResponse } from './live.ts'
 import type { QueryEnv } from './queries.ts'
 import { isPlain } from './sentences.ts'
-import { setupOf, startSetup } from './setup.ts'
+import { repositoriesOf } from './repositories.ts'
+import { addProject, setupOf, startSetup } from './setup.ts'
 
 const json = (body: unknown, status = 200): Response =>
     Response.json(body, { status, headers: { 'cache-control': 'no-store' } })
@@ -77,6 +80,19 @@ async function get(
         if (head === 'home') return json(await homeOf(env))
         if (head === 'setup') return json(await setupOf(env, url.searchParams))
         if (head === 'live') return liveResponse(env, request, url)
+        if (head === 'repositories')
+            return json(
+                await repositoriesOf(env, url.searchParams.get('q') ?? ''),
+            )
+        if (head === 'idle') return json(await idleOf(env))
+        if (head === 'export')
+            return new Response((await exportData(env)) as BodyInit, {
+                headers: {
+                    'content-type': 'application/gzip',
+                    'content-disposition': `attachment; filename="${BRAND}-export.tar.gz"`,
+                    'cache-control': 'no-store',
+                },
+            })
     }
     if (length === 2 && id) {
         if (head === 'projects') return json(await projectOf(env, id))
@@ -100,8 +116,15 @@ async function post(
 ): Promise<Response | null> {
     const body = await bodyOf(request)
     let answer: unknown = null
-    if (length === 2) {
-        if (head === 'setup' && id === 'start')
+    if (length === 1) {
+        if (head === 'work') {
+            env.runner?.workNow?.()
+            answer = await idleOf(env)
+        } else if (head === 'delete') answer = erase(env, body)
+    } else if (length === 2) {
+        if (head === 'projects' && id === 'add')
+            answer = await addProject(env, body)
+        else if (head === 'setup' && id === 'start')
             answer = await startSetup(env, body)
         else if (head === 'home' && (id === 'pause' || id === 'resume'))
             answer = await pauseAll(env, id === 'pause')
@@ -117,6 +140,15 @@ async function post(
     return answer ? json(answer) : null
 }
 
+function erase(env: QueryEnv, body: Body): { deleted: true } {
+    if (body.confirm !== 'delete everything')
+        throw new UsageError('Confirm by sending the words "delete everything"')
+    if (!env.erase)
+        throw new TransitionError('This cannot be deleted from here')
+    env.erase()
+    return { deleted: true }
+}
+
 const HEADS = new Set([
     'home',
     'projects',
@@ -125,6 +157,11 @@ const HEADS = new Set([
     'live',
     'ai',
     'pictures',
+    'repositories',
+    'idle',
+    'export',
+    'work',
+    'delete',
 ])
 
 // Resolves to null when the address is not one of the product's.
