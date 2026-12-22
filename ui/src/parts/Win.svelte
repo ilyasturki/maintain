@@ -45,7 +45,9 @@
     <span class="cap" class:many>
         <b>{app.name}</b>
         {#if many ? short : line}
-            <span class:aside={calls && !works}>{many ? short : line}</span>
+            <span class:aside={calls && !works} class:whole={!works}>
+                {many ? short : line}
+            </span>
         {/if}
         {#if calls}<em>{many ? 'Needs you' : callLine(needs)}</em>{/if}
     </span>
@@ -82,6 +84,10 @@
         overflow: hidden;
         color: var(--ink-2);
         text-wrap: pretty;
+    }
+    .cap .whole {
+        -webkit-line-clamp: 4;
+        line-clamp: 4;
     }
     em {
         display: block;

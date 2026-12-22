@@ -30,6 +30,7 @@
     $effect(() => keep(picked))
 
     let ai = $derived(home.ai)
+    let fresh = $derived(home.apps.length === 0)
     let engine = $derived(engineName(ai))
 
     const engines = new Engines()
@@ -127,7 +128,18 @@
     <div class="start" class:pictured={picked.name}>
         <div class="ask">
             {#if shown === 'ai'}
-                <h1 tabindex="-1">Which AI does the work?</h1>
+                {#if fresh}
+                    <h1 tabindex="-1">An AI looks after your apps.</h1>
+                    <p class="q lead">
+                        It works on this computer: it repairs them, keeps them
+                        up to date and builds what you ask. It checks each
+                        change before showing it to you. Nothing goes online
+                        without your yes, unless you allow it.
+                    </p>
+                    <h2 class="question">Which AI does the work?</h2>
+                {:else}
+                    <h1 tabindex="-1">Which AI does the work?</h1>
+                {/if}
                 <div class="opt" role="group" aria-label="Your AI">
                     {#each engines.list ?? [] as each (each.engine)}
                         <button
@@ -247,7 +259,14 @@
                 {/if}
             {/if}
         </div>
-        {#if picked.name && shown !== 'ai'}
+        {#if fresh && shown === 'ai'}
+            <div class="window">
+                <Glass name="Your app" picture={null} look="bright" />
+                <p class="small q">
+                    Each app is a window. It lights up while the AI works on it.
+                </p>
+            </div>
+        {:else if picked.name && shown !== 'ai'}
             <div class="window">
                 <Glass name={picked.name} picture={null} look="dimmed" />
                 <p class="small q">{picked.name}. Nobody looks after it yet.</p>
@@ -293,6 +312,9 @@
     .lead {
         margin: 12px 0;
         text-wrap: pretty;
+    }
+    .question {
+        margin-top: 26px;
     }
     .note {
         margin-bottom: 14px;

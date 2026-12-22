@@ -39,7 +39,11 @@ test('a newcomer goes from nothing to an undone change, first run by keyboard al
     makeFolder(served, 'recipe-box')
 
     await page.goto(served.url)
-    await expect(heading(page, 'Which AI does the work?')).toBeVisible()
+    await expect(heading(page, 'An AI looks after your apps.')).toBeVisible()
+    await expect(page.getByText('Nothing goes online without')).toBeVisible()
+    await expect(
+        page.getByRole('heading', { name: 'Which AI does the work?' }),
+    ).toBeVisible()
     await expect(
         page.getByText('Your Max plan, nothing more to pay'),
     ).toBeVisible()

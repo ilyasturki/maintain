@@ -7,6 +7,7 @@
     import { needing, stop } from '../lib/words.ts'
     import Command from '../parts/Command.svelte'
     import Done from '../parts/Done.svelte'
+    import How from '../parts/How.svelte'
     import Need from '../parts/Need.svelte'
     import Sheet from '../parts/Sheet.svelte'
     import Win from '../parts/Win.svelte'
@@ -102,7 +103,12 @@
         {#each home.apps as app (app.id)}
             <Win {app} needs={store.needs(app.id)} many={size === 'many'} />
         {/each}
-        <a class="lnk add" href="#/start/app">Add an app</a>
+        <div class="more">
+            <a class="lnk" href="#/start/app">Add an app</a>
+            <button class="lnk" onclick={() => openSheet('how')}>
+                How it works
+            </button>
+        </div>
     </section>
     {#if need && !store.lost}
         <section class="dock" aria-label="Needs you">
@@ -121,6 +127,12 @@
             {/each}
         </ul>
         {#if home.done.length === 0}<p class="q">Nothing new.</p>{/if}
+    </Sheet>
+{/if}
+
+{#if router.route.open === 'how'}
+    <Sheet title="How it works">
+        <How {home} />
     </Sheet>
 {/if}
 
@@ -161,9 +173,12 @@
         gap: 24px 12px;
         --gap: 4px;
     }
-    .add {
+    .more {
         grid-column: 1/-1;
-        justify-self: start;
+        display: flex;
+        gap: 24px;
+    }
+    .more > * {
         font-size: 0.8125rem;
         min-height: 44px;
     }

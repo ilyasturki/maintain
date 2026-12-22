@@ -57,6 +57,29 @@ test('what was done since the last visit is one tap away, with Undo', async ({
     ).toBeFocused()
 })
 
+test('how it works stays one tap away from home', async ({ page, start }) => {
+    const served = await start(house())
+    await page.goto(served.url)
+    const how = page.getByRole('button', { name: 'How it works' })
+    await how.click()
+    await expect(sheet(page).getByRole('term')).toHaveText([
+        'What it does alone',
+        'What it asks you',
+        'When it stops',
+        'How to undo',
+    ])
+    await expect(sheet(page)).toContainText('stops by itself at 60%')
+    await page.keyboard.press('Escape')
+    await expect(how).toBeFocused()
+    await page.goto(`${served.url}/#/start/ai`)
+    await expect(
+        page.getByRole('heading', {
+            level: 1,
+            name: 'Which AI does the work?',
+        }),
+    ).toBeVisible()
+})
+
 test('the AI, its allowance and its stop are behind the corner', async ({
     page,
     start,
