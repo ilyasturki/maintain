@@ -104,7 +104,7 @@ const update: SeedFinding = {
     title: '3 updates in bun.lock',
     detail: 'The lockfile at /srv/lunchbox is behind.',
     fix: 'deterministic',
-    recipe: { writes: [], commands: [] },
+    recipe: { commands: [], allowedPaths: [] },
 }
 const idea: SeedFinding = {
     app: 'lunchbox',
