@@ -167,12 +167,6 @@ export function dropPicture(
         rmSync(join(home, 'pictures', name), { force: true })
 }
 
-const VISIBLE =
-    /\.(?:svelte|vue|[jt]sx|astro|html?|css|s[ac]ss|less|svg|png|jpe?g|webp|gif|ico|ejs|hbs|erb|jinja2?|twig|liquid|mdx)$/i
-
-export const isVisible = (paths: readonly string[]): boolean =>
-    paths.some((path) => VISIBLE.test(path))
-
 export function pageOf(said: string | undefined): string {
     const page = said?.trim() ?? ''
     return /^\/(?!\/)[\w\-./%?=&~+@:,[\]]*$/.test(page) ? page : '/'

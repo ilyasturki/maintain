@@ -9,11 +9,11 @@ import {
     type Opening,
     dropPicture,
     findBrowser,
-    isVisible,
     keepPicture,
     look,
     startOf,
 } from './look.ts'
+import { isTestFile } from './proof.ts'
 import { sandboxActive } from './sandbox.ts'
 
 const DAY_MS = 24 * 60 * 60_000
@@ -37,7 +37,7 @@ export async function keepPictures(
     patchChange(env.db, change.id, { beforePicture: null, afterPicture: null })
     const { opening, dir } = change
     const after = opening?.after?.picture
-    if (!after || !isVisible(change.paths)) return
+    if (!after || change.paths.every(isTestFile)) return
     let before = opening.before
     if (opening.page !== '/') {
         const goTo = async (ref: string): Promise<void> => {

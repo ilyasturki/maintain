@@ -105,6 +105,20 @@ sandboxed(
         expect(seen(w, other.beforePicture)).toBe('<h1>About</h1>\n')
         expect(seen(w, other.afterPicture)).toBe('<h1>Who we are</h1>\n')
 
+        const served = await build(
+            w,
+            edit(
+                'server.js',
+                SERVER.replace(
+                    'await file.text()',
+                    "(await file.text()) + 'served'",
+                ),
+            ),
+        )
+        const code = getChange(w.db, served)
+        expect(seen(w, code.beforePicture)).toBe('<h1>Shop</h1>\n')
+        expect(seen(w, code.afterPicture)).toBe('<h1>Shop</h1>\nserved')
+
         const unseen = await build(w, edit('notes.txt', 'nothing to see\n'))
         expect(getChange(w.db, unseen)).toMatchObject({
             beforePicture: null,
