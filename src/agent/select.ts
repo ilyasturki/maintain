@@ -1,4 +1,5 @@
 import { loadGlobalSettings } from '../daemon/global.ts'
+import { forgetLimit } from '../core/allowance.ts'
 import type { Ctx } from '../core/ctx.ts'
 import type { Db } from '../core/db.ts'
 import { getMeta, setMeta } from '../core/meta.ts'
@@ -25,8 +26,10 @@ const FRESH_MS = 60_000
 // Short while something is missing, so that installing or signing in is noticed.
 const RECHECK_MS = 3_000
 
-export const chooseEngine = (db: Db, id: EngineId): void =>
+export function chooseEngine(db: Db, id: EngineId): void {
     setMeta(db, CHOICE, id)
+    forgetLimit(db)
+}
 
 export async function engineNamed(
     env: EngineEnv,

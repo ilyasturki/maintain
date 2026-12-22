@@ -1,3 +1,4 @@
+import { tmpdir } from 'node:os'
 import { relative } from 'node:path'
 import type { Ctx, ExecResult } from '../core/ctx.ts'
 import { claudeHands } from './hands-flags.ts'
@@ -468,7 +469,12 @@ async function statusOfClaude(
     }
     const probe: Probe = (args, using = env) =>
         ctx
-            .exec(bin, args, { env: using, cleanEnv: true, timeoutMs: 15_000 })
+            .exec(bin, args, {
+                cwd: tmpdir(),
+                env: using,
+                cleanEnv: true,
+                timeoutMs: 15_000,
+            })
             .then((r) => (r.missing ? null : r))
             .catch(() => null)
     const version = await probe(['--version'])

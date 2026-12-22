@@ -1,7 +1,9 @@
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { recordAllowance } from '../core/allowance.ts'
 import type { Db } from '../core/db.ts'
 import type { FixEnv } from '../fix/env.ts'
+import { tryRefresh } from './allowance.ts'
 import type { EngineId, RunRequest, Tokens } from './engine.ts'
 import { narrator } from './narrate.ts'
 import { type AgentResult, runAgent } from './run.ts'
@@ -139,6 +141,7 @@ export async function runRecorded<T>(
 ): Promise<AgentResult<T>> {
     const { db, ctx } = env
     const engine = await chosenEngine(env)
+    const before = await tryRefresh(env, 0)
     const id = startAgentRun(db, {
         ...subject,
         engine: engine.id,
@@ -165,6 +168,19 @@ export async function runRecorded<T>(
                 ...request,
                 onRaw,
                 onEvent(event) {
+                    if (
+                        event.type === 'limit'
+                        && event.window
+                        && event.usedPercent !== null
+                    )
+                        recordAllowance(db, {
+                            engine: engine.id,
+                            span: event.window,
+                            usedPercent: event.usedPercent,
+                            spentUsd: null,
+                            resetsAt: event.resetsAt,
+                            readAt: now(),
+                        })
                     live.hear(event)
                     request.onEvent?.(event)
                 },
@@ -190,6 +206,12 @@ export async function runRecorded<T>(
             resumeAt: result.limitResetAt,
             error: result.error,
         })
+        const after = await tryRefresh(env, 0)
+        if (before !== null && after !== null && after >= before)
+            db.query('UPDATE agent_runs SET week_share = ? WHERE id = ?').run(
+                after - before,
+                id,
+            )
         await noteOutcome(db, engine, {
             ok: result.ok,
             failure: result.done.failure,

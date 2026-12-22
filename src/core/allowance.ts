@@ -36,14 +36,20 @@ export function recordAllowance(db: Db, row: Allowance): void {
 }
 
 // A window whose reset has passed says nothing about the current one.
-export function readAllowance(db: Db, span: Span, now: Date): Allowance | null {
+export function readAllowance(
+    db: Db,
+    span: Span,
+    now: Date,
+    engine: string | null = null,
+): Allowance | null {
     const row = db
-        .query<Allowance, [string]>(
+        .query<Allowance, [string, string | null, string | null]>(
             `SELECT engine, span, used_percent AS usedPercent, spent_usd AS spentUsd,
                 resets_at AS resetsAt, read_at AS readAt
-             FROM allowance WHERE span = ? ORDER BY read_at DESC LIMIT 1`,
+             FROM allowance WHERE span = ? AND (? IS NULL OR engine = ?)
+             ORDER BY read_at DESC LIMIT 1`,
         )
-        .get(span)
+        .get(span, engine, engine)
     if (!row) return null
     return row.resetsAt && Date.parse(row.resetsAt) <= now.getTime() ?
             null
@@ -65,19 +71,56 @@ export function setStopPercent(db: Db, percent: unknown): void {
     setMeta(db, STOP_KEY, String(percent))
 }
 
-export type AiStop = { reason: 'limit' | 'share'; until: string }
+export type ActiveAi = {
+    engine: string
+    billing: 'plan' | 'key' | null
+    dailyUsd: number
+}
+
+const ACTIVE_KEY = 'ai_active'
+
+export const noteActive = (db: Db, ai: ActiveAi): void =>
+    setMeta(db, ACTIVE_KEY, JSON.stringify(ai))
+
+export function activeAi(db: Db): ActiveAi | null {
+    const said = getMeta(db, ACTIVE_KEY)
+    return said ? (JSON.parse(said) as ActiveAi) : null
+}
+
+export const forgetLimit = (db: Db): void => setMeta(db, LIMIT_KEY, null)
+
+const midnight = (now: Date, days: number): Date =>
+    new Date(now.getFullYear(), now.getMonth(), now.getDate() + days)
+
+export function spentToday(db: Db, engine: string, now: Date): number {
+    const row = db
+        .query<{ spent: number | null }, [string, string]>(
+            `SELECT SUM(cost_usd) AS spent FROM agent_runs
+             WHERE engine = ? AND started_at >= ?`,
+        )
+        .get(engine, midnight(now, 0).toISOString())
+    return row?.spent ?? 0
+}
+
+export type AiStop = { reason: 'limit' | 'share' | 'daily'; until: string }
 
 export function aiStop(db: Db, now: Date): AiStop | null {
     const limited = getMeta(db, LIMIT_KEY)
     if (limited && Date.parse(limited) > now.getTime())
         return { reason: 'limit', until: limited }
-    const week = readAllowance(db, 'week', now)
+    const active = activeAi(db)
+    if (active?.billing === 'key')
+        return spentToday(db, active.engine, now) >= active.dailyUsd ?
+                { reason: 'daily', until: midnight(now, 1).toISOString() }
+            :   null
+    const soon = new Date(now.getTime() + HOUR_MS).toISOString()
+    const short = readAllowance(db, 'short', now, active?.engine)
+    if ((short?.usedPercent ?? 0) >= 100)
+        return { reason: 'limit', until: short?.resetsAt ?? soon }
+    const week = readAllowance(db, 'week', now, active?.engine)
     if (week?.usedPercent == null || week.usedPercent < stopPercent(db))
         return null
-    return {
-        reason: 'share',
-        until: week.resetsAt ?? new Date(now.getTime() + HOUR_MS).toISOString(),
-    }
+    return { reason: 'share', until: week.resetsAt ?? soon }
 }
 
 // An equal part each of what the owner leaves to the AI, so one app cannot use it all.

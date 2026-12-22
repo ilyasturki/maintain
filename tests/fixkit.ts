@@ -203,6 +203,9 @@ export async function makeWorld(options: WorldOptions = {}): Promise<World> {
         bin,
         `#!/bin/sh
 d=$(dirname "$0")
+case "$1 $2" in
+  "-p /usage") exit 1 ;;
+esac
 case "$1" in
   --version) echo "stub 1.0"; exit 0 ;;
   auth) echo '{"loggedIn":true,"authMethod":"claude.ai"}'; exit 0 ;;

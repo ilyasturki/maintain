@@ -29,6 +29,7 @@ import {
     noteOutcome,
 } from '../src/agent/select.ts'
 import { narrator, sentenceOf } from '../src/agent/narrate.ts'
+import { aiStop, noteActive, recordAllowance } from '../src/core/allowance.ts'
 import { openDb } from '../src/core/db.ts'
 import { runEventsAfter } from '../src/core/live.ts'
 import { DEFAULT_AI } from '../src/core/settings.ts'
@@ -426,4 +427,54 @@ test('a burst of events gives the page the first and the latest one', () => {
         'Thinking it through',
         'Reading the c part',
     ])
+})
+
+const spent = (db: ReturnType<typeof openDb>, usd: number) =>
+    db
+        .query(
+            `INSERT INTO agent_runs (purpose, engine, model, started_at, cost_usd)
+             VALUES ('fix', 'claude', 'haiku', ?, ?)`,
+        )
+        .run(new Date(2026, 0, 2, 9).toISOString(), usd)
+
+test('a replayed event at the share the user allows stops new work until the reset', async () => {
+    const db = openDb(':memory:')
+    const now = new Date('2026-01-02T10:00:00Z')
+    const limits: EngineEvent[] = []
+    for await (const event of claudeEngine(
+        fakeCtx(replay(fixture('claude-stream.jsonl'))),
+    ).run(request()))
+        if (event.type === 'limit') limits.push(event)
+    const [seen] = limits
+    if (seen?.type !== 'limit' || !seen.window)
+        throw new Error('no limit event')
+    const resetsAt = '2026-01-05T00:00:00.000Z'
+    const at = (usedPercent: number) =>
+        recordAllowance(db, {
+            engine: 'claude',
+            span: 'week',
+            usedPercent,
+            spentUsd: null,
+            resetsAt,
+            readAt: now.toISOString(),
+        })
+    at(59)
+    expect(aiStop(db, now)).toBeNull()
+    at(60)
+    expect(aiStop(db, now)).toEqual({ reason: 'share', until: resetsAt })
+    noteActive(db, { engine: 'codex', billing: 'plan', dailyUsd: 5 })
+    expect(aiStop(db, now)).toBeNull()
+})
+
+test('a key stops at its amount in dollars for the day', () => {
+    const db = openDb(':memory:')
+    const now = new Date(2026, 0, 2, 10)
+    noteActive(db, { engine: 'claude', billing: 'key', dailyUsd: 1 })
+    spent(db, 0.99)
+    expect(aiStop(db, now)).toBeNull()
+    spent(db, 0.01)
+    expect(aiStop(db, now)).toEqual({
+        reason: 'daily',
+        until: new Date(2026, 0, 3).toISOString(),
+    })
 })

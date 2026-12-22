@@ -342,6 +342,8 @@ function statusSentence(
         return `${engine} is not connected, so only what needs no AI is done`
     if (reason === 'limit') {
         const stop = aiStop(env.db, env.ctx.now())
+        if (stop?.reason === 'daily')
+            return `${engine} reached today’s ${ai.dailyUsd} $ limit for your key, so it goes on tomorrow`
         return stop?.reason === 'share' ?
                 `${engine} reached the ${ai.stopAtPercent}% you allow, so it waits for the next week`
             :   `${engine} reached its limit, so it waits until it can go on`

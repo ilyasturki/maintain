@@ -45,6 +45,9 @@ export type Ai = {
     usedPercent: number | null
     stopAtPercent: number
     resetsAt: Iso | null
+    // Set only when an API key pays: what a day may cost, and what today already did.
+    dailyUsd: number | null
+    spentTodayUsd: number | null
     note: string | null
     problem: { sentence: string; command: string | null } | null
 }

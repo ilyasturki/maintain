@@ -1,3 +1,4 @@
+import { IDLE_REFRESH_MS, tryRefresh } from '../agent/allowance.ts'
 import { loadGlobalSettings } from './global.ts'
 import { isGloballyPaused, setMeta } from '../core/meta.ts'
 import { ConfigError } from '../core/errors.ts'
@@ -203,6 +204,10 @@ export function startRunner(options: RunnerOptions): Runner {
                     held ?
                         new Date(waitingSince as number).toISOString()
                     :   null,
+                )
+                await tryRefresh(
+                    fixEnvOf({ ...env, stop: () => signal.aborted }),
+                    IDLE_REFRESH_MS,
                 )
                 const report = await runTick(
                     {

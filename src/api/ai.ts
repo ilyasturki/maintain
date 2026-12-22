@@ -7,10 +7,16 @@ import {
     engineNamed,
     statusOf,
 } from '../agent/select.ts'
-import { aiStop, readAllowance, stopPercent } from '../core/allowance.ts'
+import {
+    aiStop,
+    readAllowance,
+    spentToday,
+    stopPercent,
+} from '../core/allowance.ts'
 import type { Db } from '../core/db.ts'
 import { UsageError } from '../core/errors.ts'
 import { AGENT_MODEL } from '../fix/attempt.ts'
+import { loadGlobalSettings } from '../daemon/global.ts'
 import { sandboxRefusal } from '../fix/sandbox.ts'
 import { fixEnv } from './now.ts'
 import type { Body } from './actions.ts'
@@ -75,8 +81,10 @@ export async function aiOf(
         sandboxed(env),
     ])
     const now = env.ctx.now()
-    const week = readAllowance(env.db, 'week', now)
+    const week = readAllowance(env.db, 'week', now, id)
     const stop = aiStop(env.db, now)
+    const keyed = status.billing === 'key'
+    const { ai } = await loadGlobalSettings(env.ctx, env.configDir)
     return {
         sandboxed: safe,
         ai: {
@@ -85,6 +93,8 @@ export async function aiOf(
             usedPercent: week?.usedPercent ?? null,
             stopAtPercent: stopPercent(env.db),
             resetsAt: week?.resetsAt ?? stop?.until ?? null,
+            dailyUsd: keyed ? ai.dailyUsd : null,
+            spentTodayUsd: keyed ? spentToday(env.db, id, now) : null,
         },
     }
 }
