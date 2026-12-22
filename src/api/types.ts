@@ -70,26 +70,6 @@ export type HealthCheck = {
 
 export type HealthResponse = { ok: boolean; checks: HealthCheck[] }
 
-export type WatcherStatus = {
-    watcher: Watcher
-    lastRun: string | null
-    nextRun: string | null
-    lastError: string | null
-}
-
-export type Forecast = {
-    mode: Mode | null
-    mergeAlone: number
-    waitForYou: number
-    onlyReported: number
-}
-
-export type AppDetail = AppSummary & {
-    policy: Policy
-    watchers: WatcherStatus[]
-    forecast: Forecast
-}
-
 export type FindingSummary = {
     id: string
     appId: string
@@ -177,50 +157,7 @@ export type StatusResponse = {
     disabled: Disabled
 }
 
-export type AppsResponse = { apps: AppSummary[] }
-export type AppResponse = { app: AppDetail }
-export type FindingsResponse = { findings: FindingSummary[] }
-export type FindingResponse = { finding: FindingDetail }
-export type EventsResponse = { events: EventRecord[]; next: number | null }
-
-export type InboxItem = FindingSummary & {
-    idea: boolean
-    proofs: Proof[]
-    files: number
-    costUsd: number | null
-    doneAt: string | null
-}
-
-export type AttentionRow = {
-    key: string
-    appId: string
-    tier: Tier
-    severity: Severity
-    title: string
-    findingIds: string[]
-    fixable: boolean
-    intent: Intent | null
-    production: number
-}
-
 export type DaemonState = { running: boolean; nextPassSeconds: number | null }
-
-export type InboxResponse = {
-    count: number
-    proposed: InboxItem[]
-    needsYou: InboxItem[]
-    attention: AttentionRow[]
-    done: InboxItem[]
-    apps: { total: number; quiet: number }
-    rest: { findings: number; apps: number }
-    daemon: DaemonState
-    footer: {
-        lastScan: string | null
-        nextScan: string | null
-        spendToday: number
-        paused: boolean
-    }
-}
 
 export type ActionOutcome = {
     ran: boolean
@@ -228,24 +165,6 @@ export type ActionOutcome = {
     reason: string | null
     nextPassSeconds?: number | null
 }
-
-export type ActionResponse = FindingResponse & { outcome: ActionOutcome }
-
-export type FileDiff = {
-    path: string
-    added: number
-    removed: number
-    patch: string
-}
-
-export type DiffResponse = {
-    available: boolean
-    reason: string | null
-    files: FileDiff[]
-}
-
-export type ActionBody = { reason?: string; mode?: string; tier?: string }
-export type ErrorResponse = { error: string }
 
 export type FindingFilters = {
     app?: string

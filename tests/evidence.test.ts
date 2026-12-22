@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test'
 import { evidenceRows } from '../src/core/evidence.ts'
-import type { FindingSummary, Json } from '../src/api/types.ts'
-import { evidenceView } from '../ui/src/lib/words.ts'
+import type { Json } from '../src/api/types.ts'
 import { cli, makeHome, seed } from './kit.ts'
 
 const pull = {
@@ -215,9 +214,6 @@ const EVIDENCE: Record<string, Json> = {
     },
 }
 
-const finding = (detector: string, evidence: Json): FindingSummary =>
-    ({ detector, subject: 's', evidence }) as unknown as FindingSummary
-
 test('show renders one finding of every detector kind, in text and --json, with no stack trace', () => {
     const home = makeHome()
     try {
@@ -254,7 +250,7 @@ test('show renders one finding of every detector kind, in text and --json, with 
     }
 }, 120_000)
 
-test('one table of plain labels serves the CLI rows and the web evidence block', () => {
+test('evidence reads as plain labels, an unknown kind included', () => {
     expect(
         evidenceRows('ci/missing', EVIDENCE['ci/missing']).map((r) => r.label),
     ).toEqual([
@@ -264,10 +260,7 @@ test('one table of plain labels serves the CLI rows and the web evidence block',
         'Commands it would run',
     ])
     for (const [detector, evidence] of Object.entries(EVIDENCE)) {
-        const view = evidenceView(finding(detector, evidence))
-        for (const [label] of 'rows' in view && view.kind === 'pairs' ?
-            view.rows
-        :   [])
+        for (const { label } of evidenceRows(detector, evidence))
             expect(label, detector).not.toMatch(/[a-z][A-Z]|_/)
     }
     const unknown = evidenceRows(
@@ -280,11 +273,4 @@ test('one table of plain labels serves the CLI rows and the web evidence block',
         'Flag',
     ])
     expect(unknown[0]?.value).not.toContain('{')
-})
-
-test('outdated packages are not shown as vulnerable packages on the web', () => {
-    const view = evidenceView(
-        finding('deps/outdated', EVIDENCE['deps/outdated']!),
-    )
-    expect(view.kind).not.toBe('packages')
 })

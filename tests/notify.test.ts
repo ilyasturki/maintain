@@ -146,7 +146,7 @@ test('digest: sections in order, with links, counts and one line of totals', () 
         '4 open · 5 new · 1 merged · 1 failed',
     ])
     expect(digest.message.body).toContain(
-        `- toy: fix to approve: Finding p https://m.example/#/f/${proposed}`,
+        `- toy: fix to approve: Finding p https://m.example/#/changes/${proposed}`,
     )
     expect(digest.message.body).toContain('- shop: new high: Finding h')
 })
@@ -175,7 +175,7 @@ test('immediate: a new critical goes to ntfy and the webhook once, never twice',
         priority: 4,
     })
     expect(ntfy.body.click).toMatch(
-        /^https:\/\/maintain\.example\.org\/#\/f\/[0-9a-f]{64}$/,
+        /^https:\/\/maintain\.example\.org\/#\/changes\/[0-9a-f]{64}$/,
     )
     expect(requests.find((r) => r.url === '/hook')!.body).toMatchObject({
         kind: 'immediate',

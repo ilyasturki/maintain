@@ -1,41 +1,13 @@
-import { expiryFrom } from '../core/expiry.ts'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { existsSync, statSync } from 'node:fs'
 import { extname, join, normalize, sep } from 'node:path'
 import { BRAND } from '../core/brand.ts'
 import { UsageError, UserError } from '../core/errors.ts'
-import { runDoctor } from '../daemon/doctor.ts'
-import {
-    TransitionError,
-    resolveFindingId,
-    setIntent,
-    transition,
-} from '../core/finding.ts'
 import type { Db } from '../core/db.ts'
-import { getMeta, setGlobalPause, setMeta } from '../core/meta.ts'
-import { requireApp, setMode, setPaused, setTier } from '../core/registry.ts'
-import {
-    INTENTS,
-    type Intent,
-    MODES,
-    type Mode,
-    TIERS,
-    type Tier,
-} from '../core/types.ts'
-import { getFindingDiff } from './diff.ts'
-import { actNow } from './now.ts'
+import { TransitionError } from '../core/finding.ts'
+import { getMeta, setMeta } from '../core/meta.ts'
 import { productApi } from './product-routes.ts'
-import {
-    type QueryEnv,
-    getAppDetail,
-    getFindingDetail,
-    getInbox,
-    getStatus,
-    listAppSummaries,
-    listEventsPage,
-    listFindings,
-} from './queries.ts'
-import type { FindingFilters } from './types.ts'
+import type { QueryEnv } from './queries.ts'
 
 export type ServerOptions = {
     env: QueryEnv
@@ -103,7 +75,7 @@ function secured(response: Response): Response {
 
 function html(body: string, status = 200): Response {
     return new Response(
-        `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${BRAND}</title></head><body>${body}</body></html>`,
+        `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${BRAND}</title><link rel="stylesheet" href="/look/look.css"></head><body><header class="top"><a class="brand" href="/"><i></i>${BRAND}</a></header><main class="gate">${body}</main></body></html>`,
         {
             status,
             headers: {
@@ -114,10 +86,8 @@ function html(body: string, status = 200): Response {
     )
 }
 
-const LOGIN_FORM = `<h1>${BRAND}</h1><form method="post" action="/login"><label>Token <input type="password" name="token" autocomplete="current-password" autofocus required></label> <button type="submit">Log in</button></form>`
-
-const LOCKED_PAGE =
-    '<h1>Locked</h1><p>This page is locked. <a href="/login">Log in</a> with the token first.</p>'
+const loginForm = (title: string, said = ''): string =>
+    `<h1>${title}</h1>${said ? `<p class="q" role="alert">${said}</p>` : ''}<p class="q">Type the password you set for ${BRAND}, or run <code>${BRAND} start</code> on its computer and open the link it gives.</p><form method="post" action="/login"><label>Password <input class="input" type="password" name="token" autocomplete="current-password" autofocus required></label><button class="btn solid" type="submit">Open</button></form>`
 
 async function givenToken(request: Request): Promise<string> {
     const type = request.headers.get('content-type') ?? ''
@@ -208,10 +178,7 @@ function createGate(token: string, env: QueryEnv) {
     function useLink(request: Request, url: URL): Response {
         const nonce = url.pathname.slice('/login/'.length)
         if (request.method !== 'GET' || !links.delete(nonce))
-            return html(
-                '<p>This login link was used already or is not valid. <a href="/login">Log in with the token</a>.</p>',
-                401,
-            )
+            return html(loginForm('This link has already been used.'), 401)
         return open(request, url, env.ctx.now().getTime())
     }
 
@@ -237,7 +204,7 @@ function createGate(token: string, env: QueryEnv) {
 
     async function login(request: Request, url: URL): Promise<Response> {
         if (request.method === 'GET' || request.method === 'HEAD')
-            return html(LOGIN_FORM)
+            return html(loginForm(`Open ${BRAND}`))
         if (request.method !== 'POST')
             return new Response('Method not allowed', { status: 405 })
         if (!loginOriginOk(request))
@@ -248,15 +215,17 @@ function createGate(token: string, env: QueryEnv) {
             const wait = Math.ceil(
                 ((attempts[0] as number) + LOGIN_WINDOW_MS - now) / 1000,
             )
-            return new Response('Too many attempts. Try again later.', {
-                status: 429,
-                headers: { 'retry-after': String(Math.max(1, wait)) },
-            })
+            const response = html(
+                '<h1>Too many tries.</h1><p class="q">Wait a minute, then <a class="lnk" href="/login">try again</a>.</p>',
+                429,
+            )
+            response.headers.set('retry-after', String(Math.max(1, wait)))
+            return response
         }
         attempts.push(now)
         if (!equal(await givenToken(request), token))
             return html(
-                '<p>Wrong token. <a href="/login">Try again</a>.</p>',
+                loginForm(`Open ${BRAND}`, 'This is not the password.'),
                 401,
             )
         sessions.prune(now)
@@ -264,33 +233,6 @@ function createGate(token: string, env: QueryEnv) {
     }
 
     return { valid, bearer, login, issueLink, useLink }
-}
-
-async function readBody(
-    request: Request,
-): Promise<{ reason?: string; for?: string }> {
-    const text = await request.text()
-    if (!text) return {}
-    let parsed: unknown
-    try {
-        parsed = JSON.parse(text)
-    } catch {
-        throw new UsageError('the body must be JSON')
-    }
-    const body = parsed as { reason?: unknown; for?: unknown } | null
-    const lapse = body?.for
-    if (lapse !== undefined && lapse !== null && typeof lapse !== 'string')
-        throw new UsageError('for must be text such as 90d')
-    const reason = body?.reason
-    if (reason !== undefined && reason !== null && typeof reason !== 'string')
-        throw new UsageError('reason must be text')
-    const trimmed = (reason ?? '').trim()
-    if (trimmed.length > 500)
-        throw new UsageError('reason is 500 characters at most')
-    return {
-        ...(trimmed ? { reason: trimmed } : {}),
-        ...(lapse ? { for: lapse } : {}),
-    }
 }
 
 function json(body: unknown, status = 200): Response {
@@ -327,188 +269,23 @@ async function api(
     env: QueryEnv,
     hasToken: boolean,
 ): Promise<Response> {
-    const { db, ctx } = env
     const parts = url.pathname.split('/').filter(Boolean).slice(1)
-    const query = url.searchParams
-
-    if (request.method === 'GET') {
-        const answer = await productApi(env, request, url, parts)
-        if (answer) return answer
-    }
-
-    if (request.method === 'GET') {
-        if (parts[0] === 'status' && parts.length === 1)
-            return json(await getStatus(env))
-        if (parts[0] === 'inbox' && parts.length === 1)
-            return json(await getInbox(env))
-        if (parts[0] === 'apps' && parts.length === 1)
-            return json({ apps: await listAppSummaries(env) })
-        if (parts[0] === 'apps' && parts.length === 2)
-            return json({
-                app: await getAppDetail(
-                    env,
-                    decodeURIComponent(parts[1] as string),
-                ),
-            })
-        if (parts[0] === 'findings' && parts.length === 1) {
-            const filters: FindingFilters = {}
-            if (query.get('app')) filters.app = query.get('app') as string
-            if (query.get('state'))
-                filters.state = query.get('state') as FindingFilters['state']
-            if (query.get('watcher'))
-                filters.watcher = query.get(
-                    'watcher',
-                ) as FindingFilters['watcher']
-            if (query.get('severity'))
-                filters.severity = query.get(
-                    'severity',
-                ) as FindingFilters['severity']
-            return json({ findings: listFindings(db, filters) })
-        }
-        if (parts[0] === 'findings' && parts.length === 2)
-            return json({
-                finding: getFindingDetail(
-                    db,
-                    resolveFindingId(db, parts[1] as string).id,
-                ),
-            })
-        if (
-            parts[0] === 'findings'
-            && parts.length === 3
-            && parts[2] === 'diff'
+    // A host that calls with the token is no browser, so no page can forge it.
+    if (
+        request.method === 'POST'
+        && !hasToken
+        && (request.headers.get('x-maintain') !== '1' || !sameOrigin(request))
+    )
+        return json(
+            {
+                error: 'forbidden: a same-origin request with the x-maintain header is required',
+            },
+            403,
         )
-            return json(
-                await getFindingDiff(
-                    env,
-                    resolveFindingId(db, parts[1] as string).id,
-                ),
-            )
-        if (parts[0] === 'health' && parts.length === 1)
-            return json(
-                await runDoctor({
-                    db,
-                    ctx,
-                    home: env.home,
-                    configDir: env.configDir,
-                    env: process.env,
-                }),
-            )
-        if (parts[0] === 'events' && parts.length === 1)
-            return json(
-                listEventsPage(db, {
-                    app: query.get('app') ?? undefined,
-                    finding: query.get('finding') ?? undefined,
-                    actor: query.get('actor') ?? undefined,
-                    before:
-                        query.get('before') ?
-                            Number(query.get('before'))
-                        :   undefined,
-                    limit:
-                        query.get('limit') ?
-                            Number(query.get('limit'))
-                        :   undefined,
-                }),
-            )
-        return json({ error: 'not found' }, 404)
-    }
-
-    if (request.method === 'POST') {
-        // A host that calls with the token is no browser, so no page can forge it.
-        if (
-            !hasToken
-            && (request.headers.get('x-maintain') !== '1'
-                || !sameOrigin(request))
-        )
-            return json(
-                {
-                    error: 'forbidden: a same-origin request with the x-maintain header is required',
-                },
-                403,
-            )
-        const answer = await productApi(env, request, url, parts)
-        if (answer) return answer
-        const now = ctx.now()
-        if (parts[0] === 'findings' && parts.length === 3) {
-            const finding = resolveFindingId(db, parts[1] as string)
-            const action = parts[2] as string
-            const { reason, for: lapse } = await readBody(request)
-            if (action === 'dismiss') {
-                const until = expiryFrom(lapse, now)
-                transition(db, finding.id, 'dismissed', {
-                    actor: 'user',
-                    now,
-                    reason,
-                    ...(until ? { until } : {}),
-                })
-            } else if (action === 'reopen')
-                transition(db, finding.id, 'open', { actor: 'user', now })
-            else if (action === 'cancel-intent') {
-                if (!finding.intent)
-                    throw new TransitionError(
-                        'nothing is pending on this finding',
-                    )
-                setIntent(db, finding.id, null, { actor: 'user', now })
-            } else if (INTENTS.includes(action as Intent)) {
-                setIntent(db, finding.id, action as Intent, {
-                    actor: 'user',
-                    now,
-                    reason,
-                })
-                const outcome = await actNow(env, finding.id)
-                return json({
-                    finding: getFindingDetail(db, finding.id),
-                    outcome,
-                })
-            } else return json({ error: 'not found' }, 404)
-            return json({
-                finding: getFindingDetail(db, finding.id),
-                outcome: { ran: false, status: 'done', reason: null },
-            })
-        }
-        if (parts[0] === 'apps' && parts.length === 3 && parts[2] === 'mode') {
-            const app = requireApp(db, decodeURIComponent(parts[1] as string))
-            const body = ((await request.json().catch(() => ({}))) ?? {}) as {
-                mode?: unknown
-            }
-            if (!MODES.includes(body.mode as Mode))
-                return json(
-                    { error: `mode must be one of ${MODES.join(', ')}` },
-                    400,
-                )
-            setMode(db, ctx, app, body.mode as Mode)
-            return json({ app: await getAppDetail(env, app.id) })
-        }
-        if (parts[0] === 'apps' && parts.length === 3 && parts[2] === 'tier') {
-            const app = requireApp(db, decodeURIComponent(parts[1] as string))
-            const body = (await request.json().catch(() => ({}))) as {
-                tier?: unknown
-            }
-            if (!TIERS.includes(body.tier as Tier))
-                return json(
-                    { error: `tier must be one of ${TIERS.join(', ')}` },
-                    400,
-                )
-            setTier(db, ctx, app, body.tier as Tier)
-            return json({ app: await getAppDetail(env, app.id) })
-        }
-        if (
-            parts[0] === 'apps'
-            && parts.length === 3
-            && (parts[2] === 'pause' || parts[2] === 'resume')
-        ) {
-            const app = requireApp(db, decodeURIComponent(parts[1] as string))
-            setPaused(db, ctx, app, parts[2] === 'pause')
-            return json({ app: await getAppDetail(env, app.id) })
-        }
-        if (
-            parts.length === 1
-            && (parts[0] === 'pause' || parts[0] === 'resume')
-        ) {
-            setGlobalPause(db, parts[0] === 'pause', now)
-            return json({ paused: parts[0] === 'pause' })
-        }
-    }
-    return json({ error: 'not found' }, 404)
+    return (
+        (await productApi(env, request, url, parts))
+        ?? json({ error: 'not found' }, 404)
+    )
 }
 
 const TYPES: Record<string, string> = {
@@ -519,6 +296,8 @@ const TYPES: Record<string, string> = {
     '.json': 'application/json',
     '.ico': 'image/x-icon',
     '.png': 'image/png',
+    '.txt': 'text/plain; charset=utf-8',
+    '.woff2': 'font/woff2',
 }
 
 function isFile(path: string): boolean {
@@ -536,10 +315,10 @@ function serveUi(uiDir: string | null, pathname: string): Response {
         })
     const root = normalize(uiDir)
     const target = normalize(join(root, pathname))
-    const path =
-        target.startsWith(root + sep) && isFile(target) ?
-            target
-        :   join(uiDir, 'index.html')
+    const inside = target.startsWith(root + sep) && isFile(target)
+    if (!inside && pathname.startsWith('/look/'))
+        return new Response('There is nothing here', { status: 404 })
+    const path = inside ? target : join(uiDir, 'index.html')
     return new Response(Bun.file(path), {
         headers: {
             'content-type': TYPES[extname(path)] ?? 'application/octet-stream',
@@ -572,6 +351,9 @@ export function startServer(options: ServerOptions): Bun.Server<undefined> {
                     :   json({ error: 'unauthorized' }, 401)
             if (gate && url.pathname.startsWith('/login/'))
                 return gate.useLink(request, url)
+            // The page that asks for the password wears the same face.
+            if (gate && url.pathname.startsWith('/look/'))
+                return serveUi(options.uiDir, url.pathname)
             if (gate && !gate.valid(request))
                 return (
                         url.pathname === '/api'
@@ -583,7 +365,7 @@ export function startServer(options: ServerOptions): Bun.Server<undefined> {
                             },
                             401,
                         )
-                    :   html(LOCKED_PAGE, 401)
+                    :   html(loginForm(`Open ${BRAND}`), 401)
             if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
                 if (!hostIsAllowed(request, options.host))
                     return json(

@@ -195,8 +195,9 @@ function doneSince(
         .map((finding) => summaryOf(env, finding, outlook))
         .filter(
             (change) =>
-                ['online', 'undone', 'tried', 'failed'].includes(change.state)
-                && change.at >= since,
+                ['online', 'undoing', 'undone', 'tried', 'failed'].includes(
+                    change.state,
+                ) && change.at >= since,
         )
         .toSorted((a, b) => b.at.localeCompare(a.at))
         .slice(0, DONE)
@@ -432,6 +433,7 @@ function stopOf(
     const reason: StoppedBecause | null =
         started.length === 0 ? 'no-app'
         : awake.length === 0 ? 'paused'
+        : !outlook.sandboxed ? 'blocked'
         : !outlook.ai.connected ? 'no-ai'
         : aiHold(env) || (idle && (found.daily || found.part)) ? 'limit'
         : (
@@ -458,7 +460,7 @@ function statusSentence(
         return now.length > 0 ?
                 'Paused by you. Your last order is being carried out'
             :   'Paused by you'
-    if (!outlook.sandboxed)
+    if (stop.reason === 'blocked')
         return 'No change can be made yet: install bubblewrap, which keeps the work away from your files'
     if (now.length > 0) {
         const apps = new Set(now.map((item) => item.projectId)).size
@@ -517,6 +519,7 @@ function statusOf(
             )[0] ?? null)
     return {
         running: outlook.running,
+        paused: isGloballyPaused(env.db),
         sentence: statusSentence(env, outlook, stop, now),
         now,
         next,

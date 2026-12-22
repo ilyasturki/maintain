@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { getInbox } from '../src/api/queries.ts'
+import { projectOf } from '../src/api/home.ts'
 import { listAttempts } from '../src/core/attempts.ts'
 import { getFinding, setIntent } from '../src/core/finding.ts'
 import { eventLabel, intentExit, intentText } from '../src/cli/words.ts'
@@ -26,6 +26,7 @@ import {
     staleVersion,
     VERSION_RECIPE,
 } from './fixkit.ts'
+import { stubEngine } from './stub-engine.ts'
 
 let world: World | null = null
 const secrets: string[] = []
@@ -46,28 +47,32 @@ async function setup(
     return world
 }
 
-const inbox = (w: World) =>
-    getInbox({
-        db: w.db,
-        ctx: w.ctx,
-        configDir: join(w.home.path, 'config'),
-        version: 'test',
-        home: join(w.home.path, 'state'),
-    })
+const shown = (w: World) =>
+    projectOf(
+        {
+            db: w.db,
+            ctx: w.ctx,
+            configDir: join(w.home.path, 'config'),
+            version: 'test',
+            home: join(w.home.path, 'state'),
+            engine: stubEngine(),
+        },
+        w.app.id,
+    )
 
 function takeOwnerCheckout(w: World): void {
     w.repo.git('checkout', '-q', 'main')
     w.repo.git('pull', '-q', '--ff-only', 'origin', 'main')
 }
 
-test('a merged finding survives the scan that no longer reports it, stays in Done alone and can be undone', async () => {
+test('a merged finding survives the scan that no longer reports it, stays in what was done and can be undone', async () => {
     const w = await setup()
     const id = w.findingId()
     expect((await attemptFix(w.env, id)).status).toBe('merged')
     takeOwnerCheckout(w)
     await w.scanAll()
     expect(getFinding(w.db, id)?.state).toBe('merged')
-    expect((await inbox(w)).done.map((item) => item.id)).toContain(id)
+    expect((await shown(w)).done.map((item) => item.id)).toContain(id)
     setIntent(w.db, id, 'undo', {
         actor: 'user',
         now: w.ctx.now(),

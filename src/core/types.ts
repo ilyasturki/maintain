@@ -104,3 +104,27 @@ export type BotPrs = (typeof BOT_PRS)[number]
 
 export type Json =
     null | boolean | number | string | Json[] | { [key: string]: Json }
+
+export const STEPS = [
+    'understanding',
+    'changing',
+    'checking',
+    'waiting',
+    'online',
+] as const
+export type StepName = (typeof STEPS)[number]
+
+export const CHANGE_STATES = [
+    'planned',
+    'working',
+    'question',
+    'ready',
+    'going-online',
+    'online',
+    'undoing',
+    'failed',
+    'undone',
+    'refused',
+    'tried',
+] as const
+export type ChangeState = (typeof CHANGE_STATES)[number]

@@ -1,5 +1,5 @@
 import { type RunEvent, lastRunEventId, runEventsAfter } from '../core/live.ts'
-import type { ChangeState } from '../core/changes.ts'
+import type { ChangeState } from '../core/types.ts'
 import type { LiveEvent } from './product.ts'
 import type { QueryEnv } from './queries.ts'
 

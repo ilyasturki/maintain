@@ -1,8 +1,8 @@
 import type { Attempt, Proof } from '../core/attempts.ts'
-import type { ChangeRow, ChangeState } from '../core/changes.ts'
+import type { ChangeRow } from '../core/changes.ts'
 import type { Finding } from '../core/finding.ts'
 import { type Lane, laneOf } from '../core/focus.ts'
-import type { Outcome } from '../core/types.ts'
+import type { ChangeState, Outcome } from '../core/types.ts'
 import { BIG_JUMP } from '../fix/verdict.ts'
 import type { Delivery, Failure } from './product.ts'
 

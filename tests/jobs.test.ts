@@ -3,8 +3,7 @@ import { afterEach, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { startServer } from '../src/api/server.ts'
-import type { InboxResponse } from '../src/api/types.ts'
+import { getFindingDetail, listFindings } from '../src/api/queries.ts'
 import { getFinding, setIntent, transition } from '../src/core/finding.ts'
 import { fakeCtx, realCtx } from '../src/core/ctx.ts'
 import { getMeta } from '../src/core/meta.ts'
@@ -892,46 +891,18 @@ test('the jobs command lists, writes templates, lints, trusts and shows jobs in 
     expect(watchers.jobs.map((j) => j.name)).toContain('quick')
 })
 
-test('job findings come through the web api like any other finding', async () => {
+test('what your own jobs find is listed like any other finding', async () => {
     const w = await agentWorld()
     simpleCheck(w)
     setMode(w, 'red')
     await run(w, 'simple')
     agentAnswer(w, [agentItem()])
     await run(w, 'auth')
-    const server = startServer({
-        env: {
-            db: w.db,
-            ctx: w.ctx,
-            configDir: w.env.configDir,
-            version: '1',
-            home: w.env.home,
-        },
-        port: 0,
-        host: '127.0.0.1',
-        uiDir: null,
-        token: null,
-    })
-    try {
-        const base = `http://127.0.0.1:${server.port}`
-        const inbox = (await (
-            await fetch(`${base}/api/inbox`)
-        ).json()) as InboxResponse
-        expect(inbox.needsYou.map((i) => i.title)).toContain(
-            'Anyone can clear every note',
-        )
-        const all = (await (
-            await fetch(`${base}/api/findings?state=all`)
-        ).json()) as { findings: { id: string; watcher: string }[] }
-        const mine = all.findings.filter((f) => f.watcher === 'jobs')
-        expect(mine).toHaveLength(2)
-        for (const f of mine) {
-            const detail = (await (
-                await fetch(`${base}/api/findings/${f.id}`)
-            ).json()) as { finding: { detail: string } }
-            expect(detail.finding.detail).toContain('From your job')
-        }
-    } finally {
-        void server.stop(true)
-    }
+    const mine = listFindings(w.db, { state: 'all' }).filter(
+        (f) => f.watcher === 'jobs',
+    )
+    expect(mine.map((f) => f.title)).toContain('Anyone can clear every note')
+    expect(mine).toHaveLength(2)
+    for (const f of mine)
+        expect(getFindingDetail(w.db, f.id)?.detail).toContain('From your job')
 })

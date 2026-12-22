@@ -114,13 +114,14 @@ export function makeRepo(spec: RepoSpec = {}): Repo {
 }
 
 // Runs in a bun child process, so a node-run spec (Playwright) can seed the database too.
-export function seed(home: Home, spec: SeedSpec): void {
+export function seed(home: Home, spec: SeedSpec): string[] {
     const result = spawnSync('bun', [resolve(import.meta.dirname, 'seed.ts')], {
         input: JSON.stringify(spec),
         encoding: 'utf8',
         env: { ...process.env, ...home.env },
     })
     if (result.status !== 0) throw new Error(`seed failed: ${result.stderr}`)
+    return JSON.parse(result.stdout) as string[]
 }
 
 export type Cli = { code: number; stdout: string; stderr: string }
@@ -148,6 +149,18 @@ export function holdDaemon(home: string): void {
         JSON.stringify({
             pid: process.pid,
             startedAt: new Date().toISOString(),
+        }),
+    )
+}
+
+export function holdWork(home: string, appId: string): void {
+    mkdirSync(join(home, 'work'), { recursive: true })
+    writeFileSync(
+        join(home, 'work', `${appId}.lock`),
+        JSON.stringify({
+            pid: process.pid,
+            startedAt: new Date().toISOString(),
+            procStart: null,
         }),
     )
 }

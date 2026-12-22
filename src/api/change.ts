@@ -3,7 +3,6 @@ import { agentRunsOf } from '../agent/record.ts'
 import { listAttempts } from '../core/attempts.ts'
 import {
     type ChangeRow,
-    type ChangeState,
     type QuestionRow,
     changeState,
     getChange,
@@ -13,6 +12,7 @@ import type { Db } from '../core/db.ts'
 import { UserError } from '../core/errors.ts'
 import { type Finding, getFinding, mergeStillLive } from '../core/finding.ts'
 import { kindOf } from '../core/focus.ts'
+import type { ChangeState } from '../core/types.ts'
 import { isLocked } from '../fix/lock.ts'
 import { type Outlook, loadOutlook } from './outlook.ts'
 import type { Change, ChangeSummary, Failure, Question } from './product.ts'

@@ -11,7 +11,8 @@ import {
     mergeStillLive,
     transition,
 } from './finding.ts'
-import { type StepName, recordRunEvent } from './live.ts'
+import { recordRunEvent } from './live.ts'
+import type { ChangeState, StepName } from './types.ts'
 
 export type ChangeRow = {
     id: string
@@ -120,21 +121,6 @@ export function setStep(
             })
     })()
 }
-
-export const CHANGE_STATES = [
-    'planned',
-    'working',
-    'question',
-    'ready',
-    'going-online',
-    'online',
-    'undoing',
-    'failed',
-    'undone',
-    'refused',
-    'tried',
-] as const
-export type ChangeState = (typeof CHANGE_STATES)[number]
 
 export function changeState(db: Db, finding: Finding): ChangeState {
     if (finding.intent === 'undo') return 'undoing'

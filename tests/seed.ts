@@ -1,12 +1,24 @@
+import { endAgentRun, startAgentRun } from '../src/agent/record.ts'
+import { type Allowance, recordAllowance } from '../src/core/allowance.ts'
 import { insertAttempt, type NewAttempt } from '../src/core/attempts.ts'
+import {
+    type ChangeRow,
+    askQuestion,
+    patchChange,
+    recordState,
+} from '../src/core/changes.ts'
 import { homeDir, openHome, type Db } from '../src/core/db.ts'
 import { recordEvent } from '../src/core/events.ts'
-import { fingerprint } from '../src/core/finding.ts'
+import { fingerprint, getFinding } from '../src/core/finding.ts'
+import { recordRunEvent } from '../src/core/live.ts'
+import { setMeta } from '../src/core/meta.ts'
 import type { Recipe } from '../src/core/recipe.ts'
 import type {
     Actor,
     FindingState,
     Fix,
+    Focus,
+    Freedom,
     Intent,
     Json,
     Mode,
@@ -48,6 +60,11 @@ export type SeedFinding = {
         detail?: Json
     }[]
     attempts?: SeedAttempt[]
+    hold?: boolean
+    change?: Partial<Omit<ChangeRow, 'id'>>
+    question?: { text: string; options: string[]; askedAt?: string }
+    says?: { ts: string; sentence: string }[]
+    agent?: { purpose: string; at: string; endedAt: string; weekShare?: number }
 }
 
 export type SeedApp = {
@@ -60,6 +77,13 @@ export type SeedApp = {
     tier?: Tier
     mode?: Mode
     paused?: boolean
+    focus?: Focus
+    freedom?: Freedom
+    rules?: string[]
+    url?: string
+    picture?: string
+    pausedAt?: string
+    startedAt?: string
 }
 
 export type SeedRun = {
@@ -71,11 +95,26 @@ export type SeedRun = {
     error?: string | null
 }
 
+export type SeedMove = {
+    id: string
+    state?: FindingState
+    intent?: Intent | null
+    mergedSha?: string
+    mergedAt?: string
+    change?: Partial<Omit<ChangeRow, 'id'>>
+    question?: { text: string; options: string[] }
+    attempts?: SeedAttempt[]
+    say?: string
+}
+
 export type SeedSpec = {
+    moves?: SeedMove[]
     runs?: SeedRun[]
     apps?: SeedApp[]
     findings?: SeedFinding[]
     paused?: boolean
+    allowance?: Omit<Allowance, 'engine' | 'readAt'>[]
+    meta?: Record<string, string>
 }
 
 const AT = '2026-01-01T00:00:00.000Z'
@@ -98,6 +137,21 @@ export function seedDb(db: Db, spec: SeedSpec): string[] {
                 paused: app.paused ? 1 : 0,
                 at: AT,
             })
+        for (const app of spec.apps ?? [])
+            for (const [column, value] of [
+                ['focus', app.focus],
+                ['freedom', app.freedom],
+                ['rules', app.rules && JSON.stringify(app.rules)],
+                ['url', app.url],
+                ['picture', app.picture],
+                ['paused_at', app.pausedAt],
+                ['started_at', app.startedAt],
+            ] as const)
+                if (value !== undefined)
+                    db.query(`UPDATE apps SET ${column} = ? WHERE id = ?`).run(
+                        value,
+                        app.id,
+                    )
         for (const app of spec.apps ?? [])
             if (app.tierReasons)
                 recordEvent(db, {
@@ -148,6 +202,42 @@ export function seedDb(db: Db, spec: SeedSpec): string[] {
                 mergedAlone: finding.mergedAlone ? 1 : 0,
                 mergedAt: finding.mergedAt ?? null,
             })
+            if (finding.hold)
+                db.query('UPDATE findings SET hold = 1 WHERE id = ?').run(id)
+            if (finding.change) patchChange(db, id, finding.change)
+            if (finding.question)
+                askQuestion(
+                    db,
+                    id,
+                    finding.question.text,
+                    finding.question.options,
+                    new Date(finding.question.askedAt ?? AT),
+                )
+            for (const { ts, sentence } of finding.says ?? [])
+                recordRunEvent(db, {
+                    ts,
+                    appId: finding.app,
+                    changeId: id,
+                    kind: 'say',
+                    sentence,
+                })
+            if (finding.agent) {
+                const run = startAgentRun(db, {
+                    appId: finding.app,
+                    changeId: id,
+                    purpose: finding.agent.purpose,
+                    engine: 'claude',
+                    model: 'opus',
+                    at: finding.agent.at,
+                })
+                endAgentRun(db, run, {
+                    at: finding.agent.endedAt,
+                    status: 'done',
+                })
+                db.query(
+                    'UPDATE agent_runs SET week_share = ? WHERE id = ?',
+                ).run(finding.agent.weekShare ?? null, run)
+            }
             recordEvent(db, {
                 ts: AT,
                 appId: finding.app,
@@ -172,6 +262,42 @@ export function seedDb(db: Db, spec: SeedSpec): string[] {
                 })
             ids.push(id)
         }
+        for (const move of spec.moves ?? []) {
+            for (const [column, value] of [
+                ['state', move.state],
+                ['intent', move.intent],
+                ['merged_sha', move.mergedSha],
+                ['merged_at', move.mergedAt],
+            ] as const)
+                if (value !== undefined)
+                    db.query(
+                        `UPDATE findings SET ${column} = ? WHERE id = ?`,
+                    ).run(value, move.id)
+            if (move.change) patchChange(db, move.id, move.change)
+            for (const attempt of move.attempts ?? [])
+                insertAttempt(db, {
+                    ...attempt,
+                    findingId: move.id,
+                    startedAt: attempt.startedAt ?? AT,
+                })
+            if (move.question)
+                askQuestion(
+                    db,
+                    move.id,
+                    move.question.text,
+                    move.question.options,
+                    new Date(),
+                )
+            if (move.say)
+                recordRunEvent(db, {
+                    ts: new Date().toISOString(),
+                    appId: getFinding(db, move.id)?.appId,
+                    changeId: move.id,
+                    kind: 'say',
+                    sentence: move.say,
+                })
+            else recordState(db, move.id, new Date())
+        }
         for (const run of spec.runs ?? [])
             db.query(
                 `INSERT INTO runs (app_id, watcher, detector, started_at, finished_at, ok, error, found)
@@ -184,6 +310,14 @@ export function seedDb(db: Db, spec: SeedSpec): string[] {
                 ok: run.ok === false ? 0 : 1,
                 error: run.error ?? null,
             })
+        for (const row of spec.allowance ?? [])
+            recordAllowance(db, {
+                ...row,
+                engine: 'claude',
+                readAt: new Date().toISOString(),
+            })
+        for (const [key, value] of Object.entries(spec.meta ?? {}))
+            setMeta(db, key, value)
         if (spec.paused)
             db.query(
                 "INSERT INTO meta (key, value) VALUES ('paused', '1')",

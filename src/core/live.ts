@@ -1,14 +1,5 @@
 import type { Db } from './db.ts'
-import type { Json } from './types.ts'
-
-export const STEPS = [
-    'understanding',
-    'changing',
-    'checking',
-    'waiting',
-    'online',
-] as const
-export type StepName = (typeof STEPS)[number]
+import type { Json, StepName } from './types.ts'
 
 export const LIVE_KINDS = [
     'step',

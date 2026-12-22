@@ -1,13 +1,17 @@
 import type { EngineId } from '../agent/engine.ts'
-import type { ChangeState } from '../core/changes.ts'
-import type { StepName as Step } from '../core/live.ts'
-import type { Focus, Freedom } from '../core/types.ts'
+import type {
+    ChangeState,
+    Focus,
+    Freedom,
+    StepName as Step,
+} from '../core/types.ts'
 
 export type { ChangeState, EngineId, Focus, Freedom, Step }
 
 type Iso = string
 
-export type StoppedBecause = 'paused' | 'limit' | 'no-ai' | 'no-app' | 'busy'
+export type StoppedBecause =
+    'paused' | 'blocked' | 'limit' | 'no-ai' | 'no-app' | 'busy'
 
 export type ChangeKind = 'update' | 'repair' | 'new'
 
@@ -29,6 +33,8 @@ export type NextItem = {
 
 export type Status = {
     running: boolean
+    // Everything at once, not each app on its own.
+    paused: boolean
     sentence: string
     now: NowItem[]
     next: NextItem | null

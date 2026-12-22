@@ -7,7 +7,7 @@ export function findingLink(
     baseUrl: string | null,
     findingId: string,
 ): string | null {
-    return baseUrl ? `${baseUrl}/#/f/${findingId}` : null
+    return baseUrl ? `${baseUrl}/#/changes/${findingId}` : null
 }
 
 export function appLink(baseUrl: string | null, appId: string): string | null {
