@@ -11,6 +11,12 @@ import type {
     Tokens,
     WindowReading,
 } from './engine.ts'
+import {
+    type CodexOwn,
+    codexHands,
+    codexOwn,
+    serversOff,
+} from './hands-flags.ts'
 import { validate } from './schema.ts'
 import {
     DONE,
@@ -88,7 +94,26 @@ const sandbox = (write: boolean): string[] => [
     'shell_environment_policy.exclude=["CODEX_API_KEY","OPENAI_API_KEY"]',
 ]
 
-export function codexArgs(request: RunRequest, schemaFile: string): string[] {
+const ownTools = (request: RunRequest, own: CodexOwn): string[] =>
+    request.access === 'shell' && request.hands ?
+        codexHands(request.hands, own).args
+    :   [
+            ...(request.access === 'read' ? ['--ephemeral'] : []),
+            '--ignore-user-config',
+            '--ignore-rules',
+            '--skip-git-repo-check',
+            ...FEATURES_OFF.flatMap((feature) => ['--disable', feature]),
+            ...[
+                ...sandbox(request.access === 'edit'),
+                ...serversOff(own),
+            ].flatMap((entry) => ['-c', entry]),
+        ]
+
+export function codexArgs(
+    request: RunRequest,
+    schemaFile: string,
+    own: CodexOwn,
+): string[] {
     return [
         'exec',
         '--json',
@@ -96,12 +121,7 @@ export function codexArgs(request: RunRequest, schemaFile: string): string[] {
         schemaFile,
         '--model',
         codexModel(request.model),
-        ...(request.access === 'read' ? ['--ephemeral'] : []),
-        '--ignore-user-config',
-        '--ignore-rules',
-        '--skip-git-repo-check',
-        ...FEATURES_OFF.flatMap((feature) => ['--disable', feature]),
-        ...sandbox(request.access === 'edit').flatMap((entry) => ['-c', entry]),
+        ...ownTools(request, own),
         ...(request.resume ? ['resume', request.resume] : []),
         '--',
         request.prompt,
@@ -202,8 +222,8 @@ async function* runCodex(
     request: RunRequest,
     env: Record<string, string>,
 ): AsyncGenerator<EngineEvent> {
-    if (request.access === 'shell') {
-        yield { ...DONE, error: 'Codex cannot run commands here yet' }
+    if (request.access === 'shell' && !request.hands) {
+        yield { ...DONE, error: 'there is no safe place to run commands' }
         return
     }
     const scratch = mkdtempSync(join(tmpdir(), 'maintain-codex-'))
@@ -220,22 +240,31 @@ async function* execCodex(
     env: Record<string, string>,
     scratch: string,
 ): AsyncGenerator<EngineEvent> {
+    const bin = request.bin ?? 'codex'
     const schemaFile = join(scratch, 'schema.json')
     writeFileSync(schemaFile, JSON.stringify(request.schema))
-    const stream = execLines(
-        ctx,
-        request.bin ?? 'codex',
-        codexArgs(request, schemaFile),
-        {
-            cwd: request.cwd,
-            env,
-            cleanEnv: true,
-            group: true,
-            timeoutMs: request.timeoutMs,
-            graceMs: request.graceMs ?? 10_000,
-            ...(request.signal ? { signal: request.signal } : {}),
+    const own = await codexOwn(ctx, {
+        bin,
+        env,
+        cwd: request.cwd,
+        catalog: join(scratch, 'models.json'),
+    }).catch(() => null)
+    if (!own) {
+        yield { ...DONE, error: 'Codex could not be kept to its own tools' }
+        return
+    }
+    const stream = execLines(ctx, bin, codexArgs(request, schemaFile, own), {
+        cwd: request.cwd,
+        env: {
+            ...env,
+            ...(request.hands ? codexHands(request.hands, own).env : {}),
         },
-    )
+        cleanEnv: true,
+        group: true,
+        timeoutMs: request.timeoutMs,
+        graceMs: request.graceMs ?? 10_000,
+        ...(request.signal ? { signal: request.signal } : {}),
+    })
     let sessionId: string | null = null
     let tokens: Tokens | null = null
     let answer: string | null = null

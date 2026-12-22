@@ -11,7 +11,12 @@ import {
 } from '../src/agent/codex.ts'
 import type { Engine, EngineEvent, RunRequest } from '../src/agent/engine.ts'
 import { FIX_SCHEMA, type JsonSchema } from '../src/agent/schema.ts'
-import { type FakeExecHandler, fakeCtx, realCtx } from '../src/core/ctx.ts'
+import {
+    type FakeCtx,
+    type FakeExecHandler,
+    fakeCtx,
+    realCtx,
+} from '../src/core/ctx.ts'
 import { JOB_SCHEMA } from '../src/jobs/agent.ts'
 import { REVIEW_SCHEMA } from '../src/review/prompts.ts'
 
@@ -30,9 +35,19 @@ const request = (more: Partial<RunRequest> = {}): RunRequest => ({
 })
 
 const replay = (stdout: string, more: object = {}) => {
-    const handler: FakeExecHandler = () => ({ stdout, ...more })
+    const handler: FakeExecHandler = (args) =>
+        args[0] === 'debug' ? { stdout: '{"models":[]}' }
+        : args[0] === 'mcp' ? { stdout: '[]' }
+        : { stdout, ...more }
     return { exec: new Proxy({}, { get: () => handler }) }
 }
+
+const runs = (ctx: FakeCtx) =>
+    ctx.calls.flatMap((call) =>
+        call.kind === 'exec' && ['-p', 'exec'].includes(call.args[0] ?? '') ?
+            [call]
+        :   [],
+    )
 
 async function events(
     engine: Engine,
@@ -128,9 +143,7 @@ test('both engines take the same request, resumed or not', async () => {
     const ctx = fakeCtx(replay(''))
     await events(claudeEngine(ctx), request({ resume: 'abc', access: 'read' }))
     await events(codexEngine(ctx), request({ resume: 'abc' }))
-    const [claude, codex] = ctx.calls.flatMap((call) =>
-        call.kind === 'exec' ? [call.args] : [],
-    )
+    const [claude, codex] = runs(ctx).map((call) => call.args)
     expect(claude?.join(' ')).toContain('--resume abc')
     expect(codex?.slice(-4)).toEqual(['resume', 'abc', '--', 'p'])
     expect(codex).toContain('gpt-6-luna')
@@ -148,9 +161,7 @@ test('an engine gets its own key and no other secret', async () => {
         claudeEngine(ctx, { sourceEnv, secrets: { apiKey: 'TEST-a' } }),
     )
     await events(codexEngine(ctx, { sourceEnv, secrets: { apiKey: 'TEST-o' } }))
-    const envs = ctx.calls.flatMap((call) =>
-        call.kind === 'exec' ? [call.opts?.env] : [],
-    )
+    const envs = runs(ctx).map((call) => call.opts?.env)
     expect(envs).toEqual([
         { CI: '1', PATH: '/bin', ANTHROPIC_API_KEY: 'TEST-a' },
         { CI: '1', PATH: '/bin', CODEX_API_KEY: 'TEST-o' },

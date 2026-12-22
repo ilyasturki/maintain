@@ -6,6 +6,13 @@ export type EngineId = (typeof ENGINES)[number]
 export const ACCESSES = ['read', 'edit', 'shell'] as const
 export type Access = (typeof ACCESSES)[number]
 
+export type Hands = {
+    url: string
+    keyEnv: string
+    key: string
+    tools: string[]
+}
+
 export type RunRequest = {
     cwd: string
     prompt: string
@@ -15,6 +22,8 @@ export type RunRequest = {
     budgetUsd: number
     timeoutMs: number
     network?: boolean
+    // Set exactly when `access` is 'shell'; `cwd` is then an empty folder kept for the whole change.
+    hands?: Hands
     resume?: string
     bin?: string
     graceMs?: number

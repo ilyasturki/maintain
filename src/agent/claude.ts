@@ -1,5 +1,6 @@
 import { relative } from 'node:path'
 import type { Ctx, ExecResult } from '../core/ctx.ts'
+import { claudeHands } from './hands-flags.ts'
 import type {
     DoneEvent,
     Engine,
@@ -70,8 +71,23 @@ const EDIT_TOOLS = [
 const toolNames = (rules: string[]): string =>
     [...new Set(rules.map((rule) => rule.replace(/\(.*$/, '')))].join(',')
 
-export function agentArgs(request: RunRequest): string[] {
+function ownTools(request: RunRequest): string[] {
+    if (request.access === 'shell' && request.hands)
+        return claudeHands(request.hands).args
     const tools = request.access === 'read' ? READ_TOOLS : EDIT_TOOLS
+    return [
+        '--tools',
+        toolNames(tools),
+        '--allowedTools',
+        ...tools,
+        '--disallowedTools',
+        ...NEVER_TOOLS,
+        '--strict-mcp-config',
+        '--safe-mode',
+    ]
+}
+
+export function agentArgs(request: RunRequest): string[] {
     return [
         '-p',
         request.prompt,
@@ -84,20 +100,13 @@ export function agentArgs(request: RunRequest): string[] {
         'dontAsk',
         '--permission-prompts',
         'none',
-        '--tools',
-        toolNames(tools),
-        '--allowedTools',
-        ...tools,
-        '--disallowedTools',
-        ...NEVER_TOOLS,
         '--max-budget-usd',
         String(request.budgetUsd),
         '--model',
         request.model,
         ...(request.resume ? ['--resume', request.resume] : []),
         ...(request.access === 'read' ? ['--no-session-persistence'] : []),
-        '--strict-mcp-config',
-        '--safe-mode',
+        ...ownTools(request),
     ]
 }
 
@@ -241,13 +250,16 @@ async function* runClaude(
     request: RunRequest,
     env: Record<string, string>,
 ): AsyncGenerator<EngineEvent> {
-    if (request.access === 'shell') {
-        yield { ...DONE, error: 'Claude cannot run commands here yet' }
+    if (request.access === 'shell' && !request.hands) {
+        yield { ...DONE, error: 'there is no safe place to run commands' }
         return
     }
     const stream = execLines(ctx, request.bin ?? 'claude', agentArgs(request), {
         cwd: request.cwd,
-        env,
+        env: {
+            ...env,
+            ...(request.hands ? claudeHands(request.hands).env : {}),
+        },
         cleanEnv: true,
         group: true,
         timeoutMs: request.timeoutMs,
