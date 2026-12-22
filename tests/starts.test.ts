@@ -37,7 +37,10 @@ const write = (content: string) =>
         return {}
     })
 
-async function shop(server: string): Promise<World> {
+async function shop(
+    server: string,
+    files: Record<string, string> = {},
+): Promise<World> {
     const w = await makeWorld({
         detectors: [],
         config: '',
@@ -45,6 +48,7 @@ async function shop(server: string): Promise<World> {
             'package.json':
                 '{"name":"shop","scripts":{"start":"bun server.js"}}',
             'server.js': server,
+            ...files,
         },
     })
     cleanups.push(() => w.cleanup())
@@ -149,6 +153,37 @@ sandboxed(
                 'utf8',
             ),
         ).toContain(value)
+    },
+    60_000,
+)
+
+sandboxed(
+    'what is opened is the commit: a new vendored file is in it, what a build writes is not',
+    async () => {
+        const w = await shop(SERVER, {
+            'package.json':
+                '{"name":"shop","scripts":{"start":"bun server.js","build":"mkdir -p dist && echo built > dist/page.txt"}}',
+        })
+        w.env.engine = scriptedEngine(async (_, hand) => {
+            await hand('write', {
+                path: 'vendor/helper.js',
+                content: 'module.exports = 1\n',
+            })
+            await hand('run', { command: 'bun run build' })
+            await hand('write', {
+                path: 'server.js',
+                content: `require('./vendor/helper.js')\nrequire('node:fs').readFileSync('dist/page.txt')\n${SERVER}`,
+            })
+            return {}
+        })
+        const id = createRequest(w.db, w.app.id, 'Add a helper', w.clock.at)
+        expect((await attemptFix(w.env, id)).status).toBe('proposed')
+        const change = await changeOf(api(w), id)
+        expect(change.proof).toContain('opens')
+        expect(change.technical.files.map((file) => file.path)).toEqual([
+            'server.js',
+            'vendor/helper.js',
+        ])
     },
     60_000,
 )

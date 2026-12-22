@@ -2,9 +2,9 @@ import { mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { getChange, patchChange } from '../core/changes.ts'
 import { type App, listApps } from '../core/registry.ts'
+import { layClean } from './clean.ts'
 import { isPaused } from './eligibility.ts'
 import type { FixEnv } from './env.ts'
-import { layTree } from './folder.ts'
 import { stillOf } from './git.ts'
 import {
     type Opening,
@@ -19,6 +19,7 @@ import { sandboxActive } from './sandbox.ts'
 
 const DAY_MS = 24 * 60 * 60_000
 const UNSAVED_MS = 60 * 60_000
+const INSTALL_MS = 10 * 60_000
 
 export async function keepPictures(
     env: FixEnv,
@@ -27,7 +28,6 @@ export async function keepPictures(
         id: string
         dir: string
         base: string
-        branch: string
         paths: readonly string[]
         opening: Opening | null
     },
@@ -41,14 +41,16 @@ export async function keepPictures(
     if (!after || change.paths.every(isTestFile)) return
     let before = opening.before
     if (opening.page !== '/') {
-        await layTree(env, dir, change.base, 'keep-ignored')
-        try {
-            const start = await startOf(env.ctx, stillOf(dir), app.stacks)
-            before =
-                start && (await look(env, { dir, start, page: opening.page }))
-        } finally {
-            await layTree(env, dir, change.branch, 'keep-ignored')
-        }
+        const { at } = await layClean(env, app, dir, change.base, INSTALL_MS)
+        const start = await startOf(env.ctx, stillOf(dir), app.stacks)
+        before =
+            start
+            && (await look(env, {
+                dir: at,
+                of: dir,
+                start,
+                page: opening.page,
+            }))
     }
     const afterPicture = keepPicture(env.home, after)
     // One name on both sides says that nothing visible changed.

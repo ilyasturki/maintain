@@ -1,7 +1,13 @@
 import { existsSync, rmSync, statSync } from 'node:fs'
 import { getChange, patchChange } from '../core/changes.ts'
 import { FixError, type FixEnv } from './env.ts'
-import { checkTree, layTree, takeTree, withIndex } from './folder.ts'
+import {
+    addAuthored,
+    checkTree,
+    layTree,
+    takeTree,
+    withIndex,
+} from './folder.ts'
 import { git, gitOut, vaultOf } from './git.ts'
 import { deskOf } from './hands.ts'
 
@@ -36,6 +42,16 @@ export async function restoreWork(
         })
         await checkTree(env, dir, base, tree)
         await layTree(env, dir, tree, 'keep-ignored')
+        const added = await gitOut(env, dir, [
+            'diff',
+            '--name-only',
+            '--no-renames',
+            '--diff-filter=A',
+            '-z',
+            base,
+            tree,
+        ])
+        addAuthored(dir, added.split('\0').filter(Boolean))
         return true
     } catch (error) {
         if (error instanceof FixError) return false

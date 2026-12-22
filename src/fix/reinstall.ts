@@ -10,7 +10,7 @@ export type LockfileCheck = { ok: boolean; detail: string; durationMs: number }
 
 const MANIFESTS = ['package.json', 'Cargo.toml', 'go.mod', 'pyproject.toml']
 
-const LOCKFILES = [
+export const LOCKFILES = [
     'bun.lock',
     'bun.lockb',
     'package-lock.json',

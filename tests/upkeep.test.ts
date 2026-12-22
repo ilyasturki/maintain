@@ -10,7 +10,6 @@ import { openHome } from '../src/core/db.ts'
 import { listAttempts } from '../src/core/attempts.ts'
 import { getChange } from '../src/core/changes.ts'
 import type { Detector } from '../src/core/detector.ts'
-import { outputPatterns } from '../src/core/outputs.ts'
 import { gitAt, spanProblem } from '../src/review/grounding.ts'
 import type { Recipe } from '../src/core/recipe.ts'
 import { getFinding } from '../src/core/finding.ts'
@@ -61,9 +60,13 @@ function group(recipe: Recipe): Detector {
     }
 }
 
-async function run(recipe: Recipe, detector = group) {
+async function run(
+    recipe: Recipe,
+    detector = group,
+    files: Record<string, string> = {},
+) {
     world = await makeWorld({
-        files: { good: 'old\n', bad: 'old\n' },
+        files: { good: 'old\n', bad: 'old\n', ...files },
         detectors: [detector(recipe)],
         config: '[verify]\ncommand = "sh test.sh"\n[policy]\nmode = "propose"\n',
     })
@@ -174,31 +177,68 @@ test('an update the app moved under is made again instead of asking to refuse it
     expect(getFinding(db, id)?.state).toBe('merged')
 })
 
-test('what installing and building write is not the change, with no .gitignore', async () => {
-    const { result, changed } = await run({
-        commands: [
-            [
-                'sh',
-                '-c',
-                'mkdir -p node_modules/x dist .next && echo {} > node_modules/x/package.json && echo a > dist/a.js && echo b > .next/b && echo new > good && echo new > bad',
-            ],
-        ],
-        allowedPaths: ['good', 'bad'],
-    })
+const WRITES =
+    'mkdir -p node_modules/x dist && echo {} > node_modules/x/package.json && echo a > dist/a.js\n'
+
+test('what a run of the app’s checks writes is not the change, with no .gitignore', async () => {
+    const { result, changed } = await run(
+        { commands: [set('good'), set('bad')], allowedPaths: ['good', 'bad'] },
+        group,
+        { 'test.sh': WRITES },
+    )
     expect(result.status).toBe('proposed')
     expect(changed()).toEqual(['bad', 'good'])
 })
 
-test('a folder of that name the app keeps itself is still part of it', () => {
-    const patterns = outputPatterns([
-        'package.json',
-        'build/run.sh',
-        'web/package.json',
-    ])
-    expect(patterns).not.toContain('/build')
-    expect(patterns).toContain('/dist')
-    expect(patterns).toContain('/web/build')
-    expect(patterns).not.toContain('/src/build')
+test('a new file is part of the change wherever it sits, and reaches a fresh clone', async () => {
+    const paths = ['good', 'bad', 'vendor/helper.js', 'build/run.sh']
+    const { result, changed, id } = await run(
+        {
+            commands: [
+                set('good'),
+                set('bad'),
+                [
+                    'sh',
+                    '-c',
+                    'mkdir vendor build && echo ok > vendor/helper.js && echo ok > build/run.sh',
+                ],
+            ],
+            allowedPaths: paths,
+        },
+        group,
+        { 'test.sh': 'test ! -e vendor || test -f vendor/helper.js\n' },
+    )
+    expect(result.status).toBe('proposed')
+    expect(changed()).toEqual(paths.toSorted())
+    const { db, env, app, repo } = world!
+    expect((await approve(env, getFinding(db, id)!, app)).status).toBe('done')
+    const clone = join(makeHome().path, 'fresh')
+    repo.git('clone', '-q', repo.remotePath as string, clone)
+    expect(existsSync(join(clone, 'vendor/helper.js'))).toBe(true)
+})
+
+test('a file the app needs and keeps out of its history fails the proof, and is named', async () => {
+    const { result, id } = await run(
+        {
+            commands: [
+                set('good'),
+                set('bad'),
+                ['sh', '-c', 'echo ok > local.cfg'],
+            ],
+            allowedPaths: ['good', 'bad'],
+        },
+        group,
+        {
+            '.gitignore': '*.cfg\n',
+            'test.sh': 'grep -q old good || test -f local.cfg\n',
+        },
+    )
+    expect(result.status).toBe('failed_gate')
+    const proofs = listAttempts(world!.db, id)[0]!.proofs
+    expect(proofs.find((p) => p.name === 'gate:proof')?.ok).toBe(false)
+    expect(proofs.find((p) => p.name === 'left-out')?.detail).toContain(
+        'local.cfg',
+    )
 })
 
 const at = (minute: number): string =>

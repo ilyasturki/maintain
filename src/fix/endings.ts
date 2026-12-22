@@ -161,6 +161,7 @@ const GATE_ENDINGS: Record<string, EndingName> = {
     'gate:bug': 'problemLeft',
     'gate:no-new-findings': 'newProblem',
     'gate:lockfile': 'packages',
+    'gate:install': 'install',
 }
 
 export function endingOf(red: readonly Proof[]): Ending {

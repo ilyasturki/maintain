@@ -5,12 +5,12 @@ import type { ExecResult } from '../core/ctx.ts'
 import { discard } from '../core/discard.ts'
 import type { Finding } from '../core/finding.ts'
 import { safeGit } from '../core/git.ts'
-import { outputPatterns } from '../core/outputs.ts'
+import { INSTALLED } from '../core/outputs.ts'
 import { adopt, refreshApp } from '../core/online.ts'
 import { type App, listApps } from '../core/registry.ts'
 import { ENDINGS } from './endings.ts'
 import { FixError, type FixEnv } from './env.ts'
-import { layTree } from './folder.ts'
+import { forgetOutputs, layTree } from './folder.ts'
 import { git, gitOut, readOwnerOut, stillOf, vaultOf } from './git.ts'
 
 export function targetApp(app: App, finding: Finding): App {
@@ -137,10 +137,7 @@ async function openVault(env: FixEnv, app: App, dir: string): Promise<void> {
     ] as const)
         await safeGit(env.ctx, making, ['config', key, value])
     mkdirSync(join(making, 'info'), { recursive: true })
-    writeFileSync(
-        join(making, 'info', 'exclude'),
-        `${outputPatterns([]).join('\n')}\n`,
-    )
+    writeFileSync(join(making, 'info', 'exclude'), `${INSTALLED.join('\n')}\n`)
     renameSync(making, vault)
 }
 
@@ -311,6 +308,7 @@ export async function startBranch(
         throw new FixError(
             `the default branch ${baseRef} does not exist in the clone`,
         )
+    forgetOutputs(dir)
     const stale = (
         await gitOut(env, dir, [
             'for-each-ref',

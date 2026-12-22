@@ -1,7 +1,7 @@
 import { basename, dirname } from 'node:path'
 
 // Names only an installer or a build ever uses.
-const ANYWHERE = [
+export const INSTALLED = [
     'node_modules',
     '.pnpm-store',
     '__pycache__',
@@ -65,7 +65,7 @@ export function outputPatterns(tracked: string[]): string[] {
                     (file) => file === path || file.startsWith(`${path}/`),
                 ),
         )
-    return [...ANYWHERE, ...beside.map((path) => `/${path}`)]
+    return [...INSTALLED, ...beside.map((path) => `/${path}`)]
 }
 
 export function isOutput(tracked: string[]): (path: string) => boolean {

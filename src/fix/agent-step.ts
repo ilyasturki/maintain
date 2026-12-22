@@ -8,6 +8,7 @@ import type { Finding } from '../core/finding.ts'
 import type { App } from '../core/registry.ts'
 import { buildPrompt } from '../review/build.ts'
 import type { FixEnv } from './env.ts'
+import { addAuthored } from './folder.ts'
 import { type HandCall, deskOf, openHands, planOf } from './hands.ts'
 
 export const AGENT_MODEL = 'sonnet'
@@ -75,8 +76,11 @@ export async function runAgentStep(
         continued: step.continued,
     }
     const onPlan = (what: string): void => patchChange(db, finding.id, { what })
+    const onWrite = (path: string): void => addAuthored(dir, [path])
     const open =
-        step.shell ? openHands(env, { dir, timeoutMs, onPlan }) : undefined
+        step.shell ?
+            openHands(env, { dir, timeoutMs, onPlan, onWrite })
+        :   undefined
     const once = (
         budgetUsd: number,
         resume?: string,

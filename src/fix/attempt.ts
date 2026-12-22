@@ -1,4 +1,5 @@
 import { plannedBeforeLockfile } from '../detectors/deps/tool.ts'
+import { basename } from 'node:path'
 import type { Recipe } from '../core/recipe.ts'
 import { isRepoPath } from '../core/inside.ts'
 import {
@@ -45,6 +46,7 @@ import {
 import { type App, listApps } from '../core/registry.ts'
 import type { FindingState, Outcome, Policy, Tier } from '../core/types.ts'
 import { commitMessage, prBody } from './body.ts'
+import { cleanOf, layClean } from './clean.ts'
 import {
     branchFor,
     discardBranch,
@@ -66,12 +68,14 @@ import {
     baselineEnding,
     endingOf,
 } from './endings.ts'
+import { LOCKFILES } from './reinstall.ts'
 import { installDependencies } from './install.ts'
 import { type Opening, openingOf, pageOf } from './look.ts'
 import { forgetWork, rescueWork, restoreWork, saveWork } from './work.ts'
 import { isPaused, nextStep, tierDefaults, usesAi } from './eligibility.ts'
 import { CI_ENV, FixError, type FixEnv } from './env.ts'
 import { cloneCtx, sandboxActive, sandboxRefusal } from './sandbox.ts'
+import { discard } from '../core/discard.ts'
 import { ALREADY_RED, BESIDE, BIG_JUMP, decide } from './verdict.ts'
 import {
     type Stuck,
@@ -94,12 +98,18 @@ import {
 import { ownScripts } from '../jobs/load.ts'
 import { prepareFlake } from './flake.ts'
 import {
+    addAuthored,
+    addMade,
     amendTree,
     commitTree,
     fileAt,
     layStill,
     layTree,
+    isAuthored,
+    leftOut,
+    observeMade,
     putFile,
+    stamps,
     takeTree,
 } from './folder.ts'
 import { gitOut, stillOf } from './git.ts'
@@ -107,6 +117,7 @@ import { acquireLock } from './lock.ts'
 import {
     type ProofCommand,
     type ProofRun,
+    buildCommand,
     detectProof,
     failsBefore,
     proofFocus,
@@ -515,7 +526,11 @@ async function runLocked(
         const sandbox = await sandboxActive(env)
         const recipeNetwork =
             how === 'recipe' && finding.recipe?.network === true
-        const proofCtx = cloneCtx(env, { network: recipeNetwork, sandbox })
+        const proofCtx = cloneCtx(env, {
+            network: recipeNetwork,
+            sandbox,
+            copyOf: dir,
+        })
         const installCtx = cloneCtx(env, { network: true, sandbox })
         await prepareFlake(env, app, dir, sandbox)
         const command: ProofCommand = await detectProof(
@@ -624,6 +639,15 @@ async function runLocked(
         const bugSeen =
             bug !== undefined && (await runCheck(env, dir, bug)) === 'seen'
         let bugProven = false
+        const proves = command.strength !== 'none'
+        // Read from the still copy, so a change that brings its own build is seen.
+        const buildStep = async (): Promise<ProofCommand | null> => {
+            const found = await buildCommand(ctx, still, app.stacks)
+            return found?.argv.join() === command.argv.join() ? null : found
+        }
+        const baseBuild = how === 'agent' ? await buildStep() : null
+        if (baseBuild) await prove(proofCtx, baseBuild, dir, timeout)
+        await observeMade(env, dir, base)
         await settle()
         const detectors = await detectorsFor(env, finding)
         const before: ScanResult = await scanClone(ctx, detectors, app, still)
@@ -809,6 +833,7 @@ async function runLocked(
                         `the recipe writes outside the repo: ${path}`,
                     )
                 await putFile(env, dir, path, content)
+                addAuthored(dir, [path])
             }
             const recipeCtx = cloneCtx(env, {
                 network: finding.recipe?.network === true,
@@ -1017,9 +1042,10 @@ async function runLocked(
             add({ name: 'apply', ok: false, detail: reason, durationMs: 0 })
             return { reason, ending, output: reason, broken: false }
         }
+        let judged = dir
         const bugIsGone = async (): Promise<boolean> => {
             if (!bug || !bugSeen) return true
-            const result = await runCheck(env, dir, bug)
+            const result = await runCheck(env, judged, bug)
             bugProven = result === 'absent'
             add({
                 name: 'gate:bug',
@@ -1047,32 +1073,93 @@ async function runLocked(
                 return nothing('the fix changed nothing', ENDINGS.nothing)
             enter('checking')
             let after: ProofRun | null = null
-            if (command.strength !== 'none') {
-                after = await prove(proofCtx, command, dir, timeout)
-                for (
-                    let repairs = 0;
-                    repairs < 3 && !after.ok && !after.timedOut;
-                    repairs++
-                ) {
-                    const repair = await tryRepairs(
-                        env,
-                        after.output,
-                        dir,
-                        tree,
-                    )
-                    if (!repair) break
-                    extraPaths.push(...repair.files)
-                    add({
-                        name: `repair:${repair.rule}`,
-                        ok: true,
-                        detail: repair.detail,
-                        durationMs: 0,
-                    })
-                    tree = repair.tree
-                    after = await prove(proofCtx, command, dir, timeout)
+            judged = dir
+            // Everything below judges a clean copy of the commit, never the folder the work was done in.
+            let uninstalled: Proof | null = null
+            const clean = async (): Promise<boolean> => {
+                const copy = await layClean(env, app, dir, tree, timeout)
+                judged = copy.at
+                checkPause()
+                if (copy.install?.ok !== false || install?.ok === false)
+                    return true
+                uninstalled = {
+                    name: 'gate:install',
+                    ok: false,
+                    detail: `installing dependencies failed:\n${tail(copy.install.output, 12)}`,
+                    durationMs: copy.install.durationMs,
                 }
-                diff = await computeDiff(env, dir, base, tree)
+                return false
             }
+            if (proves || opening || bugSeen || (await buildStep()))
+                for (let again = false; ; again = true) {
+                    if (!(await clean())) break
+                    // A build the change brings shows what it writes by writing it again.
+                    const mine =
+                        again ?
+                            []
+                        :   diff.changes
+                                .filter(
+                                    ({ status, path }) =>
+                                        status === 'A'
+                                        && !isAuthored(dir, path)
+                                        && !LOCKFILES.includes(basename(path)),
+                                )
+                                .map((change) => change.path)
+                    let found = await stamps(env, dir, judged, mine)
+                    // The baseline's start saw what its build wrote, so this copy needs it too.
+                    const built =
+                        mine.length > 0 || (opening && how === 'agent')
+                    const build = built ? await buildStep() : null
+                    if (build) await prove(proofCtx, build, judged, timeout)
+                    if (proves) {
+                        after = await prove(proofCtx, command, judged, timeout)
+                        for (
+                            let repairs = 0;
+                            repairs < 3 && !after.ok && !after.timedOut;
+                            repairs++
+                        ) {
+                            const repair = await tryRepairs(
+                                env,
+                                after.output,
+                                dir,
+                                tree,
+                            )
+                            if (!repair) break
+                            extraPaths.push(...repair.files)
+                            add({
+                                name: `repair:${repair.rule}`,
+                                ok: true,
+                                detail: repair.detail,
+                                durationMs: 0,
+                            })
+                            tree = repair.tree
+                            if (!(await clean())) break
+                            found = await stamps(env, dir, judged, mine)
+                            after = await prove(
+                                proofCtx,
+                                command,
+                                judged,
+                                timeout,
+                            )
+                        }
+                        diff = await computeDiff(env, dir, base, tree)
+                    }
+                    if (uninstalled) break
+                    const now = await stamps(env, dir, judged, mine)
+                    const rewritten = mine.filter((_, i) => found[i] !== now[i])
+                    if (rewritten.length === 0) break
+                    addMade(dir, rewritten)
+                    diff = await stage()
+                }
+            const left = await leftOut(env, dir, tree)
+            if (left.length > 0)
+                add({
+                    name: 'left-out',
+                    ok: true,
+                    level: 'not-run',
+                    detail: left.toSorted().slice(0, 40).join(', '),
+                    durationMs: 0,
+                })
             diffSummary = diff.summary
             checkPause()
             await layStill(env, dir, tree)
@@ -1095,7 +1182,21 @@ async function runLocked(
                 scanAfter: () => scanClone(ctx, detectors, app, still),
                 add,
                 lockfile,
-                ...(opening ? { opens: () => opening.check(page) } : {}),
+                install: uninstalled,
+                ...(opening ?
+                    {
+                        opens: async () => {
+                            await layTree(
+                                env,
+                                dir,
+                                tree,
+                                'keep-ignored',
+                                judged,
+                            )
+                            return await opening.check(page, judged)
+                        },
+                    }
+                :   {}),
             })
             checkPause()
             if (green && (await bugIsGone())) return diff
@@ -1113,7 +1214,9 @@ async function runLocked(
                     ...red.map((p) => `${gateWords(p.name)}: ${p.detail}`),
                     ...(failed ? [tail(failed.output, 60)] : []),
                 ].join('\n\n'),
-                broken: failed !== null && !failed.timedOut,
+                broken:
+                    uninstalled !== null
+                    || (failed !== null && !failed.timedOut),
             }
         }
         const mayReturn = (problem: Problem): boolean =>
@@ -1156,7 +1259,9 @@ async function runLocked(
                 0,
                 proofs.length,
                 ...proofs.filter(
-                    (p) => p.ok && !/^(gate:|reinstall$|agent$)/.test(p.name),
+                    (p) =>
+                        p.ok
+                        && !/^(gate:|left-out$|reinstall$|agent$)/.test(p.name),
                 ),
             )
             add({
@@ -1221,7 +1326,6 @@ async function runLocked(
             id: finding.id,
             dir,
             base,
-            branch,
             paths: diff.changes.map((change) => change.path),
             opening,
         })
@@ -1382,6 +1486,8 @@ async function runLocked(
                 { ending: error.ending }
             :   {}),
         })
+    } finally {
+        if (dir) discard(cleanOf(dir))
     }
 }
 

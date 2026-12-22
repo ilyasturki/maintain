@@ -3,13 +3,14 @@ import {
     chmodSync,
     existsSync,
     mkdirSync,
+    readFileSync,
     rmSync,
     writeFileSync,
 } from 'node:fs'
-import { join } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import type { ExecResult } from '../core/ctx.ts'
 import { safeGit } from '../core/git.ts'
-import { outputPatterns } from '../core/outputs.ts'
+import { INSTALLED } from '../core/outputs.ts'
 import { FixError, type FixEnv } from './env.ts'
 import { git, gitOut, stillOf, vaultOf } from './git.ts'
 import { cloneCtx, sandboxActive, sandboxRefusal } from './sandbox.ts'
@@ -24,18 +25,43 @@ mkdir -p "$G/objects/info" "$G/refs" "$G/info"
 printf '%s\\n' "$VAULT/objects" > "$G/objects/info/alternates"
 cp "$VAULT/config" "$G/config"
 cp "$VAULT/info/exclude" "$G/info/exclude"
+if [ -f "$VAULT/info/made" ]; then cat "$VAULT/info/made" >> "$G/info/exclude"; fi
 echo 'ref: refs/heads/none' > "$G/HEAD"
 export GIT_DIR="$G" GIT_WORK_TREE="$PWD"
 git config core.symlinks true
 `
 
+// The files after the base are the AI's own: what an install wrote beside them never hides them.
 const TAKE = `${OPEN}
-git read-tree "$1"
+B=$1
+shift
+git read-tree "$B"
 git update-index -q --refresh > /dev/null || true
 git add -A > /dev/null
+cp "$VAULT/info/exclude" "$G/info/exclude"
+for F do
+    if { [ -f "$F" ] || [ -L "$F" ]; } && ! git check-ignore -q --no-index -- "$F"; then
+        git add -f -- ":(literal)$F" > /dev/null 2>&1 || true
+    fi
+done
 T=$(git write-tree)
 echo "$T"
-printf '%s\\n^%s\\n' "$T" "$1" | git pack-objects -q --revs --stdout | base64 | head -c 600000000
+printf '%s\\n^%s\\n' "$T" "$B" | git pack-objects -q --revs --stdout | base64 | head -c 600000000
+`
+
+const UNTRACKED = `${OPEN}
+git read-tree "$1"
+git ls-files --others --directory --no-empty-directory -z
+`
+
+const LEFT_OUT = `${OPEN}
+git read-tree "$1"
+git ls-files --others --ignored --exclude-standard --directory --no-empty-directory -z
+`
+
+const STAMPS = `for F do
+    stat -c '%i %z' -- "$F" 2> /dev/null || echo gone
+done
 `
 
 const LAY = `${OPEN}
@@ -69,11 +95,12 @@ async function inside(
     script: string,
     args: string[],
     writes: boolean,
+    at = dir,
 ): Promise<ExecResult> {
     const sandbox = await sandboxActive(env)
     const vault = vaultOf(dir)
-    mkdirSync(dir, { recursive: true })
-    chmodSync(dir, 0o755)
+    mkdirSync(at, { recursive: true })
+    chmodSync(at, 0o755)
     // Work cut short is still taken out: only the app's own commands stop with the signal.
     const { signal: _, ...steady } = env
     return await cloneCtx(steady, {
@@ -81,8 +108,9 @@ async function inside(
         sandbox,
         scratch: `${vault}.scratch`,
         handling: writes ? 'write' : 'read',
+        copyOf: dir,
     }).exec('sh', ['-c', script, 'sh', ...args], {
-        cwd: dir,
+        cwd: at,
         env: {
             VAULT: vault,
             KEEP: sandbox ? '' : vault,
@@ -208,7 +236,7 @@ export async function takeTree(
     const refusal = await sandboxRefusal(env)
     if (refusal) throw new FixError(refusal)
     const from = await treeOf(env, dir, base)
-    const run = await inside(env, dir, TAKE, [from], false)
+    const run = await inside(env, dir, TAKE, [from, ...authored(dir)], false)
     if (run.code !== 0) throw failed('the change cannot be taken', run)
     const cut = run.stdout.indexOf('\n')
     const tree = run.stdout.slice(0, cut)
@@ -259,23 +287,82 @@ export async function layStill(
     return still
 }
 
-// What installing or building writes there is never part of a change, with or without a .gitignore.
-async function excludeOutputs(
+const madeFile = (dir: string): string => join(vaultOf(dir), 'info', 'made')
+const authoredFile = (dir: string): string =>
+    join(vaultOf(dir), 'info', 'authored')
+
+const read = (file: string): string =>
+    existsSync(file) ? readFileSync(file, 'utf8') : ''
+
+const authored = (dir: string): string[] =>
+    read(authoredFile(dir)).split('\0').filter(Boolean)
+
+export function addAuthored(dir: string, paths: readonly string[]): void {
+    const own = paths
+        .map((path) => relative(dir, resolve(dir, path)))
+        .filter((path) => path !== '' && !path.startsWith('..'))
+    if (own.length === 0) return
+    const all = new Set([...authored(dir), ...own])
+    writeFileSync(authoredFile(dir), [...all].join('\0'))
+}
+
+export const isAuthored = (dir: string, path: string): boolean =>
+    authored(dir).includes(path)
+
+// What an install or a build wrote is never part of a change.
+export function addMade(dir: string, paths: readonly string[]): void {
+    const lines = paths
+        .filter((path) => !path.includes('\n'))
+        .map(
+            (path) =>
+                `/${path.replace(/[\\*?[\]]/g, '\\$&').replace(/ $/, '\\ ')}`,
+        )
+    const all = new Set([...read(madeFile(dir)).split('\n'), ...lines])
+    all.delete('')
+    writeFileSync(madeFile(dir), [...all, ''].join('\n'))
+}
+
+export function forgetOutputs(dir: string): void {
+    rmSync(madeFile(dir), { force: true })
+    rmSync(authoredFile(dir), { force: true })
+}
+
+async function listed(
     env: FixEnv,
     dir: string,
-    tree: string,
-): Promise<void> {
-    const listed = await gitOut(env, dir, [
-        'ls-tree',
-        '-r',
-        '-z',
-        '--name-only',
-        tree,
-    ])
-    writeFileSync(
-        join(vaultOf(dir), 'info', 'exclude'),
-        `${outputPatterns(listed.split('\0').filter(Boolean)).join('\n')}\n`,
-    )
+    script: string,
+    ref: string,
+    at = dir,
+): Promise<string[]> {
+    const tree = await treeOf(env, dir, ref)
+    const run = await inside(env, dir, script, [tree], false, at)
+    if (run.code !== 0) throw failed('the app cannot be read', run)
+    return run.stdout.split('\0').filter(Boolean)
+}
+
+export const observeMade = async (
+    env: FixEnv,
+    dir: string,
+    ref: string,
+): Promise<void> => addMade(dir, await listed(env, dir, UNTRACKED, ref))
+
+export const leftOut = (
+    env: FixEnv,
+    dir: string,
+    ref: string,
+): Promise<string[]> => listed(env, dir, LEFT_OUT, ref)
+
+// One line per file, changed by any write to it.
+export async function stamps(
+    env: FixEnv,
+    dir: string,
+    at: string,
+    files: string[],
+): Promise<string[]> {
+    if (files.length === 0) return []
+    const run = await inside(env, dir, STAMPS, files, false, at)
+    if (run.code !== 0) throw failed('the app cannot be read', run)
+    return run.stdout.trimEnd().split('\n')
 }
 
 export async function layTree(
@@ -283,11 +370,15 @@ export async function layTree(
     dir: string,
     ref: string,
     how: 'all' | 'keep-ignored',
+    at = dir,
 ): Promise<void> {
     await layStill(env, dir, ref)
     const tree = await treeOf(env, dir, ref)
-    await excludeOutputs(env, dir, tree)
-    const run = await inside(env, dir, LAY, [tree, how], true)
+    writeFileSync(
+        join(vaultOf(dir), 'info', 'exclude'),
+        `${INSTALLED.join('\n')}\n`,
+    )
+    const run = await inside(env, dir, LAY, [tree, how], true, at)
     if (run.code !== 0) throw failed('the app cannot be laid out', run)
 }
 

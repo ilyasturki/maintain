@@ -133,6 +133,8 @@ export async function look(
         settings?: Settings
         // Code the AI wrote runs with the owner's settings: it reaches no network, and writes to a copy.
         closed?: boolean
+        // The folder whose history serves `dir`, when `dir` is a copy.
+        of?: string
     },
 ): Promise<Look> {
     const { start, page, settings = {} } = options
@@ -161,7 +163,7 @@ export async function look(
         scratch,
         ...(browser ? { programs: [browser] } : {}),
         ...(outside ? { outside } : {}),
-        ...(closed ? { copyOf: options.dir } : {}),
+        ...(closed || options.of ? { copyOf: options.of ?? options.dir } : {}),
     })
     const result = await ctx
         .exec(
@@ -237,6 +239,7 @@ export type Opening = {
     page: string
     check(
         page: string,
+        at?: string,
     ): Promise<(Omit<Proof, 'name'> & { name?: string }) | null>
 }
 
@@ -247,11 +250,18 @@ export async function openingOf(
     mustOpen = false,
 ): Promise<Opening> {
     const settings = settingsOf(env.home, app.id)
-    const see = async (page: string): Promise<Look | null> => {
+    const see = async (page: string, at = dir): Promise<Look | null> => {
         const start = await startOf(env.ctx, stillOf(dir), app.stacks)
         return (
             start
-            && (await look(env, { dir, start, page, settings, closed: true }))
+            && (await look(env, {
+                dir: at,
+                of: dir,
+                start,
+                page,
+                settings,
+                closed: true,
+            }))
         )
     }
     const before = await see('/')
@@ -260,12 +270,12 @@ export async function openingOf(
         before,
         after: null,
         page: '/',
-        async check(page) {
+        async check(page, at) {
             const started = env.ctx.now().getTime()
-            let after = await see(page)
+            let after = await see(page, at)
             if (after && !after.opens && page !== '/') {
                 page = '/'
-                after = await see(page)
+                after = await see(page, at)
             }
             Object.assign(opening, { after, page })
             const durationMs = env.ctx.now().getTime() - started

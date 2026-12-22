@@ -55,6 +55,7 @@ function toolsFor(
     dir: string,
     deadline: number,
     onPlan?: (sentence: string) => void,
+    onWrite?: (path: string) => void,
 ) {
     const left = (): number => Math.max(1000, deadline - ctx.now().getTime())
     const inside = (
@@ -90,6 +91,7 @@ function toolsFor(
             content,
         )
         if (code !== 0) throw new Error(stderr.trim() || `cannot write ${path}`)
+        onWrite?.(path)
     }
     const file = { type: 'string', description: 'path, from the root' }
     const tools: Record<string, Tool> = {
@@ -262,6 +264,7 @@ export function openHands(
         scratch?: string
         timeoutMs: number
         onPlan?: (sentence: string) => void
+        onWrite?: (path: string) => void
     },
 ): OpenHands {
     const ctx = cloneCtx(env, {
@@ -274,6 +277,7 @@ export function openHands(
         options.dir,
         env.ctx.now().getTime() + options.timeoutMs,
         options.onPlan,
+        options.onWrite,
     )
     const key = randomBytes(32).toString('hex')
     const expected = digest(`Bearer ${key}`)

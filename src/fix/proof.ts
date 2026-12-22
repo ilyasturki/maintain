@@ -128,6 +128,28 @@ const PYTEST = [
     'if [ -x .venv/bin/python ]; then exec .venv/bin/python -m pytest; else exec pytest; fi',
 ]
 
+export async function buildCommand(
+    ctx: Ctx,
+    dir: string,
+    stacks: readonly string[] = [],
+): Promise<ProofCommand | null> {
+    const folder = await appFolder(ctx, dir)
+    const root = join(dir, folder)
+    let pkg: Pkg = {}
+    try {
+        pkg = JSON.parse(
+            (await ctx.readFile(join(root, 'package.json'))) ?? '{}',
+        ) as Pkg
+    } catch {}
+    if (!pkg.scripts?.build) return null
+    const run = (await usesBun(ctx, root, stacks)) ? 'bun' : 'npm'
+    return {
+        argv: inFolder(folder, [run, 'run', 'build']),
+        source: 'detected',
+        strength: 'weak',
+    }
+}
+
 export async function detectProof(
     ctx: Ctx,
     dir: string,

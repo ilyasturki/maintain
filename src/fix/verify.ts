@@ -24,6 +24,7 @@ import type { LockfileCheck } from './reinstall.ts'
 
 export const GATE_WORDS: Record<string, string> = {
     'gate:paths': 'it changed files it may not touch',
+    'gate:install': 'the app no longer installs after the change',
     'gate:tests-kept': 'it removed or skipped tests',
     'gate:no-secret': 'it would have committed a secret',
     'gate:proof': "the app's own checks fail after the change",
@@ -59,6 +60,7 @@ export type GateInput = {
     scanAfter: () => Promise<ScanResult>
     add: (proof: Proof) => Proof
     lockfile?: LockfileCheck | null
+    install?: Proof | null
     opens?: () => Promise<(Omit<Proof, 'name'> & { name?: string }) | null>
 }
 
@@ -150,6 +152,7 @@ export async function runGates(input: GateInput): Promise<boolean> {
                 }),
             ]
         :   []),
+        ...(input.install ? [record(input.install)] : []),
         ...(input.agentTouched ?
             [record(await gateTestIntegrity(env, dir, base, diff, finding))]
         :   []),
