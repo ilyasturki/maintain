@@ -1,5 +1,5 @@
 import { isPackageName, isVersion } from '../../core/names.ts'
-import { join } from 'node:path'
+import { join, normalize } from 'node:path'
 import type { Ctx } from '../../core/ctx.ts'
 import type { Detector } from '../../core/detector.ts'
 import type { RawFinding } from '../../core/finding.ts'
@@ -49,6 +49,21 @@ const LOCKFILES = new Set([
     'uv.lock',
     'requirements.txt',
 ])
+
+const REQUIREMENTS = 'requirements.txt'
+
+const OSV_ARGS = [
+    'scan',
+    'source',
+    '--no-call-analysis=all',
+    '--format',
+    'json',
+]
+
+const SCAN_COPY = `copy=$(mktemp -d) || exit 2
+trap 'find "$copy" -delete' EXIT
+cat > "$copy/${REQUIREMENTS}"
+osv-scanner "$@" -L ":$copy/${REQUIREMENTS}"`
 
 type OsvVuln = {
     id: string
@@ -177,6 +192,77 @@ export function parseOsv(
         ])
     }
     return byLockfile
+}
+
+// osv-scanner opens any file of the computer that a requirements.txt includes, and sends its words out as names.
+export async function ownRequirements(
+    ctx: Ctx,
+    app: App,
+    file: string,
+    tracked: string[],
+    seen = new Set<string>(),
+): Promise<string[]> {
+    if (seen.has(file) || !tracked.includes(file)) return []
+    seen.add(file)
+    const text = (await ctx.readFile(join(app.path, file))) ?? ''
+    const kept: string[] = []
+    for (const raw of text.split('\n')) {
+        const line = raw.trim().replace(/\\$/, '')
+        const other = /^(?:-r|--requirement)[\s=]*(\S+)/.exec(line)?.[1]
+        if (other)
+            kept.push(
+                ...(await ownRequirements(
+                    ctx,
+                    app,
+                    normalize(inRepo(dirOf(file), other)),
+                    tracked,
+                    seen,
+                )),
+            )
+        else if (/^[a-z0-9][\w.-]*\s*(\[[^\]]*\]\s*)?[=<>~!]=?/i.test(line))
+            kept.push(line)
+    }
+    return kept
+}
+
+async function scanLockfiles(
+    ctx: Ctx,
+    app: App,
+    lockfiles: string[],
+    tracked: string[],
+): Promise<Map<string, OsvPackage[]>> {
+    const read = async (
+        tool: string,
+        args: string[],
+        input?: string,
+    ): Promise<Map<string, OsvPackage[]>> => {
+        const scanned = await run(ctx, tool, args, app.path, { input })
+        if (scanned.code !== 0 && scanned.code !== 1)
+            throw new Error(osvFailure(scanned.code ?? -1, scanned.stderr))
+        return parseOsv(scanned.stdout, app.path)
+    }
+    const plain = lockfiles.filter((path) => basename(path) !== REQUIREMENTS)
+    const found =
+        plain.length > 0 ?
+            await read('osv-scanner', [
+                ...OSV_ARGS,
+                ...plain.flatMap((path) => ['-L', `:${path}`]),
+            ])
+        :   new Map<string, OsvPackage[]>()
+    if (plain.length === 0)
+        await run(ctx, 'osv-scanner', ['--version'], app.path)
+    for (const path of lockfiles) {
+        if (plain.includes(path)) continue
+        const lines = await ownRequirements(ctx, app, path, tracked)
+        if (lines.length === 0) continue
+        const copy = await read(
+            'sh',
+            ['-c', SCAN_COPY, 'sh', ...OSV_ARGS],
+            `${lines.join('\n')}\n`,
+        )
+        found.set(path, [...copy.values()].flat())
+    }
+    return found
 }
 
 async function readGraph(
@@ -714,12 +800,15 @@ export const vuln: Detector = {
     async run(app, ctx) {
         const config = await securityConfig(ctx, app)
         const tracked = await trackedFiles(ctx, app)
-        const lockfiles = tracked.filter(
-            (path) =>
+        const lockfiles: string[] = []
+        for (const path of tracked)
+            if (
                 LOCKFILES.has(basename(path))
                 && !path.split('/').includes('node_modules')
-                && !isAllowed(path, config.allow),
-        )
+                && !isAllowed(path, config.allow)
+                && (await ctx.readFile(join(app.path, path))) !== null
+            )
+                lockfiles.push(path)
         if (lockfiles.length === 0) {
             // So that a computer with no scanner is said even before there is a lockfile.
             if (tracked.some((path) => MANIFESTS.has(basename(path))))
@@ -727,22 +816,7 @@ export const vuln: Detector = {
             return []
         }
 
-        const scanned = await run(
-            ctx,
-            'osv-scanner',
-            [
-                'scan',
-                'source',
-                '--no-call-analysis=all',
-                '--format',
-                'json',
-                ...lockfiles.flatMap((path) => ['-L', path]),
-            ],
-            app.path,
-        )
-        if (scanned.code !== 0 && scanned.code !== 1)
-            throw new Error(osvFailure(scanned.code ?? -1, scanned.stderr))
-        const byLockfile = parseOsv(scanned.stdout, app.path)
+        const byLockfile = await scanLockfiles(ctx, app, lockfiles, tracked)
 
         const cves = [...byLockfile.values()]
             .flat()

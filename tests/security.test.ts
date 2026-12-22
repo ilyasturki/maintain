@@ -1,8 +1,13 @@
 import { expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fakeCtx, realCtx, type FakeCtx } from '../src/core/ctx.ts'
 import { openDb } from '../src/core/db.ts'
 import type { Detector } from '../src/core/detector.ts'
+import { discard } from '../src/core/discard.ts'
 import { ConfigError } from '../src/core/errors.ts'
+import { keepInside } from '../src/core/inside.ts'
 import { addApp, type App } from '../src/core/registry.ts'
 import { scan } from '../src/core/scan.ts'
 import { historySecret, secret } from '../src/detectors/security/gitleaks.ts'
@@ -12,7 +17,7 @@ import {
     sensitiveKind,
 } from '../src/detectors/security/secret-file.ts'
 import { compareVersions } from '../src/core/semver.ts'
-import { vuln } from '../src/detectors/security/vuln.ts'
+import { ownRequirements, vuln } from '../src/detectors/security/vuln.ts'
 import { workflowRisk } from '../src/detectors/security/workflow-risk.ts'
 import { makeRepo } from './kit.ts'
 
@@ -34,7 +39,7 @@ const app: App = {
 
 const LS = 'git ls-files -z'
 const OSV =
-    'osv-scanner scan source --no-call-analysis=all --format json -L package-lock.json'
+    'osv-scanner scan source --no-call-analysis=all --format json -L :package-lock.json'
 const GITLEAKS =
     'gitleaks dir . --report-format json --report-path - --redact --no-banner --exit-code 0'
 const GITLEAKS_GIT = GITLEAKS.replace('dir', 'git')
@@ -57,6 +62,7 @@ async function vulnCtx(
         app.path,
     )
     return fakeCtx({
+        files: { [`${app.path}/package-lock.json`]: 'unread' },
         exec: {
             [LS]: names('package-lock.json', 'src/a.ts'),
             [OSV]: { code: 1, stdout: osv },
@@ -135,6 +141,7 @@ async function scanned(detector: Detector, ctx: FakeCtx) {
     const repo = makeRepo({ files: { 'package.json': '{}' } })
     const db = openDb(':memory:')
     const { app: real } = await addApp(db, realCtx(), repo.path)
+    ctx.files[`${real.path}/package-lock.json`] = 'unread'
     const run = () => scan(db, ctx, [real], { detectors: [detector] })
     return { db, run, cleanup: repo.cleanup }
 }
@@ -206,6 +213,8 @@ test('vuln: a crash or a bad output is a failed run, a missing binary a skipped 
     }
 
     const ctx = await vulnCtx()
+    for (const { path } of apps(db))
+        ctx.files[`${path}/package-lock.json`] = 'unread'
     const failing = {
         ...ctx,
         exec: async (cmd: string, args: readonly string[]) =>
@@ -220,6 +229,55 @@ test('vuln: a crash or a bad output is a failed run, a missing binary a skipped 
     expect(runs[0]?.error).toContain('osv-scanner exit 2')
     expect(snapshot(db).findings).toEqual(before.findings)
     cleanup()
+})
+
+test('vuln: only the requirements written in the app reach the scanner', async () => {
+    const files = {
+        'requirements.txt': [
+            '-r deps/base.txt',
+            '-r ../../home/owner/.token',
+            '--requirement=/home/owner/.token',
+            '-c ../../home/owner/.token',
+            'flask==1.0 \\',
+            '    --hash=sha256:abc',
+            'a_token_alone_on_its_line',
+            'other @ file:///home/owner/.token',
+        ].join('\r\n'),
+        'deps/base.txt': '-r ../requirements.txt\nurllib3[socks] >= 1.2\n',
+    }
+    const ctx = fakeCtx({
+        files: {
+            ...Object.fromEntries(
+                Object.entries(files).map(([name, text]) => [
+                    `${app.path}/${name}`,
+                    text,
+                ]),
+            ),
+            '/home/owner/.token': 'secret==1.0\n',
+        },
+    })
+    expect(
+        await ownRequirements(ctx, app, 'requirements.txt', Object.keys(files)),
+    ).toEqual(['urllib3[socks] >= 1.2', 'flask==1.0 '])
+})
+
+test('vuln: a lockfile that links out of the app is not scanned', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'TEST-links-'))
+    writeFileSync(join(root, 'other.json'), '{}')
+    mkdirSync(join(root, 'app'))
+    symlinkSync('../other.json', join(root, 'app/package-lock.json'))
+    const linked = { ...app, path: join(root, 'app') }
+    const ctx = {
+        ...fakeCtx({
+            exec: {
+                [LS]: names('package-lock.json'),
+                'osv-scanner --version': {},
+            },
+        }),
+        readFile: realCtx().readFile,
+    }
+    expect(await vuln.run(linked, keepInside(ctx, linked.path))).toEqual([])
+    discard(root)
 })
 
 function apps(db: ReturnType<typeof openDb>): App[] {

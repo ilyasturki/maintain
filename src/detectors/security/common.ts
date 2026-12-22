@@ -60,9 +60,13 @@ export async function run(
     tool: string,
     args: string[],
     cwd: string,
-    timeoutMs = 300_000,
+    options: { timeoutMs?: number; input?: string } = {},
 ) {
-    const result = await ctx.exec(tool, args, { cwd, timeoutMs })
+    const result = await ctx.exec(tool, args, {
+        cwd,
+        timeoutMs: 300_000,
+        ...options,
+    })
     if (result.missing) throw new Error(notInstalled(tool))
     if (result.timedOut) throw new Error(`${tool} timed out`)
     return result
