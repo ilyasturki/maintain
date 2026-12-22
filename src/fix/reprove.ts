@@ -2,9 +2,10 @@ import type { Attempt, Proof } from '../core/attempts.ts'
 import type { Finding } from '../core/finding.ts'
 import { loadConfigs, resolveFixLimits } from '../core/policy.ts'
 import type { App } from '../core/registry.ts'
-import type { FixEnv } from './env.ts'
+import { FixError, type FixEnv } from './env.ts'
 import { computeDiff, scanClone } from './gates.ts'
-import { git, gitOut } from './git.ts'
+import { checkTree, layTree } from './folder.ts'
+import { gitOut, stillOf } from './git.ts'
 import {
     type ProofRun,
     detectProof,
@@ -49,21 +50,19 @@ export async function reprove(
     const network = how === 'recipe' && finding.recipe?.network === true
     const proofCtx = cloneCtx(env, { network, sandbox })
     const installCtx = cloneCtx(env, { network: true, sandbox })
-    const checkout = async (ref: string): Promise<void> => {
-        await git(env, dir, ['reset', '--hard', '-q'])
-        await git(env, dir, ['clean', '-fdxq'])
-        await gitOut(env, dir, ['checkout', '-q', '--detach', ref])
-    }
+    const still = stillOf(dir)
+    const install = () =>
+        installDependencies(installCtx, dir, timeout, app.stacks, still)
     try {
-        await checkout(base)
+        await layTree(env, dir, base, 'all')
         const command = await detectProof(
             ctx,
-            dir,
+            still,
             repo.verify,
             app.stacks,
             proofFocus(finding),
         )
-        await installDependencies(installCtx, dir, timeout, app.stacks)
+        await install()
         let baseline: ProofRun | null = null
         if (command.strength !== 'none') {
             baseline = await runProof(proofCtx, command, dir, timeout)
@@ -79,12 +78,12 @@ export async function reprove(
                 await openingOf(env, app, dir)
             :   null
         const detectors = await detectorsFor(env, finding)
-        const before = await scanClone(ctx, detectors, app, dir)
-        await checkout(branch)
-        await installDependencies(installCtx, dir, timeout, app.stacks)
-        await gitOut(env, dir, ['reset', '--soft', base])
-        await gitOut(env, dir, ['add', '-A'])
-        const diff = await computeDiff(env, dir, base)
+        const before = await scanClone(ctx, detectors, app, still)
+        const tree = await gitOut(env, dir, ['rev-parse', `${branch}^{tree}`])
+        await checkTree(env, dir, base, tree)
+        await layTree(env, dir, tree, 'all')
+        await install()
+        const diff = await computeDiff(env, dir, base, tree)
         const after =
             command.strength === 'none' ?
                 null
@@ -107,7 +106,7 @@ export async function reprove(
             baseline,
             after,
             before,
-            scanAfter: () => scanClone(ctx, detectors, app, dir),
+            scanAfter: () => scanClone(ctx, detectors, app, still),
             ...(opening ? { opens: () => opening.check('/') } : {}),
             add: (proof) => {
                 proofs.push(proof)
@@ -125,10 +124,9 @@ export async function reprove(
                 :   red.map((p) => `${p.name}: ${p.detail}`).join('; '),
             proofs,
         }
-    } finally {
-        await git(env, dir, ['reset', '--hard', '-q'])
-        await git(env, dir, ['clean', '-fdxq'])
-        await git(env, dir, ['checkout', '-q', '--detach'])
+    } catch (error) {
+        if (!(error instanceof FixError)) throw error
+        return { ok: false, reason: error.message, proofs }
     }
 }
 
@@ -150,18 +148,22 @@ export async function breaksWithout(
     const proofCtx = cloneCtx(env, { network: false, sandbox })
     const installCtx = cloneCtx(env, { network: true, sandbox })
     const check = async (ref: string): Promise<ProofRun | null> => {
-        await git(env, dir, ['reset', '--hard', '-q'])
-        await git(env, dir, ['clean', '-fdxq'])
-        await gitOut(env, dir, ['checkout', '-q', '--detach', ref])
+        await layTree(env, dir, ref, 'all')
         const command = await detectProof(
             ctx,
-            dir,
+            stillOf(dir),
             repo.verify,
             app.stacks,
             proofFocus(finding),
         )
         if (command.strength === 'none') return null
-        await installDependencies(installCtx, dir, timeout, app.stacks)
+        await installDependencies(
+            installCtx,
+            dir,
+            timeout,
+            app.stacks,
+            stillOf(dir),
+        )
         return await runProof(proofCtx, command, dir, timeout)
     }
     const without = await check(branch)

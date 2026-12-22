@@ -1,13 +1,21 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import {
+    existsSync,
+    mkdirSync,
+    renameSync,
+    rmSync,
+    writeFileSync,
+} from 'node:fs'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { isCopy, refreshCopy } from '../core/copies.ts'
+import type { ExecResult } from '../core/ctx.ts'
 import type { Finding } from '../core/finding.ts'
+import { safeGit } from '../core/git.ts'
 import { outputPatterns } from '../core/outputs.ts'
 import type { App } from '../core/registry.ts'
 import { ENDINGS } from './endings.ts'
 import { FixError, type FixEnv } from './env.ts'
-import { git, gitOut, readOwnerOut } from './git.ts'
-import { snapshotConfig } from './gitconfig.ts'
+import { layTree } from './folder.ts'
+import { git, gitOut, readOwnerOut, stillOf, vaultOf } from './git.ts'
 
 export function targetApp(app: App, finding: Finding): App {
     if (finding.detector !== 'ci/update-branch-red') return app
@@ -16,8 +24,6 @@ export function targetApp(app: App, finding: Finding): App {
             { ...app, defaultBranch: branch }
         :   app
 }
-
-const INSTALLED = 'node_modules/\n.venv/\n__pycache__/\n.pytest_cache/\n'
 
 export const SAVED_BRANCH = 'maintain/saved'
 
@@ -103,15 +109,56 @@ async function withSaved(env: FixEnv, app: App, dir: string): Promise<string> {
     return commit.stdout.trim()
 }
 
-// What installing or building writes there is never part of a change, with or without a .gitignore.
-async function excludeOutputs(env: FixEnv, dir: string): Promise<void> {
-    const tracked = (await gitOut(env, dir, ['ls-files', '-z'])).split('\0')
-    mkdirSync(join(dir, '.git', 'info'), { recursive: true })
+// Its own place, made and fed by the tool alone: a sign-in the owner's address may hold is never written there.
+async function openVault(env: FixEnv, app: App, dir: string): Promise<void> {
+    const vault = vaultOf(dir)
+    if (existsSync(join(vault, 'config'))) return
+    for (const old of [dir, stillOf(dir), vault])
+        rmSync(old, { recursive: true, force: true })
+    const making = `${vault}.new`
+    rmSync(making, { recursive: true, force: true })
+    mkdirSync(dirname(vault), { recursive: true })
+    const format = await readOwnerOut(env, app.path, [
+        'rev-parse',
+        '--show-object-format',
+    ])
+    const made = await safeGit(env.ctx, dirname(vault), [
+        'init',
+        '-q',
+        '--bare',
+        '--template=',
+        `--object-format=${format ?? 'sha1'}`,
+        '-b',
+        'none',
+        making,
+    ])
+    if (made.code !== 0)
+        throw new FixError(`git init failed: ${made.stderr.trim()}`)
+    // The app's own git, in its folder, reads this one through `.git`.
+    for (const [key, value] of [
+        ['core.bare', 'false'],
+        ['core.logAllRefUpdates', 'false'],
+        ['gc.auto', '0'],
+    ] as const)
+        await safeGit(env.ctx, making, ['config', key, value])
+    mkdirSync(join(making, 'info'), { recursive: true })
     writeFileSync(
-        join(dir, '.git', 'info', 'exclude'),
-        `${outputPatterns(tracked.filter(Boolean)).join('\n')}\n`,
+        join(making, 'info', 'exclude'),
+        `${outputPatterns([]).join('\n')}\n`,
     )
+    renameSync(making, vault)
 }
+
+const FETCH = [
+    'fetch',
+    '-q',
+    '--prune',
+    '--no-write-fetch-head',
+    '--no-recurse-submodules',
+    '--update-shallow',
+    '--update-head-ok',
+    '--',
+]
 
 export async function syncClone(
     env: FixEnv,
@@ -119,26 +166,18 @@ export async function syncClone(
     dir = workDir(env, app),
 ): Promise<{ dir: string; baseRef: string }> {
     if (isCopy(env.home, app.path)) await refreshCopy(env.ctx, app)
-    if (!existsSync(join(dir, '.git'))) {
-        mkdirSync(dirname(dir), { recursive: true })
-        await gitOut(env, dirname(dir), ['clone', '-q', '--', app.path, dir])
-        snapshotConfig(dir)
-    } else {
-        await gitOut(env, dir, ['fetch', '-q', '--prune', 'origin'])
-    }
+    await openVault(env, app, dir)
+    await gitOut(env, dir, [
+        ...FETCH,
+        app.path,
+        '+refs/heads/*:refs/remotes/origin/*',
+    ])
     const url = await remoteUrl(env, app)
-    const have = await git(env, dir, ['remote', 'get-url', 'upstream'])
     if (url) {
-        if (have.code !== 0)
-            await gitOut(env, dir, ['remote', 'add', 'upstream', url])
-        else if (have.stdout.trim() !== url)
-            await gitOut(env, dir, ['remote', 'set-url', 'upstream', url])
-        snapshotConfig(dir)
         const fetched = await git(env, dir, [
-            'fetch',
-            '-q',
-            '--prune',
-            'upstream',
+            ...FETCH,
+            url,
+            '+refs/heads/*:refs/remotes/upstream/*',
         ])
         if (fetched.code !== 0)
             throw new FixError(
@@ -146,19 +185,60 @@ export async function syncClone(
                 ENDINGS.unreachable,
             )
         const online = `upstream/${app.defaultBranch}`
-        if (await commitOf(env, dir, online)) {
-            await excludeOutputs(env, dir)
-            return { dir, baseRef: online }
-        }
-    } else if (have.code === 0) {
-        await gitOut(env, dir, ['remote', 'remove', 'upstream'])
-        snapshotConfig(dir)
+        if (await commitOf(env, dir, online)) return { dir, baseRef: online }
     }
-    await excludeOutputs(env, dir)
     return { dir, baseRef: await withSaved(env, app, dir) }
 }
 
-export async function prepareClone(
+export async function fetchFrom(
+    env: FixEnv,
+    app: App,
+    dir: string,
+    online: boolean,
+    refs: string[],
+): Promise<boolean> {
+    const from = online ? await remoteUrl(env, app) : app.path
+    return (
+        from !== null
+        && (await git(env, dir, [...FETCH, from, ...refs])).code === 0
+    )
+}
+
+// Pushing into a checkout runs its hooks, and `core.hooksPath` may name a folder of the app itself.
+const NO_HOOKS =
+    '--receive-pack=git -c core.hooksPath=/dev/null -c core.fsmonitor=false receive-pack'
+
+export async function push(
+    env: FixEnv,
+    app: App,
+    dir: string,
+    online: boolean,
+    args: string[],
+): Promise<ExecResult> {
+    const to = online ? await remoteUrl(env, app) : app.path
+    if (!to)
+        return {
+            code: 1,
+            stdout: '',
+            stderr: 'the app has no address to send to',
+            timedOut: false,
+        }
+    const [flags, refs] = [
+        args.filter((arg) => arg.startsWith('--')),
+        args.filter((arg) => !arg.startsWith('--')),
+    ]
+    return await git(env, dir, [
+        'push',
+        '-q',
+        ...(isAbsolute(to) && existsSync(join(to, '.git')) ? [NO_HOOKS] : []),
+        ...flags,
+        '--',
+        to,
+        ...refs,
+    ])
+}
+
+export async function startBranch(
     env: FixEnv,
     app: App,
     branch: string,
@@ -169,24 +249,29 @@ export async function prepareClone(
         throw new FixError(
             `the default branch ${baseRef} does not exist in the clone`,
         )
-    await git(env, dir, ['reset', '--hard', '-q'])
-    await git(env, dir, ['clean', '-fdxq'])
-    mkdirSync(join(dir, '.git', 'info'), { recursive: true })
-    writeFileSync(join(dir, '.git', 'info', 'exclude'), INSTALLED)
-    await gitOut(env, dir, ['checkout', '-q', '--detach', base])
     const stale = (
         await gitOut(env, dir, [
             'for-each-ref',
-            '--format=%(refname:short)',
-            'refs/heads/maintain',
+            '--format=%(refname)',
+            'refs/heads',
         ])
     )
         .split('\n')
         .filter(Boolean)
-    for (const name of stale) await git(env, dir, ['branch', '-D', name])
-    await gitOut(env, dir, ['checkout', '-q', '-b', branch, base])
-    await excludeOutputs(env, dir)
+    for (const name of stale) await git(env, dir, ['update-ref', '-d', name])
+    await gitOut(env, dir, ['update-ref', `refs/heads/${branch}`, base])
+    await gitOut(env, dir, ['symbolic-ref', 'HEAD', `refs/heads/${branch}`])
     return { dir, base, baseRef }
+}
+
+export async function prepareClone(
+    env: FixEnv,
+    app: App,
+    branch: string,
+): Promise<Prepared> {
+    const prepared = await startBranch(env, app, branch)
+    await layTree(env, prepared.dir, prepared.base, 'all')
+    return prepared
 }
 
 export async function discardBranch(
@@ -195,8 +280,6 @@ export async function discardBranch(
     branch: string,
     base: string,
 ): Promise<void> {
-    await git(env, dir, ['reset', '--hard', '-q'])
-    await git(env, dir, ['clean', '-fdxq'])
-    await git(env, dir, ['checkout', '-q', '--detach', base])
-    await git(env, dir, ['branch', '-D', branch])
+    await git(env, dir, ['update-ref', '--no-deref', 'HEAD', base])
+    await git(env, dir, ['update-ref', '-d', `refs/heads/${branch}`])
 }

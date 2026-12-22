@@ -7,10 +7,11 @@ import { type App, listApps } from '../core/registry.ts'
 import pkg from '../../package.json' with { type: 'json' }
 import { readDeploys } from '../detectors/prod/deploys.ts'
 import { request } from '../detectors/prod/net.ts'
-import { SAVED_BRANCH, commitOf, contains, syncClone } from './clone.ts'
+import { SAVED_BRANCH, contains, push, syncClone } from './clone.ts'
 import { ENDINGS, type Ending } from './endings.ts'
 import type { FixEnv } from './env.ts'
-import { git, gitOut, readOwner } from './git.ts'
+import { carry, commitTree } from './folder.ts'
+import { gitOut, readOwner } from './git.ts'
 import { checkedOutAt } from './publish.ts'
 import { reprove } from './reprove.ts'
 
@@ -33,10 +34,7 @@ export async function pushHome(
     const free =
         online
         || (await checkedOutAt(env, app.path, app.defaultBranch)) === null
-    const pushed = await git(env, dir, [
-        'push',
-        '-q',
-        online ? 'upstream' : 'origin',
+    const pushed = await push(env, app, dir, online, [
         `${commit}:refs/heads/${free ? app.defaultBranch : SAVED_BRANCH}`,
     ])
     return pushed.code === 0 ?
@@ -62,6 +60,52 @@ export const refusal = (error: string): Ending =>
 
 const ROUNDS = 3
 
+async function moveOnto(
+    env: FixEnv,
+    dir: string,
+    branch: string,
+    base: string,
+): Promise<{ tip: string } | { clash: string }> {
+    const treeOf = (ref: string): Promise<string> =>
+        gitOut(env, dir, ['rev-parse', '--verify', `${ref}^{tree}`])
+    const commits = await gitOut(env, dir, [
+        'rev-list',
+        '--reverse',
+        '--topo-order',
+        '--no-merges',
+        `${base}..${branch}`,
+    ])
+    let tip = base
+    for (const commit of commits.split('\n').filter(Boolean)) {
+        const merged = await carry(env, dir, {
+            from: `${commit}^`,
+            to: commit,
+            onto: tip,
+        })
+        if ('clash' in merged) return merged
+        if (merged.tree === (await treeOf(tip))) continue
+        const [name = '', email = '', date = '', ...message] = (
+            await gitOut(env, dir, [
+                'log',
+                '-1',
+                '--format=%an%n%ae%n%aI%n%B',
+                commit,
+            ])
+        ).split('\n')
+        tip = await commitTree(env, dir, {
+            tree: merged.tree,
+            parents: [tip],
+            message: `${message.join('\n').trim()}\n`,
+            extra: {
+                GIT_AUTHOR_NAME: name,
+                GIT_AUTHOR_EMAIL: email,
+                GIT_AUTHOR_DATE: date,
+            },
+        })
+    }
+    return { tip }
+}
+
 // The clone holds `branch`, proven on `attempt.baseSha`. The app may have moved since.
 export async function deliver(
     env: FixEnv,
@@ -83,23 +127,24 @@ export async function deliver(
                 place: baseRef.startsWith('upstream/') ? 'sent' : 'saved',
             }
         if (!(await contains(env, dir, branch, base))) {
-            await git(env, dir, ['reset', '--hard', '-q'])
-            await gitOut(env, dir, ['checkout', '-q', branch])
-            const rebased = await git(env, dir, ['rebase', '-q', base])
-            if (rebased.code !== 0) {
-                await git(env, dir, ['rebase', '--abort'])
+            const moved = await moveOnto(env, dir, branch, base)
+            if ('clash' in moved)
                 return {
                     ok: false,
-                    reason: `the change conflicts with ${baseRef}: ${(rebased.stderr || rebased.stdout).trim().slice(0, 300)}`,
+                    reason: `the change conflicts with ${baseRef}: ${moved.clash}`,
                     ending: ENDINGS.movedClash,
                 }
-            }
-            if ((await commitOf(env, dir, branch)) === base)
+            if (moved.tip === base)
                 return {
                     ok: false,
                     reason: `${baseRef} already holds this change`,
                     ending: ENDINGS.already,
                 }
+            await gitOut(env, dir, [
+                'update-ref',
+                `refs/heads/${branch}`,
+                moved.tip,
+            ])
             const again = await reprove(env, finding, app, dir, branch, {
                 ...attempt,
                 baseSha: base,

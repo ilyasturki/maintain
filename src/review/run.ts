@@ -13,7 +13,8 @@ import { loadGlobalSettings } from '../daemon/global.ts'
 import { syncClone } from '../fix/clone.ts'
 import { isPaused } from '../fix/eligibility.ts'
 import type { FixEnv } from '../fix/env.ts'
-import { git, gitOut } from '../fix/git.ts'
+import { layStill, layTree } from '../fix/folder.ts'
+import { gitOut, readOwner, stillOf } from '../fix/git.ts'
 import { engineReady } from '../agent/select.ts'
 import { parkedUntil } from '../fix/attempt.ts'
 import { acquireLock } from '../fix/lock.ts'
@@ -171,17 +172,25 @@ function store(
 }
 
 // What the app itself says is broken, for the hunt to start from.
-async function ownErrors(env: FixEnv, app: App, dir: string): Promise<string> {
+async function ownErrors(
+    env: FixEnv,
+    app: App,
+    dir: string,
+    head: string,
+): Promise<string> {
     if (await sandboxRefusal(env)) return ''
     const { repo } = await loadConfigs(env.ctx, app, env.configDir)
     const sandbox = await sandboxActive(env)
     const timeout = 5 * 60_000
-    const command = await detectProof(env.ctx, dir, repo.verify, app.stacks)
+    await layTree(env, dir, head, 'all')
+    const still = stillOf(dir)
+    const command = await detectProof(env.ctx, still, repo.verify, app.stacks)
     await installDependencies(
         cloneCtx(env, { network: true, sandbox }),
         dir,
         timeout,
         app.stacks,
+        still,
     )
     if (command.strength === 'none') return ''
     const run = await runProof(
@@ -190,7 +199,6 @@ async function ownErrors(env: FixEnv, app: App, dir: string): Promise<string> {
         dir,
         timeout,
     )
-    await git(env, dir, ['reset', '--hard', '-q'])
     return run.ok ? '' : (
             `${displayCommand(command.argv)} fails right now:\n${tail(run.output, 30)}`
         )
@@ -200,10 +208,13 @@ async function ownErrors(env: FixEnv, app: App, dir: string): Promise<string> {
 async function checked(
     env: FixEnv,
     dir: string,
+    head: string,
     items: ReviewItem[],
     drops: Drops,
 ): Promise<ReviewItem[]> {
     const kept: ReviewItem[] = []
+    if (items.some((item) => item.check) && (await sandboxActive(env)))
+        await layTree(env, dir, head, 'keep-ignored')
     for (const item of items) {
         const { check, ...bare } = item
         const result = check ? await runCheck(env, dir, check) : 'not-run'
@@ -238,17 +249,20 @@ export async function runReview(
         dry ? null : acquireLock(`${reviewDir(env, app)}.lock`, ctx.now())
     if (!dry && !lock) return refused('another review is running on this app')
     try {
-        const dir = dry ? app.path : reviewDir(env, app)
+        const dir = reviewDir(env, app)
+        const still = dry ? app.path : stillOf(dir)
         const file = PROMPTS[kind]
         let head: string
         let dossier: Dossier
         try {
             if (dry) {
-                head = await gitOut(env, dir, [
+                const own = await readOwner(env, app.path, [
                     'rev-parse',
                     '--verify',
                     'HEAD^{commit}',
                 ])
+                if (own.code !== 0) throw new Error(own.stderr.trim())
+                head = own.stdout.trim()
             } else {
                 const { baseRef } = await syncClone(env, app, dir)
                 head = await gitOut(env, dir, [
@@ -267,18 +281,18 @@ export async function runReview(
                         status: 'unchanged',
                     }
                 }
-                await git(env, dir, ['reset', '--hard', '-q'])
-                await git(env, dir, ['clean', '-fdxq'])
-                await gitOut(env, dir, ['checkout', '-q', '--detach', head])
+                await layStill(env, dir, head)
             }
             const hunting = kind === 'bugs' && !dry
             dossier = await buildDossier(ctx, db, {
                 appId: app.id,
-                dir,
+                dir: still,
                 ref: head,
                 now: ctx.now(),
                 ...(kind === 'bugs' ? { history: true } : {}),
-                ...(hunting ? { errors: await ownErrors(env, app, dir) } : {}),
+                ...(hunting ?
+                    { errors: await ownErrors(env, app, dir, head) }
+                :   {}),
             })
         } catch (error) {
             if (dry)
@@ -422,7 +436,7 @@ export async function runReview(
                 env,
                 { appId: app.id, purpose: `review:${kind}` },
                 {
-                    cwd: dir,
+                    cwd: still,
                     prompt,
                     schema: REVIEW_SCHEMA,
                     budgetUsd: Math.max(
@@ -504,7 +518,7 @@ export async function runReview(
             const drops: Drops = {}
             const grounded = await ground(
                 ctx,
-                dir,
+                still,
                 head,
                 kind,
                 result.structured.items,
@@ -512,7 +526,7 @@ export async function runReview(
             )
             const proven =
                 kind === 'bugs' ?
-                    await checked(env, dir, grounded, drops)
+                    await checked(env, dir, head, grounded, drops)
                 :   grounded
             const fresh = dedupe(db, app.id, kind, proven, finished, drops)
             const candidates = capItems(

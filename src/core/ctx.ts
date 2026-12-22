@@ -7,7 +7,7 @@ import { join } from 'node:path'
 export type ExecOptions = {
     cwd?: string
     env?: Record<string, string | undefined>
-    input?: string
+    input?: string | Uint8Array
     timeoutMs?: number
     cleanEnv?: boolean
     group?: boolean
@@ -176,7 +176,7 @@ export function realCtx(
                     stdin:
                         opts.input === undefined ? 'ignore'
                         : opts.closeInputOn ? 'pipe'
-                        : new Blob([opts.input]),
+                        : new Blob([opts.input as BlobPart]),
                     stdout: 'pipe',
                     stderr: 'pipe',
                     detached: opts.group === true,
@@ -216,7 +216,7 @@ export function realCtx(
                 opts.closeInputOn && opts.input !== undefined ?
                     (proc.stdin as import('bun').FileSink)
                 :   null
-            sink?.write(opts.input as string)
+            sink?.write(opts.input as string | Uint8Array)
             void sink?.flush()
             const onLine =
                 sink ?

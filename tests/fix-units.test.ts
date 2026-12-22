@@ -372,6 +372,7 @@ test('the lock is exclusive and released', () => {
 })
 
 const diffOf = (paths: string[], lines: string[] = [], status = 'M'): Diff => ({
+    tree: 'tree',
     summary: {
         files: paths.map((path) => ({ path, added: 1, removed: 0 })),
         total: { added: paths.length, removed: 0 },

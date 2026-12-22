@@ -1,8 +1,8 @@
-import { rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { Ctx } from '../core/ctx.ts'
 import type { FixEnv } from './env.ts'
-import { git, gitOut } from './git.ts'
+import { layStill, putBack, takeTree } from './folder.ts'
+import { gitOut } from './git.ts'
 import { installDependencies } from './install.ts'
 import { type ProofRun, appFolder, inFolder, runProof, tail } from './proof.ts'
 
@@ -64,31 +64,27 @@ function planFor(present: Set<string>): Plan | null {
     return null
 }
 
-async function changedFiles(env: FixEnv, dir: string): Promise<string[]> {
-    const tracked = await gitOut(env, dir, ['diff', '--name-only', 'HEAD'])
-    const fresh = await gitOut(env, dir, [
-        'ls-files',
-        '--others',
-        '--exclude-standard',
-    ])
-    return [...tracked.split('\n'), ...fresh.split('\n')].filter(Boolean)
-}
-
 const failed = (run: ProofRun): string => tail(run.output, 6)
 
 export async function refreshAfterAgent(
     env: FixEnv,
     ctx: Ctx,
     dir: string,
+    base: string,
     timeoutMs: number,
 ): Promise<LockfileCheck | null> {
-    const changed = await changedFiles(env, dir)
+    const tree = await takeTree(env, dir, base)
+    const changed = (
+        await gitOut(env, dir, ['diff', '--name-only', '-z', base, tree])
+    )
+        .split('\0')
+        .filter(Boolean)
     const touched = changed.filter((file) =>
         [...MANIFESTS, ...LOCKFILES].includes(file.split('/').pop() ?? ''),
     )
     if (touched.length === 0) return null
-    const folder = await appFolder(env.ctx, dir)
-    const root = join(dir, folder)
+    let still = await layStill(env, dir, tree)
+    const folder = await appFolder(env.ctx, still)
     const inside = (name: string): string => join(folder, name)
     const nested = touched.filter((file) => dirname(file) !== (folder || '.'))
     if (nested.length > 0)
@@ -98,27 +94,26 @@ export async function refreshAfterAgent(
             durationMs: 0,
         }
     const started = env.ctx.now().getTime()
-    for (const lock of LOCKFILES.filter((name) =>
-        changed.includes(inside(name)),
-    )) {
-        const known = await git(env, dir, [
-            'cat-file',
-            '-e',
-            `HEAD:${inside(lock)}`,
-        ])
-        if (known.code === 0)
-            await gitOut(env, dir, ['checkout', 'HEAD', '--', inside(lock)])
-        else rmSync(join(root, lock), { force: true })
+    const locks = LOCKFILES.map(inside).filter((lock) => changed.includes(lock))
+    if (locks.length > 0) {
+        await putBack(env, dir, base, locks)
+        still = await layStill(env, dir, await takeTree(env, dir, base))
     }
     const present = new Set(
         await env.ctx.glob(
             '{package.json,Cargo.toml,Cargo.lock,go.mod,go.sum,pyproject.toml,*lock*}',
-            root,
+            join(still, folder),
         ),
     )
     const plan = planFor(present)
     if (!plan) {
-        const install = await installDependencies(ctx, dir, timeoutMs)
+        const install = await installDependencies(
+            ctx,
+            dir,
+            timeoutMs,
+            [],
+            still,
+        )
         return {
             ok: install?.ok ?? true,
             detail:

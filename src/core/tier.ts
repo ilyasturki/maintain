@@ -1,4 +1,5 @@
 import type { Ctx } from './ctx.ts'
+import { safeGit } from './git.ts'
 import type { Tier } from './types.ts'
 
 const DORMANT_DAYS = 90
@@ -264,15 +265,12 @@ export async function collectTierSignals(
 ): Promise<TierSignals> {
     const now = ctx.now()
     const since = new Date(now.getTime() - 30 * 86_400_000).toISOString()
-    const log = await ctx.exec(
-        'git',
-        ['log', `--since=${since}`, '--format=%H'],
-        { cwd: root, timeoutMs: 15_000 },
-    )
-    const last = await ctx.exec('git', ['log', '-1', '--format=%cI'], {
-        cwd: root,
-        timeoutMs: 15_000,
-    })
+    const log = await safeGit(ctx, root, [
+        'log',
+        `--since=${since}`,
+        '--format=%H',
+    ])
+    const last = await safeGit(ctx, root, ['log', '-1', '--format=%cI'])
     const lastAt = last.code === 0 ? last.stdout.trim() : ''
     const top = [
         ...(await ctx.glob('*', root)),

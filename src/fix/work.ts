@@ -1,8 +1,8 @@
 import { existsSync, rmSync, statSync } from 'node:fs'
-import { join } from 'node:path'
 import { getChange, patchChange } from '../core/changes.ts'
-import type { FixEnv } from './env.ts'
-import { git } from './git.ts'
+import { FixError, type FixEnv } from './env.ts'
+import { checkTree, layTree, takeTree, withIndex } from './folder.ts'
+import { git, gitOut, vaultOf } from './git.ts'
 import { deskOf } from './hands.ts'
 
 const patchOf = (home: string, id: string): string =>
@@ -15,27 +15,32 @@ export async function saveWork(
     id: string,
 ): Promise<void> {
     const file = patchOf(env.home, id)
-    await git(env, dir, ['add', '-A'])
-    await git(env, dir, [
-        'diff',
-        '--cached',
-        '--binary',
-        `--output=${file}`,
-        base,
-    ])
+    const tree = await takeTree(env, dir, base)
+    await gitOut(env, dir, ['diff', '--binary', `--output=${file}`, base, tree])
     if (existsSync(file) && statSync(file).size === 0) rmSync(file)
 }
 
 export async function restoreWork(
     env: FixEnv,
     dir: string,
+    base: string,
     id: string,
 ): Promise<boolean> {
     const file = patchOf(env.home, id)
     if (!existsSync(file)) return false
-    const applied = await git(env, dir, ['apply', '--3way', '--index', file])
-    if (applied.code !== 0) await git(env, dir, ['reset', '--hard', '-q'])
-    return applied.code === 0
+    try {
+        const tree = await withIndex(env, dir, async (indexed) => {
+            await indexed(['read-tree', base])
+            await indexed(['apply', '--3way', '--cached', file])
+            return await indexed(['write-tree'])
+        })
+        await checkTree(env, dir, base, tree)
+        await layTree(env, dir, tree, 'keep-ignored')
+        return true
+    } catch (error) {
+        if (error instanceof FixError) return false
+        throw error
+    }
 }
 
 export function forgetWork(env: FixEnv, id: string): void {
@@ -47,7 +52,7 @@ export function forgetWork(env: FixEnv, id: string): void {
 
 // A crash leaves the agent's work in the clone, on the branch of the change it belongs to.
 export async function rescueWork(env: FixEnv, dir: string): Promise<void> {
-    if (!existsSync(join(dir, '.git'))) return
+    if (!existsSync(dir) || !existsSync(vaultOf(dir))) return
     const head = await git(env, dir, ['symbolic-ref', '-q', '--short', 'HEAD'])
     const branch = head.stdout.trim()
     if (!branch.startsWith('maintain/')) return

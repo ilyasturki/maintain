@@ -89,7 +89,7 @@ async function newPackages(
             return shown.code === 0 ? packagesIn(path, shown.stdout) : []
         }
         const before = new Set(await at(base))
-        added.push(...(await at('')).filter((name) => !before.has(name)))
+        added.push(...(await at(diff.tree)).filter((name) => !before.has(name)))
     }
     return added
 }

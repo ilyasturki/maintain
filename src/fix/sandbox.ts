@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import type { Ctx, ExecOptions } from '../core/ctx.ts'
 import { allowsUnsandboxed } from '../core/policy.ts'
 import type { FixEnv } from './env.ts'
+import { vaultOf } from './git.ts'
 import {
     OUTSIDE_ENV,
     type Outside,
@@ -78,6 +79,8 @@ function signInDirs(source: Record<string, string | undefined>): string[] {
         :   []),
     ].filter((dir) => dir !== undefined)
 }
+
+export type Handling = 'read' | 'write'
 
 const holds = (dir: string, inner: string): boolean =>
     dir === inner || inner.startsWith(`${dir}/`)
@@ -212,6 +215,9 @@ export function bwrapArgv(
         nix?: boolean
         signIns?: readonly string[]
         binds?: readonly string[]
+        // The app's code sees the history as `.git`; the tool's own git sees it where it is.
+        vault?: string
+        handling?: Handling
         exists?: (path: string) => boolean
         resolve?: (path: string) => string
     },
@@ -257,11 +263,15 @@ export function bwrapArgv(
         ...NEEDED_IN_RUN.flatMap((dir) => ['--ro-bind-try', dir, dir]),
         ...tmpTools.flatMap((dir) => ['--ro-bind', dir, dir]),
         ...tools.flatMap((dir) => ['--ro-bind', resolveLink(dir), dir]),
-        '--bind',
+        options.handling === 'read' ? '--ro-bind' : '--bind',
         options.cwd,
         options.cwd,
-        ...(exists(join(options.cwd, '.git')) ?
-            ['--ro-bind', join(options.cwd, '.git'), join(options.cwd, '.git')]
+        ...(options.vault ?
+            [
+                '--ro-bind',
+                options.vault,
+                options.handling ? options.vault : join(options.cwd, '.git'),
+            ]
         :   []),
         '--bind',
         options.scratch,
@@ -283,6 +293,7 @@ export function cloneCtx(
         scratch?: string
         nix?: boolean
         outside?: Outside
+        handling?: Handling
     },
 ): Ctx {
     const { ctx } = env
@@ -326,6 +337,10 @@ export function cloneCtx(
                     maintainHome: env.home,
                     path: clean.PATH,
                     signIns: signInDirs(process.env),
+                    ...(existsSync(vaultOf(opts.cwd)) ?
+                        { vault: vaultOf(opts.cwd) }
+                    :   {}),
+                    ...(options.handling ? { handling: options.handling } : {}),
                     nix: options.nix ?? existsSync(join(opts.cwd, 'flake.nix')),
                     ...(way.binds ? { binds: way.binds } : {}),
                 }),

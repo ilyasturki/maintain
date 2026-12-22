@@ -1,6 +1,5 @@
-import { join } from 'node:path'
-import { readFile, writeFile } from 'node:fs/promises'
-import type { Ctx } from '../core/ctx.ts'
+import type { Ctx, ExecResult } from '../core/ctx.ts'
+import { CI_ENV, type FixEnv } from './env.ts'
 import { DEPS_HASH } from '../detectors/deps/nix-hash.ts'
 
 export const FAKE_HASH = 'sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
@@ -8,17 +7,21 @@ const GOT = /got:\s+(sha256-[A-Za-z0-9+/]+=*)/
 
 export type StepResult = { ok: boolean; detail: string }
 
+export type HashFiles = {
+    read(file: string): Promise<string | null>
+    write(file: string, text: string): Promise<void>
+    build(): Promise<ExecResult>
+}
+
 export async function refreshNixHashes(
-    ctx: Ctx,
-    dir: string,
+    at: HashFiles,
     files: string[],
-    timeoutMs: number,
-    env?: Record<string, string>,
 ): Promise<StepResult> {
     let refreshed = 0
     for (const file of files) {
-        const path = join(dir, file)
-        let text = await readFile(path, 'utf8')
+        let text = await at.read(file)
+        if (text === null)
+            return { ok: false, detail: `${file} is not there any more` }
         const global = new RegExp(DEPS_HASH.source, 'g')
         let shift = 0
         for (const match of text.matchAll(global)) {
@@ -28,19 +31,16 @@ export async function refreshNixHashes(
                 string,
             ]
             const start = (match.index as number) + shift
+            const was = text
             const swap = (hash: string): string => {
                 const next = whole.replace(old, hash)
-                return `${text.slice(0, start)}${next}${text.slice(start + whole.length)}`
+                return `${was.slice(0, start)}${next}${was.slice(start + whole.length)}`
             }
-            await writeFile(path, swap(FAKE_HASH))
-            const build = await ctx.exec(
-                'nix',
-                ['build', '--no-link', '--print-build-logs', '.#default'],
-                { cwd: dir, timeoutMs, ...(env ? { env } : {}) },
-            )
+            await at.write(file, swap(FAKE_HASH))
+            const build = await at.build()
             const got = GOT.exec(`${build.stderr}\n${build.stdout}`)?.[1]
             if (!got) {
-                await writeFile(path, text)
+                await at.write(file, text)
                 return {
                     ok: false,
                     detail:
@@ -49,10 +49,9 @@ export async function refreshNixHashes(
                         :   `${file}: nix build .#default failed without a hash to take:\n${build.stderr.trim().slice(-600)}`,
                 }
             }
-            const before = text
             text = swap(got)
-            shift += text.length - before.length
-            await writeFile(path, text)
+            shift += text.length - was.length
+            await at.write(file, text)
             if (got !== old) refreshed++
         }
     }
@@ -84,4 +83,22 @@ export async function runHashScript(
         ok: false,
         detail: `the repository's own \`${shown}\` failed, so the hash is set by building with a placeholder instead:\n${`${run.stderr}\n${run.stdout}`.trim().slice(-600)}`,
     }
+}
+
+export function buildFlake(
+    env: Pick<FixEnv, 'ctx'>,
+    still: string,
+    timeoutMs: number,
+): Promise<ExecResult> {
+    return env.ctx.exec(
+        'nix',
+        [
+            'build',
+            '--no-link',
+            '--print-build-logs',
+            '--no-accept-flake-config',
+            '.#default',
+        ],
+        { cwd: still, env: CI_ENV, timeoutMs, group: true },
+    )
 }

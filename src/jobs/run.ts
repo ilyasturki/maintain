@@ -17,7 +17,8 @@ import { loadGlobalSettings } from '../daemon/global.ts'
 import { syncClone } from '../fix/clone.ts'
 import { isPaused } from '../fix/eligibility.ts'
 import type { FixEnv } from '../fix/env.ts'
-import { git, gitOut } from '../fix/git.ts'
+import { layStill, layTree, takeTree } from '../fix/folder.ts'
+import { gitOut, stillOf } from '../fix/git.ts'
 import { acquireLock } from '../fix/lock.ts'
 import {
     cloneCtx,
@@ -290,7 +291,8 @@ function conclude(
 async function prepare(
     env: FixEnv,
     app: App,
-): Promise<{ dir: string; head: string }> {
+    runs: boolean,
+): Promise<{ dir: string; still: string; head: string }> {
     const dir = jobsClone(env, app)
     const { baseRef } = await syncClone(env, app, dir)
     const head = await gitOut(env, dir, [
@@ -298,10 +300,9 @@ async function prepare(
         '--verify',
         `${baseRef}^{commit}`,
     ])
-    await git(env, dir, ['reset', '--hard', '-q'])
-    await git(env, dir, ['clean', '-fdxq'])
-    await gitOut(env, dir, ['checkout', '-q', '--detach', head])
-    return { dir, head }
+    if (runs) await layTree(env, dir, head, 'all')
+    else await layStill(env, dir, head)
+    return { dir, still: stillOf(dir), head }
 }
 
 async function verifyRepoJob(
@@ -396,6 +397,7 @@ async function runCheck(
     const { db, ctx } = env
     const dry = options.dryRun ?? false
     let cwd: string
+    let still = ''
     let head: string | null = null
     let jobDir = job.dir
     const failed = (reason: string): JobOutcome => {
@@ -423,15 +425,16 @@ async function runCheck(
     }
     if (job.cwd === 'repo') {
         try {
-            const prepared = await prepare(env, app)
+            const prepared = await prepare(env, app, true)
             cwd = prepared.dir
+            still = prepared.still
             head = prepared.head
         } catch (error) {
             return failed(
                 `the tool could not get a clean copy of the repo: ${error instanceof Error ? error.message : String(error)}`,
             )
         }
-        const mismatch = await verifyRepoJob(env, loaded, cwd)
+        const mismatch = await verifyRepoJob(env, loaded, still)
         if (mismatch) return refusedRepo(env, app, job, mismatch, options)
         if (job.source === 'repo') jobDir = join(cwd, REPO_JOBS_DIR)
     } else cwd = noneDir(env, app)
@@ -475,10 +478,9 @@ async function runCheck(
     })
     let result = outcome
     if (job.cwd === 'repo') {
-        const dirty = await gitOut(env, cwd, ['status', '--porcelain'])
-        await git(env, cwd, ['reset', '--hard', '-q'])
-        await git(env, cwd, ['clean', '-fdxq'])
-        if (dirty)
+        const was = await gitOut(env, cwd, ['rev-parse', `${head}^{tree}`])
+        const now = await takeTree(env, cwd, was).catch(() => null)
+        if (now !== was)
             result = {
                 status: 'broken',
                 reason: 'it changed files in the repository, which a check may not do',
@@ -530,8 +532,8 @@ async function runAgentJob(
     let dir: string
     let head: string
     try {
-        const prepared = await prepare(env, app)
-        dir = prepared.dir
+        const prepared = await prepare(env, app, false)
+        dir = prepared.still
         head = prepared.head
     } catch (error) {
         if (dry) throw error

@@ -1,4 +1,5 @@
 import type { Ctx } from '../../core/ctx.ts'
+import { safeGit } from '../../core/git.ts'
 import type { App } from '../../core/registry.ts'
 import { type Version, compareVersions, parseVersion } from './semver.ts'
 
@@ -9,10 +10,7 @@ export async function git(
     app: App,
     args: string[],
 ): Promise<{ ok: boolean; out: string }> {
-    const result = await ctx.exec('git', args, {
-        cwd: app.path,
-        timeoutMs: 30_000,
-    })
+    const result = await safeGit(ctx, app.path, args)
     return { ok: result.code === 0, out: result.stdout.trim() }
 }
 

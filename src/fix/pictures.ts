@@ -4,7 +4,8 @@ import { getChange, patchChange } from '../core/changes.ts'
 import { type App, listApps } from '../core/registry.ts'
 import { isPaused } from './eligibility.ts'
 import type { FixEnv } from './env.ts'
-import { git, gitOut } from './git.ts'
+import { layTree } from './folder.ts'
+import { stillOf } from './git.ts'
 import {
     type Opening,
     dropPicture,
@@ -40,18 +41,13 @@ export async function keepPictures(
     if (!after || change.paths.every(isTestFile)) return
     let before = opening.before
     if (opening.page !== '/') {
-        const goTo = async (ref: string): Promise<void> => {
-            await git(env, dir, ['reset', '--hard', '-q'])
-            await git(env, dir, ['clean', '-fdq'])
-            await gitOut(env, dir, ['checkout', '-q', ref])
-        }
-        await goTo(change.base)
+        await layTree(env, dir, change.base, 'keep-ignored')
         try {
-            const start = await startOf(env.ctx, dir, app.stacks)
+            const start = await startOf(env.ctx, stillOf(dir), app.stacks)
             before =
                 start && (await look(env, { dir, start, page: opening.page }))
         } finally {
-            await goTo(change.branch)
+            await layTree(env, dir, change.branch, 'keep-ignored')
         }
     }
     const afterPicture = keepPicture(env.home, after)

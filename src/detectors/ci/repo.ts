@@ -1,4 +1,5 @@
 import type { Ctx } from '../../core/ctx.ts'
+import { safeGit } from '../../core/git.ts'
 import type { App } from '../../core/registry.ts'
 import { DAY_MS } from './gh.ts'
 
@@ -32,23 +33,18 @@ export async function commitsSince(
     days: number,
 ): Promise<number> {
     const remoteRef = `origin/${app.defaultBranch}`
-    const hasRemote = await ctx.exec(
-        'git',
-        ['rev-parse', '--verify', '-q', remoteRef],
-        {
-            cwd: app.path,
-        },
-    )
-    const result = await ctx.exec(
-        'git',
-        [
-            'log',
-            `--since=${new Date(ctx.now().getTime() - days * DAY_MS).toISOString()}`,
-            '--format=%H',
-            hasRemote.code === 0 ? remoteRef : app.defaultBranch,
-        ],
-        { cwd: app.path, timeoutMs: 30_000 },
-    )
+    const hasRemote = await safeGit(ctx, app.path, [
+        'rev-parse',
+        '--verify',
+        '-q',
+        remoteRef,
+    ])
+    const result = await safeGit(ctx, app.path, [
+        'log',
+        `--since=${new Date(ctx.now().getTime() - days * DAY_MS).toISOString()}`,
+        '--format=%H',
+        hasRemote.code === 0 ? remoteRef : app.defaultBranch,
+    ])
     return result.code === 0 ?
             result.stdout.split('\n').filter(Boolean).length
         :   0

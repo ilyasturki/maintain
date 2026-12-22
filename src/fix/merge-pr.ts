@@ -211,7 +211,7 @@ export async function runMergePr(
                 patch: link,
             })
         if (a.action === 'close') {
-            const closed = await gh(env, env.home, [
+            const closed = await gh(env, [
                 'pr',
                 'close',
                 a.pull.url,
@@ -234,7 +234,7 @@ export async function runMergePr(
                 patch: { ...link, mergedAlone: true, watch: 'none' },
             })
         }
-        const merged = await mergePullRequest(env, env.home, a.pull.url, sha)
+        const merged = await mergePullRequest(env, a.pull.url, sha)
         if ('error' in merged)
             return conclude('proposed', 'proposed', {
                 reason: `the merge failed: ${merged.error}`,
@@ -271,7 +271,7 @@ async function botStuck(
     url: string,
     error: string,
 ): Promise<Stuck> {
-    const stuck = await stuckMerge(env, env.home, url, error)
+    const stuck = await stuckMerge(env, url, error)
     // Its branch is the bot's, not ours to redo.
     return stuck.kind === 'redo' ?
             { kind: 'stop', ending: ENDINGS.clashingUpdate, reason: error }
@@ -329,7 +329,7 @@ export async function approveBotPr(
         }
     }
     if (a.action === 'close') {
-        const closed = await gh(env, env.home, [
+        const closed = await gh(env, [
             'pr',
             'close',
             a.pull.url,
@@ -345,7 +345,7 @@ export async function approveBotPr(
         note(env, finding, 'closed', { reason: auditLine(a, 'closed') })
         return { ok: true, sha: null }
     }
-    const merged = await mergePullRequest(env, env.home, a.pull.url, a.pull.sha)
+    const merged = await mergePullRequest(env, a.pull.url, a.pull.sha)
     if ('error' in merged)
         return {
             ok: false,

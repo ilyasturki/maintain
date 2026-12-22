@@ -1,4 +1,5 @@
 import type { Ctx } from '../../core/ctx.ts'
+import { safeGit } from '../../core/git.ts'
 import type { Detector } from '../../core/detector.ts'
 import type { RawFinding } from '../../core/finding.ts'
 import type { Recipe } from '../../core/recipe.ts'
@@ -64,14 +65,13 @@ async function hashFiles(
     ctx: Ctx,
     specified: string,
 ): Promise<string[]> {
-    const result = await ctx.exec(
-        'git',
-        ['grep', '-l', '-F', '--', specified],
-        {
-            cwd: app.path,
-            timeoutMs: 15_000,
-        },
-    )
+    const result = await safeGit(ctx, app.path, [
+        'grep',
+        '-l',
+        '-F',
+        '--',
+        specified,
+    ])
     if (result.code !== 0) return []
     return result.stdout.split('\n').filter(Boolean).toSorted()
 }

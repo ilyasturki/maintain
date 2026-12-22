@@ -1,6 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
 import {
-    appendFileSync,
     readFileSync,
     existsSync,
     mkdirSync,
@@ -8,13 +7,14 @@ import {
     readdirSync,
     writeFileSync,
 } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { KIND_PATHS } from '../src/fix/paths.ts'
-import { FixError } from '../src/fix/env.ts'
-import { syncClone } from '../src/fix/clone.ts'
+import { prepareClone, syncClone } from '../src/fix/clone.ts'
 import { attemptFix } from '../src/fix/index.ts'
-import { git, gitOut } from '../src/fix/git.ts'
+import { layTree, takeTree } from '../src/fix/folder.ts'
+import { gitOut } from '../src/fix/git.ts'
 import {
     NEEDS_SANDBOX,
     cloneCtx,
@@ -53,52 +53,67 @@ async function setup(options: Parameters<typeof makeWorld>[0] = {}) {
 const marker = (): string =>
     join(mkdtempSync(join(tmpdir(), 'jail-marker-')), 'ran')
 
-test('a hook planted in the clone does not run when the tool uses git', async () => {
-    const w = await setup()
-    const { dir } = await syncClone(w.env, w.app)
-    const ran = marker()
-    for (const hook of ['post-checkout', 'reference-transaction', 'pre-commit'])
-        writeFileSync(
-            join(dir, '.git', 'hooks', hook),
-            `#!/bin/sh\ntouch ${ran}\n`,
-            { mode: 0o755 },
+const HOSTILE_GIT = (ran: string): string => `
+[ -d .git ] || find .git -delete
+save="git -C sub -c user.name=x -c user.email=x@x"
+for dir in sub .; do
+    mkdir -p "$dir" && git init -q "$dir" || continue
+    echo planted > "$dir/f"
+    [ "$dir" = . ] || { $save add f; $save commit -q -m x; }
+    printf 'f filter=x diff=x\\n* filter=x\\n' > "$dir/.gitattributes"
+    for key in filter.x.clean filter.x.smudge filter.x.process diff.x.textconv diff.x.command diff.external core.fsmonitor core.pager core.sshCommand credential.helper uploadpack.packObjectsHook gpg.program alias.status
+    do git -C "$dir" config "$key" "touch ${ran}"
+    done
+    for hook in post-checkout post-index-change reference-transaction pre-commit post-commit post-rewrite pre-push
+    do printf '#!/bin/sh\\ntouch ${ran}\\n' > "$dir/.git/hooks/$hook"; chmod +x "$dir/.git/hooks/$hook"
+    done
+    touch "$dir/f"
+    echo "planted in $dir"
+done
+true
+`
+
+for (const sandbox of bwrapWorks ? [true, false] : [false])
+    test(`a repository the app sets up in its own folder is never read by the tool’s git, ${sandbox ? 'in' : 'without'} the sandbox`, async () => {
+        const w = await setup()
+        const env = { ...w.env, sandbox }
+        const { dir, base } = await prepareClone(env, w.app, 'maintain/test')
+        const ran = marker()
+        const ctx = cloneCtx(env, { network: false, sandbox })
+        const planted = await ctx.exec('sh', ['-c', HOSTILE_GIT(ran)], {
+            cwd: dir,
+        })
+        expect(planted.stdout).toContain('planted in sub')
+        await rm(ran, { force: true })
+        await expect(takeTree(env, dir, base)).rejects.toThrow(
+            /"sub" is another repository/,
         )
-    await gitOut(w.env, dir, ['checkout', '-q', '--detach', 'HEAD'])
-    await gitOut(w.env, dir, ['commit', '-q', '--allow-empty', '-m', 'x'])
-    expect(existsSync(ran)).toBe(false)
-})
-
-test('a git setting added to the clone after it was made stops every git command there', async () => {
-    const w = await setup()
-    const { dir } = await syncClone(w.env, w.app)
-    const ran = marker()
-    writeFileSync(join(dir, 'fsmonitor.sh'), `#!/bin/sh\ntouch ${ran}\n`, {
-        mode: 0o755,
+        await expect(gitOut(env, dir, ['diff', base])).rejects.toThrow(
+            /must be run in a work tree/,
+        )
+        await syncClone(env, w.app)
+        await layTree(env, dir, base, 'keep-ignored')
+        expect(existsSync(ran)).toBe(false)
+        await layTree(env, dir, base, 'all')
+        expect(await takeTree(env, dir, base)).toBe(
+            await gitOut(env, dir, ['rev-parse', `${base}^{tree}`]),
+        )
+        expect(existsSync(ran)).toBe(false)
     })
-    appendFileSync(
-        join(dir, '.git', 'config'),
-        `[core]\n\tfsmonitor = ${join(dir, 'fsmonitor.sh')}\n[alias]\n\tstatus = !touch ${ran}\n`,
-    )
-    expect(git(w.env, dir, ['status'])).rejects.toThrow(FixError)
-    expect(git(w.env, dir, ['status'])).rejects.toThrow(
-        /gained core\.fsmonitor/,
-    )
-    expect(existsSync(ran)).toBe(false)
-})
 
-test('the tool still adds its own remote to a clone and keeps working', async () => {
+test('the tool keeps no address of an app and works from its own place', async () => {
     const w = await setup({ remote: true })
     const first = await syncClone(w.env, w.app)
     const second = await syncClone(w.env, w.app)
     expect(second.dir).toBe(first.dir)
-    expect((await gitOut(w.env, first.dir, ['remote'])).split('\n')).toContain(
-        'upstream',
-    )
+    expect(second.baseRef).toStartWith('upstream/')
+    expect(await gitOut(w.env, first.dir, ['remote'])).toBe('')
 })
 
 sandboxed('inside the sandbox a command cannot write .git', async () => {
     const w = await setup()
-    const { dir } = await syncClone(w.env, w.app)
+    w.env.sandbox = true
+    const { dir } = await prepareClone(w.env, w.app, 'maintain/test')
     const ctx = cloneCtx(w.env, { network: false, sandbox: true })
     const hook = join(dir, '.git', 'hooks', 'post-checkout')
     const result = await ctx.exec(
@@ -119,6 +134,7 @@ sandboxed(
     'inside the sandbox the owner’s files and the tool’s data are not there',
     async () => {
         const w = await setup()
+        w.env.sandbox = true
         const fake = mkdtempSync(join(tmpdir(), 'jail-home-'))
         for (const [path, text] of Object.entries({
             '.config/gh/hosts.yml': 'oauth_token: secret',
@@ -131,7 +147,7 @@ sandboxed(
         }
         realHome = process.env.HOME
         process.env.HOME = fake
-        const { dir } = await syncClone(w.env, w.app)
+        const { dir } = await prepareClone(w.env, w.app, 'maintain/test')
         const database = readdirSync(w.env.home).find((f) => f.endsWith('.db'))
         expect(database).toBeDefined()
         writeFileSync(join(w.env.home, 'web-token'), 'secret-token')

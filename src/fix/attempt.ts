@@ -1,12 +1,10 @@
 import type { Recipe } from '../core/recipe.ts'
-import { resolveInside } from '../core/inside.ts'
-import { mkdir, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { isRepoPath } from '../core/inside.ts'
 import {
     NIX_HASH_SCRIPT_STEP,
     NIX_HASH_STEP,
 } from '../detectors/deps/nix-hash.ts'
-import { refreshNixHashes, runHashScript } from './nix-hash.ts'
+import { buildFlake, refreshNixHashes, runHashScript } from './nix-hash.ts'
 import type { FixVerdict } from '../agent/schema.ts'
 import {
     type Attempt,
@@ -92,7 +90,16 @@ import {
     pathPolicyFor,
     scanClone,
 } from './gates.ts'
-import { gitOut } from './git.ts'
+import {
+    amendTree,
+    commitTree,
+    fileAt,
+    layStill,
+    layTree,
+    putFile,
+    takeTree,
+} from './folder.ts'
+import { gitOut, stillOf } from './git.ts'
 import { acquireLock } from './lock.ts'
 import {
     type ProofCommand,
@@ -494,6 +501,8 @@ async function runLocked(
         dir = prep.dir
         base = prep.base
         prepared = true
+        const still = stillOf(dir)
+        let tree = base
         note(env, finding, 'clone_ready', { attempt: n, branch, base })
 
         const sandbox = await sandboxActive(env)
@@ -503,7 +512,7 @@ async function runLocked(
         const installCtx = cloneCtx(env, { network: true, sandbox })
         const command: ProofCommand = await detectProof(
             ctx,
-            dir,
+            still,
             repo.verify,
             app.stacks,
             proofFocus(finding),
@@ -516,6 +525,7 @@ async function runLocked(
             dir,
             timeout,
             app.stacks,
+            still,
         )
         checkPause()
         if (install)
@@ -569,7 +579,7 @@ async function runLocked(
         let mergeBlocked: string | null = null
         const github = await onGithub(env, app)
         if (github) {
-            const ci = await defaultBranchCiRed(env, app, dir)
+            const ci = await defaultBranchCiRed(env, app)
             if (!ci.known) mergeBlocked = ci.detail
             else if (ci.red && !finding.detector.startsWith('ci/'))
                 mergeBlocked = CI_RED
@@ -580,10 +590,8 @@ async function runLocked(
                 durationMs: 0,
             })
         }
-        const settle = async (): Promise<void> => {
-            await gitOut(env, dir, ['checkout', '-q', '--', '.'])
-            await gitOut(env, dir, ['clean', '-fdq'])
-        }
+        const settle = (): Promise<void> =>
+            layTree(env, dir, tree, 'keep-ignored')
         const opening: Opening | null =
             sandbox && (how === 'agent' || command.strength !== 'strong') ?
                 await openingOf(
@@ -608,10 +616,9 @@ async function runLocked(
         const bugSeen =
             bug !== undefined && (await runCheck(env, dir, bug)) === 'seen'
         let bugProven = false
-        await gitOut(env, dir, ['reset', '--hard', '-q'])
-        await gitOut(env, dir, ['clean', '-fdq'])
+        await settle()
         const detectors = await detectorsFor(env, finding)
-        const before: ScanResult = await scanClone(ctx, detectors, app, dir)
+        const before: ScanResult = await scanClone(ctx, detectors, app, still)
         checkPause()
 
         const extraPaths: string[] = []
@@ -622,7 +629,7 @@ async function runLocked(
                 (
                     await buildDossier(ctx, db, {
                         appId: app.id,
-                        dir,
+                        dir: still,
                         ref: base,
                         now: ctx.now(),
                     })
@@ -634,6 +641,7 @@ async function runLocked(
                 env,
                 installCtx,
                 dir,
+                base,
                 timeout,
             )
             if (!result) return
@@ -763,13 +771,11 @@ async function runLocked(
         const recipeRound = async (): Promise<AttemptResult | null> => {
             enter('changing')
             for (const { path, content } of finding.recipe?.writes ?? []) {
-                const target = resolveInside(dir, path)
-                if (!target)
+                if (!isRepoPath(path))
                     throw new FixError(
                         `the recipe writes outside the repo: ${path}`,
                     )
-                await mkdir(dirname(target), { recursive: true })
-                await writeFile(target, content)
+                await putFile(env, dir, path, content)
             }
             const recipeCtx = cloneCtx(env, {
                 network: finding.recipe?.network === true,
@@ -798,12 +804,27 @@ async function runLocked(
                     }
                     if (argv[0] === NIX_HASH_STEP && hashByScript) continue
                     if (argv[0] === NIX_HASH_STEP) {
+                        let current = await takeTree(env, dir, base)
                         const step = await refreshNixHashes(
-                            cloneCtx(env, { network: true, sandbox }),
-                            dir,
+                            {
+                                read: (file) => fileAt(env, dir, current, file),
+                                async write(file, text) {
+                                    current = await amendTree(
+                                        env,
+                                        dir,
+                                        current,
+                                        { [file]: text },
+                                    )
+                                    await putFile(env, dir, file, text)
+                                },
+                                build: async () =>
+                                    await buildFlake(
+                                        env,
+                                        await layStill(env, dir, current),
+                                        timeout,
+                                    ),
+                            },
                             argv.slice(1),
-                            timeout,
-                            CI_ENV,
                         )
                         checkPause()
                         add({
@@ -890,13 +911,22 @@ async function runLocked(
                 const detector = detectors.find(
                     (d) => d.id === finding.detector,
                 )
-                const cloneApp: App = { ...app, path: dir }
-                const remaining = async () =>
-                    (await detector?.run(cloneApp, ctx).catch(() => []))?.find(
+                const remaining = async () => {
+                    const path = await layStill(
+                        env,
+                        dir,
+                        await takeTree(env, dir, base),
+                    )
+                    return (
+                        await detector
+                            ?.run({ ...app, path }, ctx)
+                            .catch(() => [])
+                    )?.find(
                         (raw) =>
                             raw.kind === finding.kind
                             && raw.subject === finding.subject,
                     )
+                }
                 const left = await remaining()
                 if (left) {
                     const names = vulnerableNames(left)
@@ -944,14 +974,8 @@ async function runLocked(
         }
 
         const stage = async (): Promise<Diff> => {
-            const head = (
-                await gitOut(env, dir, ['symbolic-ref', '-q', 'HEAD'])
-            ).trim()
-            if (head !== `refs/heads/${branch}`)
-                throw new FixError(`the work left the branch ${branch}`)
-            await gitOut(env, dir, ['reset', '--soft', base])
-            await gitOut(env, dir, ['add', '-A'])
-            return computeDiff(env, dir, base)
+            tree = await takeTree(env, dir, base)
+            return computeDiff(env, dir, base, tree)
         }
         const nothing = (reason: string, ending: Ending): Problem => {
             add({ name: 'apply', ok: false, detail: reason, durationMs: 0 })
@@ -994,7 +1018,12 @@ async function runLocked(
                     repairs < 3 && !after.ok && !after.timedOut;
                     repairs++
                 ) {
-                    const repair = await tryRepairs(env, after.output, dir)
+                    const repair = await tryRepairs(
+                        env,
+                        after.output,
+                        dir,
+                        tree,
+                    )
                     if (!repair) break
                     extraPaths.push(...repair.files)
                     add({
@@ -1003,13 +1032,14 @@ async function runLocked(
                         detail: repair.detail,
                         durationMs: 0,
                     })
-                    await gitOut(env, dir, ['add', '--', ...repair.files])
+                    tree = repair.tree
                     after = await prove(proofCtx, command, dir, timeout)
                 }
-                diff = await computeDiff(env, dir, base)
+                diff = await computeDiff(env, dir, base, tree)
             }
             diffSummary = diff.summary
             checkPause()
+            await layStill(env, dir, tree)
             const green = await runGates({
                 env,
                 finding,
@@ -1026,7 +1056,7 @@ async function runLocked(
                 baseline,
                 after,
                 before,
-                scanAfter: () => scanClone(ctx, detectors, app, dir),
+                scanAfter: () => scanClone(ctx, detectors, app, still),
                 add,
                 lockfile,
                 ...(opening ? { opens: () => opening.check(page) } : {}),
@@ -1058,7 +1088,7 @@ async function runLocked(
 
         if (how === 'agent')
             continued =
-                (await restoreWork(env, dir, finding.id))
+                (await restoreWork(env, dir, base, finding.id))
                 || getChange(db, finding.id).resume !== null
         let diff: Diff
         let failure: string | undefined
@@ -1106,7 +1136,7 @@ async function runLocked(
             :   command.strength
         checkPause()
 
-        const workflow = await hasWorkflow(env, dir)
+        const workflow = await hasWorkflow(env, dir, tree)
         const watch = github && workflow
         onlineRed = mergeBlocked !== null
         const reasons = decide({
@@ -1140,14 +1170,15 @@ async function runLocked(
             summary,
             verify: verifyText,
         })
-        await gitOut(env, dir, [
-            'commit',
-            '-q',
-            '-m',
-            commitMessage(finding),
-            ...(waitsForOwner(finding) ? ['-m', body] : []),
-        ])
-        headSha = await gitOut(env, dir, ['rev-parse', 'HEAD'])
+        headSha = await commitTree(env, dir, {
+            tree,
+            parents: [base],
+            message: `${[
+                commitMessage(finding),
+                ...(waitsForOwner(finding) ? [body.trim()] : []),
+            ].join('\n\n')}\n`,
+        })
+        await gitOut(env, dir, ['update-ref', `refs/heads/${branch}`, headSha])
         note(env, finding, 'committed', { attempt: n, sha: headSha })
 
         await keepPictures(env, app, {
@@ -1182,7 +1213,6 @@ async function runLocked(
             const pr = await openPullRequest(
                 env,
                 app,
-                dir,
                 branch,
                 commitMessage(finding),
                 body,
@@ -1234,7 +1264,7 @@ async function runLocked(
         let mergedSha: string
         let place: Place = 'sent'
         if (prUrl) {
-            const checks = await pullRequestChecks(env, dir, prUrl, workflow)
+            const checks = await pullRequestChecks(env, prUrl, workflow)
             add({
                 name: 'pr-checks',
                 ok: checks.state === 'green' || checks.state === 'none',
@@ -1249,14 +1279,11 @@ async function runLocked(
             checkPause()
             const merged = await mergePullRequest(
                 env,
-                dir,
                 prUrl,
                 headSha ?? undefined,
             )
             if ('error' in merged)
-                return await waits(
-                    await stuckMerge(env, dir, prUrl, merged.error),
-                )
+                return await waits(await stuckMerge(env, prUrl, merged.error))
             mergedSha = merged.sha
         } else {
             checkPause()

@@ -18,6 +18,7 @@ import { isTestFile } from './proof.ts'
 export type Change = { path: string; status: string }
 
 export type Diff = {
+    tree: string
     summary: DiffSummary
     changes: Change[]
     addedLines: string[]
@@ -36,32 +37,15 @@ function addedLinesOf(patch: string): string[] {
 
 export async function computeDiff(
     env: FixEnv,
-    cwd: string,
+    dir: string,
     base: string,
+    tree: string,
 ): Promise<Diff> {
-    const numstat = await gitOut(env, cwd, [
-        'diff',
-        '--cached',
-        '--no-renames',
-        '--numstat',
-        base,
-    ])
-    const names = await gitOut(env, cwd, [
-        'diff',
-        '--cached',
-        '--no-renames',
-        '--name-status',
-        base,
-    ])
-    const patch = await gitOut(env, cwd, [
-        'diff',
-        '--cached',
-        '--no-renames',
-        '-U0',
-        base,
-    ])
-    const files = numstat
-        .split('\n')
+    const diff = async (...how: string[]): Promise<string> =>
+        await gitOut(env, dir, ['diff', '--no-renames', ...how, base, tree])
+    const names = (await diff('--name-status', '-z')).split('\0')
+    const files = (await diff('--numstat', '-z'))
+        .split('\0')
         .filter(Boolean)
         .map((line) => {
             const [added, removed, ...rest] = line.split('\t')
@@ -71,7 +55,14 @@ export async function computeDiff(
                 removed: removed === '-' ? 0 : Number(removed),
             }
         })
+    const changes: Change[] = []
+    for (let i = 0; i + 1 < names.length; i += 2)
+        changes.push({
+            status: names[i] as string,
+            path: names[i + 1] as string,
+        })
     return {
+        tree,
         summary: {
             files,
             total: {
@@ -79,14 +70,8 @@ export async function computeDiff(
                 removed: files.reduce((n, f) => n + f.removed, 0),
             },
         },
-        changes: names
-            .split('\n')
-            .filter(Boolean)
-            .map((line) => {
-                const [status, ...rest] = line.split('\t')
-                return { status: status as string, path: rest.join('\t') }
-            }),
-        addedLines: addedLinesOf(patch),
+        changes,
+        addedLines: addedLinesOf(await diff('-U0')),
     }
 }
 
@@ -217,7 +202,7 @@ export async function gateTestIntegrity(
         const after =
             change.status === 'D' ?
                 ''
-            :   await gitOut(env, dir, ['show', `:${change.path}`])
+            :   await gitOut(env, dir, ['show', `${diff.tree}:${change.path}`])
         const was = count(before)
         const now = count(after)
         const named = failingTestNamed(finding, change.path)

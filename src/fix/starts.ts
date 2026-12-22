@@ -8,7 +8,8 @@ import { type App, listApps } from '../core/registry.ts'
 import { commitOf, syncClone } from './clone.ts'
 import { isPaused } from './eligibility.ts'
 import type { FixEnv } from './env.ts'
-import { gitOut } from './git.ts'
+import { layTree } from './folder.ts'
+import { stillOf } from './git.ts'
 import { installDependencies } from './install.ts'
 import { acquireLock } from './lock.ts'
 import { look, startOf } from './look.ts'
@@ -76,10 +77,8 @@ async function checkStart(env: FixEnv, app: App): Promise<void> {
     const keep = (trouble: Trouble | null): void =>
         setMeta(env.db, stateKey(app.id), JSON.stringify({ at, key, trouble }))
     if (known?.key === key) return keep(known.trouble)
-    await gitOut(env, dir, ['reset', '--hard', '-q'])
-    await gitOut(env, dir, ['clean', '-fdxq'])
-    await gitOut(env, dir, ['checkout', '-q', '--detach', sha])
-    const start = await startOf(env.ctx, dir, app.stacks)
+    await layTree(env, dir, sha, 'all')
+    const start = await startOf(env.ctx, stillOf(dir), app.stacks)
     let trouble: Trouble | null = null
     let output = ''
     if (start) {
@@ -88,6 +87,7 @@ async function checkStart(env: FixEnv, app: App): Promise<void> {
             dir,
             INSTALL_MS,
             app.stacks,
+            stillOf(dir),
         )
         if (install && !install.ok) {
             if (install.missing || NETWORK.test(install.output)) return

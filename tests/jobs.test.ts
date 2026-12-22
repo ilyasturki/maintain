@@ -352,6 +352,8 @@ test('a check that writes into the repository is broken, and the clone is put ba
     const outcome = await run(w, 'simple')
     expect(outcome.status).toBe('broken')
     expect(outcome.reason).toContain('changed files in the repository')
+    setMode(w, 'red')
+    expect((await run(w, 'simple')).status).toBe('findings')
     expect(
         existsSync(join(w.home.path, 'state/jobs', w.app.id, 'intruder.txt')),
     ).toBe(false)

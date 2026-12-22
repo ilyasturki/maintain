@@ -460,7 +460,7 @@ test('the agent is read only, runs in the tool clone and leaves the owner repo a
     expect(args).not.toContain('Bash(')
     expect(w.owner()).toBe(before)
     expect(
-        existsSync(join(w.home.path, 'state/review', w.app.id, '.git')),
+        existsSync(join(w.home.path, 'state/review', `${w.app.id}.git`)),
     ).toBe(true)
 })
 

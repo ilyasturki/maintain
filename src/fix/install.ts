@@ -105,9 +105,10 @@ export async function installDependencies(
     cwd: string,
     timeoutMs: number,
     stacks: readonly string[] = [],
+    from = cwd,
 ): Promise<Installed | null> {
-    const folder = await appFolder(ctx, cwd)
-    const all = await installWays(ctx, join(cwd, folder), stacks)
+    const folder = await appFolder(ctx, from)
+    const all = await installWays(ctx, join(from, folder), stacks)
     let last: Installed | null = null
     for (const ways of all) {
         last = null

@@ -45,12 +45,8 @@ export type WatchResult = {
     detail: string
 }
 
-async function runsFor(
-    env: FixEnv,
-    app: App,
-    dir: string,
-): Promise<Run[] | null> {
-    const result = await gh(env, dir, [
+async function runsFor(env: FixEnv, app: App): Promise<Run[] | null> {
+    const result = await gh(env, [
         'run',
         'list',
         '--repo',
@@ -88,7 +84,7 @@ async function watchOne(
 ): Promise<WatchResult | null> {
     const sha = finding.mergedSha as string
     const { dir, baseRef } = await syncClone(env, app)
-    const runs = await runsFor(env, app, dir)
+    const runs = await runsFor(env, app)
     if (!runs) return null
     const later = (
         await git(env, dir, ['rev-list', '--reverse', `${sha}..${baseRef}`])

@@ -60,11 +60,10 @@ function mergeEnding(error: string): Ending {
 
 export async function stuckMerge(
     env: FixEnv,
-    dir: string,
     url: string,
     error: string,
 ): Promise<Stuck> {
-    const seen = await gh(env, dir, ['pr', 'view', url, '--json', 'mergeable'])
+    const seen = await gh(env, ['pr', 'view', url, '--json', 'mergeable'])
     const clashes =
         /"CONFLICTING"/.test(seen.stdout)
         || /cannot be cleanly created|merge conflict/i.test(error)
@@ -89,7 +88,7 @@ async function drop(
     dir: string,
 ): Promise<void> {
     if (app.remote && finding.prUrl)
-        await gh(env, dir, ['pr', 'close', finding.prUrl, '--delete-branch'])
+        await gh(env, ['pr', 'close', finding.prUrl, '--delete-branch'])
     else if (finding.branch)
         await deleteRemoteBranch(env, app, dir, finding.branch)
 }

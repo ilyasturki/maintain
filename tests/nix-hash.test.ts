@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, test } from 'bun:test'
 import { realCtx } from '../src/core/ctx.ts'
-import { FAKE_HASH, refreshNixHashes } from '../src/fix/nix-hash.ts'
+import { FAKE_HASH, buildFlake, refreshNixHashes } from '../src/fix/nix-hash.ts'
 import { flakeInputStale } from '../src/detectors/deps/flake-input-stale.ts'
 import { nixHashStale } from '../src/detectors/deps/nix-hash-stale.ts'
 import { appOf } from './gh-kit.ts'
@@ -180,24 +180,33 @@ describe('refreshNixHashes with the same hash on two lines', () => {
             writeFileSync(join(dir, 'pkg.nix'), twice(OLD, OLD))
             const ctx = fakeCtx({
                 exec: {
-                    'nix build --no-link --print-build-logs .#default': (
-                        _args,
-                        opts,
-                    ) => {
-                        const lines = readFileSync(
-                            join(opts?.cwd as string, 'pkg.nix'),
-                            'utf8',
-                        ).split('\n')
-                        const at = lines.findIndex((l) => l.includes(FAKE_HASH))
-                        if (at < 0) return { code: 1, stderr: 'no placeholder' }
-                        return {
-                            code: 1,
-                            stderr: `got:    ${wanted[at - 1] as string}`,
-                        }
-                    },
+                    'nix build --no-link --print-build-logs --no-accept-flake-config .#default':
+                        (_args, opts) => {
+                            const lines = readFileSync(
+                                join(opts?.cwd as string, 'pkg.nix'),
+                                'utf8',
+                            ).split('\n')
+                            const at = lines.findIndex((l) =>
+                                l.includes(FAKE_HASH),
+                            )
+                            if (at < 0)
+                                return { code: 1, stderr: 'no placeholder' }
+                            return {
+                                code: 1,
+                                stderr: `got:    ${wanted[at - 1] as string}`,
+                            }
+                        },
                 },
             })
-            const result = await refreshNixHashes(ctx, dir, ['pkg.nix'], 1000)
+            const result = await refreshNixHashes(
+                {
+                    read: async (file) => readFileSync(join(dir, file), 'utf8'),
+                    write: async (file, text) =>
+                        writeFileSync(join(dir, file), text),
+                    build: () => buildFlake({ ctx }, dir, 1000),
+                },
+                ['pkg.nix'],
+            )
             return { result, text: readFileSync(join(dir, 'pkg.nix'), 'utf8') }
         } finally {
             rmSync(dir, { recursive: true })

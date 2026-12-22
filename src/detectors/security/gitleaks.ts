@@ -1,4 +1,5 @@
 import type { Ctx } from '../../core/ctx.ts'
+import { safeGit } from '../../core/git.ts'
 import type { Detector } from '../../core/detector.ts'
 import type { RawFinding } from '../../core/finding.ts'
 import type { SecurityConfig } from '../../core/policy.ts'
@@ -30,11 +31,12 @@ function escape(path: string): string {
 }
 
 async function config(ctx: Ctx, app: App): Promise<string> {
-    const others = await ctx.exec(
-        'git',
-        ['ls-files', '--others', '--directory', '-z'],
-        { cwd: app.path, timeoutMs: 15_000 },
-    )
+    const others = await safeGit(ctx, app.path, [
+        'ls-files',
+        '--others',
+        '--directory',
+        '-z',
+    ])
     if (others.code !== 0)
         throw new Error(`git ls-files failed: ${others.stderr.trim()}`)
     const skipped = others.stdout

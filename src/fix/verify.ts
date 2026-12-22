@@ -5,6 +5,7 @@ import { type Finding, fingerprint } from '../core/finding.ts'
 import type { FixLimits } from '../core/policy.ts'
 import type { App } from '../core/registry.ts'
 import type { FixEnv } from './env.ts'
+import { stillOf } from './git.ts'
 import {
     type CiCheck,
     type Diff,
@@ -62,7 +63,8 @@ export type GateInput = {
 }
 
 async function ciCheck(ctx: Ctx, input: GateInput): Promise<CiCheck | null> {
-    const { finding, after, verifyText, dir } = input
+    const { finding, after, verifyText } = input
+    const dir = stillOf(input.dir)
     if (!finding.detector.startsWith('ci/')) return null
     if (finding.detector === 'ci/red') {
         if (!after)

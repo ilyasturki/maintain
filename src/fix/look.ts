@@ -13,6 +13,7 @@ import type { Ctx } from '../core/ctx.ts'
 import type { Proof } from '../core/attempts.ts'
 import type { App } from '../core/registry.ts'
 import type { FixEnv } from './env.ts'
+import { stillOf } from './git.ts'
 import { INSIDE_DIR, INSIDE_PORT, openOutside } from './outside.ts'
 import { appFolder, tail, usesBun } from './proof.ts'
 import { cloneCtx, scratchDir } from './sandbox.ts'
@@ -220,7 +221,7 @@ export async function openingOf(
 ): Promise<Opening> {
     const settings = settingsOf(env.home, app.id)
     const see = async (page: string): Promise<Look | null> => {
-        const start = await startOf(env.ctx, dir, app.stacks)
+        const start = await startOf(env.ctx, stillOf(dir), app.stacks)
         return (
             start
             && (await look(env, { dir, start, page, settings, closed: true }))

@@ -338,13 +338,13 @@ test('the sandbox hides the home and the tool data, drops the network unless ask
         '/home/me/.bun/bin/bun',
         '/home/me/my-scripts',
         '/home/me/.rustup',
-        '/clone/.git',
         '/run',
         '/nix/var/nix/daemon-socket',
     ])
     const options = {
         cwd: '/clone',
         scratch: '/clone.scratch',
+        vault: '/clone.git',
         realHome: '/home/me',
         maintainHome: '/home/me/.local/state/maintain',
         path: '/usr/bin:/home/me/.bun/bin:/home/me/.cache/other:/home/me/my-scripts',
@@ -365,7 +365,7 @@ test('the sandbox hides the home and the tool data, drops the network unless ask
     expect(text).not.toContain('my-scripts')
     expect(text).toContain('--ro-bind / /')
     expect(text).toContain('--bind /clone /clone')
-    expect(text).toContain('--ro-bind /clone/.git /clone/.git')
+    expect(text).toContain('--ro-bind /clone.git /clone/.git')
     expect(text.indexOf('--tmpfs /home/me')).toBeLessThan(
         text.indexOf('--bind /clone /clone'),
     )

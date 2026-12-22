@@ -1,7 +1,7 @@
+import { existsSync } from 'node:fs'
 import { safeGit } from '../core/git.ts'
 import type { ExecResult } from '../core/ctx.ts'
 import { CI_ENV, FixError, type FixEnv } from './env.ts'
-import { assertConfigUnchanged } from './gitconfig.ts'
 
 const IDENTITY = {
     GIT_AUTHOR_NAME: 'maintain',
@@ -10,16 +10,37 @@ const IDENTITY = {
     GIT_COMMITTER_EMAIL: 'maintain@localhost',
 }
 
+const ONLINE = new Set(['fetch', 'push', 'ls-remote'])
+
+// `dir` is where the app's code runs and writes. The history is kept out of its reach.
+export const vaultOf = (dir: string): string => `${dir}.git`
+export const stillOf = (dir: string): string => `${dir}.still`
+export const folderOf = (still: string): string => still.replace(/\.still$/, '')
+
+type Options = {
+    input?: string | Uint8Array
+    timeoutMs?: number
+    extra?: Record<string, string>
+}
+
 export async function git(
     env: FixEnv,
-    cwd: string,
+    dir: string,
     args: string[],
-    opts: { input?: string; timeoutMs?: number } = {},
+    opts: Options = {},
 ): Promise<ExecResult> {
-    assertConfigUnchanged(cwd)
-    return await safeGit(env.ctx, cwd, args, {
-        extra: { ...CI_ENV, ...IDENTITY },
-        credentials: true,
+    const vault = vaultOf(dir)
+    if (!existsSync(vault))
+        return {
+            code: 128,
+            stdout: '',
+            stderr: 'the tool holds no history of this app yet',
+            timedOut: false,
+        }
+    // Bare: git refuses here every command that would touch a folder.
+    return await safeGit(env.ctx, vault, ['--bare', ...args], {
+        extra: { ...CI_ENV, ...IDENTITY, ...opts.extra },
+        credentials: ONLINE.has(args[0] as string),
         input: opts.input,
         timeoutMs: opts.timeoutMs ?? 120_000,
     })
@@ -27,13 +48,14 @@ export async function git(
 
 export async function gitOut(
     env: FixEnv,
-    cwd: string,
+    dir: string,
     args: string[],
+    opts: Options = {},
 ): Promise<string> {
-    const result = await git(env, cwd, args)
+    const result = await git(env, dir, args, opts)
     if (result.code !== 0)
         throw new FixError(
-            `git ${args.join(' ')} failed: ${(result.stderr || result.stdout).trim().slice(0, 400)}`,
+            `git ${args[0]} failed: ${(result.stderr || result.stdout).trim().slice(0, 400)}`,
         )
     return result.stdout.trim()
 }

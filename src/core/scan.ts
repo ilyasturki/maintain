@@ -8,6 +8,7 @@ import {
     resolveSuperseded,
     upsertDetected,
 } from './finding.ts'
+import { safeGit } from './git.ts'
 import type { App } from './registry.ts'
 import { FIXES, SEVERITIES, type Watcher } from './types.ts'
 
@@ -42,11 +43,12 @@ const QUIET_DAYS = 30
 async function quietSideRepo(ctx: Ctx, app: App): Promise<boolean> {
     if (app.remote !== null || app.tier !== 'side') return false
     try {
-        const result = await ctx.exec(
-            'git',
-            ['log', '-1', '--format=%ct', app.defaultBranch],
-            { cwd: app.path, timeoutMs: 15_000 },
-        )
+        const result = await safeGit(ctx, app.path, [
+            'log',
+            '-1',
+            '--format=%ct',
+            app.defaultBranch,
+        ])
         const seconds = Number(result.stdout.trim())
         if (result.code !== 0 || !Number.isFinite(seconds) || seconds <= 0)
             return false

@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import type { Ctx } from '../../core/ctx.ts'
+import { safeGit } from '../../core/git.ts'
 import type { Detector } from '../../core/detector.ts'
 import type { App } from '../../core/registry.ts'
 import { isTestPath } from '../security/secret-rules.ts'
@@ -33,11 +34,13 @@ async function lastCommit(
     app: App,
     file: string,
 ): Promise<{ sha: string; at: string } | null> {
-    const out = await ctx.exec(
-        'git',
-        ['log', '-1', '--format=%H %cI', '--', file],
-        { cwd: app.path, timeoutMs: 15_000 },
-    )
+    const out = await safeGit(ctx, app.path, [
+        'log',
+        '-1',
+        '--format=%H %cI',
+        '--',
+        file,
+    ])
     const [sha, at] = out.stdout.trim().split(' ')
     return out.code === 0 && sha && at ? { sha, at } : null
 }
@@ -47,10 +50,13 @@ async function changedInTree(
     app: App,
     file: string,
 ): Promise<boolean> {
-    const out = await ctx.exec('git', ['status', '--porcelain', '--', file], {
-        cwd: app.path,
-        timeoutMs: 15_000,
-    })
+    const out = await safeGit(ctx, app.path, [
+        'status',
+        '--porcelain',
+        '--ignore-submodules=all',
+        '--',
+        file,
+    ])
     return out.code === 0 && out.stdout.trim() !== ''
 }
 
@@ -60,11 +66,12 @@ async function isAncestor(
     older: string,
     newer: string,
 ): Promise<boolean> {
-    const out = await ctx.exec(
-        'git',
-        ['merge-base', '--is-ancestor', older, newer],
-        { cwd: app.path, timeoutMs: 15_000 },
-    )
+    const out = await safeGit(ctx, app.path, [
+        'merge-base',
+        '--is-ancestor',
+        older,
+        newer,
+    ])
     return out.code === 0
 }
 

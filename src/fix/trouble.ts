@@ -19,7 +19,7 @@ async function lackingSetting(
         for (const name of line.match(NAME) ?? []) {
             if (name.startsWith('ERR_')) continue
             // A name the code never reads is an error code or a constant of some library.
-            const read = await git(env, dir, ['grep', '-qwF', name])
+            const read = await git(env, dir, ['grep', '--cached', '-qwF', name])
             if (read.code === 0) return name
         }
     }

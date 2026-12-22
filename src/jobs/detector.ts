@@ -2,6 +2,7 @@ import type { Detector } from '../core/detector.ts'
 import type { Finding } from '../core/finding.ts'
 import { listApps } from '../core/registry.ts'
 import type { FixEnv } from '../fix/env.ts'
+import { folderOf } from '../fix/git.ts'
 import { cloneCtx, sandboxActive } from '../fix/sandbox.ts'
 import { execCheck } from './check.ts'
 import { REPO_JOBS_DIR, jobByName, loadJobs } from './load.ts'
@@ -37,14 +38,15 @@ export async function detectorsFor(
                 sandbox: await sandboxActive(env),
                 scratch: jobScratch(env, app),
             })
+            const cwd = folderOf(app.path)
             const dir =
-                job.source === 'repo' ? join(app.path, REPO_JOBS_DIR) : job.dir
+                job.source === 'repo' ? join(cwd, REPO_JOBS_DIR) : job.dir
             const outcome = await execCheck(
                 run,
                 job,
                 job.run.map((arg) => expandArg(arg, { dir })),
                 {
-                    cwd: app.path,
+                    cwd,
                     env: {
                         MAINTAIN_JOB: job.name,
                         MAINTAIN_APP: finding.appId,

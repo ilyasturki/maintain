@@ -10,12 +10,15 @@ import { getChange, patchChange, recordState } from '../core/changes.ts'
 import type { App } from '../core/registry.ts'
 import { type AttemptResult, appById, attemptFix, note } from './attempt.ts'
 import type { FixEnv } from './env.ts'
-import { git, gitOut } from './git.ts'
+import { carry, commitTree } from './folder.ts'
+import { gitOut } from './git.ts'
 import { acquireLock } from './lock.ts'
 import {
     contains,
     discardBranch,
-    prepareClone,
+    fetchFrom,
+    push,
+    startBranch,
     syncClone,
     targetApp,
 } from './clone.ts'
@@ -104,14 +107,9 @@ async function fetchBranch(
     dir: string,
     branch: string,
 ): Promise<boolean> {
-    const remote = app.remote ? 'upstream' : 'origin'
-    const fetched = await git(env, dir, [
-        'fetch',
-        '-q',
-        remote,
+    return await fetchFrom(env, app, dir, Boolean(app.remote), [
         `+refs/heads/${branch}:refs/heads/${branch}`,
     ])
-    return fetched.code === 0
 }
 
 export async function approve(
@@ -154,9 +152,6 @@ export async function approve(
                 return done(finding, 'approve')
             }
             const { dir } = await syncClone(env, app)
-            await git(env, dir, ['reset', '--hard', '-q'])
-            await git(env, dir, ['clean', '-fdxq'])
-            await git(env, dir, ['checkout', '-q', '--detach'])
             const stop = async (stuck: Stuck): Promise<IntentResult> => {
                 await settleStuck(env, finding, app, dir, stuck)
                 return skipped(
@@ -217,10 +212,13 @@ export async function approve(
             let sha: string
             let place: Place = 'sent'
             if (app.remote && finding.prUrl) {
-                const workflow = await hasWorkflow(env, dir)
-                const checks = await pullRequestChecks(
+                const workflow = await hasWorkflow(
                     env,
                     dir,
+                    `refs/heads/${branch}`,
+                )
+                const checks = await pullRequestChecks(
+                    env,
                     finding.prUrl,
                     workflow,
                 )
@@ -228,7 +226,7 @@ export async function approve(
                 const broken =
                     checks.state === 'red'
                     && !finding.detector.startsWith('ci/')
-                    && (await defaultBranchCiRed(env, app, dir)).red
+                    && (await defaultBranchCiRed(env, app)).red
                 const told = getChange(env.db, finding.id).why === ALREADY_RED
                 if (
                     !(broken && told)
@@ -245,15 +243,10 @@ export async function approve(
                         reason: checksWords(checks),
                     })
                 }
-                const merged = await mergePullRequest(
-                    env,
-                    dir,
-                    finding.prUrl,
-                    tip,
-                )
+                const merged = await mergePullRequest(env, finding.prUrl, tip)
                 if ('error' in merged)
                     return stop(
-                        await stuckMerge(env, dir, finding.prUrl, merged.error),
+                        await stuckMerge(env, finding.prUrl, merged.error),
                     )
                 sha = merged.sha
             } else {
@@ -297,7 +290,7 @@ export async function reject(
         if (finding.fix !== 'merge-pr') {
             const { dir } = await syncClone(env, app)
             if (app.remote && finding.prUrl) {
-                const closed = await gh(env, dir, [
+                const closed = await gh(env, [
                     'pr',
                     'close',
                     finding.prUrl,
@@ -344,7 +337,7 @@ export async function rejectIdea(
     const outcome = await withLock(env, app, async () => {
         const { dir } = await syncClone(env, app)
         if (app.remote && finding.prUrl) {
-            const closed = await gh(env, dir, [
+            const closed = await gh(env, [
                 'pr',
                 'close',
                 finding.prUrl,
@@ -415,7 +408,7 @@ async function revertOnce(
             ending: ENDINGS.undoGone,
         }
     const branch = `maintain/revert-${finding.id.slice(0, 8)}`
-    const { dir, base, baseRef } = await prepareClone(env, app, branch)
+    const { dir, base, baseRef } = await startBranch(env, app, branch)
     const stop = async (
         reason: string,
         ending: Ending,
@@ -431,21 +424,20 @@ async function revertOnce(
     const parents = (
         await gitOut(env, dir, ['rev-list', '--parents', '-n', '1', target])
     ).split(' ')
-    const mainline = parents.length > 2 ? ['-m', '1'] : []
-    const reverted = await git(env, dir, [
-        'revert',
-        '--no-commit',
-        ...mainline,
-        target,
-    ])
-    if (reverted.code !== 0) {
-        await git(env, dir, ['revert', '--abort'])
+    const undone = await carry(env, dir, {
+        from: target,
+        to: parents[1] ?? (await gitOut(env, dir, ['mktree'], { input: '' })),
+        onto: base,
+    })
+    if ('clash' in undone)
         return await stop(
-            `the revert conflicts: ${reverted.stderr.trim().slice(0, 200)}`,
+            `the revert conflicts: ${undone.clash.slice(0, 200)}`,
             ENDINGS.undoClash,
         )
-    }
-    if ((await git(env, dir, ['diff', '--cached', '--quiet'])).code === 0)
+    if (
+        undone.tree
+        === (await gitOut(env, dir, ['rev-parse', `${base}^{tree}`]))
+    )
         return await stop('the revert changes nothing', ENDINGS.undoGone)
     const subject = finding.title.replace(/\s+/g, ' ').trim()
     const message =
@@ -453,17 +445,22 @@ async function revertOnce(
             0,
             72,
         )
-    await gitOut(env, dir, ['commit', '-q', '-m', message])
+    await gitOut(env, dir, [
+        'update-ref',
+        `refs/heads/${branch}`,
+        await commitTree(env, dir, {
+            tree: undone.tree,
+            parents: [base],
+            message: `${message}\n`,
+        }),
+    ])
     if (base !== target) {
         const broken = await breaksWithout(env, finding, app, dir, base, branch)
         if (broken) return await stop(broken, ENDINGS.undoBreaks)
     }
     if (await onGithub(env, app)) {
-        const pushed = await git(env, dir, [
-            'push',
-            '-q',
+        const pushed = await push(env, app, dir, true, [
             '--force',
-            'upstream',
             `${branch}:refs/heads/${branch}`,
         ])
         if (pushed.code !== 0)
@@ -474,13 +471,12 @@ async function revertOnce(
         const pr = await openPullRequest(
             env,
             app,
-            dir,
             branch,
             message,
             `Reverts ${target}.\n\n${why}\n`,
         )
         if ('url' in pr) {
-            const merged = await mergePullRequest(env, dir, pr.url)
+            const merged = await mergePullRequest(env, pr.url)
             if ('error' in merged)
                 return { ok: false, reason: `merge failed: ${merged.error}` }
             return { ok: true, sha: merged.sha, url: pr.url, place: 'sent' }

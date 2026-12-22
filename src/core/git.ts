@@ -67,7 +67,7 @@ export function safeGit(
     cwd: string,
     args: readonly string[],
     options: {
-        input?: string
+        input?: string | Uint8Array
         timeoutMs?: number
         extra?: Record<string, string>
         credentials?: boolean

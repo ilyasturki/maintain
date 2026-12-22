@@ -1,4 +1,5 @@
 import type { Ctx } from '../../core/ctx.ts'
+import { safeGit } from '../../core/git.ts'
 import type { App } from '../../core/registry.ts'
 
 export const DAY_MS = 86_400_000
@@ -48,10 +49,7 @@ export const GH_NO_ANSWER =
 
 export async function githubRepo(app: App, ctx: Ctx): Promise<string | null> {
     if (!app.remote) return null
-    const result = await ctx.exec('git', ['remote', 'get-url', 'origin'], {
-        cwd: app.path,
-        timeoutMs: 15_000,
-    })
+    const result = await safeGit(ctx, app.path, ['remote', 'get-url', 'origin'])
     if (result.code !== 0) return null
     const host =
         /^(?:[\w.-]+@)?([\w.-]+):(?!\/)/.exec(result.stdout.trim())?.[1]

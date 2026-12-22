@@ -1,15 +1,16 @@
 import type { ExecResult } from '../core/ctx.ts'
 import type { App } from '../core/registry.ts'
 import { CI_ENV, type FixEnv } from './env.ts'
+import { push } from './clone.ts'
 import { git, readOwnerOut } from './git.ts'
 
+// Never where an app was laid out: gh runs git there.
 export function gh(
     env: FixEnv,
-    cwd: string,
     args: string[],
     timeoutMs = 60_000,
 ): Promise<ExecResult> {
-    return env.ctx.exec('gh', args, { cwd, env: CI_ENV, timeoutMs })
+    return env.ctx.exec('gh', args, { cwd: env.home, env: CI_ENV, timeoutMs })
 }
 
 // The pull request flow is for GitHub; other hosts get the change itself.
@@ -31,10 +32,19 @@ export async function onGithub(env: FixEnv, app: App): Promise<boolean> {
     )
 }
 
-export async function hasWorkflow(env: FixEnv, dir: string): Promise<boolean> {
-    return (
-        (await env.ctx.glob('.github/workflows/*.{yml,yaml}', dir)).length > 0
-    )
+export async function hasWorkflow(
+    env: FixEnv,
+    dir: string,
+    ref: string,
+): Promise<boolean> {
+    const listed = await git(env, dir, [
+        'ls-tree',
+        '--name-only',
+        '-z',
+        ref,
+        '.github/workflows/',
+    ])
+    return listed.stdout.split('\0').some((name) => /\.ya?ml$/.test(name))
 }
 
 export async function pushBranch(
@@ -43,12 +53,8 @@ export async function pushBranch(
     dir: string,
     branch: string,
 ): Promise<string | null> {
-    const remote = app.remote ? 'upstream' : 'origin'
-    const result = await git(env, dir, [
-        'push',
-        '-q',
+    const result = await push(env, app, dir, Boolean(app.remote), [
         '--force',
-        remote,
         `${branch}:refs/heads/${branch}`,
     ])
     return result.code === 0 ?
@@ -62,13 +68,7 @@ export async function deleteRemoteBranch(
     dir: string,
     branch: string,
 ): Promise<void> {
-    await git(env, dir, [
-        'push',
-        '-q',
-        app.remote ? 'upstream' : 'origin',
-        '--delete',
-        branch,
-    ])
+    await push(env, app, dir, Boolean(app.remote), [`:refs/heads/${branch}`])
 }
 
 const NO_GH =
@@ -77,12 +77,11 @@ const NO_GH =
 export async function openPullRequest(
     env: FixEnv,
     app: App,
-    dir: string,
     branch: string,
     title: string,
     body: string,
 ): Promise<{ url: string } | { error: string; unusable?: boolean }> {
-    const result = await gh(env, dir, [
+    const result = await gh(env, [
         'pr',
         'create',
         '--repo',
@@ -101,7 +100,7 @@ export async function openPullRequest(
     const error = (result.stderr || result.stdout).trim().slice(0, 400)
     if (!/already exists/.test(error))
         return { error, unusable: Boolean(result.missing) || NO_GH.test(error) }
-    const open = await gh(env, dir, [
+    const open = await gh(env, [
         'pr',
         'view',
         branch,
@@ -118,7 +117,7 @@ export async function openPullRequest(
     }
     if (open.code !== 0 || found?.state !== 'OPEN' || !found.url)
         return { error }
-    const edited = await gh(env, dir, [
+    const edited = await gh(env, [
         'pr',
         'edit',
         found.url,
@@ -145,7 +144,6 @@ export const checksWords = ({ state, failing }: ChecksResult): string =>
 
 export async function pullRequestChecks(
     env: FixEnv,
-    dir: string,
     url: string,
     workflow: boolean,
 ): Promise<ChecksResult> {
@@ -156,7 +154,7 @@ export async function pullRequestChecks(
     const deadline =
         env.ctx.now().getTime() + (env.checksDeadlineMs ?? 20 * 60_000)
     for (;;) {
-        const result = await gh(env, dir, [
+        const result = await gh(env, [
             'pr',
             'checks',
             url,
@@ -187,13 +185,11 @@ export async function pullRequestChecks(
 
 export async function mergePullRequest(
     env: FixEnv,
-    dir: string,
     url: string,
     matchHead?: string,
 ): Promise<{ sha: string } | { error: string }> {
     const merged = await gh(
         env,
-        dir,
         [
             'pr',
             'merge',
@@ -206,7 +202,7 @@ export async function mergePullRequest(
     )
     if (merged.code !== 0)
         return { error: (merged.stderr || merged.stdout).trim().slice(0, 400) }
-    const view = await gh(env, dir, [
+    const view = await gh(env, [
         'pr',
         'view',
         url,
@@ -245,9 +241,8 @@ export async function checkedOutAt(
 export async function defaultBranchCiRed(
     env: FixEnv,
     app: App,
-    dir: string,
 ): Promise<{ red: boolean; known: boolean; detail: string }> {
-    const result = await gh(env, dir, [
+    const result = await gh(env, [
         'run',
         'list',
         '--repo',

@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import type { Ctx } from '../../core/ctx.ts'
+import { safeGit } from '../../core/git.ts'
 import { parseRepoConfig, type SecurityConfig } from '../../core/policy.ts'
 import type { App } from '../../core/registry.ts'
 import { isTestPath } from './secret-rules.ts'
@@ -41,10 +42,7 @@ export const allowLine = (path: string): string =>
     `allow = [${JSON.stringify(path)}]`
 
 export async function trackedFiles(ctx: Ctx, app: App): Promise<string[]> {
-    const result = await ctx.exec('git', ['ls-files', '-z'], {
-        cwd: app.path,
-        timeoutMs: 15_000,
-    })
+    const result = await safeGit(ctx, app.path, ['ls-files', '-z'])
     if (result.code !== 0)
         throw new Error(`git ls-files failed: ${result.stderr.trim()}`)
     return result.stdout.split('\0').filter(Boolean).toSorted()

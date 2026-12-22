@@ -14,7 +14,7 @@ import { networkInterfaces, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Hands } from '../src/agent/engine.ts'
 import { realCtx } from '../src/core/ctx.ts'
-import { syncClone } from '../src/fix/clone.ts'
+import { prepareClone } from '../src/fix/clone.ts'
 import { type OpenHands, deskOf, openHands } from '../src/fix/hands.ts'
 import { isBlocked, openOutside } from '../src/fix/outside.ts'
 import { sandboxAvailable } from '../src/fix/sandbox.ts'
@@ -69,7 +69,8 @@ async function use(
 
 async function setup(files: Record<string, string> = {}) {
     world = await makeWorld({ files })
-    const { dir } = await syncClone(world.env, world.app)
+    world.env.sandbox = true
+    const { dir } = await prepareClone(world.env, world.app, 'maintain/test')
     open = openHands(world.env, { dir, timeoutMs: 60_000 })
     return { dir, hands: open.hands, w: world }
 }
