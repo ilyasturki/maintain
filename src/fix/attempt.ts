@@ -79,6 +79,7 @@ import {
     stuckDelivery,
     stuckMerge,
 } from './stuck.ts'
+import { titles } from '../detectors/titles.ts'
 import { closedNames, vulnerableNames } from '../detectors/security/vuln.ts'
 import { detectorsFor } from '../jobs/detector.ts'
 import { START_GATE, gateWords, runGates } from './verify.ts'
@@ -852,7 +853,12 @@ async function runLocked(
                 if (together === 'skipped') {
                     let done = 0
                     for (const commands of recipe.each) {
-                        const one = await apply(commands, true)
+                        const one = await apply(
+                            commands.filter(
+                                (argv) => !NIX_STEPS.has(argv[0] as string),
+                            ),
+                            true,
+                        )
                         if (one === null) done++
                         else if (one !== 'skipped') return one
                     }
@@ -860,6 +866,13 @@ async function runLocked(
                         return await conclude('failed_gate', 'open', {
                             reason: 'no package could be updated',
                             ending: ENDINGS.recipe,
+                        })
+                    if (
+                        finding.detector.startsWith('deps/outdated')
+                        && done < recipe.each.length
+                    )
+                        patchChange(db, finding.id, {
+                            what: titles.updates(done),
                         })
                 } else if (together) return together
                 return await apply(steps)
@@ -894,11 +907,13 @@ async function runLocked(
                         ran += left.recipe.commands.length
                     }
                     const last = left.recipe ? await remaining() : left
-                    if (
-                        last
-                        && closedNames(finding.evidence, last.evidence).length
-                            === 0
-                    ) {
+                    const closed =
+                        last && closedNames(finding.evidence, last.evidence)
+                    if (closed?.length)
+                        patchChange(db, finding.id, {
+                            what: titles.vulnerable(closed),
+                        })
+                    if (closed?.length === 0) {
                         add({
                             name: 'apply',
                             ok: false,

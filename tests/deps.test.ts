@@ -216,9 +216,14 @@ test('outdated makes one change of the small updates and keeps major ones apart,
     expect(small.recipe!.commands).toEqual([
         ['bun', 'add', 'a@1.1.0', 'b@1.2.1'],
     ])
+    expect(small.recipe!.each).toEqual([
+        [['bun', 'add', 'a@1.1.0']],
+        [['bun', 'add', 'b@1.2.1']],
+    ])
     expect(major).toMatchObject({ severity: 'low', fix: 'deterministic' })
     expect(major.recipe).toEqual({
         commands: [['bun', 'add', 'a@3.0.0', 'c@0.4.0']],
+        each: [[['bun', 'add', 'a@3.0.0']], [['bun', 'add', 'c@0.4.0']]],
         allowedPaths: ['package.json', 'bun.lock'],
         network: true,
     })

@@ -59,14 +59,14 @@ function group(recipe: Recipe): Detector {
     }
 }
 
-async function run(recipe: Recipe) {
+async function run(recipe: Recipe, detector = group) {
     world = await makeWorld({
         files: { good: 'old\n', bad: 'old\n' },
-        detectors: [group(recipe)],
+        detectors: [detector(recipe)],
         config: '[verify]\ncommand = "sh test.sh"\n[policy]\nmode = "propose"\n',
     })
     await world.scanAll()
-    const id = world.findingId('security/vuln')
+    const id = world.findingId(detector(recipe).id)
     const result = await attemptFix(world.env, id)
     const branch = listAttempts(world.db, id)[0]?.branch
     const changed = () =>
@@ -98,6 +98,46 @@ test('a group where nothing can be updated says the update could not be installe
     expect(getChange(world!.db, id).failure).toBe(
         'The update did not go through, so nothing was changed.',
     )
+})
+
+// Still reported after the update, for the package the security change holds.
+const updates = (recipe: Recipe): Detector => ({
+    id: 'deps/outdated',
+    watcher: 'deps',
+    title: 'building blocks are up to date',
+    applies: () => true,
+    async run(app, ctx) {
+        const packages: { name: string; coveredBy: string | null }[] = []
+        for (const name of ['good', 'bad'])
+            if (!(await ctx.readFile(join(app.path, name)))?.startsWith('new'))
+                packages.push({ name, coveredBy: null })
+        packages.push({ name: 'held', coveredBy: 'lock' })
+        return [
+            {
+                kind: 'outdated',
+                subject: 'small',
+                severity: 'info',
+                title: 'Update 2 building blocks',
+                detail: 'Newer versions exist.',
+                evidence: { packages },
+                fix: 'deterministic',
+                recipe,
+            },
+        ]
+    },
+})
+
+test('a small update goes on past a stuck member and a package held for security', async () => {
+    const { result, id } = await run(
+        {
+            commands: [refused],
+            each: [[set('good')], [refused]],
+            allowedPaths: ['good', 'bad'],
+        },
+        updates,
+    )
+    expect(result.status).toBe('proposed')
+    expect(getChange(world!.db, id).what).toBe('Update 1 building block')
 })
 
 test('what installing and building write is not the change, with no .gitignore', async () => {

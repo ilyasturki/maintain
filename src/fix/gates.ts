@@ -311,6 +311,18 @@ export async function scanClone(
 
 export type CiCheck = { ok: boolean; detail: string; notRun?: boolean }
 
+type Listed = { packages?: { name: string; coveredBy?: string | null }[] }
+
+// The packages of a group this change updated, even when the group is still reported for others.
+function updatedNames(finding: Finding, after: Json): string[] {
+    if (finding.kind === 'vuln') return closedNames(finding.evidence, after)
+    if (finding.kind !== 'outdated') return []
+    const still = new Set((after as Listed).packages?.map((p) => p.name))
+    return ((finding.evidence as Listed).packages ?? [])
+        .filter((p) => !p.coveredBy && !still.has(p.name))
+        .map((p) => p.name)
+}
+
 export function gateDetector(
     finding: Finding,
     after: ScanResult,
@@ -341,13 +353,13 @@ export function gateDetector(
             `${finding.detector} failed on the fixed tree: ${error}`,
         )
     const left = after.findings.get(fixedKey)
-    if (left?.evidence && finding.kind === 'vuln') {
-        const closed = closedNames(finding.evidence, left.evidence)
+    if (left?.evidence) {
+        const closed = updatedNames(finding, left.evidence)
         if (closed.length > 0)
             return proof(
                 'gate:detector-clean',
                 true,
-                `${closed.join(', ')} updated; the rest of the group could not be`,
+                `${closed.join(', ')} updated; the rest of the group is left as it was`,
             )
     }
     const still = left !== undefined

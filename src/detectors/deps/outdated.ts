@@ -170,7 +170,17 @@ function mergedRecipe(parts: Part[]): Recipe {
             ...new Set(recipes.flatMap((recipe) => recipe.allowedPaths)),
         ],
         network: recipes.some((recipe) => recipe.network),
+        ...eachOf(parts),
     }
+}
+
+function eachOf(parts: Part[]): Pick<Recipe, 'each'> {
+    const alone = parts.flatMap((part) =>
+        part.entries.map((entry) => part.manifest.recipe([entry])),
+    )
+    return alone.length > 1 && !alone.some((recipe) => recipe.writes?.length) ?
+            { each: alone.map((recipe) => recipe.commands) }
+        :   {}
 }
 
 function updateFinding(
