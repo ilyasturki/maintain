@@ -14,6 +14,7 @@ const FAKE_AI = `#!/bin/sh
 case "$1 $2" in
   "--version "*) echo "2.1.0 (Claude Code)";;
   "auth status") echo '{"loggedIn":true,"authMethod":"claude.ai"}';;
+  "-p /usage") echo '{}';;
   *) echo "hello from the build" > greeting.txt
      echo '{"type":"result","is_error":false,"session_id":"s","total_cost_usd":0.01,"structured_output":{"status":"fixed","summary":"The greeting says more.","filesChanged":["greeting.txt"],"commandsRun":[]}}';;
 esac
