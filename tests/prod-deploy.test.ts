@@ -118,7 +118,7 @@ test('the watch waits every tick, then verifies once production shows the merge 
     expect(await run(env, ctx)).toBeUndefined()
     expect(getFinding(db, id)?.state).toBe('merged')
     const digest = buildDigest(db, { cursor: 0, sinceIso: null, baseUrl: null })
-    expect(JSON.stringify(digest)).toContain('is live and healthy')
+    expect(JSON.stringify(digest)).toContain('is online and your site works')
     db.close()
 })
 
@@ -147,8 +147,10 @@ test('production unhealthy after showing the version needs the owner, with one p
     })
     expect(result.queued).toBe(1)
     const [push] = pending(db)
-    expect(push?.message.body).toContain(`maintain undo ${id}`)
-    expect(push?.message.body).toContain('500')
+    expect(push?.message.body).toStartWith(
+        'Your site does not work as it should since this change: ',
+    )
+    expect(push?.message.body).toEndWith(' You can undo it on its page.')
     expect(await watchDeploys(env)).toEqual([])
     expect(
         env.db

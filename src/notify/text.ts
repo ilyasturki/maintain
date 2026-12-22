@@ -1,7 +1,9 @@
 import type { Db } from '../core/db.ts'
-import { listAttempts } from '../core/attempts.ts'
+import { isPlain, whatOf } from '../api/sentences.ts'
+import { getChange, openQuestion } from '../core/changes.ts'
 import { missingTool } from '../core/scan.ts'
 import type { Finding } from '../core/finding.ts'
+import { laneOf } from '../core/focus.ts'
 
 export function findingLink(
     baseUrl: string | null,
@@ -26,27 +28,51 @@ export function plain(text: string): string {
         .replace(/^[\s:,\-–—]+|[\s:,\-–—]+$/g, '')
 }
 
-function firstLine(text: string, max = 140): string {
-    const line = text.split('\n').find((l) => l.trim() !== '') ?? ''
-    return line.length > max ? `${line.slice(0, max - 1)}…` : line.trim()
+const ended = (text: string): string =>
+    /[.!?]$/.test(text) ? text : `${text}.`
+
+const what = (db: Db, finding: Finding): string =>
+    plain(whatOf(finding, getChange(db, finding.id)))
+
+export function needsSentence(db: Db, finding: Finding): string {
+    const question = openQuestion(db, finding.id)
+    if (question) return ended(`A question for you: ${plain(question.text)}`)
+    const start =
+        finding.state === 'proposed' ? 'A change is ready for you'
+        : finding.mergedSha ?
+            'Your site does not work as it should since this change'
+        :   'Something did not work and needs you'
+    const then =
+        finding.state === 'needs_you' && finding.mergedSha ?
+            ' You can undo it on its page.'
+        :   ''
+    return `${ended(`${start}: ${what(db, finding)}`)}${then}`
 }
 
-export function proofLine(db: Db, finding: Finding): string {
-    const attempt = listAttempts(db, finding.id).at(-1)
-    if (attempt && attempt.proofs.length > 0) {
-        const passed = attempt.proofs.filter((p) => p.ok).length
-        return passed === attempt.proofs.length ?
-                'every check passed'
-            :   `${passed} of ${attempt.proofs.length} checks passed`
-    }
-    return plain(firstLine(finding.detail)) || finding.severity
+export const doneSentence = (db: Db, finding: Finding): string =>
+    ended(`Went online: ${what(db, finding)}`)
+
+export const undoneSentence = (db: Db, finding: Finding): string =>
+    ended(`Undone because something broke: ${what(db, finding)}`)
+
+export const failedSentence = (db: Db, finding: Finding): string =>
+    ended(`Could not be done, and nothing was changed: ${what(db, finding)}`)
+
+export function foundSentence(finding: Finding): string {
+    const title = plain(finding.title)
+    const said =
+        isPlain(title) ? title
+        : laneOf(finding) === 'security' ? 'a security hole'
+        : 'something that does not work'
+    return ended(`A serious problem was found: ${said}`)
 }
 
 export function plainReason(error: string | null): string {
     const line = (error ?? 'unknown error').split('\n')[0] ?? ''
     if (/not logged in|gh auth login|Bad credentials|HTTP 401/i.test(line))
-        return 'gh is not logged in'
+        return 'GitHub is not signed in'
     const tool = missingTool(line)
     if (tool) return `${tool} is not installed`
-    return line.replace(/^[\w/.-]+ on [\w./-]+: /, '').slice(0, 100)
+    const said = line.replace(/^[\w/.-]+ on [\w./-]+: /, '').slice(0, 100)
+    return isPlain(said) ? said : 'something went wrong on the way'
 }

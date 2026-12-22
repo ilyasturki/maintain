@@ -44,6 +44,17 @@ export function digestFromState(
     })
 }
 
+function waitingFor(db: Db): string {
+    const n =
+        db
+            .query<{ n: number }, []>(
+                "SELECT COUNT(*) AS n FROM findings WHERE state IN ('proposed', 'needs_you')",
+            )
+            .get()?.n ?? 0
+    if (n === 0) return 'Nothing needs you.'
+    return n === 1 ? '1 thing waits for you.' : `${n} things wait for you.`
+}
+
 export function queueDigest(
     db: Db,
     settings: GlobalSettings,
@@ -75,8 +86,8 @@ export function queueDigest(
         const apps = listApps(db).length
         const message: Message = {
             kind: 'heartbeat',
-            title: `${BRAND} is alive`,
-            body: `Watching ${apps} app${apps === 1 ? '' : 's'}. Nothing needs you.`,
+            title: `${BRAND} is running`,
+            body: `Looking after ${apps} app${apps === 1 ? '' : 's'}. ${waitingFor(db)}`,
             link: settings.baseUrl ? `${settings.baseUrl}/` : null,
             priority: 'min',
             sections: {},

@@ -561,7 +561,9 @@ test('a deploy is detected, verified three times, then reported once', async () 
     await tick()
     expect(actions().length).toBe(2)
     const digest = buildDigest(db, { cursor: 0, sinceIso: null, baseUrl: null })
-    expect(JSON.stringify(digest)).toContain('shop 0.7.0 is live and healthy')
+    expect(JSON.stringify(digest)).toContain(
+        'shop: version 0.7.0 is online and your site works.',
+    )
     repo.cleanup()
     db.close()
 })

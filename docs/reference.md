@@ -297,21 +297,21 @@ version = { path = "/version.json", key = "version", compare = "package" }
 
 Requests carry `maintain/<version>` as user agent, time out after 10 s, follow at most 3 redirects and never go to a private address unless the configured host is one. Urls must be `https:` (or `http://localhost`). A routine probe is one request per listed path every 10 minutes; TLS, domain, headers, exposed files and assets run at most once per 24 h, or right after a detected deploy. Down strikes come only from the daemon's scheduled probes, never from `scan` or `prod check`; they must span 15 minutes, a gap of over 45 minutes (a sleeping machine) resets them, and before counting a failure one request to `networkProbe` checks that this machine has network (if not, nothing is counted and the tick logs "no network here").
 
-A change of the deployed version writes "deploy of <app> detected: 0.6.9 → 0.7.0", reruns every check 3 times 30 seconds apart, then writes "deploy of <app> verified" and the digest says "<app> 0.7.0 is live and healthy". Only `prod/down` on a prod app pushes at once, and once more when it is back ("shop is back, down 14 minutes").
+A change of the deployed version writes "deploy of <app> detected: 0.6.9 → 0.7.0", reruns every check 3 times 30 seconds apart, then writes "deploy of <app> verified" and the digest says "<app>: version 0.7.0 is online and your site works.". Only `prod/down` on a prod app pushes at once, and once more when it is back ("shop is back, down 14 minutes").
 
-A merge is not finished until production shows it. For an app with a `[prod]` table and a version endpoint, after a merge the tool did or you approved, the fix pipeline probes every tick for up to `deployWaitMinutes` (default 30) until production shows the merged version, runs the full checks, and writes "deploy of <app> verified: <version> is live and healthy". If production is unhealthy once it shows the new version, the finding goes to "needs you" with one push that names what failed and the command that undoes the merge (`maintain undo <finding>`); the tool never reverts on a production signal. If the version never shows, a low finding "merged but not deployed yet" appears and resolves itself when it does. Apps without a version endpoint keep the old behaviour.
+A merge is not finished until production shows it. For an app with a `[prod]` table and a version endpoint, after a merge the tool did or you approved, the fix pipeline probes every tick for up to `deployWaitMinutes` (default 30) until production shows the merged version, runs the full checks, and writes "deploy of <app> verified: <version> is live and healthy". If production is unhealthy once it shows the new version, the finding goes to "needs you" with one push that says the change can be undone on its page; the tool never reverts on a production signal. If the version never shows, a low finding "merged but not deployed yet" appears and resolves itself when it does. Apps without a version endpoint keep the old behaviour.
 
 ## Notifications
 
 The first scan of an app is a baseline: it sends nothing at once, and the first digest has at most one line per app plus the three most worthwhile things. After that:
 
-- **Digest:** at most one a day, at `digestHour` local time (default 9), built by code from the events since the last one, ranked by severity then tier, in plain words. Sections: needs you, merged alone, failed, new findings. Each section is capped at 5 lines, then "and 12 more" with a link to the web app. A check that could not run is one line ("3 checks could not run on 12 apps: gh is not logged in"). Nothing changed means nothing sent.
+- **Digest:** at most one a day, at `digestHour` local time (default 9), built by code from the events since the last one, ranked by severity then tier, in plain words. Sections: needs you, done, did not work, also found (serious problems), one sentence each with its page. Each section is capped at 5 lines, then "and 12 more" with a link to the web app. A check that could not run is one line ("3 checks could not run on 12 apps: GitHub is not signed in."). Nothing changed means nothing sent.
 - **Immediate pushes:** only for a new critical, a revert, and a needs_you on a `prod` app; grouped per app in each tick, and a finding is pushed once per reason.
-- A failed send is retried on the next tick and recorded. `heartbeat = true` sends a short alive line when a week passes with nothing sent; the first tick's heartbeat does not use up that day's digest.
+- A failed send is retried on the next tick and recorded. `heartbeat = true` sends a short "running" line when a week passes with nothing sent; the first tick's heartbeat does not use up that day's digest.
 
 ```toml
 [web]
-baseUrl = "https://maintain.example.org"    # adds a link to each finding
+baseUrl = "https://maintain.example.org"    # adds the page to open to each line
 
 [notify]
 digestHour = 9

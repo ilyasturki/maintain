@@ -7,7 +7,17 @@ import {
     SEVERITIES,
     type Tier,
 } from '../core/types.ts'
-import { appLink, findingLink, plain, plainReason } from './text.ts'
+import {
+    appLink,
+    doneSentence,
+    failedSentence,
+    findingLink,
+    foundSentence,
+    needsSentence,
+    plain,
+    plainReason,
+    undoneSentence,
+} from './text.ts'
 import type { Item, Message } from './types.ts'
 
 const MAX_PER_SECTION = 5
@@ -39,12 +49,6 @@ export function immediateReason(action: string, detail: Json): string | null {
 export type Digest = {
     message: Message
     lastEventId: number
-    counts: {
-        open: number
-        fresh: number
-        merged: number
-        failed: number
-    }
 }
 
 export type DigestOptions = {
@@ -79,16 +83,6 @@ function alreadyPushed(db: Db, findingId: string, reason: string): boolean {
     )
 }
 
-function activeCount(db: Db): number {
-    return (
-        db
-            .query<{ n: number }, string[]>(
-                `SELECT COUNT(*) AS n FROM findings WHERE state IN (${ACTIVE_STATES.map(() => '?').join(', ')})`,
-            )
-            .get(...ACTIVE_STATES)?.n ?? 0
-    )
-}
-
 function severityRank(severity: string): number {
     const at = (SEVERITIES as readonly string[]).indexOf(severity)
     return at === -1 ? SEVERITIES.length : at
@@ -114,7 +108,15 @@ function couldNotRun(db: Db, sinceIso: string | null): string | null {
     }
     const [top] = [...reasons.entries()].toSorted((a, b) => b[1] - a[1])
     const others = reasons.size - 1
-    return `${checks} check${checks === 1 ? '' : 's'} could not run on ${apps} app${apps === 1 ? '' : 's'}: ${top?.[0]}${others > 0 ? ` (and ${others} other reason${others === 1 ? '' : 's'})` : ''}`
+    return `${things(checks, 'check')} could not run on ${things(apps, 'app')}: ${top?.[0]}${others > 0 ? ` (and ${things(others, 'other reason')})` : ''}.`
+}
+
+const things = (n: number, one: string): string =>
+    `${n} ${one}${n === 1 ? '' : 's'}`
+
+const titled = (title: string): string => {
+    const said = plain(title)
+    return /[.!?]$/.test(said) ? said : `${said}.`
 }
 
 const byRank = (a: Ranked, b: Ranked): number =>
@@ -143,7 +145,7 @@ function watchedSummary(
         lines.push({
             appId,
             findingId: null,
-            text: `${appId}: ${findings.length} open, the worst is ${SEVERITIES[worst]}`,
+            text: `${appId}: ${things(findings.length, 'thing')} to take care of${worst <= 1 ? ', some of them serious' : ''}.`,
             link: appLink(baseUrl, appId),
             severity: worst,
             tier: TIER_RANK[tierOf(appId)],
@@ -152,7 +154,7 @@ function watchedSummary(
             top.push({
                 appId,
                 findingId: f.id,
-                text: `${appId}: ${f.severity} ${plain(f.title)}`,
+                text: `${appId}: ${titled(f.title)}`,
                 link: findingLink(baseUrl, f.id),
                 severity: severityRank(f.severity),
                 tier: TIER_RANK[tierOf(appId)],
@@ -171,44 +173,38 @@ export function buildDigest(db: Db, options: DigestOptions): Digest | null {
     const lastEventId = events.at(-1)?.id ?? options.cursor
     const sections: Record<string, Ranked[]> = {
         needsYou: [],
-        merged: [],
+        done: [],
         failed: [],
-        newHigh: [],
+        found: [],
     }
     const seen = new Set<string>()
-    const counts = { open: activeCount(db), fresh: 0, merged: 0, failed: 0 }
 
-    const add = (section: string, finding: Finding, what: string): void => {
+    const add = (section: string, finding: Finding, said: string): void => {
         const key = `${section}:${finding.id}`
         if (seen.has(key)) return
         seen.add(key)
         sections[section]?.push({
             appId: finding.appId,
             findingId: finding.id,
-            text: `${finding.appId}: ${what} ${plain(finding.title)}`,
+            text: `${finding.appId}: ${said}`,
             link: findingLink(options.baseUrl, finding.id),
             severity: severityRank(finding.severity),
             tier: TIER_RANK[tierOf(finding.appId)],
         })
     }
 
-    let deployed = 0
     for (const event of events) {
         if (event.id <= baselineOf(event.appId)) continue
-        if (event.action === 'detected') counts.fresh++
-        if (event.action === 'merged') counts.merged++
         if (event.action === 'deploy_verified' && event.appId) {
-            const version = (JSON.parse(event.detail) as { version?: string })
-                .version
-            sections.merged?.push({
+            const { version } = JSON.parse(event.detail) as { version?: string }
+            sections.done?.push({
                 appId: event.appId,
                 findingId: null,
-                text: `${event.appId} ${version ?? 'a new version'} is live and healthy`,
-                link: null,
+                text: `${event.appId}: ${version ? `version ${version}` : 'the new version'} is online and your site works.`,
+                link: appLink(options.baseUrl, event.appId),
                 severity: 0,
                 tier: 0,
             })
-            deployed++
             continue
         }
         if (!event.findingId) continue
@@ -217,39 +213,28 @@ export function buildDigest(db: Db, options: DigestOptions): Digest | null {
         const detail = JSON.parse(event.detail) as Json
         const reason = immediateReason(event.action, detail)
         const pushed = reason !== null && alreadyPushed(db, finding.id, reason)
+        if (pushed) continue
         if (
             (event.action === 'proposed' || event.action === 'needs_you')
             && finding.state === event.action
-            && !pushed
         )
-            add(
-                'needsYou',
-                finding,
-                event.action === 'proposed' ? 'fix to approve:' : 'needs you:',
-            )
+            add('needsYou', finding, needsSentence(db, finding))
         else if (event.action === 'merged' && event.actor !== 'user')
-            add('merged', finding, 'merged alone:')
+            add('done', finding, doneSentence(db, finding))
+        else if (event.action === 'reverted' && event.actor !== 'user')
+            add('failed', finding, undoneSentence(db, finding))
         else if (
-            ['gave_up', 'failed_gate', 'agent_failed', 'reverted'].includes(
-                event.action,
-            )
-            && !pushed
-        ) {
-            counts.failed++
-            add(
-                'failed',
-                finding,
-                event.action === 'reverted' ? 'reverted:' : 'gave up on',
-            )
-        } else if (
+            ['gave_up', 'failed_gate', 'agent_failed'].includes(event.action)
+        )
+            add('failed', finding, failedSentence(db, finding))
+        else if (
             event.action === 'detected'
             && ['critical', 'high'].includes(
                 (detail as { severity?: string } | null)?.severity ?? '',
             )
             && (ACTIVE_STATES as readonly string[]).includes(finding.state)
-            && !pushed
         )
-            add('newHigh', finding, `new ${finding.severity}:`)
+            add('found', finding, foundSentence(finding))
     }
     const unrun = couldNotRun(db, options.sinceIso)
     const watched = watchedSummary(
@@ -261,9 +246,9 @@ export function buildDigest(db: Db, options: DigestOptions): Digest | null {
     )
     const detail: Record<string, Ranked[]> = {
         needsYou: (sections.needsYou ?? []).toSorted(byRank),
-        merged: (sections.merged ?? []).toSorted(byRank),
+        done: (sections.done ?? []).toSorted(byRank),
         failed: (sections.failed ?? []).toSorted(byRank),
-        newHigh: (sections.newHigh ?? []).toSorted(byRank),
+        found: (sections.found ?? []).toSorted(byRank),
     }
 
     const total =
@@ -274,26 +259,28 @@ export function buildDigest(db: Db, options: DigestOptions): Digest | null {
 
     const parts: string[] = []
     const needs = detail.needsYou?.length ?? 0
-    if (needs > 0) parts.push(`${needs} need${needs === 1 ? 's' : ''} you`)
-    if (counts.merged > 0) parts.push(`${counts.merged} merged`)
-    if (deployed > 0) parts.push(`${deployed} deployed`)
-    if (counts.failed > 0) parts.push(`${counts.failed} failed`)
-    const high = detail.newHigh?.length ?? 0
-    if (parts.length === 0 && high > 0)
-        parts.push(`${high} new high or critical`)
-    if (parts.length === 0 && watched.lines.length > 0)
+    if (needs > 0)
         parts.push(
-            `first look at ${watched.lines.length} app${watched.lines.length === 1 ? '' : 's'}`,
+            `${things(needs, 'thing')} need${needs === 1 ? 's' : ''} you`,
         )
+    const done = detail.done?.length ?? 0
+    if (done > 0) parts.push(`${done} done`)
+    const failed = detail.failed?.length ?? 0
+    if (failed > 0) parts.push(`${failed} did not work`)
+    const found = detail.found?.length ?? 0
+    if (parts.length === 0 && found > 0)
+        parts.push(`${things(found, 'serious problem')} found`)
+    if (parts.length === 0 && watched.lines.length > 0)
+        parts.push(`now looking after ${things(watched.lines.length, 'app')}`)
     if (parts.length === 0) parts.push('some checks could not run')
 
     const heading: Record<string, string> = {
-        watched: 'Now watching',
+        watched: 'Now looked after',
         worth: 'Worth a look first',
         needsYou: 'Needs you',
-        merged: 'Merged alone',
-        failed: 'Failed',
-        newHigh: 'New high or critical findings',
+        done: 'Done',
+        failed: 'Did not work',
+        found: 'Also found',
     }
     const all: Record<string, Ranked[]> = {
         watched: watched.lines,
@@ -314,17 +301,13 @@ export function buildDigest(db: Db, options: DigestOptions): Digest | null {
             )
         lines.push('')
     }
-    if (unrun) lines.push(unrun, '')
-    lines.push(
-        `${counts.open} open · ${counts.fresh} new · ${counts.merged} merged · ${counts.failed} failed`,
-    )
+    if (unrun) lines.push(unrun)
     return {
         lastEventId,
-        counts,
         message: {
             kind: 'digest',
             title: `${BRAND}: ${parts.join(', ')}`,
-            body: lines.join('\n'),
+            body: lines.join('\n').trimEnd(),
             link: options.baseUrl ? `${options.baseUrl}/` : null,
             priority: 'default',
             sections: shown,

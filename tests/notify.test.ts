@@ -89,7 +89,7 @@ function finding(
         kind: 'k',
         subject,
         severity,
-        title: `Finding ${subject}`,
+        title: `Problem ${subject}`,
         detail: `Detail of ${subject}.\nSecond line.`,
         evidence: null,
         fix: 'agent',
@@ -131,24 +131,23 @@ test('digest: sections in order, with links, counts and one line of totals', () 
         baseUrl: 'https://m.example',
     })!
     expect(digest.message.title).toBe(
-        'maintain: 1 needs you, 1 merged, 1 failed',
+        'maintain: 1 thing needs you, 1 done, 1 did not work',
     )
     const lines = digest.message.body.split('\n')
     expect(
         lines.filter(
             (l) => !l.startsWith('-') && l !== '' && !l.startsWith(' '),
         ),
-    ).toEqual([
-        'Needs you',
-        'Merged alone',
-        'Failed',
-        'New high or critical findings',
-        '4 open · 5 new · 1 merged · 1 failed',
-    ])
+    ).toEqual(['Needs you', 'Done', 'Did not work', 'Also found'])
     expect(digest.message.body).toContain(
-        `- toy: fix to approve: Finding p https://m.example/#/changes/${proposed}`,
+        `- toy: A change is ready for you: Problem p. https://m.example/#/changes/${proposed}`,
     )
-    expect(digest.message.body).toContain('- shop: new high: Finding h')
+    expect(digest.message.body).toContain(
+        '- shop: A serious problem was found: Problem h.',
+    )
+    expect(digest.message.body).not.toMatch(
+        /merged|finding s|\bfix to\b|proofs|\bopen\b/i,
+    )
 })
 
 test('digest: nothing changed means no message', () => {
@@ -170,8 +169,8 @@ test('immediate: a new critical goes to ntfy and the webhook once, never twice',
     )!
     expect(ntfy.auth).toBe('Bearer tk_secret')
     expect(ntfy.body).toMatchObject({
-        title: 'shop: new critical finding',
-        message: 'Finding leak\nDetail of leak.',
+        title: 'shop: a serious problem was found',
+        message: 'A serious problem was found: Problem leak.',
         priority: 4,
     })
     expect(ntfy.body.click).toMatch(
@@ -210,7 +209,7 @@ test('immediate: needs_you pushes only on prod, a revert pushes anywhere', async
         .filter((r) => r.url === '/')
         .map((r) => r.body.title)
     expect(titles).toContain('shop: needs you')
-    expect(titles).toContain('toy: a merged fix was reverted')
+    expect(titles).toContain('toy: a change was undone')
 })
 
 test('digest is sent once a day at the set hour, skipping what was pushed at once', async () => {
@@ -221,12 +220,12 @@ test('digest is sent once a day at the set hour, skipping what was pushed at onc
     finding('shop', 'leak', 'critical', early)
     await notifyPhase.run(env(ctx))
     expect(
-        requests.filter((r) => r.body.title === 'maintain: 1 needs you'),
+        requests.filter((r) => r.body.title === 'maintain: 1 thing needs you'),
     ).toHaveLength(0)
     ctx.setNow(NOON)
     await notifyPhase.run(env(ctx))
     const digests = requests.filter(
-        (r) => r.url === '/' && r.body.title === 'maintain: 1 needs you',
+        (r) => r.url === '/' && r.body.title === 'maintain: 1 thing needs you',
     )
     expect(digests).toHaveLength(1)
     expect(digests[0]!.body.message).not.toContain('leak')
@@ -234,7 +233,8 @@ test('digest is sent once a day at the set hour, skipping what was pushed at onc
     await notifyPhase.run(env(ctx))
     expect(
         requests.filter(
-            (r) => r.url === '/' && r.body.title === 'maintain: 1 needs you',
+            (r) =>
+                r.url === '/' && r.body.title === 'maintain: 1 thing needs you',
         ),
     ).toHaveLength(1)
 })
@@ -275,7 +275,7 @@ test('heartbeat: an alive line only when there was nothing to say, once a week',
     await notifyPhase.run(env(ctx))
     expect(
         requests.filter((r) => r.url === '/').map((r) => r.body.title),
-    ).toEqual(['maintain is alive'])
+    ).toEqual(['maintain is running'])
     ctx.advance(DAY_MS)
     await notifyPhase.run(env(ctx))
     ctx.advance(DAY_MS)
@@ -309,18 +309,20 @@ test('baseline: what the first scan finds is never pushed at once, and the first
     expect(titles()).toEqual([])
     ctx.setNow(NOON)
     await notifyPhase.run(env(ctx))
-    expect(titles()).toEqual(['maintain: first look at 2 apps'])
+    expect(titles()).toEqual(['maintain: now looking after 2 apps'])
     const body = requests.find((r) => r.url === '/')!.body.message as string
-    expect(body).toContain('Now watching')
-    expect(body).toContain('- shop: 5 open, the worst is critical')
-    expect(body).toContain('- toy: 1 open, the worst is low')
+    expect(body).toContain('Now looked after')
+    expect(body).toContain(
+        '- shop: 5 things to take care of, some of them serious.',
+    )
+    expect(body).toContain('- toy: 1 thing to take care of.')
     const worth = body.split('Worth a look first\n')[1]!.split('\n\n')[0]!
     expect(worth.split('\n')).toHaveLength(3)
-    expect(worth.split('\n')[0]).toContain('shop: critical')
+    expect(worth.split('\n')[0]).toContain('shop: Problem old1.')
     ctx.advance(60_000)
     finding('shop', 'fresh', 'critical', ctx.now())
     await notifyPhase.run(env(ctx))
-    expect(titles()).toContain('shop: new critical finding')
+    expect(titles()).toContain('shop: a serious problem was found')
 })
 
 test('immediate pushes of one tick are grouped per app', async () => {
@@ -331,12 +333,12 @@ test('immediate pushes of one tick are grouped per app', async () => {
     await notifyPhase.run(env(ctx))
     const sent = requests.filter((r) => r.url === '/').map((r) => r.body)
     expect(sent.map((b) => b.title).toSorted()).toEqual([
-        'shop: 7 new critical findings, the first: Finding leak1',
-        'toy: new critical finding',
+        'shop: 7 serious problems were found',
+        'toy: a serious problem was found',
     ])
     const group = sent.find((b) => b.title.startsWith('shop'))!
     expect(group.message.split('\n')).toHaveLength(6)
-    expect(group.message).toContain('and 2 more')
+    expect(group.message).toContain('And 2 more.')
     expect(group.click).toBe('https://maintain.example.org/#/apps/shop')
     const before = requests.length
     ctx.advance(60_000)
@@ -358,9 +360,11 @@ test('digest: ranked by severity then tier, five lines a section, then "and N mo
         tierOf: (id) => (id === 'shop' ? 'prod' : 'side'),
     })!
     const lines = digest.message.body.split('\n')
-    const start = lines.indexOf('New high or critical findings')
-    expect(lines[start + 1]).toContain('toy: new critical')
-    expect(lines[start + 2]).toContain('shop: new high')
+    const start = lines.indexOf('Also found')
+    expect(lines[start + 1]).toContain(
+        'toy: A serious problem was found: Problem c.',
+    )
+    expect(lines[start + 2]).toContain('shop: A serious problem was found')
     expect(
         lines.slice(start + 1, start + 6).every((l) => l.startsWith('- ')),
     ).toBe(true)
@@ -385,7 +389,7 @@ test('plain words: no advisory id, no "proofs passed"', () => {
         baseUrl: null,
     })!
     expect(digest.message.body).toContain(
-        'shop: new high: lodash is vulnerable',
+        'shop: A serious problem was found: lodash is vulnerable.',
     )
     expect(digest.message.body).not.toMatch(/GHSA|proofs passed|\(\)/)
 })
@@ -405,7 +409,7 @@ test('checks that could not run make one line, with the commonest reason', () =>
         baseUrl: null,
     })!
     expect(digest.message.body).toContain(
-        '3 checks could not run on 2 apps: gh is not logged in (and 1 other reason)',
+        '3 checks could not run on 2 apps: GitHub is not signed in (and 1 other reason).',
     )
     expect(digest.message.title).toBe('maintain: some checks could not run')
 })
@@ -413,12 +417,15 @@ test('checks that could not run make one line, with the commonest reason', () =>
 test('the first heartbeat does not use up the day: a digest still goes out that day', async () => {
     const ctx = ctxAt(NOON)
     await notifyPhase.run(env(ctx))
-    expect(titles()).toEqual(['maintain is alive'])
+    expect(titles()).toEqual(['maintain is running'])
     ctx.advance(60_000)
     const proposed = finding('toy', 'p', 'medium', ctx.now())
     walk(proposed, ['queued', 'fixing', 'proposed'], ctx.now())
     await notifyPhase.run(env(ctx))
-    expect(titles()).toEqual(['maintain is alive', 'maintain: 1 needs you'])
+    expect(titles()).toEqual([
+        'maintain is running',
+        'maintain: 1 thing needs you',
+    ])
 })
 
 test('plainReason names a missing tool in plain words', () => {
