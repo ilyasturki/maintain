@@ -12,7 +12,9 @@ import { OWN_WAITING, projectOf } from '../src/api/home.ts'
 import { listFindings } from '../src/api/queries.ts'
 import type { Ctx } from '../src/core/ctx.ts'
 import type { Detector } from '../src/core/detector.ts'
-import { getFinding, setIntent } from '../src/core/finding.ts'
+import { listAttempts } from '../src/core/attempts.ts'
+import { changeState } from '../src/core/changes.ts'
+import { getFinding, setIntent, upsertDetected } from '../src/core/finding.ts'
 import {
     adopt,
     onlineState,
@@ -26,6 +28,9 @@ import { ENDINGS } from '../src/fix/endings.ts'
 import { gitOut } from '../src/fix/git.ts'
 import { attemptFix, processIntent } from '../src/fix/index.ts'
 import { deleteRemoteBranch, pushBranch } from '../src/fix/publish.ts'
+import { dedupe, findingIdOf } from '../src/review/dedupe.ts'
+import { subjectOf } from '../src/review/identity.ts'
+import type { ReviewItem } from '../src/review/types.ts'
 import {
     type World,
     type WorldOptions,
@@ -339,4 +344,86 @@ test('adding a folder twice is still one app', async () => {
     const again = await addApp(w.db, w.ctx, w.repo.path)
     expect(again.app.id).toBe(app(w).id)
     expect(listApps(w.db)).toHaveLength(1)
+})
+
+test('a problem back after its repair is open again once what is online has moved', async () => {
+    const first = staleVersion()
+    let lags = false
+    let reported: Awaited<ReturnType<Detector['run']>> = []
+    const stubborn: Detector = {
+        ...first,
+        async run(found, ctx, known) {
+            const now = await first.run(found, ctx, known)
+            if (now.length > 0) reported = now
+            return lags ? reported : now
+        },
+    }
+    const w = await world({ detectors: [stubborn] })
+    await look(w)
+    const id = w.findingId()
+    expect(await attemptFix(w.env, id)).toMatchObject({ status: 'merged' })
+
+    lags = true
+    await look(w)
+    expect(getFinding(w.db, id)?.state).toBe('merged')
+    lags = false
+
+    elsewhere(w, { VERSION: '1.0.0\n' })
+    await look(w)
+    const back = getFinding(w.db, id)!
+    expect([back.state, back.attempts, back.hold]).toEqual(['open', 0, false])
+    expect(changeState(w.db, back)).toBe('planned')
+    expect(listAttempts(w.db, id)).toHaveLength(1)
+
+    // Repaired again, then the history is rewritten without the repair.
+    const before = bare(w, 'rev-parse', 'main').trim()
+    expect(await attemptFix(w.env, id)).toMatchObject({ status: 'merged' })
+    bare(w, 'update-ref', 'refs/heads/main', before)
+    await look(w)
+    expect(getFinding(w.db, id)?.state).toBe('open')
+})
+
+test('an undone change stays undone, whatever moves online', async () => {
+    const w = await world({ detectors: [staleVersion()] })
+    await look(w)
+    const id = w.findingId()
+    expect(await attemptFix(w.env, id)).toMatchObject({ status: 'merged' })
+    setIntent(w.db, id, 'undo', { actor: 'user', now: w.clock.at })
+    expect(await processIntent(w.env, id)).toMatchObject({ status: 'done' })
+
+    for (const note of ['one', 'two']) {
+        elsewhere(w, { NOTES: `${note}\n` })
+        await look(w)
+    }
+
+    const kept = getFinding(w.db, id)!
+    expect([kept.state, kept.hold]).toEqual(['open', true])
+    expect(changeState(w.db, kept)).toBe('undone')
+})
+
+test('a review reports a repaired bug again only once what is online has moved past it', async () => {
+    const w = await world()
+    const item = { file: 'a.ts', quote: 'return 1 / 0' } as ReviewItem
+    const id = findingIdOf(app(w).id, 'bugs', item)
+    upsertDetected(
+        w.db,
+        app(w).id,
+        'review',
+        'review/bugs',
+        {
+            kind: 'bug',
+            subject: subjectOf(item.file, item.quote),
+            severity: 'medium',
+            title: 'Divides by zero',
+            detail: 'It does.',
+            evidence: { ...item },
+            fix: 'agent',
+        },
+        w.clock.at,
+    )
+    const merged = (past: Set<string>) =>
+        dedupe(w.db, app(w).id, 'bugs', [item], w.clock.at, {}, past)
+
+    expect(merged(new Set())).toEqual([])
+    expect(merged(new Set([id]))).toEqual([{ item, id, reopen: false }])
 })

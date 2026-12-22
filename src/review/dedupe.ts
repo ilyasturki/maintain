@@ -61,6 +61,7 @@ export function dedupe(
     items: ReviewItem[],
     now: Date,
     drops: Drops,
+    behind?: Set<string>,
 ): Candidate[] {
     // A bug another review already reported or the owner refused is not new.
     const rows = db
@@ -94,6 +95,7 @@ export function dedupe(
             if (live(existing)) drop('settled')
             else if (existing.state === 'dismissed')
                 out.push({ item, id, reopen: true })
+            else if (behind?.has(id)) out.push({ item, id, reopen: false })
             else drop('known')
             continue
         }

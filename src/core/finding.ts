@@ -97,7 +97,7 @@ const TRANSITIONS: Record<FindingState, Set<FindingState>> = {
     queued: new Set(['fixing']),
     fixing: new Set(['proposed', 'merged', 'needs_you', 'gave_up', 'open']),
     proposed: new Set(['merged', 'open', 'needs_you']),
-    merged: new Set(['reverted', 'needs_you']),
+    merged: new Set(['reverted', 'needs_you', 'open']),
     reverted: new Set(['open', 'needs_you']),
     needs_you: new Set(['queued', 'open', 'reverted']),
     gave_up: new Set(['open']),
@@ -354,6 +354,7 @@ export function upsertDetected(
     detector: string,
     raw: RawFinding,
     now: Date,
+    behind?: Set<string>,
 ): { id: string; outcome: 'created' | 'touched' | 'reappeared' } {
     const id = fingerprint(appId, detector, raw.kind, raw.subject)
     const ts = now.toISOString()
@@ -414,11 +415,31 @@ export function upsertDetected(
         existing.state === 'dismissed'
         && existing.dismissUntil !== null
         && Date.parse(existing.dismissUntil) <= now.getTime()
-    if (existing.state === 'resolved' || lapsed) {
+    const again = existing.state === 'merged' && behind?.has(id)
+    if (existing.state === 'resolved' || lapsed || again) {
+        // A repair that was made does not count as a try against the next one; an undone one stays held.
+        const repaired = existing.mergedSha !== null && !existing.hold
+        if (repaired)
+            db.query(
+                'UPDATE changes SET delivery = NULL, delivery_at = NULL, delivery_note = NULL WHERE id = ?',
+            ).run(id)
         transition(db, id, 'open', {
             actor: 'watcher',
             now,
             action: 'reappeared',
+            ...(repaired ?
+                {
+                    patch: {
+                        attempts: 0,
+                        branch: null,
+                        prUrl: null,
+                        mergedSha: null,
+                        mergedAt: null,
+                        mergedAlone: false,
+                        watch: null,
+                    },
+                }
+            :   {}),
         })
         return { id, outcome: 'reappeared' }
     }

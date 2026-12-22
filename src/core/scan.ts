@@ -11,7 +11,13 @@ import {
 } from './finding.ts'
 import { safeGit } from './git.ts'
 import { keepInside } from './inside.ts'
-import { adopt, refreshApp, savedOnly, waitsToRetry } from './online.ts'
+import {
+    adopt,
+    refreshApp,
+    savedOnly,
+    waitsToRetry,
+    repairsBehind,
+} from './online.ts'
 import { type App, listApps, ownFolder } from './registry.ts'
 import { FIXES, SEVERITIES, type Watcher } from './types.ts'
 
@@ -124,6 +130,7 @@ export async function scan(
         if (!app) continue
         const own = ownFolder(db, app.id) ?? given.path
         const inApp = keepInside(ctx, app.path)
+        const behind = await repairsBehind(db, ctx, app)
         let quiet: boolean | undefined
         for (const detector of options.detectors) {
             if (
@@ -145,6 +152,7 @@ export async function scan(
                     detector,
                     options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
                     quiet,
+                    detector.ofFolder ? undefined : behind,
                 ),
             )
         }
@@ -159,6 +167,7 @@ async function runDetector(
     detector: Detector,
     timeoutMs: number,
     quiet: boolean,
+    behind: Set<string> | undefined,
 ): Promise<RunSummary> {
     const startedAt = ctx.now()
     const runId = Number(
@@ -212,6 +221,7 @@ async function runDetector(
                     detector.id,
                     raw,
                     now,
+                    behind,
                 )
                 if (raw.replaces)
                     resolveSuperseded(

@@ -11,6 +11,7 @@ import {
     resolveMissing,
     upsertDetected,
 } from '../core/finding.ts'
+import { repairsBehind } from '../core/online.ts'
 import { parkAi } from '../core/allowance.ts'
 import type { App } from '../core/registry.ts'
 import { SEVERITIES, type Severity } from '../core/types.ts'
@@ -195,7 +196,7 @@ function recordFindings(
     app: App,
     job: Job,
     raws: RawFinding[],
-    options: { resolve: boolean; held?: string[] },
+    options: { resolve: boolean; behind: Set<string>; held?: string[] },
 ): { ids: string[]; dismissed: number } {
     const { db } = env
     const now = env.ctx.now()
@@ -217,7 +218,16 @@ function recordFindings(
                 seen.add(id)
                 continue
             }
-            seen.add(upsertDetected(db, app.id, 'jobs', detector, raw, now).id)
+            const stored = upsertDetected(
+                db,
+                app.id,
+                'jobs',
+                detector,
+                raw,
+                now,
+                options.behind,
+            )
+            seen.add(stored.id)
         }
         if (options.resolve) resolveMissing(db, app.id, detector, seen, now)
         return { ids: [...seen], dismissed }
@@ -507,6 +517,7 @@ async function runCheck(
         findings.map((found) => checkRaw(job, found)),
         {
             resolve: true,
+            behind: await repairsBehind(env.db, env.ctx, app),
             held: result.status === 'findings' ? result.overflow : [],
         },
     )
@@ -666,7 +677,10 @@ async function runAgentJob(
             app,
             job,
             items.map((item) => agentRaw(job, item, { runId, promptHash })),
-            { resolve: false },
+            {
+                resolve: false,
+                behind: await repairsBehind(env.db, env.ctx, app),
+            },
         )
         if (stored.dismissed > 0) drops.dismissed = stored.dismissed
         return finish(items.length > 0 ? 'findings' : 'ok', {

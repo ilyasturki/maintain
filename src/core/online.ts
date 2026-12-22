@@ -349,3 +349,44 @@ export async function ownWorkWaiting(
     }
     return false
 }
+
+// Repairs that what is online has moved past: a problem seen again there is back.
+export async function repairsBehind(
+    db: Db,
+    ctx: Ctx,
+    app: App,
+): Promise<Set<string>> {
+    const behind = new Set<string>()
+    const repairs = db
+        .query<{ id: string; sha: string; delivery: string | null }, [string]>(
+            `SELECT f.id, f.merged_sha AS sha, c.delivery FROM findings f
+             LEFT JOIN changes c ON c.id = f.id
+             WHERE f.app_id = ? AND f.state = 'merged' AND f.merged_sha IS NOT NULL
+               AND f.fix != 'feature' AND f.watch IS NOT 'open' AND f.intent IS NULL`,
+        )
+        .all(app.id)
+    if (repairs.length === 0) return behind
+    const branch = app.defaultBranch
+    const tracked = await has(ctx, app.path, `origin/${branch}`)
+    const tip = await safeGitOut(ctx, app.path, [
+        'rev-parse',
+        '--verify',
+        '-q',
+        `${tracked ? 'origin/' : 'refs/heads/'}${branch}^{commit}`,
+    ])
+    if (!tip) return behind
+    const current = !onlineState(db, app.id)?.problem
+    for (const { id, sha, delivery } of repairs) {
+        if (sha === tip) continue
+        const { code } = await safeGit(ctx, app.path, [
+            'merge-base',
+            '--is-ancestor',
+            sha,
+            tip,
+        ])
+        // Sent and no longer there: the history was rewritten without it.
+        const dropped = current && delivery !== null && delivery !== 'saved'
+        if (code === 0 || dropped) behind.add(id)
+    }
+    return behind
+}

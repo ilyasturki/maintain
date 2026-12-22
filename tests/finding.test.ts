@@ -33,6 +33,7 @@ const ALLOWED: [FindingState, FindingState][] = [
     ['proposed', 'open'],
     ['merged', 'reverted'],
     ['merged', 'needs_you'],
+    ['merged', 'open'],
     ['needs_you', 'reverted'],
     ['reverted', 'open'],
     ['dismissed', 'open'],

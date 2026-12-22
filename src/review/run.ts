@@ -3,6 +3,7 @@ import { runRecorded } from '../agent/record.ts'
 import { UserError } from '../core/errors.ts'
 import { recordEvent } from '../core/events.ts'
 import { getFinding, transition, upsertDetected } from '../core/finding.ts'
+import { repairsBehind } from '../core/online.ts'
 import { parkAi } from '../core/allowance.ts'
 import { setMeta } from '../core/meta.ts'
 import { loadConfigs } from '../core/policy.ts'
@@ -101,6 +102,7 @@ function store(
     candidates: Candidate[],
     reviewId: number,
     model: string,
+    behind: Set<string>,
 ): number {
     const now = env.ctx.now()
     return env.db.transaction(() => {
@@ -161,6 +163,7 @@ function store(
                         fix: fixKind,
                     },
                     now,
+                    behind,
                 )
                 if (created.id !== id)
                     throw new Error('a review finding got an unexpected id')
@@ -533,7 +536,16 @@ export async function runReview(
                 kind === 'bugs' ?
                     await checked(env, dir, head, grounded, drops)
                 :   grounded
-            const fresh = dedupe(db, app.id, kind, proven, finished, drops)
+            const behind = await repairsBehind(db, env.ctx, app)
+            const fresh = dedupe(
+                db,
+                app.id,
+                kind,
+                proven,
+                finished,
+                drops,
+                behind,
+            )
             const candidates = capItems(
                 fresh,
                 kind,
@@ -549,6 +561,7 @@ export async function runReview(
                 candidates,
                 reviewId,
                 settings.model,
+                behind,
             )
             return close('ok', { kept, drops })
         }
