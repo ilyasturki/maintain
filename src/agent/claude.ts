@@ -1,6 +1,7 @@
 import { tmpdir } from 'node:os'
 import { relative } from 'node:path'
 import type { Ctx, ExecResult } from '../core/ctx.ts'
+import { rememberSecret, scrubbing } from '../core/scrub.ts'
 import { claudeHands } from './hands-flags.ts'
 import type {
     DoneEvent,
@@ -522,13 +523,19 @@ export function claudeEngine(
         secrets?: ClaudeSecrets
     } = {},
 ): Engine {
+    const safe = scrubbing(ctx)
+    rememberSecret(options.secrets?.apiKey)
+    rememberSecret(options.secrets?.setupToken)
+
     const env = () =>
         agentEnv(options.sourceEnv ?? process.env, options.secrets)
     return {
         id: 'claude',
-        run: (request) =>
-            runClaude(ctx, { bin: options.bin, ...request }, env()),
-        status: () => statusOfClaude(ctx, options.bin ?? 'claude', env()),
-        allowance: () => usageOfClaude(ctx, options.bin ?? 'claude', env()),
+        run: (request) => {
+            rememberSecret(request.hands?.key)
+            return runClaude(safe, { bin: options.bin, ...request }, env())
+        },
+        status: () => statusOfClaude(safe, options.bin ?? 'claude', env()),
+        allowance: () => usageOfClaude(safe, options.bin ?? 'claude', env()),
     }
 }

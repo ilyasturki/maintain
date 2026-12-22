@@ -1,6 +1,7 @@
 import { stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { rememberSecret } from '../core/scrub.ts'
 import type { AiSettings } from '../core/settings.ts'
 import type { ClaudeSecrets } from './claude.ts'
 import type { CodexSecrets } from './codex.ts'
@@ -20,6 +21,7 @@ const held: Partial<Record<Var, string>> = {}
 export function holdSecrets(env: Record<string, string | undefined>): void {
     for (const name of VARS) {
         if (env[name]) held[name] = env[name]
+        rememberSecret(env[name])
         delete env[name]
     }
 }
@@ -50,6 +52,7 @@ async function fromFile(path: string | undefined): Promise<Read> {
             },
         }
     const value = (await Bun.file(full).text()).trim()
+    rememberSecret(value)
     return value ? { value } : {}
 }
 

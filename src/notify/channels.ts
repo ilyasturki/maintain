@@ -1,3 +1,4 @@
+import { rememberSecret } from '../core/scrub.ts'
 import type { Ctx } from '../core/ctx.ts'
 import type { NotifySettings } from '../core/settings.ts'
 import { type Message, PRIORITY_NUMBER } from './types.ts'
@@ -78,6 +79,7 @@ export async function deliver(
                 ntfy.tokenFile ?
                     (await ctx.readFile(ntfy.tokenFile))?.trim()
                 :   null
+            rememberSecret(token)
             if (ntfy.tokenFile && !token)
                 throw new Error(
                     `token file ${ntfy.tokenFile} is missing or empty`,

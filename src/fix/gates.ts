@@ -1,4 +1,5 @@
 import { isRepoPath } from '../core/inside.ts'
+import { scrub } from '../core/scrub.ts'
 import { findSecret, isSecretFile } from '../core/secrets.ts'
 import type { DiffSummary, Proof } from '../core/attempts.ts'
 import type { Ctx } from '../core/ctx.ts'
@@ -246,7 +247,10 @@ export async function gateTestIntegrity(
 
 export function gateSecrets(diff: Diff): Proof {
     for (const line of diff.addedLines) {
-        const label = findSecret(line)
+        const label =
+            scrub(line) === line ?
+                findSecret(line)
+            :   'a key that was given to the program'
         if (label)
             return proof(
                 'gate:no-secret',

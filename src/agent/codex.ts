@@ -17,6 +17,7 @@ import {
     codexOwn,
     serversOff,
 } from './hands-flags.ts'
+import { rememberSecret, scrubbing } from '../core/scrub.ts'
 import { type JsonSchema, validate } from './schema.ts'
 import {
     DONE,
@@ -544,18 +545,23 @@ export function codexEngine(
         secrets?: CodexSecrets
     } = {},
 ): Engine {
+    const safe = scrubbing(ctx)
+    rememberSecret(options.secrets?.apiKey)
+
     const env = () =>
         codexEnv(options.sourceEnv ?? process.env, options.secrets)
     const bin = options.bin ?? 'codex'
     return {
         id: 'codex',
         model: codexModel,
-        run: (request) =>
-            runCodex(ctx, { bin: options.bin, ...request }, env()),
-        status: () => statusOfCodex(ctx, bin, env()),
+        run: (request) => {
+            rememberSecret(request.hands?.key)
+            return runCodex(safe, { bin: options.bin, ...request }, env())
+        },
+        status: () => statusOfCodex(safe, bin, env()),
         async allowance() {
             if (env().CODEX_API_KEY) return []
-            const [limits] = await appServer(ctx, bin, env(), [
+            const [limits] = await appServer(safe, bin, env(), [
                 ['account/rateLimits/read'],
             ])
             return parseLimits(limits as Limits | undefined)

@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { Ctx } from '../core/ctx.ts'
 import { ConfigError } from '../core/errors.ts'
+import { rememberSecret } from '../core/scrub.ts'
 
 export type WebToken = { token: string; generatedAt: string | null }
 
@@ -13,11 +14,14 @@ export async function loadToken(
     dataDir: string,
 ): Promise<WebToken> {
     const given = await configuredToken(ctx, configDir, env)
+    rememberSecret(given)
     if (given) return { token: given, generatedAt: null }
     const file = join(dataDir, 'web-token')
     const kept = (await ctx.readFile(file))?.trim()
+    rememberSecret(kept)
     if (kept) return { token: kept, generatedAt: null }
     const token = randomBytes(32).toString('hex')
+    rememberSecret(token)
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, `${token}\n`, { mode: 0o600 })
     chmodSync(file, 0o600)

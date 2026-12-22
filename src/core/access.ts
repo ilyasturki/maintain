@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import type { Ctx, ExecOptions, ExecResult } from './ctx.ts'
 import { ConfigError } from './errors.ts'
 import { GITHUB_HELPER_KEY } from './git.ts'
+import { rememberSecret } from './scrub.ts'
 import { isTable, parseToml } from './toml.ts'
 
 const TOKEN_VAR = 'MAINTAIN_GIT_TOKEN'
@@ -76,6 +77,7 @@ function tokenReader(ctx: Ctx, source: Source): () => Promise<string | null> {
             pending = null
         })
         kept = await pending
+        rememberSecret(kept?.token)
         return kept?.token || null
     }
 }
