@@ -179,9 +179,12 @@ test('out of reach: the last copy is looked at, nothing is sent, the line says w
     await look(w)
     const id = w.findingId()
     const remote = w.repo.remotePath as string
+    w.repo.commit('feat: not sent', { 'latest.txt': '5.0.0\n' })
+    expect((await project(w)).notes).toEqual([OWN_WAITING])
     renameSync(remote, `${remote}.away`)
 
     expect(await refreshApp(w.db, w.ctx, app(w))).toBe('unreachable')
+    expect((await project(w)).notes).toEqual([])
     expect((await project(w)).trouble).toBe(
         'Your app online could not be reached. Nothing is sent; it tries again once maintain is running.',
     )

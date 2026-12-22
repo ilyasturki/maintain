@@ -436,8 +436,11 @@ async function notesOf(env: QueryEnv, app: App): Promise<string[]> {
     const recent =
         state?.notedAt
         && env.ctx.now().getTime() - Date.parse(state.notedAt) < 3 * DAY
+    // Out of reach, what is online cannot be compared with the folder.
+    const waiting =
+        !state?.problem && (await ownWorkWaiting(env.db, env.ctx, app))
     return [
-        ...((await ownWorkWaiting(env.db, env.ctx, app)) ? [OWN_WAITING] : []),
+        ...(waiting ? [OWN_WAITING] : []),
         ...(recent && state.note ? [NOTED[state.note]] : []),
     ]
 }
