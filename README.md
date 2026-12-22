@@ -223,7 +223,7 @@ The unit's `PATH` holds only the folders where `doctor` found each tool (`git`, 
 | deps     | 24h   |
 | hygiene  | 24h   |
 | prod     | 10m   |
-| review   | 30d   |
+| review   | 7d    |
 
 A missed slot (machine off) runs once on return. A failed run backs off: the interval doubles per consecutive failure, capped at one day. Archived apps run only security. `maintain due` shows the schedule and the reason for each row.
 
@@ -420,7 +420,7 @@ A look that found nothing new waits longer: 2 weeks, then 4, and only if the app
 
 A bug comes with a proof when it can: a short script that the agent writes and code runs in the sandbox, without network. A claim its script disproves is dropped. When the script shows the bug before a change and no longer after it, and the app's own checks pass, `small` and `everything` let that change go online alone; without it, it waits for you.
 
-An app with no job keeps the monthly review, on `prod` and `side` apps. There are three kinds there, each a fixed prompt file in `src/review/prompts/` with a version and a hash, both stored on every run:
+An app with no job gets no review on its own: nothing is spent on it until you choose one. `maintain review <app>` still runs one by hand. Each kind is a fixed prompt file in `src/review/prompts/` with a version and a hash, both stored on every run; besides `bugs` there are:
 
 - `security`: what scanners miss, such as a route with no authorization check, injection, secrets in logs and unsafe defaults. At most 10 items.
 - `health`: dead code, duplication, complexity hot spots and missing tests on risky paths, as proposals only. At most 5 items.
@@ -435,7 +435,7 @@ An app with no job keeps the monthly review, on `prod` and `side` apps. There ar
 - **Caps and severity.** The caps above apply, strongest first. A `high` from the model alone is lowered to `medium` unless a scanner finding already points at the same file. Ideas are always `info`.
 - **Never twice.** An item is dropped when it matches a dismissed or rejected finding: the same id (a hash of the app, the kind, the file and the normalised quote, so moving code does not change it), or the same file and kind with a quote that overlaps by more than 60%. `maintain dismiss <finding> --for 90d` lets a dismissal lapse after that long; without `--for` it is forever. Your reasons go to later reviews as data.
 - **The list.** Kept items become findings of the `review` watcher, detectors `review/security`, `review/health` and `review/ideas`, with finding kinds `security`, `health` and `idea`. Security and health findings use the normal agent fix (`fix = agent`), and ideas a build (`fix = feature`). They are never queued by themselves: you ask.
-- **Budget and cadence.** For an app with no job, one review per app per kind per 30 days, on `prod` and `side` apps. On first start nothing is due at once: each app and kind gets a first date spread over the next 30 days by a stable hash, production apps in the first half. At most `maxPerTick` per tick (default 1) and `maxPerDay` per day (default 2); when the budget ends the order is kept, so the same apps are not always last. `maintain reviews --plan` lists the next ten planned reviews, through the daemon's `review` schedule, so `maintain due` and `maintain watchers` tell the truth. A monthly dollar cap across all reviews (`budgetUsdPerMonth`, default 20) is checked before a run starts. A usage-limit answer parks reviews and fixes until the reset. Every run is a row of `maintain reviews`: cost, duration, model, prompt hash, kept and dropped counts.
+- **Budget and cadence.** The table above says when; `[schedule] review` sets the weekly step. At most `maxPerTick` per tick (default 1) and `maxPerDay` per day (default 2), except for the first look of a job. `maintain reviews --plan` lists the next planned reviews, through the daemon's `review` schedule, so `maintain due` and `maintain watchers` tell the truth. A monthly dollar cap across all reviews (`budgetUsdPerMonth`, default 20) is checked before a run starts. A usage-limit answer parks reviews and fixes until the reset. Every run is a row of `maintain reviews`: cost, duration, model, prompt hash, kept and dropped counts.
 
 ```toml
 [review]
@@ -460,7 +460,7 @@ timeoutMinutes = 20
 ```
 src/core/       the shared contract: db, finding state machine, detector type, scan, registry, policy, ctx, events, attempts, meta, recipe
 src/detectors/  one folder per watcher (hygiene, security); index.ts lists every detector, one line each
-src/review/     the monthly review: dossier, prompts, grounding, dedupe, schedule, run, build prompt
+src/review/     the agent reviews: dossier, prompts, grounding, dedupe, schedule, run, build prompt
 src/api/        types.ts (every response), queries.ts (read side shared with the CLI), server.ts (routes)
 src/cli.ts      entry; src/cli/ holds the command dispatch and output formatting
 ui/             Svelte + Vite SPA; imports types from src/api/types.ts

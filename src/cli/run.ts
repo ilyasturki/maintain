@@ -1019,7 +1019,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                     const kinds =
                         wanted ? [wanted as ReviewKind]
                         : ofJob.length ? ofJob
-                        : kindsFor(null)
+                        : (['security', 'health', 'ideas'] as const)
                     const reviewEnv: FixEnv = {
                         db,
                         ctx: io.ctx,

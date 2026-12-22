@@ -3,26 +3,17 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { listAttempts } from '../src/core/attempts.ts'
 import { getFinding, setIntent, transition } from '../src/core/finding.ts'
-import { getMeta, setMeta } from '../src/core/meta.ts'
-import { setTier } from '../src/core/registry.ts'
+import { getMeta } from '../src/core/meta.ts'
 import { dueRows } from '../src/daemon/scan-phase.ts'
 import { listWatchers } from '../src/daemon/watchers.ts'
 import { attemptFix, processIntent } from '../src/fix/index.ts'
 import { buildDossier } from '../src/review/dossier.ts'
 import { findingIdOf } from '../src/review/dedupe.ts'
-import { planNext, reviewPlan } from '../src/review/due.ts'
-import { planApp } from '../src/daemon/scan-phase.ts'
-import { loadGlobalSettings } from '../src/daemon/global.ts'
 import { reviewPhase } from '../src/review/phase.ts'
 import { PROMPTS } from '../src/review/prompts.ts'
 import { runReview } from '../src/review/run.ts'
-import { kindSchedule, kindsFor } from '../src/review/schedule.ts'
 import { listReviews } from '../src/review/store.ts'
-import {
-    REVIEW_KINDS,
-    type ReviewItem,
-    type ReviewKind,
-} from '../src/review/types.ts'
+import { type ReviewItem, type ReviewKind } from '../src/review/types.ts'
 import {
     type World,
     branches,
@@ -61,7 +52,7 @@ async function setup(settings = ''): Promise<World> {
         config: CONFIG,
         detectors: [noLicense],
     })
-    // These cover the schedule of an app with no job; tests/hunt.test.ts has the jobs.
+    // These drive reviews by hand; tests/hunt.test.ts has the schedule of the jobs.
     world.db.query('UPDATE apps SET focus = NULL').run()
     world.app.focus = null
     if (settings) {
@@ -525,28 +516,28 @@ test('an agent that fails leaves a failed record and no findings', async () => {
     expect(listReviews(w.db, w.app.id)[0]?.status).toBe('failed')
 })
 
-test('one review per app per kind per 30 days, and the due list says so', async () => {
+test('an app with no job is never reviewed on its own, and a review by hand still is kept', async () => {
     const w = await setup()
-    const day = 86_400_000
-    const interval = 30 * day
-    expect(
-        kindSchedule(w.db, w.app.id, 'security', w.clock.at, interval).due,
-    ).toBe(true)
-    recorded(w, 'security')
-    await run(w, 'security')
-    const soon = kindSchedule(w.db, w.app.id, 'security', w.clock.at, interval)
-    expect(soon.due).toBe(false)
-    expect(
-        kindSchedule(w.db, w.app.id, 'health', w.clock.at, interval).due,
-    ).toBe(true)
-    const later = new Date(w.clock.at.getTime() + 31 * day)
-    expect(kindSchedule(w.db, w.app.id, 'security', later, interval).due).toBe(
-        true,
-    )
+    process.env.MAINTAIN_CLAUDE_BIN = w.stub.bin
+    try {
+        recorded(w, 'security')
+        const report = await reviewPhase.run({
+            db: w.db,
+            ctx: w.ctx,
+            home: w.env.home,
+            configDir: w.env.configDir,
+            detectors: w.detectors,
+            stop: () => false,
+            load: () => ({ load1: 0, cpus: 8 }),
+        })
+        expect(report.did).toEqual([])
+    } finally {
+        delete process.env.MAINTAIN_CLAUDE_BIN
+    }
     const { rows } = await dueRows(w.db, w.ctx, w.env.configDir, w.detectors)
-    const review = rows.filter((r) => r.watcher === 'review')
-    expect(review.length).toBeGreaterThan(0)
-    expect(review.every((r) => r.appId === w.app.id)).toBe(true)
+    const review = rows.find((r) => r.watcher === 'review')
+    expect(review?.detail).toBe('no job was chosen')
+    await run(w, 'security')
     const watchers = await listWatchers(
         w.db,
         w.ctx,
@@ -563,40 +554,6 @@ test('one review per app per kind per 30 days, and the due list says so', async 
     )
     const row = watchers.watchers.find((r) => r.watcher === 'review')
     expect(row?.lastRun).toBe(w.clock.at.toISOString())
-})
-
-test('a tick runs at most the configured number of reviews, oldest first, on prod and side only', async () => {
-    const w = await setup('[review]\nmaxPerTick = 2\nmaxPerDay = 3\n')
-    setMeta(
-        w.db,
-        'review_anchor',
-        new Date(w.clock.at.getTime() - 40 * 86_400_000).toISOString(),
-    )
-    process.env.MAINTAIN_CLAUDE_BIN = w.stub.bin
-    try {
-        recorded(w, 'security')
-        const tick = () =>
-            reviewPhase.run({
-                db: w.db,
-                ctx: w.ctx,
-                home: w.env.home,
-                configDir: w.env.configDir,
-                detectors: w.detectors,
-                stop: () => false,
-                load: () => ({ load1: 0, cpus: 8 }),
-            })
-        setTier(w.db, w.ctx, w.app, 'archived')
-        expect((await tick()).did).toEqual([])
-        setTier(w.db, w.ctx, w.app, 'prod')
-        const first = await tick()
-        expect(first.did).toHaveLength(2)
-        const second = await tick()
-        expect(second.did).toHaveLength(1)
-        expect((await tick()).did).toEqual([])
-        expect(listReviews(w.db, w.app.id)).toHaveLength(3)
-    } finally {
-        delete process.env.MAINTAIN_CLAUDE_BIN
-    }
 })
 
 async function approved(w: World, edit: string, settings?: string) {
@@ -735,99 +692,11 @@ test('a security finding is fixed by the normal agent path and is only proposed'
     )
 })
 
-test('first reviews are spread over 30 days by a stable hash, prod apps first', async () => {
-    const w = await setup()
-    const day = 86_400_000
-    const anchor = w.clock.at
-    const first = (appId: string, kind: ReviewKind, tier: string) =>
-        kindSchedule(w.db, appId, kind, anchor, 30 * day, { anchor, tier })
-    const names = Array.from({ length: 12 }, (_, i) => `app${i}`)
-    const prod = names.flatMap((n) =>
-        REVIEW_KINDS.map((k) => first(n, k, 'prod')),
-    )
-    const side = names.flatMap((n) =>
-        REVIEW_KINDS.map((k) => first(n, k, 'side')),
-    )
-    const days = (list: typeof prod) =>
-        list.map((k) => (Date.parse(k.nextRun) - anchor.getTime()) / day)
-    expect(Math.max(...days(prod))).toBeLessThan(15)
-    expect(Math.min(...days(side))).toBeGreaterThanOrEqual(15)
-    expect(Math.max(...days(side))).toBeLessThan(30)
-    expect(new Set(days(prod)).size).toBeGreaterThan(20)
-    expect(first('app1', 'ideas', 'prod').nextRun).toBe(
-        first('app1', 'ideas', 'prod').nextRun,
-    )
-    expect(prod.filter((k) => k.due).length).toBeLessThan(prod.length)
-})
-
-test('a first tick runs nothing; later ticks stay under maxPerDay and keep the order when the budget ends', async () => {
-    const w = await setup('[review]\nmaxPerDay = 2\nmaxPerTick = 5\n')
-    setTier(w.db, w.ctx, w.app, 'prod')
-    process.env.MAINTAIN_CLAUDE_BIN = w.stub.bin
-    try {
-        recorded(w, 'security')
-        const tick = () =>
-            reviewPhase.run({
-                db: w.db,
-                ctx: w.ctx,
-                home: w.env.home,
-                configDir: w.env.configDir,
-                detectors: w.detectors,
-                stop: () => false,
-                load: () => ({ load1: 0, cpus: 8 }),
-            })
-        const day = 86_400_000
-        const start = w.clock.at.getTime()
-        const firsts = kindsFor(null).map(
-            (k) =>
-                Date.parse(
-                    kindSchedule(w.db, w.app.id, k, w.clock.at, 30 * day, {
-                        anchor: w.clock.at,
-                        tier: 'prod',
-                    }).nextRun,
-                ) - start,
-        )
-        if (Math.min(...firsts) > 0) expect((await tick()).did).toEqual([])
-        w.clock.at = new Date(start + 31 * day)
-        expect((await tick()).did.length).toBe(2)
-        expect((await tick()).did).toEqual([])
-        w.clock.at = new Date(start + 32.5 * day)
-        expect((await tick()).did.length).toBe(1)
-    } finally {
-        delete process.env.MAINTAIN_CLAUDE_BIN
-    }
-})
-
-test('the plan lists the next ten with at most maxPerDay a day, and the due list shows real dates', async () => {
-    const w = await setup()
-    const day = 86_400_000
-    const plan = reviewPlan(
-        w.db,
-        await planApp(
-            w.ctx,
-            w.app,
-            w.env.configDir,
-            await loadGlobalSettings(w.ctx, w.env.configDir),
-            w.detectors,
-        ),
-        w.clock.at,
-    )
-    const next = planNext(w.db, [plan], w.clock.at, 1, 10)
-    expect(next.length).toBe(3)
-    const days = next.map((r) => r.date.slice(0, 10))
-    expect(new Set(days).size).toBe(3)
-    const { rows } = await dueRows(w.db, w.ctx, w.env.configDir, w.detectors)
-    const review = rows.find((r) => r.watcher === 'review')
-    expect(review?.nextRun).not.toBeNull()
-    expect(
-        Date.parse(review?.nextRun ?? '') - w.clock.at.getTime(),
-    ).toBeLessThan(30 * day)
-})
-
 test('--dry-run prints the dossier once for the three kinds', async () => {
     const w = await setup()
     const outcomes: Awaited<ReturnType<typeof run>>[] = []
-    for (const kind of kindsFor(null)) outcomes.push(await run(w, kind, true))
+    for (const kind of ['security', 'health', 'ideas'] as const)
+        outcomes.push(await run(w, kind, true))
     expect(outcomes.every((o) => o.status === 'dry')).toBe(true)
     expect(outcomes.every((o) => o.dossier === outcomes[0]?.dossier)).toBe(true)
 })

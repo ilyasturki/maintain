@@ -44,9 +44,9 @@ export const reviewPhase: Phase = {
             const app = apps.find((a) => a.id === item.appId)
             if (!app) continue
             // A job's first look never waits for another app's daily turn.
-            const first = app.focus !== null && item.lastRun === null
+            const first = item.lastRun === null
             if (!first && today >= global.review.maxPerDay) continue
-            if (app.focus && overShare(db, app.id, ctx.now())) {
+            if (overShare(db, app.id, ctx.now())) {
                 did.push(`${app.id}: it has used its share of the week`)
                 continue
             }

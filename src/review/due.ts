@@ -2,13 +2,7 @@ import type { Db } from '../core/db.ts'
 import type { DueReason, DueRow } from '../daemon/due.ts'
 import type { AppPlan } from '../daemon/scan-phase.ts'
 import { DAY_MS } from '../core/settings.ts'
-import {
-    type KindSchedule,
-    jobSchedule,
-    kindSchedule,
-    kindsFor,
-    reviewAnchor,
-} from './schedule.ts'
+import { type KindSchedule, jobSchedule, kindsFor } from './schedule.ts'
 
 export type ReviewPlan = {
     appId: string
@@ -31,15 +25,6 @@ export function reviewPlan(db: Db, plan: AppPlan, now: Date): ReviewPlan {
             kinds: [],
             blocked: { reason: 'app paused', detail: 'paused' },
         }
-    if (!app.focus && due.tier !== 'prod' && due.tier !== 'side')
-        return {
-            ...base,
-            kinds: [],
-            blocked: {
-                reason: 'archived',
-                detail: 'reviews run only for prod and side apps',
-            },
-        }
     if (!settings?.watcherOn.review)
         return {
             ...base,
@@ -56,24 +41,17 @@ export function reviewPlan(db: Db, plan: AppPlan, now: Date): ReviewPlan {
             kinds: [],
             blocked: {
                 reason: 'watcher off',
-                detail: 'this job needs no reading of the code',
+                detail:
+                    app.focus ?
+                        'this job needs no reading of the code'
+                    :   'no job was chosen',
             },
         }
-    const first = { anchor: reviewAnchor(db, now), tier: due.tier }
     return {
         ...base,
         blocked: null,
         kinds: kinds.map((kind) =>
-            app.focus ?
-                jobSchedule(db, app.id, kind, now)
-            :   kindSchedule(
-                    db,
-                    app.id,
-                    kind,
-                    now,
-                    settings.intervalMs.review,
-                    first,
-                ),
+            jobSchedule(db, app.id, kind, now, settings.intervalMs.review),
         ),
     }
 }
@@ -108,7 +86,7 @@ export function reviewRow(plan: ReviewPlan): DueRow {
         detail:
             dueKinds.length > 0 ?
                 `${dueKinds.map((k) => k.kind).join(', ')} due`
-            :   `every ${Math.round((Date.parse(next ?? '') - Date.parse(ran.toSorted().at(-1) ?? '')) / DAY_MS) || 30} days, per kind`,
+            :   `every ${Math.round((Date.parse(next ?? '') - Date.parse(ran.toSorted().at(-1) ?? '')) / DAY_MS) || 7} days, per kind`,
     }
 }
 

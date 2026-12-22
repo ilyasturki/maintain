@@ -7,6 +7,9 @@ import { daemonLockPath } from '../src/daemon/lock.ts'
 import { attemptFix } from '../src/fix/index.ts'
 import { acquireLock } from '../src/fix/lock.ts'
 import { jobSchedule } from '../src/review/schedule.ts'
+import { planNext, reviewPlan } from '../src/review/due.ts'
+import { planApp } from '../src/daemon/scan-phase.ts'
+import { loadGlobalSettings } from '../src/daemon/global.ts'
 import { reviewPhase } from '../src/review/phase.ts'
 import { runReview } from '../src/review/run.ts'
 import { listReviews } from '../src/review/store.ts'
@@ -102,7 +105,7 @@ const stored = (w: World) =>
         .all()
 
 const schedule = (w: World, kind: ReviewKind) =>
-    jobSchedule(w.db, w.app.id, kind, w.clock.at)
+    jobSchedule(w.db, w.app.id, kind, w.clock.at, 7 * DAY)
 
 const later = (w: World, days: number) => {
     w.clock.at = new Date(w.clock.at.getTime() + days * DAY)
@@ -296,6 +299,24 @@ test('each job gets only its own look, and none past its part of the week', asyn
         `${w.app.id}: bugs ok, 0 kept, 0 dropped`,
     ])
     expect(listReviews(w.db, w.app.id).map((r) => r.kind)).toEqual(['bugs'])
+})
+
+test('the list of what comes next holds only the looks of the jobs', async () => {
+    const w = await setup('build')
+    const plan = reviewPlan(
+        w.db,
+        await planApp(
+            w.ctx,
+            w.app,
+            w.env.configDir,
+            await loadGlobalSettings(w.ctx, w.env.configDir),
+            w.detectors,
+        ),
+        w.clock.at,
+    )
+    expect(planNext(w.db, [plan], w.clock.at, 1, 10)).toEqual([
+        { appId: w.app.id, kind: 'ideas', date: w.clock.at.toISOString() },
+    ])
 })
 
 test('an app whose look found nothing says so', async () => {
