@@ -52,7 +52,8 @@ export const isBehind = (error: string): boolean =>
 
 export const refusal = (error: string): Ending =>
     (
-        /could not resolve host|unable to access|timed out|connection|not appear to be a git repository|could not read from remote/i.test(
+        !/returned error: 40[13]\b/.test(error)
+        && /could not resolve host|unable to access|timed out|connection|not appear to be a git repository|could not read from remote/i.test(
             error,
         )
     ) ?
@@ -281,8 +282,11 @@ export async function followDeliveries(
             if (row.delivery === delivery) return
             patchChange(env.db, row.id, {
                 delivery,
-                failure: failure?.failure ?? null,
-                failureNext: failure?.failureNext ?? null,
+                // A change still `sent` may carry why the watch undid it: keep that.
+                ...((failure || row.delivery === 'failed') && {
+                    failure: failure?.failure ?? null,
+                    failureNext: failure?.failureNext ?? null,
+                }),
             })
             recordState(env.db, row.id, now)
             if (delivery === 'live')

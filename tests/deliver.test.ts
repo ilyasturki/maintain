@@ -3,7 +3,12 @@ import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { changeOf } from '../src/api/change.ts'
 import { isPlain } from '../src/api/sentences.ts'
-import { changeState, createRequest, getChange } from '../src/core/changes.ts'
+import {
+    changeState,
+    createRequest,
+    getChange,
+    patchChange,
+} from '../src/core/changes.ts'
 import { getFinding, setIntent } from '../src/core/finding.ts'
 import type { Intent } from '../src/core/types.ts'
 import { listApps, setFreedom } from '../src/core/registry.ts'
@@ -200,6 +205,27 @@ test('undo works after later changes, or says why not', async () => {
     await decide(w, third, 'undo')
     expect(getChange(w.db, third).failure).toBe(ENDINGS.undoBreaks.failure)
     expect(w.online('two.html')).toBe('3')
+})
+
+test('a site that answers keeps the reason an undone change carries', async () => {
+    const w = await world()
+    const site = Bun.serve({
+        port: 0,
+        hostname: '127.0.0.1',
+        fetch: () => new Response('hi'),
+    })
+    cleanups.push(() => site.stop(true))
+    w.db.query('UPDATE apps SET url = ?').run(`http://localhost:${site.port}/`)
+    const id = await build(w, 'Add a page', write('page.html', 'new\n'))
+    await decide(w, id, 'approve')
+    patchChange(w.db, id, { failure: 'why', failureNext: 'what now' })
+    w.clock.at = new Date(w.clock.at.getTime() + 3 * 60_000)
+    await followDeliveries(w.env)
+    expect(getChange(w.db, id)).toMatchObject({
+        delivery: 'live',
+        failure: 'why',
+        failureNext: 'what now',
+    })
 })
 
 test('a sent change is followed until the site answers, or fails plainly', async () => {

@@ -4,9 +4,14 @@ import type { Diff } from './gates.ts'
 import { git } from './git.ts'
 
 const FORBIDS = /\b(?:never|do not|don['’]t|must not|mustn['’]t|no|without)\b/i
-const TOUCH =
-    /\b(?:touch|change|edit|modify|alter|update|rewrite|rename|move)\b/i
-const REMOVE = /\b(?:remove|delete|drop)\b/i
+const TOUCH = 'touch|change|edit|modify|alter|update|rewrite|rename|move'
+const REMOVE = 'remove|delete|drop'
+const VERB = `(?:${TOUCH}|${REMOVE})\\b`
+// The verb must be the forbidden one: "do not add comments when you edit src/" protects nothing.
+const FORBIDDEN = new RegExp(
+    `\\b(?:never|do not|don['’]t|must not|mustn['’]t|no(?:\\s?(?:one|body)\\s+\\w+)?)[\\s,]+(?:(?:ever|\\w+ly)[\\s,]+)*(${VERB}(?:(?:\\s*,\\s*|\\s+(?:or|and|nor)\\s+(?:ever\\s+)?)${VERB})*)`,
+    'gi',
+)
 const NEW_PACKAGE =
     /\b(?:new|add(?:ing)?|install(?:ing)?|more|extra)\b[^.]*\b(?:dependenc(?:y|ies)|packages?|librar(?:y|ies)|modules?)\b/i
 const PATH =
@@ -24,9 +29,9 @@ function pathsIn(rule: string): string[] {
 }
 
 function readRule(said: string): Rule | null {
-    if (!FORBIDS.test(said)) return null
-    const touch = TOUCH.test(said)
-    if (!touch && !REMOVE.test(said)) return null
+    const verbs = [...said.matchAll(FORBIDDEN)].map((found) => found[1]).join()
+    if (!verbs) return null
+    const touch = new RegExp(`\\b(?:${TOUCH})\\b`, 'i').test(verbs)
     const paths = pathsIn(said)
     return paths.length > 0 ? { said, paths, removes: !touch } : null
 }

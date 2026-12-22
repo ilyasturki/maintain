@@ -10,6 +10,9 @@ import { DEFAULT_FIX_LIMITS } from '../src/core/policy.ts'
 import { commitMessage } from '../src/fix/body.ts'
 import { branchFor } from '../src/fix/clone.ts'
 import { matchesAutoMerge } from '../src/fix/eligibility.ts'
+import { refusal } from '../src/fix/deliver.ts'
+import { ENDINGS } from '../src/fix/endings.ts'
+import type { FixEnv } from '../src/fix/env.ts'
 import {
     gatePaths,
     gateSecrets,
@@ -24,6 +27,7 @@ import {
     missingIn,
     parseCounts,
 } from '../src/fix/proof.ts'
+import { gateRules } from '../src/fix/rules.ts'
 import { installDependencies } from '../src/fix/install.ts'
 import { attemptFix } from '../src/fix/index.ts'
 import {
@@ -161,6 +165,42 @@ test('the agent environment is an allow list and the flags are the settled ones'
             args.indexOf('--permission-mode') + 2,
         ),
     ).toEqual(['--permission-mode', 'dontAsk'])
+    expect(
+        agentArgs({ ...request('claude'), access: 'edit', resume: 'abc' }),
+    ).not.toContain('--no-session-persistence')
+})
+
+const touched = async (rule: string) => {
+    const proof = await gateRules(
+        {} as FixEnv,
+        '',
+        '',
+        { changes: [{ path: 'src/app.ts', status: 'M' }] } as Diff,
+        [rule],
+    )
+    return proof?.ok ?? null
+}
+
+test('a rule blocks only the change it forbids', async () => {
+    expect(await touched('Never touch src/')).toBe(false)
+    expect(await touched('No one should ever touch src/')).toBe(false)
+    expect(await touched('No edit to src/app.ts')).toBe(false)
+    expect(await touched("Don't delete or ever modify src/app.ts")).toBe(false)
+    expect(await touched('Never remove src/app.ts')).toBe(true)
+    expect(await touched('Do not add comments when you edit src/')).toBeNull()
+    expect(
+        await touched('Keep it short, no jargon when you edit src/'),
+    ).toBeNull()
+})
+
+const said = (code: number) =>
+    refusal(
+        `fatal: unable to access 'https://host/a.git/': The requested URL returned error: ${code}`,
+    )
+
+test('a refused permission is not told as a silent host', () => {
+    expect(said(403)).toBe(ENDINGS.refused)
+    expect(said(502)).toBe(ENDINGS.notSent)
 })
 
 test('parseReset reads an epoch and a clock time', () => {

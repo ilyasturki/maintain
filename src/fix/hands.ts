@@ -276,7 +276,10 @@ export function openHands(
     const expected = digest(`Bearer ${key}`)
     const calls: HandCall[] = []
     const over = new AbortController()
-    env.signal?.addEventListener('abort', () => over.abort(), { once: true })
+    env.signal?.addEventListener('abort', () => over.abort(), {
+        once: true,
+        signal: over.signal,
+    })
 
     async function call(id: Rpc['id'], params: Input): Promise<string> {
         const name = String(params.name)
