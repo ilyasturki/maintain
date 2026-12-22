@@ -498,7 +498,7 @@ test.describe('finding', () => {
         expect(await intent(served, id)).toBe(null)
     })
 
-    test('without a daemon, approve merges at once into the real checkout', async ({
+    test('without a daemon, approve saves the change at once beside the checkout', async ({
         page,
         served,
     }) => {
@@ -510,7 +510,8 @@ test.describe('finding', () => {
         await confirmDialog(page).getByRole('button', { name: 'Merge' }).click()
         await expect.poll(async () => await state(served, id)).toBe('merged')
         expect(await intent(served, id)).toBe(null)
-        expect(repo.git('rev-parse', 'main')).not.toBe(before)
+        expect(repo.git('rev-parse', 'main')).toBe(before)
+        expect(repo.git('rev-parse', 'maintain/saved')).not.toBe(before)
         await expect(page.getByText('closing on the next pass')).toHaveCount(0)
         await expect(
             page.getByRole('button', { name: /Approve and merge/ }),
