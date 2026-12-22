@@ -1736,7 +1736,8 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
             }
             return 0
         } finally {
-            db.close()
+            // Answers still being written when the program stops need it.
+            if (!PROGRAM.has(command)) db.close()
         }
     } catch (error) {
         const known =
@@ -1766,6 +1767,8 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
         return 1
     }
 }
+
+const PROGRAM = new Set(['start', 'serve', 'daemon'])
 
 const COMMANDS = new Set([
     'add',
