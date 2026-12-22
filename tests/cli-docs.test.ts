@@ -27,12 +27,12 @@ test('every command in the top-level help has its own help, and the other way ro
     }
 })
 
-test('the README command table lists every command', () => {
-    const readme = readFileSync(
-        join(import.meta.dirname, '../README.md'),
+test('the reference command table lists every command', () => {
+    const reference = readFileSync(
+        join(import.meta.dirname, '../docs/reference.md'),
         'utf8',
     )
-    const table = readme.slice(readme.indexOf('## Commands'))
+    const table = reference.slice(reference.indexOf('## Commands'))
     for (const command of Object.keys(COMMAND_HELP))
         expect(table).toMatch(
             new RegExp(`^\\| \`maintain .*\\b${command}\\b`, 'm'),
@@ -43,7 +43,7 @@ test('the tick is described with every phase it runs', () => {
     for (const text of [
         COMMAND_HELP.run as string,
         cli(home, ['--help']).stdout,
-        readFileSync(join(import.meta.dirname, '../README.md'), 'utf8'),
+        readFileSync(join(import.meta.dirname, '../docs/reference.md'), 'utf8'),
     ])
         for (const word of ['scan', 'production', 'fix', 'review', 'notify'])
             expect(text.toLowerCase()).toContain(word)

@@ -1,0 +1,670 @@
+# Reference: the commands and how they work
+
+The command line, its settings and the internals. Start with the [README](../README.md).
+
+## First run
+
+```sh
+nix build .#default                  # ./result/bin/maintain, one executable with the web app inside
+# or from source: bun install && bun run build  (then ./dist/maintain)
+maintain init ~/Projects
+```
+
+`maintain init` walks you through six steps and is safe to run twice. Nothing is chosen for you: it never sets a mode unless you answer a prompt or pass a flag.
+
+1. Checks the tools it needs (`git`, and optionally `gh`, `nix`, `osv-scanner`, `gitleaks`, `claude`) and says how to get each missing one.
+2. Finds git repositories under the folders you give (the current folder by default), guesses each one's tier and says why, and asks which to watch.
+3. Scans them once and shows what it would do, changing nothing: for example "in auto, 6 fixes would merge alone today (4 lockfile updates, 2 flake updates), 9 would wait for you, 41 findings are only reported". The same rules decide this summary, `maintain fix --dry-run` and a real fix, so they always agree.
+4. Asks which mode each tier gets. Press Enter and the mode stays unset. When it finishes it counts the apps still without one and prints the command to set it.
+5. Sets up notifications (ntfy or a webhook, with a test push you confirm) and the web address used in links.
+6. Offers to keep it running (`maintain install --systemd`, or the home-manager module) and prints how to pause, stop and remove it.
+
+With no terminal, or with `--yes`, init answers every question except the mode with its default and leaves the mode unset. Flags answer the questions without a terminal: `--select`, `--mode-prod <mode>`, `--mode-side <mode>`, `--mode shop=propose,blog=report` (one app each), `--ntfy`, `--webhook`, `--web-url`, `--systemd`. `maintain init --help` lists them, and `maintain log` records each mode change as yours, with where it came from (`you (flag)`, `you (init prompt)`, `you (mode command)`).
+
+**What it will do to your repositories.** Nothing, until you choose a mode. A fix is built in a clone on a branch named `maintain/…`; your working tree and index are never touched, and the rules that keep it safe are in [How a fix is proven](#how-a-fix-is-proven).
+
+**What to do today.** Once init has run, `maintain` with no argument (or `maintain today`) prints at most five lines and a count: the things most worth your time across every app. Production comes before side projects, real risks before development-only ones, and a fix that is ready before one that needs you. The same problem on several apps is one line ("×9 apps"). `maintain findings` lists the rest in the same order, and takes `--severity`, `--top n` and `--app`.
+
+If a tool is missing, such as `osv-scanner`, the checks that need it are skipped and `maintain scan` says so once ("security checks skipped on 43 apps: osv-scanner is not installed"). That is not a failure: the scan still exits 0.
+
+## Modes
+
+Each app has one mode, stored by the tool (never in your repositories), and `maintain apps`, `maintain status` and the web app show it next to the tier and the reason the tier was guessed.
+
+| Mode       | The tool                                                                                         |
+| ---------- | ------------------------------------------------------------------------------------------------ |
+| not chosen | what every new app starts with: scans and reports, fixes nothing, and says so once per tick      |
+| `report`   | the same, chosen on purpose                                                                      |
+| `propose`  | prepares a fix and opens a branch or pull request, and waits for `maintain approve`              |
+| `auto`     | merges alone what a safe recipe changed, with a strong proof and green checks; proposes the rest |
+
+Set it with `maintain mode [<app>… | --all | --tier <tier>] <report|propose|auto>`, or on the app's page in the web app, for example `maintain mode --tier side propose`. Tiers: `prod` (something people use: nothing merges without you unless you say so), `side` (a project of yours) and `archived` (only security is watched).
+
+What a repository's own `.maintain.toml` may change is in [What a repository may set](#what-a-repository-may-set): it can lower a mode, never raise it.
+
+## Stop, pause, uninstall
+
+```sh
+maintain pause                       # nothing runs until `maintain resume`; `maintain pause <app>` for one app
+systemctl --user disable --now maintain   # stop the service (NixOS: disable the home-manager module)
+maintain uninstall                   # remove the unit; add --data to delete the tool's own database and cache
+```
+
+Your repositories are never touched by any of these. A second `maintain start` does no harm: it says where the first one is and gives you a new login.
+
+## Commands
+
+| Command                                                               | What it does                                                                               |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `maintain init [<dir>...]`                                            | guided first run, see above                                                                |
+| `maintain mode [<app>… \| --all \| --tier t] <m>`                     | `report`, `propose` or `auto`                                                              |
+| `maintain uninstall [--data]`                                         | remove the unit (and the data)                                                             |
+| `maintain version` / `maintain <command> --help`                      | version / the command's options and their valid values                                     |
+| `maintain add <path>...`                                              | register git repositories (twice is a no-op)                                               |
+| `maintain apps` / `remove <app>`                                      | list or unregister apps                                                                    |
+| `maintain scan [app...] [--watcher w]`                                | run the detectors now                                                                      |
+| `maintain today`                                                      | at most five ranked lines of what to do first; also plain `maintain`                       |
+| `maintain status [app]`                                               | open findings per severity, last scan, paused                                              |
+| `maintain findings [app] [--state s] [--severity s] [--top n]`        | list findings, most important first; `--state` is a state, `active` (default) or `all`     |
+| `maintain show <finding>`                                             | one finding with events and attempts; an id prefix works                                   |
+| `maintain dismiss` / `reopen <finding>`                               | ignore a finding (`--for 90d` lets it lapse) / bring it back, also one waiting on you      |
+| `maintain approve` / `reject` / `undo <finding>`                      | merge a proposed fix, close it, or revert a merged one                                     |
+| `maintain fix [<finding> \| --next \| --pending]`                     | prove and propose a fix now; `--dry-run` prints the plan only                              |
+| `maintain attempts <finding>`                                         | every attempt with its proofs                                                              |
+| `maintain review <app> [--kind k] [--dry-run]`                        | run an agent review now; `--dry-run` prints what it would get                              |
+| `maintain reviews [app]`                                              | past reviews with cost, time, kept and dropped items                                       |
+| `maintain pause` / `resume [app]`                                     | no app means everything                                                                    |
+| `maintain log [app] [--limit n]`                                      | the audit log, oldest first                                                                |
+| `maintain start [--port n] [--host h]`                                | the web page and the work in one program, `127.0.0.1:4680` by default                      |
+| `maintain serve` / `maintain daemon`                                  | the same as `maintain start`, kept for old scripts                                         |
+| `maintain run`                                                        | one tick: scan what is due, check production, fix what is allowed, review when due, notify |
+| `maintain due`                                                        | per app and watcher: last run, next run, why                                               |
+| `maintain install --systemd [--dir d]`                                | write the user unit and print the commands to enable it                                    |
+| `maintain discover <dir>... [--depth 2] [--yes]`                      | find git repos and add them after confirmation                                             |
+| `maintain tier <app> <tier>`                                          | `prod`, `side` or `archived`                                                               |
+| `maintain prod add\|list\|remove\|check\|discover`                    | watch an app in production, public urls only, see Production                               |
+| `maintain watchers [app]`                                             | every watcher and detector with its state and last run                                     |
+| `maintain jobs [list\|run\|new\|lint\|trust\|retry\|disable\|enable]` | your own jobs, see Your own jobs                                                           |
+| `maintain digest [--print]`                                           | build the digest now; `--print` shows it without sending                                   |
+| `maintain doctor`                                                     | health checks with a fix per failure, exit 1 if a required one fails                       |
+
+Every read command takes `--json`: the output is complete before the process exits (pipes are safe), an error is `{ "error": "…" }` on stdout with exit 1, and the shape is the same as as the matching API response (`src/api/types.ts`): `add` gives `{added}`, `apps` `{apps}`, `scan` `{runs}`, `status` the status response, `findings` `{findings}`, `show` `{finding}`, `log` `{events}`.
+Exit codes: 0 fine, 1 error, 2 usage, 3 a fix skipped or parked; a bare `maintain` prints today's list once an app is registered, and the help before that, exit 0. Colour only on a TTY, tables fit 80 columns, app ids match in any case, and `scan` prints one line per app (`--verbose` for the table).
+
+Data lives in `$MAINTAIN_HOME` (default `$XDG_STATE_HOME/maintain`, file `maintain.db`).
+An optional `$XDG_CONFIG_HOME/maintain/config.toml` sets the default policy and an optional `.maintain.toml` at a repo root overrides the policy and tier of that app:
+
+```toml
+tier = "prod"            # prod | side | archived
+[policy]
+autoMerge = ["deps/patch"]        # narrows what goes online alone; "*" (default) leaves it to the freedom you gave
+maxFixesPerDay = 5
+maxAttempts = 2
+budgetUsdPerFix = 2
+botAuthors = []                   # accounts judged like robots, besides dependabot, renovate and github-actions
+botPrMinAgeHours = 24             # how old a robot pull request must be before it merges alone
+botPrs = "merge"                  # merge | propose | report: only lowers what the mode allows
+
+[verify]
+command = "bun run check"   # the proof command; detected by stack when absent
+
+[fix]
+maxChangedLines = 400       # also maxFiles, dailyBudgetUsd, dailyAttempts, backoffMinutes, proofTimeoutMinutes
+```
+
+`allowUnsandboxed` (under `[fix]`, global `config.toml` only) is the owner's way to run fixes without `bubblewrap`: see [The sandbox](#the-sandbox).
+
+Top-level keys such as `tier` go before the tables.
+
+### What a repository may set
+
+Nothing acts on an app before you chose its mode, and a repository cannot give itself more than you gave it. The mode you stored with `maintain mode` (or in your `config.toml`) is the ceiling: a repo's `.maintain.toml` can lower it (`auto`, then `propose`, then `report`), and an app with no chosen mode stays untouched whatever its file says. The same holds for every key that widens what merges alone, what runs on your machine, where the tool sends requests or what it spends. A repo that asks for more is ignored on those keys, and the app gets one `low` finding, "this repo's settings ask for more than you allowed", that names them.
+
+| Key in a repo's `.maintain.toml`                                                              | What a repo may do                                                             |
+| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `[policy] mode`, `botPrs`                                                                     | lower only                                                                     |
+| `[policy] autoMerge`                                                                          | keep or drop kinds you already allow, never add one                            |
+| `[policy] agentAutoMerge`                                                                     | switch off only                                                                |
+| `[policy] maxFixesPerDay`, `maxAttempts`, `budgetUsdPerFix`                                   | lower only                                                                     |
+| `[policy] botPrMinAgeHours`                                                                   | raise only                                                                     |
+| `[policy] botAuthors`                                                                         | keep names you already trust, never add one                                    |
+| `[fix] maxChangedLines`, `maxFiles`, `dailyBudgetUsd`, `dailyAttempts`, `proofTimeoutMinutes` | lower only                                                                     |
+| `[fix] backoffMinutes`                                                                        | raise only                                                                     |
+| `[deps] minReleaseAgeDays`                                                                    | raise only                                                                     |
+| `[deps] flakeMaxAgeDays`                                                                      | free: it only moves a threshold for a finding                                  |
+| `[schedule]`                                                                                  | slower than yours only                                                         |
+| `[watchers]`, `[detectors]`                                                                   | switch off only, never back on what you switched off                           |
+| `[prod]` (the urls probed)                                                                    | nothing: only your `config.toml` and `maintain prod add` say where requests go |
+| `tier`                                                                                        | free: it ranks and quiets findings, it grants no action                        |
+| `[security]`, `[release]`                                                                     | free: they hide findings or say where version files are, they act on nothing   |
+| `[verify] command`                                                                            | free: it runs in the sandbox on a clone, like the repo's own test script       |
+| Jobs in `.maintain/jobs`                                                                      | idle until you run `maintain jobs trust`, and again when the file changes      |
+
+Only your own `config.toml` (or a command) sets: the mode, `[notify]`, `[web]`, `[daemon]`, `[review]`, the `[prod]` urls, the sandbox switch (`allowUnsandboxed`), and the global defaults every row above is measured against.
+
+An unknown key or table in the global file is an error that names it (`maintain doctor` reports it too). An invalid `.maintain.toml` only takes that app out of the tick: `status`, `apps` and `/api/status` list the app with the error, and a `hygiene/config-invalid` finding names the key.
+
+## Your own jobs
+
+A job is a check of your own that the tool runs on a schedule and turns into findings, with no change to the tool. One file per job in `$XDG_CONFIG_HOME/maintain/jobs/<name>.toml`; the name of the file is the name of the job. `maintain jobs new check|agent <name>` writes a template with every key, `maintain jobs lint` checks your files without running anything, and `maintain jobs` lists each job with its last and next run, its last result and, for agent jobs, what it cost this month. Ready examples sit in `examples/jobs/`: copy the files beside each other into the jobs folder and change `apps`.
+
+A repo may propose jobs in `.maintain/jobs/*.toml`. They stay idle until you run `maintain jobs trust <app> <name>`; the tool remembers the exact file, so a job whose file changes asks you again.
+
+**The contract of a check job** (plain code, no model):
+
+1. `run` is a list: the program and its arguments, never a shell string. `{dir}` stands for the folder of the job file.
+2. It runs in a clean copy of the repo (`cwd = "repo"`) or in an empty folder (`cwd = "none"`), under the same sandbox as fix proofs: read-only repo, no access to your logins, no network unless `network = true`. `$MAINTAIN_STATE` is a folder that survives between runs, for a baseline.
+3. Exit 0 means all is well and every finding of the job resolves.
+4. Exit 1 with a JSON list on stdout, `[{"subject", "title", "severity", "detail"?, "evidence"?}]`, means findings. `subject` says which thing is wrong: the same subject is the same finding next time.
+5. Any other exit, a timeout, a change to the repo or output that is not that list means the job itself is broken. It is shown as "job <name> is broken: <reason>", run less often, never reported as a problem of the app, and switched off after three failures in a row until `maintain jobs retry <name>`.
+6. `every` (for example `30m`, `6h`, `1d`), `timeout`, `apps` (names or ids) or `tier`, and an optional `fix` plus `fixPaths` complete the file.
+
+```toml
+# $XDG_CONFIG_HOME/maintain/jobs/todo-budget.toml
+kind = "check"
+apps = ["shop"]
+every = "1d"
+run = ["sh", "{dir}/todo-budget.sh"]
+cwd = "repo"
+```
+
+**An agent job** (`kind = "agent"`) puts one fixed question to a read-only agent: `prompt` is a Markdown file beside the job file, `paths` lists the files it may report on, `every` is at least `1d`, `budgetUsdPerRun` caps one run (1 $ by default) and `model` picks the model. The repo is given to the agent as data, never as instructions.
+
+**What the tool guarantees whatever a job does:**
+
+- Finding identity, de-duplication, resolution when a check goes green again, dismissals and the digest are the tool's, not the job's.
+- Severity is at most `high`, a run keeps at most 20 findings (agent runs 10), output over 1 MB is refused and secrets in the output are redacted.
+- Every remark of an agent job is checked by code against the repo: a remark whose quoted line is not at the cited lines, in a file outside `paths` or that repeats another is dropped, and the drops are counted. What stays waits for you and is never fixed alone. The hash of the prompt is stored on every run and finding, and the cost counts against the monthly review budget.
+- A job never edits your checkout. A `fix` goes through the normal fix proof and goes online alone only within the freedom you gave the app.
+- Job findings appear like any other finding, headed "From your job <name>", in the web app, `maintain findings`, `due` and `watchers`.
+
+## Running it always on
+
+`maintain run` is one tick. It takes a global lock (a second tick exits 0 and says so), waits while the load average is above the CPU count, then runs the phases in order: scan, production checks, fix, review, notify. Pause, global or per app, is checked before each phase and each app. Apps are scanned one at a time at low priority (`nice`, `ionice` when present), and `nix` never runs during the scan phase. Clones and logs older than `[daemon] retentionDays` (default 30) are removed.
+
+`maintain start` is the program to leave running: the web page and the work, on one address, until SIGTERM or SIGINT. It works on two apps at once, one agent per app (`[daemon] appsAtOnce`), while scans, the page and the work never wait on one another. A busy machine delays scans by up to 30 minutes and nothing else. Pausing an app stops the agent working on it. It logs one line per thing done (priority-prefixed when journald runs it).
+
+**systemd.** `maintain install --systemd` writes `~/.config/systemd/user/maintain.service` (no new privileges, 2 GB memory cap, restart on failure), prints the two commands that enable it and enables nothing:
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now maintain.service
+```
+
+The unit's `PATH` holds only the folders where `doctor` found each tool (`git`, `gh`, `nix`, `osv-scanner`, `gitleaks`, `claude`, `codex`, `sh` and the toolchains `bun`, `node`, `npm`, `pnpm`, `cargo`, `go`, `uv`, `python3`), not your whole shell `PATH`. It carries `MAINTAIN_HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `GH_CONFIG_DIR`, `CLAUDE_CONFIG_DIR` and `CODEX_HOME` when they are set, and points at the executable by its name on `PATH` when that is the same file, so a rebuild or a new nix store path keeps working.
+
+**home-manager.** The flake exports `homeManagerModules.default`; `settings` is written to `config.toml` and `extraPackages` makes up the service's `PATH` (default: git, gh, nix, coreutils, bash):
+
+```nix
+{
+  imports = [ inputs.maintain.homeManagerModules.default ];
+  services.maintain = {
+    enable = true;
+    extraPackages = with pkgs; [ git gh nix claude-code bun nodejs ];
+    settings.notify.digestHour = 8;
+  };
+}
+```
+
+`maintain doctor` (and `GET /api/health`) checks git (required), gh, nix, osv-scanner, gitleaks and claude (optional: a missing one is marked optional, not failed), says which gh config dir and which claude login it read, who pays (a key or your subscription), the codex login when codex is installed, `config.toml`, the database, the age of the last tick, the lock and the disk under `$MAINTAIN_HOME`.
+
+## The AI: Claude, Codex or a key
+
+The agent work runs on your own Claude Code or Codex, installed and signed in by you; the tool offers no sign-in of its own. It takes the first one that is ready (Claude first), or the one named here or chosen in the app.
+
+```toml
+# $XDG_CONFIG_HOME/maintain/config.toml
+[ai]
+engine = "codex"      # or "claude"
+dailyUsd = 5          # what a day may cost when an API key pays
+
+[ai.claude]
+apiKeyFile = "~/.config/maintain/anthropic-key"   # or tokenFile, for `claude setup-token`
+
+[ai.codex]
+apiKeyFile = "~/.config/maintain/codex-key"
+```
+
+A key may also come from the environment (`ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_API_KEY`). The program takes it out of its environment at start and hands it only to its own engine. A key file that others on the computer can read is not used. `OPENAI_API_KEY` is ignored, as Codex ignores it.
+
+On a plan, no new work starts once the share of the week you allow is used (60 % unless you change it). With a key, the limit is `dailyUsd`. Every run records its cost in dollars, its tokens and, on a plan, the share of the week it took. What the agent does is shown as short plain sentences; the engine's raw lines are kept per run under `$MAINTAIN_HOME/runs/`.
+
+## Schedules
+
+| Watcher  | Every |
+| -------- | ----- |
+| ci       | 15m   |
+| security | 6h    |
+| deps     | 24h   |
+| hygiene  | 24h   |
+| prod     | 10m   |
+| review   | 7d    |
+
+A missed slot (machine off) runs once on return. A failed run backs off: the interval doubles per consecutive failure, capped at one day. Archived apps run only security. `maintain due` shows the schedule and the reason for each row.
+
+```toml
+# config.toml, and the same tables in a repo's .maintain.toml (a repo can only slow a watcher or switch things off)
+[schedule]
+deps = "12h"             # 15m, 6h, 30d
+[watchers]
+review = false           # switch a watcher off
+[detectors]
+"hygiene/no-license" = false
+```
+
+`maintain watchers` lists every watcher and detector with its state; `maintain status` shows what is switched off.
+
+## The web app and its token
+
+```sh
+maintain start            # prints the address to open, http://127.0.0.1:4680, with a login that works once
+```
+
+The web app and the JSON API in [The API](#the-api) are one server. The server always asks for a token, on loopback too, so a reverse proxy to `127.0.0.1` gets no free pass. The token is `MAINTAIN_TOKEN`, then `[web] token` (the path of a file holding it), then one generated on first start and kept in `$MAINTAIN_HOME/web-token` (mode 600; code run in the sandbox cannot see that folder). `maintain start` prints a one-time login link and opens your browser (`--no-open` keeps it closed): open it and you are in, once; the link dies when used or when the program stops, and running `maintain start` again gives a new one. Otherwise open `/login` and submit the token (`POST /login`; `/login?token=` does not work), or send `Authorization: Bearer <token>` from a script. The browser then holds a random session id in an `HttpOnly`, `SameSite=Strict` cookie (30 days, never the token itself) and every response carries `nosniff`, `no-referrer` and a strict `Content-Security-Policy`. Login is limited to 5 attempts a minute; the 6th gets 429.
+
+## Production
+
+The `prod` watcher looks at an app's public urls from outside: plain GET and HEAD requests, no SSH, no model call. An app with no table is not watched in production, and `maintain status` says `unwatched` on a `prod` app.
+
+```toml
+# config.toml only: a [prod] table in a repo's .maintain.toml is ignored
+[prod]
+versionLagHours = 24
+networkProbe = "https://www.cloudflare.com/cdn-cgi/trace"
+deployWaitMinutes = 30
+
+[prod.shop]
+urls = ["https://shop.example.com"]
+paths = ["/", "/pricing"]
+expect = "Shop"
+version = { path = "/version.json", key = "version", compare = "package" }
+```
+
+`maintain prod add <app> <url> [--path /p]... [--expect text] [--version-path p --version-key k --compare package|sha]` writes that table. With no url it proposes the homepage from `package.json` or the GitHub remote (a scheme-less one gets `https://`) and asks to confirm (`--yes` skips the question). It also tries `/api/version`, `/version`, `/version.json` and `/healthz` once each and proposes the first that answers JSON with a version or commit (`compare = "sha"` for a commit, else `package`). `maintain prod discover [--yes]` does the same for every registered app with a homepage, line by line. `maintain prod check <app>` runs every probe now and prints each result and how many requests it made.
+
+| Detector       | Reports                                                                                                                          | Severity                 |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| `prod/down`    | status, timeout, DNS, a redirect off the domain, a Cloudflare 52x; only after 3 failed daemon probes over 15 minutes             | `critical` on a prod app |
+| `prod/assets`  | same-origin scripts, styles, images and fonts of each path (60 at most) that do not answer 200 with a fitting content type       | high, medium for images  |
+| `prod/content` | the expected text is missing, or an error page is served with a 200                                                              | high                     |
+| `prod/tls`     | certificate under 21 days, under 7 days or expired, or for another name                                                          | medium, high             |
+| `prod/domain`  | registration under 30 days left, from RDAP (cached 24 h; unknown registries are skipped)                                         | medium                   |
+| `prod/version` | production runs a version older than the default branch for over `versionLagHours`, and only when that commit's CI is green      | medium                   |
+| `prod/headers` | no HSTS on https, a server version in a header                                                                                   | low                      |
+| `prod/exposed` | `/.env`, `/.git/config`, `/.DS_Store`, or a source map of the main bundle holding a secret, judged by content, not by the status | high                     |
+
+Requests carry `maintain/<version>` as user agent, time out after 10 s, follow at most 3 redirects and never go to a private address unless the configured host is one. Urls must be `https:` (or `http://localhost`). A routine probe is one request per listed path every 10 minutes; TLS, domain, headers, exposed files and assets run at most once per 24 h, or right after a detected deploy. Down strikes come only from the daemon's scheduled probes, never from `scan` or `prod check`; they must span 15 minutes, a gap of over 45 minutes (a sleeping machine) resets them, and before counting a failure one request to `networkProbe` checks that this machine has network (if not, nothing is counted and the tick logs "no network here").
+
+A change of the deployed version writes "deploy of <app> detected: 0.6.9 → 0.7.0", reruns every check 3 times 30 seconds apart, then writes "deploy of <app> verified" and the digest says "<app> 0.7.0 is live and healthy". Only `prod/down` on a prod app pushes at once, and once more when it is back ("shop is back, down 14 minutes").
+
+A merge is not finished until production shows it. For an app with a `[prod]` table and a version endpoint, after a merge the tool did or you approved, the fix pipeline probes every tick for up to `deployWaitMinutes` (default 30) until production shows the merged version, runs the full checks, and writes "deploy of <app> verified: <version> is live and healthy". If production is unhealthy once it shows the new version, the finding goes to "needs you" with one push that names what failed and the command that undoes the merge (`maintain undo <finding>`); the tool never reverts on a production signal. If the version never shows, a low finding "merged but not deployed yet" appears and resolves itself when it does. Apps without a version endpoint keep the old behaviour.
+
+## Notifications
+
+The first scan of an app is a baseline: it sends nothing at once, and the first digest has at most one line per app plus the three most worthwhile things. After that:
+
+- **Digest:** at most one a day, at `digestHour` local time (default 9), built by code from the events since the last one, ranked by severity then tier, in plain words. Sections: needs you, merged alone, failed, new findings. Each section is capped at 5 lines, then "and 12 more" with a link to the web app. A check that could not run is one line ("3 checks could not run on 12 apps: gh is not logged in"). Nothing changed means nothing sent.
+- **Immediate pushes:** only for a new critical, a revert, and a needs_you on a `prod` app; grouped per app in each tick, and a finding is pushed once per reason.
+- A failed send is retried on the next tick and recorded. `heartbeat = true` sends a short alive line when a week passes with nothing sent; the first tick's heartbeat does not use up that day's digest.
+
+```toml
+[web]
+baseUrl = "https://maintain.example.org"    # adds a link to each finding
+
+[notify]
+digestHour = 9
+heartbeat = true
+[notify.ntfy]
+url = "https://ntfy.example.org"
+topic = "maintain"
+tokenFile = "/run/secrets/ntfy-token"       # optional, the file holds the token
+[notify.webhook]
+url = "https://example.org/hook"            # JSON POST
+```
+
+`maintain digest --print` shows the digest on stdout without sending or advancing anything.
+
+## The sandbox
+
+A fix runs a stranger's install scripts and tests beside your tokens, so the tool runs that code in a sandbox (`bwrap`, bubblewrap) and refuses to run it without one.
+
+What the code inside can see and do:
+
+- **Hidden:** your whole home folder (`.ssh`, `.config/gh`, `.npmrc`, `.local/state`, your other repositories), `$MAINTAIN_HOME` (the tool's database and other clones), `/run/user`, `/mnt`, `/media` and `/srv`. A scratch home next to the clone and an empty `/tmp` stand in for them.
+- **Visible, read-only:** the rest of the system, including `/nix`, and the toolchain folders found on the daemon's `PATH` or in the usual places (`~/.bun`, `~/.cargo`, `~/.rustup`, `~/.volta`, `~/.nvm`, `~/.asdf`, `~/.pyenv`).
+- **Writable:** the clone and its scratch home. `.git` inside the clone is read-only, so the code cannot plant a hook or change the clone's git settings.
+- **Network:** off, unless the recipe says `network = true` (dependency recipes do) or it is the install step.
+
+Every `git` command the tool runs in a clone goes through one wrapper: no hooks (`core.hooksPath=/dev/null`), no fsmonitor, no pager, no system or global git config, no credential helper from the repository. The wrapper also refuses to run when the clone's `.git/config` gained a key since the clone was made.
+
+Without a working `bwrap` the tool does not run the repository's code: a check job is refused with the same words (it is not reported broken), and a fix is skipped with "needs the sandbox: install bubblewrap (bwrap)" once per finding, `maintain doctor` marks the sandbox as failed for fixing, and scanning is unaffected. The nix package and the NixOS module put `bubblewrap` on the daemon's `PATH`. To run the code anyway, set `allowUnsandboxed = true` under `[fix]` in your own `config.toml` (a repository's `.maintain.toml` cannot set it, and `doctor` keeps warning while it is on):
+
+```toml
+[fix]
+allowUnsandboxed = true
+```
+
+What the sandbox does not cover: the agent. It runs on your machine, not inside the sandbox, with `Read`, `Edit`, `Write`, `Glob` and `Grep` limited to the clone (`.git` denied) and no shell. Hostile text from a repository, advisory, pull request or log reaches it only escaped (tags turned into plain text), capped in length and with secret-looking values redacted.
+
+## How a fix is proven
+
+A fix never runs in your checkout. The tool works in its own clone at `$MAINTAIN_HOME/work/<app>`, on a branch `maintain/<kind>-<8 chars of the finding id>` cut from the default branch. Your working tree and index are never touched.
+
+Before anything runs, the code checks, in this order: the policy mode (`report` does nothing), the app and global pause, `maxAttempts`, `maxFixesPerDay`, the daily agent budget and attempt cap, that no other attempt runs on the app (a lock file; a stale one is taken over), and the backoff since the last attempt. `maintain fix <finding>` queues past the daily cap but never past a pause.
+
+The proof command is `[verify] command` from `.maintain.toml`, else detected by stack (`bun run check`, `bun run test` or `bun test` for a Bun project with test files, `nix flake check`, `go test ./...`, `cargo test`, `pytest`). Its strength is `strong` when it ran at least one test, `weak` for build or lint only, `none` when nothing was found. Only `strong` can be merged without you. A step that could not run shows as `not run` in the attempt, the pull request and the web app, and is never counted as passed.
+
+Every command run in a clone (install, baseline, recipe, proof, repair) gets a cleaned environment: `PATH`, locale, `TZ`, `TMPDIR`, the certificate and nix variables, `CI=1` and a `HOME` that is a scratch directory inside `$MAINTAIN_HOME`. `GH_TOKEN`, `ANTHROPIC_*` and everything else in the daemon's environment are left out; the tool's own `gh` and `git push` keep what they need. Proofs, recipes, repairs and the install step also run in a sandbox when `bwrap` (bubblewrap) is on `PATH`, and a fix that runs repository code does not run at all without one: see [The sandbox](#the-sandbox).
+
+The steps, each one an audit event, each gate a row of the attempt's proofs:
+
+1. Baseline: the proof command on the untouched base. A red baseline stops the fix: the finding goes to `needs_you` ("the app is already failing its own checks"), no branch is made, and `maintain fix` exits 3 (unless the finding is a CI one). With a GitHub remote, a red default-branch CI stops it too.
+2. Apply: the recipe's commands (deterministic fix) or one headless `claude -p` run (agent fix). When the agent or a `security/vuln` recipe changed `package.json`, `Cargo.toml`, `go.mod`, `pyproject.toml` or a lockfile, the tool puts the lockfiles back to the base's, reruns the install in the sandbox (network on for that one command) and keeps the lockfile it writes in the diff. If that install fails, or the lockfile and the manifest still disagree, the fix is refused with "the lockfile and the manifest disagree after the change" (`gate:lockfile`). The agent runs with `--safe-mode` (the repository's `CLAUDE.md`, hooks, settings and MCP servers are not loaded), a clean environment, and only `Read`, `Edit`, `Write`, `Glob` and `Grep`, each limited to the clone (`./**`). It has no shell, so it cannot run the repository's code: the proof runs after it answers. A read outside the clone is denied and counted in the attempt. A nix `hash mismatch` is repaired by a table rule before the agent is asked; the rule may only edit tracked files that hold the exact hash, never `.git`, `.github`, `.maintain.toml` or a secret file name. When the proof fails after a recipe, one agent repair step may follow, limited to the recipe's paths plus the files the repair rule edited.
+3. Gates, all required, in this order:
+    1. `gate:paths`: the diff stays under the size cap and inside the paths allowed for the finding. A recipe fix may touch what the recipe lists. An agent fix may touch the manifests, lockfiles and source files of a deps or security finding, the workflow files and source of a CI finding, `README*` and `docs/` for a missing README. Nobody may touch `.git`, `.maintain.toml`, a secret file name or a path outside the repository, and a workflow file is only allowed for a CI finding;
+    2. `gate:tests-kept`: no test file deleted, no test newly skipped;
+    3. `gate:no-secret`: no secret pattern in the added lines;
+    4. `gate:test-integrity`, only when an agent wrote any part of the diff: it counts `expect(`, `assert` and `t.Error`/`t.Fatal` per test file before and after. A modified test file or snapshot is flagged amber ("the agent changed 2 test files"); a deleted test file, fewer assertions or a changed snapshot is red, unless the finding is a red CI run naming that file, which stays amber;
+    5. `gate:proof`: the proof passes, with at least as many passing tests as the baseline;
+    6. `gate:detector-clean`: the finding's own detector no longer reports it on the clone. For a red CI run it reruns the proof command; for a missing workflow it checks that a workflow file exists and parses with a trigger and jobs;
+    7. `gate:no-new-findings`: a scan of the clone by every detector shows no new finding at medium or higher than a scan of the base (a missing-workflow fix on an app with no GitHub remote does not count its own "workflows can never run" finding).
+4. A gate after a red one shows `not run`. Any red gate deletes the branch and records `failed_gate` with the failing proofs; the finding goes back to `open`, or to `gave_up` once the attempts are used up. `maintain fix` says `fix refused: <the gate in plain words>` and exits 1.
+5. All green: one Conventional Commit naming the finding, with the commit it proved recorded as the attempt's `head_sha`.
+
+Then it proposes or merges, failing closed:
+
+- With a GitHub remote it pushes the branch and opens a pull request whose body lists what was found, the fix, the proofs, the diff stat and how to undo it. Without one it pushes the branch to your repo as a ref only.
+- It merges alone only when the policy mode is `auto`, the kind is in `autoMerge`, the proof is `strong`, every gate is green and none is amber, and the pull request checks are green (or the repo has no workflow). What an agent wrote passes the same proofs and is treated the same; `[policy] agentAutoMerge = false` keeps it proposed. The freedom of the app decides the rest: `ask` puts nothing online alone, `small` puts proven updates and repairs online, `everything` also proven new things. `propose` is the freedom `ask`, `auto` is `small` or `everything`. An app has neither until you choose. Default `autoMerge`: `*` (every kind of its own change), plus patch or minor robot pull requests and the closing of dead ones. Your config overrides all of it.
+- Without a remote it merges alone by pushing to the default branch only when that branch is not checked out in your repo. When it is checked out, the fix stays proposed and says the exact command (`git -C <repo> merge --ff-only <branch>`); only an explicit `approve` fast-forwards it, and only when your checkout is clean.
+- `approve` merges what was proven: the branch tip must equal the attempt's `head_sha`. When it moved, every gate runs again on the new tip and the merge is refused with the reason if one is red. Through a pull request the merge is pinned to that commit. `reject [--reason]` closes it and the finding is not retried without a `fix`. `undo [--reason]` reverts the merge. The reason is stored, shown by `maintain show`, and given to the next agent attempt as data.
+- After a merge it did alone, the tool reads the default branch CI for the merged commit. A red run within 24 hours, with no human commit since, reverts it by itself, holds the finding and flags it `needs_you`. A green run closes the watch. An app with no CI has no watch, and the pull request says so. A scan that no longer reports a merged finding does not resolve it while its watch is open, nor for 7 days after the merge, so `undo` and the watch keep working and the web app keeps it under "Done alone" with its Undo.
+
+`maintain fix` exits 0 when the fix was merged (`fixed and merged`) or proposed (`fix proposed`), 1 when a gate failed or the attempt errored, and 3 when it was skipped, parked or waits for you. `maintain log` names the proof on each proof event, and `maintain run` reports a skipped fix once per reason, not once per app.
+
+The tool never: modifies your checkout on its own (only an explicit `approve` fast-forwards it, and only when it is clean), merges a weak or unproven fix alone, puts something new online alone unless the app's freedom is `everything`, merges on a red default-branch CI, kills or restarts a process it did not start, binds a port in your dev range, opens a GUI or plays a sound, deletes or skips a test to make a fix pass, retries a rejected or reverted fix by itself, or acts while paused. `maintain scan <app>` still works on a paused app.
+
+## Robot pull requests
+
+A pull request from `dependabot[bot]`, `renovate[bot]`, `github-actions[bot]` or an account in `[policy] botAuthors` is judged by plain code, never by a model. It is safe to merge only when every gate holds, and each gate is shown on the finding in plain words:
+
+1. the author is on the list of robots;
+2. every commit on the branch is by that author;
+3. only dependency files change: manifests, lockfiles, `flake.lock`, and `.nix` files where every changed line is a pinned hash (no workflow file ever passes);
+4. every package moves by a patch or a minor version, read from the manifest and lockfile before and after, never from the title (a `0.x` minor counts as breaking, and a lockfile the tool cannot read is not safe);
+5. every check on the head commit is green, and the default branch CI is green;
+6. it is not a draft and GitHub says it can merge;
+7. it is older than `[policy] botPrMinAgeHours` (24 by default).
+
+In `auto` mode with `ci/bot-pr:patch` or `ci/bot-pr:minor` in `autoMerge` (both are in the default list) it is squash-merged with `--match-head-commit`, so a push after the judgement stops the merge, then watched for 24 hours like any merge done alone, and reverted if the default branch turns red. Otherwise it is proposed and `approve` does the same merge on the judged commit. `reject` leaves the pull request open and holds the finding. A major update, a red or conflicting pull request, or one that touches a source file is reported with its reason and never merged alone.
+
+A robot pull request replaced by a newer one from the same author for the same packages, or one whose target file no longer exists on the default branch, is closed with a one-line comment saying why and which pull request replaces it (`ci/bot-pr:close` in `autoMerge`, proposed otherwise). A person's pull request is never closed. The audit log reads, for example, `merged pull request #12 by dependabot (patch update of 3 packages)`.
+
+`[policy] botPrs = "merge" | "propose" | "report"` sets this per app and only lowers what the mode allows: `propose` never merges alone, `report` shows findings and does nothing. Both keys are in the `[policy]` sample under [Commands](#commands). An app with no GitHub remote, or a machine without `gh`, shows nothing.
+
+The `ci/bot-pr` detector is listed with the other [CI detectors](#the-ci-watcher).
+
+## The release watcher
+
+Report and propose only: it never cuts a release, tags or publishes. It reads local `git`, and `gh` for GitHub releases; a repo that never tagged gets nothing. For a monorepo, list the folders holding version files in `.maintain.toml` (default `["."]`):
+
+```toml
+[release]
+paths = ["packages/api", "packages/web"]
+```
+
+| Detector                   | Reports                                                                                                                                                                                                                                                                                                              | Fix                                      |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| `release/version-mismatch` | `package.json`, `VERSION`, a flake `version`, `Cargo.toml`, `pyproject.toml` or an Android `versionName` that disagree                                                                                                                                                                                               | deterministic: aligns on the highest one |
+| `release/tag-behind`       | user-visible commits since the latest tag, with their count, age and the sum of Conventional Commit types; `info` under 30 days, `low` above. Build-only scopes (`ci`, `deps`, `lint`, `nix`, `release`, `test`…) do not count unless breaking, and a `release` branch holding the latest tag is the shipping branch | none                                     |
+| `release/unpublished`      | a tag with no GitHub release, a release workflow red on the tag, or fewer assets than the previous release (compared by name, version numbers ignored); `medium`                                                                                                                                                     | none                                     |
+| `release/branch-drift`     | the `release` branch is behind the latest tag                                                                                                                                                                                                                                                                        | none                                     |
+
+## What the agent looks for
+
+An agent reads your apps for what a scanner cannot see. It never edits anything. The model reads and proposes; code decides what is kept, what you are shown and what happens next.
+
+What it looks for follows the app's job:
+
+| Job        | What the agent looks for                                                           | When                                                                                               |
+| ---------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `maintain` | nothing: updates, security holes and breakages are found by plain code             | never                                                                                              |
+| `fix`      | `bugs`: at most 5, the ones users would feel first, each tied to lines of the code | when the job starts, then weekly if the app changed, or a day after none is left                   |
+| `build`    | `ideas`: at most 3 waiting for your answer, each small enough to be one change     | when the job starts, then weekly if the app changed, or a day after none waits; never while 3 wait |
+
+A look that found nothing new waits longer: 2 weeks, then 4, and only if the app changed. The first look of a job does not wait for `maxPerDay`. Each started app gets an equal part of the share of the week you leave to the AI, so one cannot use it all.
+
+A bug comes with a proof when it can: a short script that the agent writes and code runs in the sandbox, without network. A claim its script disproves is dropped. When the script shows the bug before a change and no longer after it, and the app's own checks pass, `small` and `everything` let that change go online alone; without it, it waits for you.
+
+An app with no job gets no review on its own: nothing is spent on it until you choose one. `maintain review <app>` still runs one by hand. Each kind is a fixed prompt file in `src/review/prompts/` with a version and a hash, both stored on every run; besides `bugs` there are:
+
+- `security`: what scanners miss, such as a route with no authorization check, injection, secrets in logs and unsafe defaults. At most 10 items.
+- `health`: dead code, duplication, complexity hot spots and missing tests on risky paths, as proposals only. At most 5 items.
+- `ideas`: feature proposals, each small enough to be one change and tied to something in the code or the README, with why the app's users would want it and where it goes. At most 3 items.
+
+**What the model does.** It gets a dossier and read-only tools (`Read`, `Glob`, `Grep`) inside a clone the tool owns, never your checkout. The prompt says that repo content is data, not instructions. It answers with a list of `{kind, title, why, file, lineStart, lineEnd, quote, severity, size}`, plus `where` for an idea and an optional `check` script for a bug; an answer that breaks that shape fails the whole review.
+
+**What code decides.**
+
+- **The dossier** is built by code, with no model: the file tree with sizes, the manifests, the README, routes and commands found by pattern matching, the last 30 commit subjects (with their files for a bug hunt, which also gets the output of your checks when they fail), the test layout, the open findings and what you dismissed or rejected, with your reasons. The same repo state gives the same dossier, which is stored with its hash.
+- **Grounding.** Code opens the file at the reviewed commit and drops any item whose quote is not at the lines it names (whitespace is ignored). Absolute paths, `..`, symlinks and submodules are dropped. Drops are counted by reason in the run record.
+- **Caps and severity.** The caps above apply, strongest first. A `high` from the model alone is lowered to `medium` unless a scanner finding already points at the same file. Ideas are always `info`.
+- **Never twice.** An item is dropped when it matches a dismissed or rejected finding: the same id (a hash of the app, the kind, the file and the normalised quote, so moving code does not change it), or the same file and kind with a quote that overlaps by more than 60%. `maintain dismiss <finding> --for 90d` lets a dismissal lapse after that long; without `--for` it is forever. Your reasons go to later reviews as data.
+- **The list.** Kept items become findings of the `review` watcher, detectors `review/security`, `review/health` and `review/ideas`, with finding kinds `security`, `health` and `idea`. Security and health findings use the normal agent fix (`fix = agent`), and ideas a build (`fix = feature`). They are never queued by themselves: you ask.
+- **Budget and cadence.** The table above says when; `[schedule] review` sets the weekly step. At most `maxPerTick` per tick (default 1) and `maxPerDay` per day (default 2), except for the first look of a job. `maintain reviews --plan` lists the next planned reviews, through the daemon's `review` schedule, so `maintain due` and `maintain watchers` tell the truth. A monthly dollar cap across all reviews (`budgetUsdPerMonth`, default 20) is checked before a run starts. A usage-limit answer parks reviews and fixes until the reset. Every run is a row of `maintain reviews`: cost, duration, model, prompt hash, kept and dropped counts.
+
+```toml
+[review]
+maxPerTick = 1
+maxPerDay = 2
+budgetUsdPerMonth = 20
+budgetUsdPerRun = 2
+budgetUsdPerBuild = 5
+maxBuildLines = 1500
+model = "sonnet"
+timeoutMinutes = 20
+```
+
+`model` and `timeoutMinutes` apply to reviews only; builds run on the same model as agent fixes.
+
+**Building an idea.** `approve` on an idea (CLI, API or the web inbox) queues one agent run in a clone, on a branch `maintain/idea-<8 chars>`. The prompt is fixed: the proposal, the dossier, and "write the feature with its tests, keep the diff small, stop and say so if it needs a decision". The build has its own budget (`budgetUsdPerBuild`) and diff cap (`maxBuildLines`), and passes the same gates as an agent fix: a green baseline, a green proof after, no test deleted or skipped, no secret, and only source, tests and docs touched (a lockfile only when the proposal names a dependency). The result is a proposed branch or pull request with the agent's summary, the proofs and a "How to try it" section; it goes online alone only when the app's freedom is `everything`. `reject --reason` is remembered and given to later `ideas` reviews. Approving a proposed idea afterwards merges it like any other fix.
+
+## Architecture
+
+### Layout
+
+```
+src/core/       the shared contract: db, finding state machine, detector type, scan, registry, policy, ctx, events, attempts, meta, recipe
+src/detectors/  one folder per watcher (hygiene, security); index.ts lists every detector, one line each
+src/review/     the agent reviews: dossier, prompts, grounding, dedupe, schedule, run, build prompt
+src/api/        types.ts (every response), queries.ts (read side shared with the CLI), server.ts (routes)
+src/cli.ts      entry; src/cli/ holds the command dispatch and output formatting
+ui/             Svelte + Vite SPA; imports types from src/api/types.ts
+tests/          kit.ts (repos, homes, fake ctx, seeding), seed.ts and the unit tests
+e2e/            Playwright specs; run.ts enters the nix shell that has the browsers
+```
+
+Other briefs add modules beside `src/core/` and keep edits to it additive: a new column or state goes through a new migration (`MIGRATIONS` in `src/core/db.ts`).
+
+### Findings and the state machine
+
+A finding's id is the sha256 of `app id | detector | kind | subject`. `subject` is the detector's stable key for the thing (a package name, a file path and rule), never a version or a date that changes while the problem stays.
+Severities: `critical`, `high`, `medium`, `low`, `info`. Fix kinds: `deterministic`, `agent`, `manual`, `none`.
+
+```
+open -> queued -> fixing -> proposed -> merged -> reverted -> open
+                    |  \-> merged (policy auto-merges)
+                    |  \-> needs_you | gave_up
+needs_you -> queued       (the owner asked for a fix)
+proposed -> open          (the owner rejected the fix)
+non-final state -> dismissed -> open
+any state but dismissed -> resolved   (a successful run no longer reports it)
+resolved -> open          (it came back: same id, first_seen kept, event "reappeared")
+```
+
+`transition()` in `src/core/finding.ts` is the only way to change `state`; it refuses anything else and writes the event in the same transaction. "Non-final" is every state except `merged`, `resolved` and `dismissed`.
+`dismissed` holds while detectors keep reporting the finding, and also when they stop.
+
+The owner's wishes are an `intent` on the finding (`approve`, `reject` on `proposed`; `undo` on `merged`; `fix` on `open` or `needs_you`), set by `setIntent()` from the CLI or the API. The fix runner reads and clears it; setting it does not change `state`.
+`attempts` has one row per fix attempt (outcome, proofs, diff, cost), written by the fix runner; `GET /api/findings/:id` returns them as `attemptLog`.
+A finding may carry a `recipe` (`src/core/recipe.ts`): the deterministic fix a detector proposes, as commands and the paths they may touch.
+
+Tables: `apps`, `findings`, `events` (append-only: triggers refuse update and delete), `attempts`, `runs`, `meta` (`paused` is the global pause).
+Counts of "open" findings include every state except `merged`, `resolved` and `dismissed`.
+
+### Adding a detector
+
+1. Write `src/detectors/<watcher>/<name>.ts` exporting a `Detector`:
+
+```ts
+export const myDetector: Detector = {
+    id: 'deps/outdated', // watcher/name, part of every finding id
+    watcher: 'deps', // security | deps | ci | hygiene | review
+    title: 'Dependencies are current',
+    applies: (app) => app.stacks.includes('bun'),
+    async run(app, ctx) {
+        // read the world only through ctx, return what is wrong now
+        return [{ kind, subject, severity, title, detail, evidence, fix }]
+    },
+}
+```
+
+2. Add one line to `DETECTORS` in `src/detectors/index.ts`.
+3. Test it with `fakeCtx` and fixtures recorded once from the real tool (`tests/fixtures/`).
+
+`scan()` runs each applicable detector, records a `runs` row, upserts what it reported and resolves what a successful run no longer reports. A detector that throws or times out records the error and resolves nothing.
+Two scans of an unchanged repo give the same findings table and no new events.
+
+### The ctx rule
+
+Every side effect goes through the injected `Ctx` (`src/core/ctx.ts`): `exec(cmd, args, opts)` (no shell string, a timeout, captured output), `fetch`, `now()`, `readFile`, `glob`, `cache` (24 h feed cache under `$MAINTAIN_HOME/cache`), `log`. `realCtx()` is the real one; `fakeCtx()` records calls and replays fixtures (exec keyed by the command line, fetch keyed by URL, files in memory).
+No global clock, no `process.env` reads in detectors, no network or real `gh`, `claude` or `nix` in tests.
+
+### The dependencies watcher
+
+`maintain scan --watcher deps` runs these detectors (plain code, no model call; registry and tool output go through `ctx`):
+
+| Detector                 | Reports                                                                                                                                                        | Severity                   | Fix                                                                    |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- | ---------------------------------------------------------------------- |
+| `deps/flake-input-stale` | a direct `flake.lock` input older than `flakeMaxAgeDays` (30); inputs it brings that are older too are listed in `evidence.alsoOld` ("also old, brought by …") | low, medium past 90 days   | deterministic                                                          |
+| `deps/outdated`          | per manifest and class (`patch`, `minor`, `major`), the packages behind their latest release: Bun/npm/pnpm, Go, Rust, Python (uv)                              | info, low for major        | deterministic for npm and for patch and minor; agent for other majors  |
+| `deps/lockfile-missing`  | `package.json`, `pyproject.toml` with dependencies, or a binary `Cargo.toml` with no lockfile                                                                  | medium                     | deterministic                                                          |
+| `deps/lockfile-drift`    | a `package.json` dependency absent from, or with another range in, `bun.lock`, `package-lock.json` or `pnpm-lock.yaml`                                         | medium                     | deterministic                                                          |
+| `deps/nix-hash-stale`    | a `.nix` file pinning a fixed-output hash (`outputHash`, `npmDepsHash`, `cargoHash`, `vendorHash`) whose lockfile changed in a later commit than the hash      | low, medium on `prod`      | deterministic: the repo's own refresh script, else a placeholder build |
+| `deps/runtime-eol`       | a runtime pin (`.nvmrc`, `engines.node`, `.python-version`, `requires-python`, `go` directive, `rust-toolchain`) past end of life                              | medium, high past 6 months | agent                                                                  |
+
+An `outdated` finding has `evidence.class` and one entry per package with `current`, `wanted` (highest in-range release), `latest`, `target` and its release date. Versions come from the npm registry, crates.io, PyPI and `go list -m -u`; `0.x` minor bumps count as `major`.
+**Cooldown:** a release younger than `minReleaseAgeDays` (5) is never the target; it is listed under `evidence.waiting` with its release date (the age is logged, never stored, so the evidence does not change from one day to the next). `isCooledDown()` in `src/detectors/deps/cooldown.ts` is the helper the security fixes skip.
+**Recipes:** a deterministic finding carries `recipe` (`{ commands, allowedPaths }`), plain data the fix runner executes; recipes pin the exact cooled target (`bun add pkg@1.2.3`, `go get mod@v1.2.3`), so a fresh release is never pulled in. Nothing here runs them.
+`src/detectors/deps/eol.json` is the end-of-life table from endoflife.date with the date it was taken; a test fails once it is 180 days old.
+
+```toml
+[deps]
+flakeMaxAgeDays = 30
+minReleaseAgeDays = 5
+```
+
+### The API
+
+`maintain start` answers JSON under `/api`: `GET /status`, `/apps`, `/apps/:id`, `/findings` (filters `app`, `state`, `watcher`, `severity`), `/findings/:id`, `/events`; `POST /findings/:id/{dismiss,reopen,approve,reject,undo,fix}`, `/apps/:id/{pause,resume,mode,tier}`, `/pause`, `/resume`; `GET /findings/:id/diff` serves the real unified diff of a proposed fix per file. Approve, reject, undo and fix run at once when no daemon is running and queue for the next pass when one is; the answer is `{finding, outcome}`.
+A POST needs the header `x-maintain: 1` and an `Origin` that matches the host, so another site open in the browser cannot trigger one.
+A request whose `Host` is not loopback is refused while the server is bound to loopback, which stops DNS rebinding.
+Errors are `{ "error": "..." }` with 400, 403, 404 or 409.
+
+### The test kit
+
+`tests/kit.ts` works under bun and under Playwright's node:
+
+- `makeRepo({ files, commits, remote })` builds a git repo in a temp dir, with a local bare `origin` when asked.
+- `makeHome()` gives a temp `MAINTAIN_HOME` (and config and state dirs); `cli(home, args)` runs the CLI against it.
+- `fakeCtx({ files, exec, fetch, now })` is the recording fake.
+- `seed(home, { apps, findings })` writes findings in any state, with attempts and proofs, straight into the database (`tests/seed.ts` does it in-process with `seedDb(db, spec)`).
+
+### The security watcher
+
+`maintain scan --watcher security` runs five detectors, all plain code: the same repo gives the same findings, with no model call. It needs `osv-scanner` and `gitleaks` on `PATH` (the nix package and dev shell provide both); a missing binary or an unreachable API is a failed run with its error, never an empty result, and it resolves nothing.
+
+| Detector                  | Finds                                                                                                                                                                                                                                                                                                                                                           | Severity                        | Fix                                                                                                                       |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `security/vuln`           | known vulnerabilities in tracked lockfiles (`bun.lock`, `package-lock.json`, `pnpm-lock.yaml`, `go.mod`, `Cargo.lock`, `uv.lock`, `requirements.txt`), one finding per lockfile listing its packages (`evidence.packages`), plus a `vuln-major` finding for what only a major bump or an override fixes                                                         | ranked, see below               | `deterministic` if a fixed version exists in the same major, `agent` if only a major bump fixes it, `manual` if none does |
+| `security/secret`         | secrets in tracked files (gitleaks), one finding per file and rule                                                                                                                                                                                                                                                                                              | `high`                          | `manual`                                                                                                                  |
+| `security/secret-file`    | tracked files that should not be: `.env` and `.env.*` (not `.example`, `.sample`, `.template`), `*.pem`, `*.key`, `id_rsa`, `id_ed25519`, `*.p12`, `*.keystore`, `credentials.json`, `service-account*.json`                                                                                                                                                    | `high`                          | `manual`                                                                                                                  |
+| `security/history-secret` | the gitleaks scan over git history, only with `[security] history = true`; the finding says the secret needs rotating                                                                                                                                                                                                                                           | `high`                          | `manual`                                                                                                                  |
+| `security/workflow-risk`  | one finding per app listing its workflows and rules: `pull_request_target` with a checkout of the pull request head, `permissions: write-all`, a secret echoed in a `run` step. Third-party actions used by a tag or branch are one separate `info` finding per app (`unpinned-actions`), with a recipe that pins each to its commit, resolved through `gh api` | `high`, `low`, `medium`, `high` | `manual`                                                                                                                  |
+
+Severity comes from code, advisory by advisory, and each package and group takes its worst advisory. The rules apply in this order, and `evidence.severityRules` and each package's `rule` name the one that set the final severity: `cvss` (highest CVSS score), `notice` (an "unmaintained" notice is `info`, not a vulnerability), `kev` (a CVE in CISA's Known Exploited Vulnerabilities list is `critical`), `epss` (probability 0.1 or more raises one step), `other-platform` (an advisory limited to Windows lowers two steps), `build-tool-dos` (a denial of service in a development-only tool lowers one step) and `dev-only` (a development-only dependency lowers one step and never ends above `medium`). Runtime packages list before development ones and direct before transitive in `evidence.packages`, each with its installed and fixed versions, the direct dependency that brings it in and its advisories. The group's id stays the same while its packages change; each change writes a `members_changed` event saying what entered and left. Old per-package findings are resolved with a `grouped` event pointing to the group. The recipe bumps each direct dependency to its smallest fixed version in its major, lets the lockfile refresh pick fixed transitive versions, and refreshes the nix fixed-output hash when the app's flake pins one. The two feeds are cached for 24 hours under `$MAINTAIN_HOME/cache`; a feed that fails leaves the CVSS severity and says so. `maintain show <finding>` prints each package, advisory and rule.
+
+```toml
+[security]
+allow = ["tests/fixtures/**"]   # paths no security detector reports
+history = false                 # true turns on security/history-secret
+```
+
+What it never does: it never reads the content of `.env` files (`secret-file` looks at names from `git ls-files`, and gitleaks is told to skip them), never scans untracked or ignored paths, and never stores or prints a secret: a secret finding holds the rule, the file, the lines and `[redacted]`.
+
+### The CI watcher
+
+Reads GitHub only through `gh` (`gh api` read calls) and skips an app whose `origin` is not on github.com. A `gh` that is missing or logged out makes the run fail with `gh is not installed` or `gh is not logged in: run \`gh auth login\``.
+
+| Detector                | Reports                                                                                                                                                                                                                                                                                                                                                                                   | Fix                                                                               |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `ci/red`                | the latest completed run of a workflow on the default branch failed for at least 30 minutes; `high` on a `prod` app, else `medium`                                                                                                                                                                                                                                                        | by failure class, below                                                           |
+| `ci/flaky`              | red then green on the same commit at least twice in a workflow's last 20 runs; `low`                                                                                                                                                                                                                                                                                                      | none                                                                              |
+| `ci/missing`            | tests or a flake with `checks` and no workflow; `medium`                                                                                                                                                                                                                                                                                                                                  | deterministic: writes `.github/workflows/ci.yml` built from the repo's own checks |
+| `ci/not-running`        | a remote with workflows and commits but no run in 60 days (a missing remote is `hygiene/no-remote`'s)                                                                                                                                                                                                                                                                                     | manual                                                                            |
+| `ci/silent`             | workflows, commits in the last 7 days, no run created in 7 days (billing, disabled Actions); `high`                                                                                                                                                                                                                                                                                       | manual                                                                            |
+| `ci/stale-pr`           | open pull request untouched for 14 days; a bot pull request with green checks is named mergeable                                                                                                                                                                                                                                                                                          | none                                                                              |
+| `ci/bot-pr`             | one finding per open robot pull request, judged by the [gates](#robot-pull-requests): safe (merged alone or proposed), dead (closed or proposed), or waiting for you with the first failing gate as the reason; red for more than 3 days names the failing check (`medium` after 7 days)                                                                                                  | `merge-pr` for a safe or dead one, else none                                      |
+| `ci/update-branch-red`  | a workflow failed its last 3 runs in a row on a non-default update branch (`update/…`, `bump/…`, `bot/…`); reported once per branch; `medium` on a `prod` app, else `low`. When the log shows a stale nix hash or a frozen lockfile that is out of date, the fix refreshes it on that branch (proposed, merged into the branch); otherwise `evidence.failingSteps` names the failing step | deterministic for those two causes, else none                                     |
+| `ci/deprecated-runtime` | a Node or action deprecation annotation on the latest run, even when green; `low`                                                                                                                                                                                                                                                                                                         | agent                                                                             |
+
+`ci/red` classifies the failed log with the table in `src/detectors/ci/classes.ts`; the class is in the finding's title and `evidence.class`. The log tail in the evidence is the last 60 lines of `gh run view --log-failed`, with secrets redacted (`redact.ts`).
+
+| Class               | Match                                                        | Fix                                                                                            |
+| ------------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| `nix-hash-mismatch` | `hash mismatch` with `specified:` and `got:`                 | deterministic: `sed` replaces the specified hash in the file `git grep` finds; agent when none |
+| `lint-format`       | prettier, oxlint, eslint, biome, gofmt, ruff output          | deterministic when `package.json` has `lint:fix`, `fix` or `format:write`; else agent          |
+| `oom`, `infra`      | exit 137, `Killed`; runner lost, rate limit, network timeout | none: rerun                                                                                    |
+| `e2e-timeout`       | Playwright timeouts                                          | none (`flaky`) when a rerun of the same commit passed, else agent                              |
+| `permissions`       | `Resource not accessible by integration`                     | manual, with the `gh api` call in `evidence.ghCall`                                            |
+| `unknown`           | anything else                                                | agent                                                                                          |
+
+### The hygiene watcher
+
+Local `git` only, except `no-license`, which asks `gh` whether the repo is public or private.
+
+| Detector               | Reports                                                                   | Severity                           | Fix                                       |
+| ---------------------- | ------------------------------------------------------------------------- | ---------------------------------- | ----------------------------------------- |
+| `hygiene/no-readme`    | no README at the root                                                     | low                                | none                                      |
+| `hygiene/no-remote`    | no `origin`: nothing backs the repo up                                    | medium                             | none                                      |
+| `hygiene/unpushed`     | commits on the default branch missing from origin for more than 3 days    | low                                | none                                      |
+| `hygiene/dirty`        | uncommitted files whose mtime is more than 7 days old                     | info                               | none                                      |
+| `hygiene/no-license`   | GitHub repo without a LICENSE                                             | low when public, info when private | none                                      |
+| `hygiene/no-gitignore` | no `.gitignore`                                                           | low                                | deterministic: copies a template by stack |
+| `hygiene/large-file`   | a tracked file over 10 MiB                                                | low                                | none                                      |
+| `hygiene/stale`        | no commit for 90 days on a `prod` or `side` app; suggests tier `archived` | low                                | none                                      |
+
+### The tier guess
+
+`guessTier()` in `src/core/tier.ts` proposes a tier from signals. `prod` needs evidence of a deployment: a deploy config (`railway.json`, `fly.toml`, `vercel.json`, …), a Dockerfile, a workflow named `release` or `deploy` that ran in the last 90 days (read through `gh`), a homepage in `package.json` or on the GitHub repo, or another registered repo whose `flake.nix` names it as an input. No commit for 90 days gives `archived` (unless such a workflow ran meanwhile); anything else is `side`. `maintain add` and `maintain discover` store the guess and its reasons (`maintain apps` and the discover table show them). A `tier` in `.maintain.toml` always wins.
+
+Try it on a repo without touching it: `MAINTAIN_HOME=$(mktemp -d) maintain add . && maintain scan --watcher ci && maintain findings`.
+
+### Checks
+
+`bun run check` runs lint (oxlint), typecheck (tsc and svelte-check), the format check, `bun test` and the UI build. `bun run e2e` builds the UI and runs the Playwright specs in chromium at 1280×800 and 390×844; off CI it enters `nix develop .#e2e` for the browsers.
+
+`bash scripts/ci-replay.sh` replays what `.github/workflows/ci.yml` runs on the last commit of the branch: a clean `git archive` copy, an empty `HOME`, a `PATH` holding only bun, node, git, bash and coreutils, `CI=true`, two CPUs, then `bun install --frozen-lockfile && bun run check` and the workflow's e2e command. It prints both exit codes and exits 0 only when both are 0; set `PLAYWRIGHT_BROWSERS_PATH` to a Playwright browsers folder where the workflow's `playwright install` step cannot run.
+
+## Where it comes from
+
+The idea, in the owner's words (in French):
+
+> Maintenance des apps.
+>
+> Nouveau projet qui permet d'automatiquement maintenir ses apps vibecodées avec l'IA. Ça fait la maintenance.
+>
+> Je pense qu'on devrait lancer quelque chose d'encore plus loin, pour avoir toujours des agents connectés en background sessions qui effectuent des tâches spécifiques. Par exemple ça peut faire la cybersécurité et ce genre de choses. En fait c'est du always-on pour offload le travail qu'on n'a pas envie qu'un humain fasse, surtout à notre époque où on peut faire un nombre illimité d'apps avec l'IA.
+>
+> Mais il faut au maximum avoir une partie très déterministe aussi : c'est ce qui fait toute la différence entre un wrapper GPT et une vraie app.
+>
+> ---
