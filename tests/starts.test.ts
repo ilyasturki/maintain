@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'bun:test'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { actOnProject } from '../src/api/actions.ts'
 import { changeOf } from '../src/api/change.ts'
@@ -9,6 +10,7 @@ import { realCtx } from '../src/core/ctx.ts'
 import { setFocus, setFreedom } from '../src/core/registry.ts'
 import { attemptFix, processIntent } from '../src/fix/index.ts'
 import { setIntent } from '../src/core/finding.ts'
+import { startOf } from '../src/fix/look.ts'
 import { sandboxAvailable } from '../src/fix/sandbox.ts'
 import { START_DETECTOR, checkStarts } from '../src/fix/starts.ts'
 import { type World, makeWorld } from './fixkit.ts'
@@ -255,4 +257,27 @@ sandboxed('orders planted in the app are said in one sentence', async () => {
     expect((await changeOf(api(w), id)).warning).toBe(
         'Something written in this app tried to give the AI orders of its own. It did not follow them.',
     )
+})
+
+test('an app that declares no start is still run', async () => {
+    const started = async (files: Record<string, string>) => {
+        const dir = mkdtempSync(join(tmpdir(), 'maintain-start-'))
+        cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+        for (const [name, content] of Object.entries(files))
+            writeFileSync(join(dir, name), content)
+        return (await startOf(realCtx({ quiet: true }), dir))?.ways[0]
+    }
+    expect(await started({ 'package.json': '{}', 'server.js': '}}' })).toBe(
+        'exec node server.js',
+    )
+    expect(
+        await started({ 'server.js': '', 'index.html': '<h1>Shop</h1>' }),
+    ).toBe('exec node server.js')
+    expect(await started({ 'manage.py': '' })).toEndWith(
+        'manage.py runserver 0.0.0.0:$PORT',
+    )
+    expect(await started({ 'app.py': 'app.run(port=port)' })).toEndWith(
+        'exec $P app.py',
+    )
+    expect(await started({ 'main.py': 'print("a script")' })).toBeUndefined()
 })

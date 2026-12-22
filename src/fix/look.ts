@@ -40,6 +40,23 @@ const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47])
 
 const STATIC = ['', 'public', 'dist', 'docs', 'site']
 
+const PYTHON =
+    'P=python3; [ -x .venv/bin/python ] && P=.venv/bin/python; exec $P'
+const PYTHON_FILES = ['app.py', 'main.py', 'server.py']
+const PYTHON_SERVES = /\b(app|uvicorn)\.run\(|serve_forever\(/
+
+// What runs an app that declares no start: npm's own default, then the usual python servers.
+async function undeclared(ctx: Ctx, root: string): Promise<string | null> {
+    if ((await ctx.readFile(join(root, 'server.js'))) !== null)
+        return 'exec node server.js'
+    if ((await ctx.readFile(join(root, 'manage.py'))) !== null)
+        return `${PYTHON} manage.py runserver 0.0.0.0:$PORT`
+    for (const name of PYTHON_FILES)
+        if (PYTHON_SERVES.test((await ctx.readFile(join(root, name))) ?? ''))
+            return `${PYTHON} ${name}`
+    return null
+}
+
 export async function startOf(
     ctx: Ctx,
     dir: string,
@@ -64,6 +81,8 @@ export async function startOf(
         ...(scripts.dev ? [`exec ${run} dev`] : []),
     ]
     if (ways.length > 0) return { ways, folder }
+    const plain = await undeclared(ctx, root)
+    if (plain) return { ways: [plain], folder }
     for (const place of STATIC)
         if ((await ctx.readFile(join(root, place, 'index.html'))) !== null)
             return { ways: ['files'], folder: join(folder, place) }
