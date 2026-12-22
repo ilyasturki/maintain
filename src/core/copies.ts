@@ -129,7 +129,16 @@ async function clone(
     const result = await safeGit(
         ctx,
         dirname(target),
-        ['clone', '-q', '--', address.url, partial],
+        [
+            'clone',
+            '-q',
+            '-c',
+            'core.symlinks=false',
+            '--no-recurse-submodules',
+            '--',
+            address.url,
+            partial,
+        ],
         { credentials: true, timeoutMs: CLONE_MS },
     )
     if (result.code !== 0)
