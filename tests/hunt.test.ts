@@ -156,12 +156,10 @@ test('a bug whose script fails before the change and passes after it goes online
     const { w, id, result } = await fixed('small', bug({ check: CHECK }))
     expect(result.status).toBe('merged')
     expect(proofNames(w.db, id).map((p) => p.name)).toContain('gate:bug')
-    expect(git(w.repo.path, 'show', 'main:src/total.ts')).toContain(
-        'sum + price, 0)',
-    )
-    expect(git(w.repo.path, 'ls-tree', '--name-only', 'main')).not.toContain(
-        '.bug-check',
-    )
+    expect(w.online('src/total.ts')).toContain('sum + price, 0)')
+    expect(
+        git(w.repo.remotePath as string, 'ls-tree', '--name-only', 'main'),
+    ).not.toContain('.bug-check')
 })
 
 test('the same bug waits for the owner under ask, and without a script under any freedom', async () => {
@@ -171,6 +169,21 @@ test('the same bug waits for the owner under ask, and without a script under any
     const unproven = await fixed('everything', bug())
     expect(unproven.result.status).toBe('proposed')
     expect(unproven.result.reason).toContain('never merged without the owner')
+})
+
+test('a change that leaves the bug goes back to the AI, which can still repair it', async () => {
+    const w = await setup('fix', 'small')
+    answer(w, [bug({ check: CHECK })])
+    await hunt(w, 'bugs')
+    w.stub.mode(
+        'success',
+        "if grep -q looked src/total.ts; then sed -i 's/price, 1)/price, 0)/' src/total.ts; else echo '// looked' >> src/total.ts; fi",
+    )
+    const id = stored(w)[0]?.id as string
+    expect((await attemptFix(w.env, id)).status).toBe('merged')
+    const proofs = proofNames(w.db, id).map((p) => p.name)
+    expect(proofs).toContain('try-again')
+    expect(proofs.filter((name) => name === 'gate:bug')).toHaveLength(1)
 })
 
 test('a change that leaves the bug is thrown away', async () => {

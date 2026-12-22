@@ -81,6 +81,7 @@ const reason = (watcher: string, detector: string, detail: string): string =>
     whyOf(
         { watcher, detector, kind: 'x', fix: 'agent', detail } as Finding,
         { why: null, asked: null } as ChangeRow,
+        'planned',
     )
 
 test('the reason under a change names no file and fits the change', () => {
