@@ -22,7 +22,7 @@ test('only a missing bubblewrap is told to be installed', async () => {
 
 test('in a container the exact options are named, AppArmor’s where it holds', async () => {
     const options =
-        '--security-opt seccomp=unconfined --security-opt systempaths=unconfined'
+        '--security-opt seccomp=seccomp.json --security-opt systempaths=unconfined'
     expect(await said(machine(true, { '/.dockerenv': '' }))).toEndWith(options)
     expect(
         await said(

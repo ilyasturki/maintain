@@ -523,7 +523,7 @@ test('a container that cannot keep the work apart gets its options to copy', asy
 }) => {
     const served = await start(house())
     const options =
-        '--security-opt seccomp=unconfined --security-opt systempaths=unconfined'
+        '--security-opt seccomp=seccomp.json --security-opt systempaths=unconfined'
     await page.route('**/api/home', async (route) => {
         const body = (await (await route.fetch()).json()) as Home
         await route.fulfill({

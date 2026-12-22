@@ -4,7 +4,7 @@ import type { Ctx } from '../core/ctx.ts'
 export type Separation = { now: string; waits: string }
 
 const DOCKER =
-    '--security-opt seccomp=unconfined --security-opt systempaths=unconfined'
+    '--security-opt seccomp=seccomp.json --security-opt systempaths=unconfined'
 const APPARMOR = '--security-opt apparmor=unconfined'
 
 // The kernel refuses some of these files to a read (EINVAL without AppArmor).
@@ -30,7 +30,7 @@ export async function separationTrouble(ctx: Ctx): Promise<Separation> {
             (await textOf(ctx, '/proc/self/attr/current')) ?? '',
         )
         return {
-            now: `this container is not allowed to keep the work away from your files. Create it again with these options of docker run: ${DOCKER}${armored ? ` ${APPARMOR}` : ''}`,
+            now: `this container is not allowed to keep the work away from your files. Create it again from the folder of maintain, where seccomp.json is, with these options of docker run: ${DOCKER}${armored ? ` ${APPARMOR}` : ''}`,
             waits: 'its container is created again with the options it needs',
         }
     }

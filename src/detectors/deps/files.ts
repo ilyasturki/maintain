@@ -1,5 +1,6 @@
 import { dirname } from 'node:path'
 import type { Ctx } from '../../core/ctx.ts'
+import { safeGit } from '../../core/git.ts'
 import type { App } from '../../core/registry.ts'
 
 export const LS_FILES_ARGS = [
@@ -11,8 +12,7 @@ export const LS_FILES_ARGS = [
 ] as const
 
 export async function repoFiles(ctx: Ctx, app: App): Promise<string[]> {
-    const result = await ctx.exec('git', LS_FILES_ARGS, {
-        cwd: app.path,
+    const result = await safeGit(ctx, app.path, LS_FILES_ARGS, {
         timeoutMs: 15_000,
     })
     if (result.code !== 0)
