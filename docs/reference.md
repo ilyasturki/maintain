@@ -112,7 +112,7 @@ command = "bun run check"   # the proof command; detected by stack when absent
 maxChangedLines = 400       # also maxFiles, dailyBudgetUsd, dailyAttempts, backoffMinutes, proofTimeoutMinutes
 ```
 
-`allowUnsandboxed` (under `[fix]`, global `config.toml` only) is the owner's way to run fixes without `bubblewrap`: see [The sandbox](#the-sandbox).
+Two more keys under `[fix]` work in your own `config.toml` only: `allowUnsandboxed` runs fixes without `bubblewrap`, and `flakeApps` names the apps worked on with the tools of their `flake.nix`. Both are described in [The sandbox](#the-sandbox).
 
 Top-level keys such as `tier` go before the tables.
 
@@ -140,7 +140,7 @@ Nothing acts on an app before you chose its mode, and a repository cannot give i
 | `[verify] command`                                                                            | free: it runs in the sandbox on a clone, like the repo's own test script       |
 | Jobs in `.maintain/jobs`                                                                      | idle until you run `maintain jobs trust`, and again when the file changes      |
 
-Only your own `config.toml` (or a command) sets: the mode, `[notify]`, `[web]`, `[daemon]`, `[review]`, the `[prod]` urls, the sandbox switch (`allowUnsandboxed`), and the global defaults every row above is measured against.
+Only your own `config.toml` (or a command) sets: the mode, `[notify]`, `[web]`, `[daemon]`, `[review]`, the `[prod]` urls, the sandbox switches (`allowUnsandboxed`, `flakeApps`), and the global defaults every row above is measured against.
 
 An unknown key or table in the global file is an error that names it (`maintain doctor` reports it too). An invalid `.maintain.toml` only takes that app out of the tick: `status` and `apps` list the app with the error, and a `hygiene/config-invalid` finding names the key.
 
@@ -330,17 +330,28 @@ url = "https://example.org/hook"            # JSON POST
 
 A fix runs a stranger's install scripts and tests beside your tokens, so the tool runs that code in a sandbox (`bwrap`, bubblewrap) and refuses to run it without one.
 
-What the code inside can see and do:
+It is built from nothing: what is not in this list is not there, whatever its name and wherever it is.
 
-- **Hidden:** your whole home folder (`.ssh`, `.config/gh`, `.npmrc`, `.local/state`, your other repositories), `$MAINTAIN_HOME` (the tool's database and other clones), the folders where Claude, Codex, `gh`, `ssh` and `gpg` keep their sign-ins wherever they are, the sockets of `/run` (Docker, Podman, your session), `/mnt`, `/media` and `/srv`. A scratch home next to the clone and an empty `/tmp` stand in for them.
-- **Visible, read-only:** the rest of the system, including `/nix`, and the toolchain folders found on the daemon's `PATH` or in the usual places (`~/.bun`, `~/.cargo`, `~/.rustup`, `~/.volta`, `~/.nvm`, `~/.asdf`, `~/.pyenv`).
-- **Writable:** the clone and its scratch home. `.git` inside the clone is read-only, so the code cannot plant a hook or change the clone's git settings.
+- **Visible, read-only:** the system's programs and libraries (`/usr/bin`, `/usr/lib` and their like, `/usr/local`, `/nix/store`), the certificates, fonts and time zones of `/etc`, and the programs on the daemon's `PATH` or in the usual places of a home (`~/.bun`, `~/.cargo`, `~/.volta`, `~/.nvm`, `~/.asdf`, `~/.pyenv` and others). Of a folder in your home, only the parts that hold the language are shown, never its settings.
+- **Writable:** the clone, a scratch home beside it, and an empty `/tmp`. The history of the app is shown as a `.git` that cannot be written.
+- **Not there:** your home folder and every other user's, every sign-in (`gh`, `ssh`, `gpg`, Claude, Codex, npm, cloud tools) even when a variable puts it elsewhere, `$MAINTAIN_HOME`, `/data` in the image, your other apps, other disks, the sockets of `/run` (Docker, Podman, your session), the other programs that run and the passwords they were given.
+- **Environment:** a list of allowed variables (the ones under [How a fix is proven](#how-a-fix-is-proven)). Any other variable of the daemon is absent.
 - **Network:** off, unless the recipe says `network = true` (dependency recipes do), it is the install step, or the agent runs it. Even then the code has no network of its own: its only way out is a filter run by the tool, which lets http and https (ports 80 and 443) through to public addresses and refuses this computer, your home network and any name that leads there, checked at the moment of connecting.
-- **Nix:** the socket of the nix daemon is there only for the checks of an app that has a `flake.nix`, never for the agent.
+- **System calls:** the ones that reach the keys of your session, other kinds of sockets (a virtual machine's host, for one) and `io_uring` are refused.
+- **Limits:** a program that prints more than 64 MB is stopped, and the crash of a program is not kept by the system.
 
-Every `git` command the tool runs in a clone goes through one wrapper: no hooks (`core.hooksPath=/dev/null`), no fsmonitor, no pager, no system or global git config, no credential helper from the repository. The wrapper also refuses to run when the clone's `.git/config` gained a key since the clone was made.
+**What comes out.** The code cannot write the history, and the tool's `git` never works in a folder the code could write. The clone is packed inside the sandbox, and the tool checks each file that arrives: an ordinary file, or a link that stays inside the app. Another repository inside it, anything named like `.git`, a `.gitmodules` or a link that leads out makes the change refused. Nothing the code wrote is run, opened or followed outside the sandbox.
 
-Without a working `bwrap` the tool does not run the repository's code: a check job is refused with the same words (it is not reported broken), and a fix is skipped with "needs the sandbox: install bubblewrap (bwrap)" once per finding, `maintain doctor` marks the sandbox as failed for fixing, and scanning is unaffected. The nix package and the NixOS module put `bubblewrap` on the daemon's `PATH`. To run the code anyway, set `allowUnsandboxed = true` under `[fix]` in your own `config.toml` (a repository's `.maintain.toml` cannot set it, and `doctor` keeps warning while it is on):
+**Nix.** The app's code never reaches the nix daemon, which would run what it is told outside the sandbox. An app with a `flake.nix` is worked on with the tools of this computer. When the tool itself has to run `nix` (updating `flake.lock`, `nix flake check`), it runs in the sandbox with a store of its own: the first time downloads what it needs again, which can take a few GB beside the clone, and `bubblewrap` 0.11 or later is needed. To give an app the tools its flake names, add its id to your own `config.toml`:
+
+```toml
+[fix]
+flakeApps = ["shop"]
+```
+
+Before the app's code runs, the tool then asks `nix` for that environment, inside the sandbox and with the network, and shows the result read-only. It opens this much: the build instructions of the flake and of what it depends on run in that sandbox, with public web addresses reachable, before any check. They see no more than the app's code does. The commands of a `shellHook` are not run. When the environment cannot be prepared, the tools of this computer are used and the log says why.
+
+Without a working `bwrap` the tool does not run the repository's code: a check job is refused with the same words (it is not reported broken), and a fix is skipped with "needs the sandbox: install bubblewrap (bwrap)" once per finding, `maintain doctor` marks the sandbox as failed for fixing, and scanning is unaffected. The nix package and the NixOS module put `bubblewrap` on the daemon's `PATH`. To run the code anyway, set `allowUnsandboxed = true` under `[fix]` in your own `config.toml` (a repository's `.maintain.toml` cannot set it, and `doctor` keeps warning while it is on). While there is no working `bwrap`, nothing on this page then protects you: the app's code runs as you, with your files and your sign-ins.
 
 ```toml
 [fix]
@@ -358,12 +369,21 @@ The limits of this arrangement:
 - The code of the app reaches the public internet while the agent works: it can send away what is in the app's own repository.
 - While the picture of an app is taken from its address, that page also reaches its own address when it is on your home network, and nothing else there.
 - Packages from a private registry, or from an address on your home network, cannot be installed.
-- System files that every user of the computer can read stay readable, and so do the toolchain folders listed above.
+- What the list above shows is readable. A secret kept in `/nix/store`, or in a folder of programs, is one of those files: do not put one there.
+- The sandbox shares the kernel of the system, and the code inside may make namespaces of its own, as browsers and nix do. A hole in the kernel is a way out. Keep the system up to date, and give apps you do not trust at all a virtual machine.
+- It limits neither the processor, the memory nor the disk: an app can slow the computer down or fill the disk until the time given to its step ends.
+- A public address is reachable even when it leads back to you: a service you put on the internet on port 80 or 443 is seen by the app as by anyone else.
 - What the code prints is read by the AI, so a hostile app can try to talk it into something. It can then only do what the sandbox allows, and its change still has to pass every check below.
 - Codex still reads your own global `AGENTS.md`.
 - With `allowUnsandboxed = true` and no `bwrap`, the agent gets no shell: only its program's file tools (`Read`, `Edit`, `Write`, `Glob`, `Grep`), limited to the clone, `.git` denied. A script it writes to show a bug is not run, so that bug counts as not shown. The app's own checks still run on its change, on your machine, with your files readable.
 
 Text from a repository, advisory, pull request or log reaches the agent escaped (tags turned into plain text), capped in length and with secret-looking values redacted. Your own rules for an app are given to it apart from that text, as orders.
+
+### In a container
+
+The image makes the same sandbox inside the container, and needs two options for it, shown in the [README](../README.md#hosting-it-yourself): `seccomp.json`, which is Docker's default list of system calls plus the six that start the sandbox, and `systempaths=unconfined`, without which a fresh `/proc` cannot be mounted. With them, an app is kept from the sign-ins in `/data`, from the tool and from the other apps, as anywhere else.
+
+They do not make the container a wall between customers. Programs in the container may ask the kernel for namespaces and mounts, which Docker refuses by default because that part of the kernel has had holes. One customer, one virtual machine.
 
 ## How a fix is proven
 
