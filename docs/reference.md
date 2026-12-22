@@ -174,7 +174,7 @@ cwd = "repo"
 
 - Finding identity, de-duplication, resolution when a check goes green again, dismissals and the digest are the tool's, not the job's.
 - Severity is at most `high`, a run keeps at most 20 findings (agent runs 10), output over 1 MB is refused and secrets in the output are redacted.
-- Every remark of an agent job is checked by code against the repo: a remark whose quoted line is not at the cited lines, in a file outside `paths` or that repeats another is dropped, and the drops are counted. What stays waits for you and is never fixed alone. The hash of the prompt is stored on every run and finding, and the cost counts against the monthly review budget.
+- Every remark of an agent job is checked by code against the repo: a remark whose quoted line is not in the cited file (one found at other lines is kept with the right ones), in a file outside `paths` or that repeats another is dropped, and the drops are counted. What stays waits for you and is never fixed alone. The hash of the prompt is stored on every run and finding, and the cost counts against the monthly review budget.
 - A job never edits your checkout. A `fix` goes through the normal fix proof and goes online alone only within the freedom you gave the app.
 - Job findings appear like any other finding, headed "From your job <name>", in the web app, `maintain findings`, `due` and `watchers`.
 
@@ -472,7 +472,7 @@ An app with no job gets no review on its own: nothing is spent on it until you c
 **What code decides.**
 
 - **The dossier** is built by code, with no model: the file tree with sizes, the manifests, the README, routes and commands found by pattern matching, the last 30 commit subjects (with their files for a bug hunt, which also gets the output of your checks when they fail), the test layout, the open findings and what you dismissed or rejected, with your reasons. The same repo state gives the same dossier, which is stored with its hash.
-- **Grounding.** Code opens the file at the reviewed commit and drops any item whose quote is not at the lines it names (whitespace is ignored). Absolute paths, `..`, symlinks and submodules are dropped. Drops are counted by reason in the run record.
+- **Grounding.** Code opens the file at the reviewed commit and drops any item whose quote is not in the file (whitespace is ignored); a quote found at other lines than the named ones is kept with the right ones. Absolute paths, `..`, symlinks and submodules are dropped. Drops are counted by reason in the run record.
 - **Caps and severity.** The caps above apply, strongest first. A `high` from the model alone is lowered to `medium` unless a scanner finding already points at the same file. Ideas are always `info`.
 - **Never twice.** An item is dropped when it matches a dismissed or rejected finding: the same id (a hash of the app, the kind, the file and the normalised quote, so moving code does not change it), or the same file and kind with a quote that overlaps by more than 60%. `maintain dismiss <finding> --for 90d` lets a dismissal lapse after that long; without `--for` it is forever. Your reasons go to later reviews as data.
 - **The list.** Kept items become findings of the `review` watcher, detectors `review/security`, `review/health` and `review/ideas`, with finding kinds `security`, `health` and `idea`. Security and health findings use the normal agent fix (`fix = agent`), and ideas a build (`fix = feature`). They are never queued by themselves: you ask.

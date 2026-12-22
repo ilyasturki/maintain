@@ -11,10 +11,11 @@ import { listAttempts } from '../src/core/attempts.ts'
 import { getChange } from '../src/core/changes.ts'
 import type { Detector } from '../src/core/detector.ts'
 import { outputPatterns } from '../src/core/outputs.ts'
+import { gitAt, spanProblem } from '../src/review/grounding.ts'
 import type { Recipe } from '../src/core/recipe.ts'
 import { attemptFix } from '../src/fix/index.ts'
 import { type World, makeWorld } from './fixkit.ts'
-import { makeHome } from './kit.ts'
+import { makeHome, makeRepo } from './kit.ts'
 
 let world: World | null = null
 afterEach(() => {
@@ -213,3 +214,19 @@ test('a stopped run waits for no reading and counts in the day’s amount', asyn
     await readingsDone()
     expect(existsSync(`${bin}.read`)).toBe(true)
 }, 20_000)
+
+test('a quote found at other lines is kept, with the right ones', async () => {
+    const repo = makeRepo({
+        files: { 'a.js': 'one\ntwo\nconst total = price * count\nfour\n' },
+    })
+    const git = gitAt(realCtx({ quiet: true }), repo.path)
+    const placed = async (quote: string, lineStart: number) => {
+        const span = { file: 'a.js', lineStart, lineEnd: lineStart, quote }
+        const reason = await spanProblem(git, 'HEAD', new Map(), span)
+        return reason ?? [span.lineStart, span.lineEnd]
+    }
+    expect(await placed('const total = price * count', 1)).toEqual([3, 3])
+    expect(await placed('const total = price * count', 90)).toEqual([3, 3])
+    expect(await placed('price * count four', 2)).toEqual([3, 4])
+    expect(await placed('const nothing = here', 1)).toBe('quote')
+})

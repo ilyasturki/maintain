@@ -104,6 +104,31 @@ export type Span = {
     quote: string
 }
 
+// Where the quoted text really is, the nearest to the line that was named.
+function findQuote(
+    lines: string[],
+    quote: string,
+    near: number,
+): { lineStart: number; lineEnd: number } | null {
+    const holds = (from: number, to: number): boolean =>
+        normalise(lines.slice(from, to).join('\n')).includes(quote)
+    let best: { lineStart: number; lineEnd: number } | null = null
+    for (let start = 0; start < lines.length; start++) {
+        const last = Math.min(lines.length, start + MAX_SPAN)
+        if (!holds(start, last)) continue
+        let end = start + 1
+        while (!holds(start, end)) end++
+        if (holds(start + 1, end)) continue
+        if (
+            !best
+            || Math.abs(start + 1 - near) < Math.abs(best.lineStart - near)
+        )
+            best = { lineStart: start + 1, lineEnd: end }
+    }
+    return best
+}
+
+// Moves the span to where its quote is when the model named other lines.
 export async function spanProblem(
     git: Git,
     ref: string,
@@ -115,19 +140,26 @@ export async function spanProblem(
         files.set(span.file, await blobLines(git, ref, span.file))
     const lines = files.get(span.file) as string[] | DropReason
     if (typeof lines === 'string') return lines
-    if (
-        span.lineStart < 1
-        || span.lineEnd < span.lineStart
-        || span.lineEnd - span.lineStart >= MAX_SPAN
-        || span.lineEnd > lines.length
-    )
-        return 'range'
     const quote = normalise(span.quote)
-    const text = normalise(
-        lines.slice(span.lineStart - 1, span.lineEnd).join('\n'),
-    )
-    if (quote.length < MIN_QUOTE || !text.includes(quote)) return 'quote'
-    return null
+    const named =
+        span.lineStart >= 1
+        && span.lineEnd >= span.lineStart
+        && span.lineEnd - span.lineStart < MAX_SPAN
+        && span.lineEnd <= lines.length
+    const there =
+        named
+        && normalise(
+            lines.slice(span.lineStart - 1, span.lineEnd).join('\n'),
+        ).includes(quote)
+    if (quote.length >= MIN_QUOTE) {
+        if (there) return null
+        const found = findQuote(lines, quote, span.lineStart)
+        if (found) {
+            Object.assign(span, found)
+            return null
+        }
+    }
+    return named ? 'quote' : 'range'
 }
 
 export async function ground(

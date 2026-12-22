@@ -115,23 +115,31 @@ const QUOTABLE = (FILES['src/server.ts'] as string)
     .filter(({ text }) => text.trim().length >= 12)
     .map(({ n }) => n)
 
-test('a recorded security review keeps what is in the code and drops the invented quote', async () => {
+test('a recorded security review keeps what is in the code, with its real lines', async () => {
     const w = await setup()
     recorded(w, 'security')
     const outcome = await run(w, 'security')
     expect(outcome.status).toBe('ok')
-    expect(outcome.kept).toBe(2)
-    expect(outcome.dropped).toBe(1)
-    expect(outcome.drops).toEqual({ quote: 1 })
-    expect(findings(w, 'review/security')).toHaveLength(2)
+    expect(outcome.kept).toBe(3)
+    expect(outcome.dropped).toBe(0)
+    expect(findings(w, 'review/security')).toHaveLength(3)
+    // The model stopped a line short of the end of the function it quoted.
+    const spans = w.db
+        .query<{ evidence: string }, []>('SELECT evidence FROM findings')
+        .all()
+        .map(({ evidence }) => {
+            const { lineStart, lineEnd } = JSON.parse(evidence)
+            return `${lineStart}-${lineEnd}`
+        })
+    expect(spans).toContain('24-33')
     const record = listReviews(w.db, w.app.id)[0]
     expect(record?.status).toBe('ok')
     expect(record?.costUsd).toBeCloseTo(0.1091612, 5)
     expect(record?.promptHash).toBe(PROMPTS.security.hash)
     expect(record?.promptVersion).toBe(PROMPTS.security.version)
     expect(record?.model).toBe('sonnet')
-    expect(record?.kept).toBe(2)
-    expect(record?.dropped).toBe(1)
+    expect(record?.kept).toBe(3)
+    expect(record?.dropped).toBe(0)
 })
 
 test('findings from a review carry the review shape', async () => {
@@ -178,7 +186,7 @@ test('the same repo gives the same ids on two separate runs', async () => {
     recorded(second, 'security')
     await run(second, 'security')
     const b = findings(second, 'review/security').map((f) => f.id)
-    expect(a).toHaveLength(2)
+    expect(a).toHaveLength(3)
     expect(b.map((id) => id)).toEqual(a.map((id) => id).map((id) => id))
 })
 
@@ -212,7 +220,11 @@ test('the grounding check tolerates whitespace and refuses everything else', asy
         item({ n: 10, quote: 'this text is nowhere in the file' }),
         item({ n: 11, file: '../outside.ts' }),
         item({ n: 12, file: 'src/missing.ts' }),
-        item({ n: 13, lineEnd: 9999 }),
+        item({
+            n: 13,
+            lineEnd: 9999,
+            quote: 'this range is nowhere in the file',
+        }),
         item({ n: 14, quote: 'x' }),
         item({ n: 17, title: '  ' }),
         item({ n: 16, kind: 'health' }),
@@ -322,14 +334,14 @@ test('a dismissed item is never told twice, and comes back once the dismissal la
     recorded(w, 'security')
     const again = await run(w, 'security')
     expect(again.kept).toBe(0)
-    expect(again.drops).toEqual({ settled: 2, quote: 1 })
+    expect(again.drops).toEqual({ settled: 2, known: 1 })
     expect(getFinding(w.db, first?.id as string)?.state).toBe('dismissed')
 
     w.clock.at = new Date(w.clock.at.getTime() + 90 * 86_400_000)
     recorded(w, 'security')
     const later = await run(w, 'security')
     expect(later.kept).toBe(1)
-    expect(later.drops).toEqual({ settled: 1, quote: 1 })
+    expect(later.drops).toEqual({ settled: 1, known: 1 })
     const reopened = getFinding(w.db, first?.id as string)
     expect(reopened?.state).toBe('open')
     expect(reopened?.dismissUntil).toBeNull()
