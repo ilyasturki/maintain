@@ -56,6 +56,7 @@ export const OUTCOMES = [
     'failed_gate',
     'agent_failed',
     'parked',
+    'question',
     'error',
 ] as const
 export type Outcome = (typeof OUTCOMES)[number]
@@ -83,6 +84,7 @@ export type Freedom = (typeof FREEDOMS)[number]
 
 export type Policy = {
     mode: Mode
+    freedom?: Freedom
     autoMerge: string[]
     maxFixesPerDay: number
     maxAttempts: number

@@ -4,6 +4,7 @@ import { GLOBAL_SECTIONS, REPO_SECTIONS, parseSections } from './settings.ts'
 import { fail, isTable, parseToml, rejectUnknown } from './toml.ts'
 import type { App } from './registry.ts'
 import { clampDeps, clampFix, clampPolicy } from './ceiling.ts'
+import { freedomOfMode } from './focus.ts'
 import { tierDefaults } from './policy-defaults.ts'
 import {
     BOT_PRS,
@@ -21,7 +22,7 @@ export const DEFAULT_POLICY: Policy = {
     maxFixesPerDay: 5,
     maxAttempts: 2,
     budgetUsdPerFix: 2,
-    agentAutoMerge: false,
+    agentAutoMerge: true,
     botAuthors: [],
     botPrMinAgeHours: 24,
 }
@@ -367,11 +368,16 @@ export async function resolvePolicy(
         configDirectory,
         defaults,
     )
+    const mode = repo.policy.mode ?? ownerMode ?? DEFAULT_POLICY.mode
     return {
         policy: {
             ...ownerPolicy,
             ...repo.policy,
-            mode: repo.policy.mode ?? ownerMode ?? DEFAULT_POLICY.mode,
+            mode,
+            freedom:
+                mode === 'auto' && app.freedom === 'everything' ?
+                    'everything'
+                :   freedomOfMode(mode),
         },
         tier: repo.tier ?? app.tier,
         modeChosen: ownerMode !== undefined,

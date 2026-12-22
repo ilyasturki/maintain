@@ -4,11 +4,15 @@ import { basename, dirname, resolve, sep } from 'node:path'
 import type { Ctx } from './ctx.ts'
 import { safeGitOut } from './git.ts'
 import type { Db } from './db.ts'
-import { ConfigError, UserError } from './errors.ts'
+import { ConfigError, UsageError, UserError } from './errors.ts'
 import { recordEvent } from './events.ts'
+import { TransitionError } from './finding.ts'
+import { freedomOfMode, modeOfFreedom } from './focus.ts'
 import { resolvePolicy } from './policy.ts'
 import { guessRepoTier } from './tier.ts'
 import {
+    type Focus,
+    type Freedom,
     type Json,
     type Mode,
     type Policy,
@@ -28,16 +32,25 @@ export type App = {
     policy: Partial<Policy>
     paused: boolean
     addedAt: string
+    focus?: Focus | null
+    freedom?: Freedom | null
+    rules?: string[]
+    url?: string | null
+    picture?: string | null
+    pausedAt?: string | null
+    startedAt?: string | null
 }
 
-type Row = Omit<App, 'stacks' | 'policy' | 'paused'> & {
+type Row = Omit<App, 'stacks' | 'policy' | 'paused' | 'rules'> & {
+    rules: string
     stacks: string
     policy: string
     paused: number
 }
 
 const ROW = `id, name, path, remote, default_branch AS defaultBranch, stacks,
-    tier, policy, paused, added_at AS addedAt`
+    tier, policy, paused, added_at AS addedAt, focus, freedom, rules, url, picture,
+    paused_at AS pausedAt, started_at AS startedAt`
 
 function toApp(row: Row): App {
     return {
@@ -45,6 +58,7 @@ function toApp(row: Row): App {
         stacks: JSON.parse(row.stacks) as Stack[],
         policy: JSON.parse(row.policy) as Partial<Policy>,
         paused: row.paused === 1,
+        rules: JSON.parse(row.rules) as string[],
     }
 }
 
@@ -242,9 +256,11 @@ export function removeApp(db: Db, ctx: Ctx, app: App): void {
 }
 
 export function setPaused(db: Db, ctx: Ctx, app: App, paused: boolean): App {
+    const pausedAt = paused ? ctx.now().toISOString() : null
     db.transaction(() => {
-        db.query('UPDATE apps SET paused = ? WHERE id = ?').run(
+        db.query('UPDATE apps SET paused = ?, paused_at = ? WHERE id = ?').run(
             paused ? 1 : 0,
+            pausedAt,
             app.id,
         )
         recordEvent(db, {
@@ -255,7 +271,7 @@ export function setPaused(db: Db, ctx: Ctx, app: App, paused: boolean): App {
             action: paused ? 'app_paused' : 'app_resumed',
         })
     })()
-    return { ...app, paused }
+    return { ...app, paused, pausedAt }
 }
 
 export async function scannableApps(
@@ -292,6 +308,45 @@ export function setTier(db: Db, ctx: Ctx, app: App, tier: Tier): App {
     return { ...app, tier }
 }
 
+function saveChoice(
+    db: Db,
+    ctx: Ctx,
+    app: App,
+    next: { mode: Mode; focus: Focus; freedom: Freedom },
+    action: string,
+    detail: Json,
+): App {
+    const policy = { ...app.policy, mode: next.mode }
+    const ts = ctx.now().toISOString()
+    const startedAt = app.startedAt ?? ts
+    db.transaction(() => {
+        db.query(
+            'UPDATE apps SET policy = ?, focus = ?, freedom = ?, started_at = ? WHERE id = ?',
+        ).run(
+            JSON.stringify(policy),
+            next.focus,
+            next.freedom,
+            startedAt,
+            app.id,
+        )
+        recordEvent(db, {
+            ts,
+            appId: app.id,
+            findingId: null,
+            actor: 'user',
+            action,
+            detail,
+        })
+    })()
+    return {
+        ...app,
+        policy,
+        focus: next.focus,
+        freedom: next.freedom,
+        startedAt,
+    }
+}
+
 export function setMode(
     db: Db,
     ctx: Ctx,
@@ -299,10 +354,61 @@ export function setMode(
     mode: Mode,
     via = 'mode command',
 ): App {
-    const policy = { ...app.policy, mode }
+    return saveChoice(
+        db,
+        ctx,
+        app,
+        {
+            mode,
+            focus: app.focus ?? 'maintain',
+            freedom:
+                mode === 'auto' && app.freedom === 'everything' ?
+                    'everything'
+                :   freedomOfMode(mode),
+        },
+        'mode_changed',
+        { from: app.policy.mode ?? null, to: mode, via },
+    )
+}
+
+export function setFocus(db: Db, ctx: Ctx, app: App, focus: Focus): App {
+    const freedom = app.freedom ?? 'ask'
+    return saveChoice(
+        db,
+        ctx,
+        app,
+        { mode: modeOfFreedom(freedom), focus, freedom },
+        'focus_changed',
+        { from: app.focus ?? null, to: focus },
+    )
+}
+
+export function setFreedom(db: Db, ctx: Ctx, app: App, freedom: Freedom): App {
+    if (!app.focus) throw new TransitionError('Choose a job for this app first')
+    return saveChoice(
+        db,
+        ctx,
+        app,
+        { mode: modeOfFreedom(freedom), focus: app.focus, freedom },
+        'freedom_changed',
+        { from: app.freedom ?? null, to: freedom },
+    )
+}
+
+const MAX_RULES = 30
+const MAX_RULE = 300
+
+export function setRules(db: Db, ctx: Ctx, app: App, given: string[]): App {
+    const rules = given
+        .map((rule) => rule.replace(/\s+/g, ' ').trim())
+        .filter(Boolean)
+    if (rules.length > MAX_RULES || rules.some((r) => r.length > MAX_RULE))
+        throw new UsageError(
+            `Keep to ${MAX_RULES} rules of ${MAX_RULE} characters at most`,
+        )
     db.transaction(() => {
-        db.query('UPDATE apps SET policy = ? WHERE id = ?').run(
-            JSON.stringify(policy),
+        db.query('UPDATE apps SET rules = ? WHERE id = ?').run(
+            JSON.stringify(rules),
             app.id,
         )
         recordEvent(db, {
@@ -310,9 +416,24 @@ export function setMode(
             appId: app.id,
             findingId: null,
             actor: 'user',
-            action: 'mode_changed',
-            detail: { from: app.policy.mode ?? null, to: mode, via },
+            action: 'rules_changed',
+            detail: { rules },
         })
     })()
-    return { ...app, policy }
+    return { ...app, rules }
+}
+
+export function setUrl(db: Db, app: App, given: string | null): App {
+    let url: string | null = null
+    if (given?.trim()) {
+        const text = given.trim()
+        const parsed = URL.parse(
+            /^[a-z]+:\/\//i.test(text) ? text : `https://${text}`,
+        )
+        if (!parsed || !/^https?:$/.test(parsed.protocol) || parsed.username)
+            throw new UsageError('This is not a web address')
+        url = parsed.href
+    }
+    db.query('UPDATE apps SET url = ? WHERE id = ?').run(url, app.id)
+    return { ...app, url }
 }

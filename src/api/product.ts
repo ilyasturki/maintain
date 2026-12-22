@@ -1,28 +1,15 @@
 import type { EngineId } from '../agent/engine.ts'
+import type { ChangeState } from '../core/changes.ts'
+import type { StepName as Step } from '../core/live.ts'
 import type { Focus, Freedom } from '../core/types.ts'
 
-export type { EngineId, Focus, Freedom }
+export type { ChangeState, EngineId, Focus, Freedom, Step }
 
 type Iso = string
 
 export type StoppedBecause = 'paused' | 'limit' | 'no-ai' | 'no-app' | 'busy'
 
-export type Step =
-    'understanding' | 'changing' | 'checking' | 'waiting' | 'online'
-
 export type ChangeKind = 'update' | 'repair' | 'new'
-
-export type ChangeState =
-    | 'planned'
-    | 'working'
-    | 'question'
-    | 'ready'
-    | 'going-online'
-    | 'online'
-    | 'failed'
-    | 'undone'
-    | 'refused'
-    | 'tried'
 
 export type AppState = 'working' | 'calling' | 'resting' | 'paused' | 'new'
 

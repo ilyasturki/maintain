@@ -106,7 +106,7 @@ test('autoMerge in a repo can only name kinds the owner already allows', async (
     })
     expect(none.policy.autoMerge).toEqual([])
     const wider = await policyOf({
-        ...CHOSEN_AUTO,
+        app: { mode: 'auto', autoMerge: ['deps/outdated:patch'] },
         repo: '[policy]\nautoMerge = ["deps/outdated:patch", "ci/missing", "deps/outdated:major"]\n',
     })
     expect(wider.policy.autoMerge).toEqual(['deps/outdated:patch'])
@@ -122,7 +122,7 @@ test('autoMerge in a repo can only name kinds the owner already allows', async (
 
 test('agentAutoMerge in a repo can switch itself off but never on', async () => {
     const on = await policyOf({
-        ...CHOSEN_AUTO,
+        app: { mode: 'auto', agentAutoMerge: false },
         repo: '[policy]\nagentAutoMerge = true\n',
     })
     expect(on.policy.agentAutoMerge).toBe(false)

@@ -1,13 +1,9 @@
 import type { Policy, Tier } from './types.ts'
 
+export const ANY_OWN_CHANGE = '*'
+
 export const DEFAULT_AUTO_MERGE = [
-    'deps/outdated:patch',
-    'deps/outdated:minor',
-    'deps/flake-input-stale',
-    'deps/nix-hash-stale',
-    'deps/lockfile-drift',
-    'security/vuln',
-    'hygiene/no-gitignore',
+    ANY_OWN_CHANGE,
     'ci/bot-pr:patch',
     'ci/bot-pr:minor',
     'ci/bot-pr:close',

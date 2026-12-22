@@ -1,3 +1,4 @@
+import { ANY_OWN_CHANGE } from './policy-defaults.ts'
 import type { DepsConfig, FixLimits } from './policy.ts'
 import type { Sections } from './settings.ts'
 import {
@@ -39,6 +40,8 @@ const RAISE_FIX = [
 
 function coveredBy(entry: string, allowed: readonly string[]): boolean {
     if (allowed.includes(entry)) return true
+    if (allowed.includes(ANY_OWN_CHANGE) && !entry.startsWith('ci/bot-pr'))
+        return true
     const colon = entry.indexOf(':')
     return colon > 0 && allowed.includes(entry.slice(0, colon))
 }

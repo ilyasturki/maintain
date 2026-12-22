@@ -382,6 +382,168 @@ const MIGRATIONS: Migration[] = [
     CREATE INDEX findings_detector ON findings (app_id, detector);
     `,
     },
+    {
+        foreignKeysOff: true,
+        sql: `
+    ALTER TABLE apps ADD COLUMN focus TEXT CHECK (focus IN ('maintain', 'fix', 'build'));
+    ALTER TABLE apps ADD COLUMN freedom TEXT CHECK (freedom IN ('ask', 'small', 'everything'));
+    ALTER TABLE apps ADD COLUMN rules TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE apps ADD COLUMN url TEXT;
+    ALTER TABLE apps ADD COLUMN picture TEXT;
+    ALTER TABLE apps ADD COLUMN picture_at TEXT;
+    ALTER TABLE apps ADD COLUMN paused_at TEXT;
+    ALTER TABLE apps ADD COLUMN started_at TEXT;
+    UPDATE apps SET
+        focus = 'maintain',
+        freedom = CASE json_extract(policy, '$.mode') WHEN 'auto' THEN 'small' ELSE 'ask' END,
+        started_at = COALESCE((SELECT MIN(ts) FROM events WHERE app_id = apps.id AND action = 'mode_changed'), added_at)
+        WHERE json_extract(policy, '$.mode') IS NOT NULL;
+    UPDATE apps SET paused_at = COALESCE((SELECT MAX(ts) FROM events WHERE app_id = apps.id AND action = 'app_paused'), added_at)
+        WHERE paused = 1;
+
+    CREATE TABLE changes (
+        id TEXT PRIMARY KEY REFERENCES findings(id) ON DELETE CASCADE,
+        asked TEXT,
+        what TEXT,
+        why TEXT,
+        accepted_at TEXT,
+        unblocked_at TEXT,
+        refused_at TEXT,
+        undone_at TEXT,
+        step TEXT CHECK (step IN ('understanding', 'changing', 'checking', 'waiting', 'online')),
+        step_started_at TEXT,
+        before_picture TEXT,
+        after_picture TEXT,
+        failure TEXT,
+        failure_next TEXT,
+        retry_at TEXT,
+        delivery TEXT CHECK (delivery IN ('sent', 'live', 'saved', 'failed')),
+        delivery_at TEXT,
+        delivery_note TEXT,
+        resume TEXT
+    );
+    INSERT INTO changes (id, accepted_at, refused_at, undone_at)
+        SELECT id,
+            CASE WHEN fix = 'feature' AND state IN ('queued', 'fixing', 'proposed') THEN last_seen END,
+            CASE WHEN state = 'open' AND hold = 1 THEN (SELECT MAX(ts) FROM events WHERE finding_id = findings.id AND action = 'rejected') END,
+            CASE WHEN state = 'open' AND hold = 1 THEN (SELECT MAX(ts) FROM events WHERE finding_id = findings.id AND action IN ('reverted', 'reverted_by_watch')) END
+        FROM findings;
+
+    CREATE TABLE questions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        change_id TEXT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
+        text TEXT NOT NULL,
+        options TEXT NOT NULL DEFAULT '[]',
+        asked_at TEXT NOT NULL,
+        answer TEXT,
+        answered_at TEXT
+    );
+    CREATE INDEX questions_change ON questions (change_id, id);
+
+    CREATE TABLE agent_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        app_id TEXT REFERENCES apps(id) ON DELETE SET NULL,
+        change_id TEXT REFERENCES findings(id) ON DELETE SET NULL,
+        purpose TEXT NOT NULL,
+        engine TEXT NOT NULL CHECK (engine IN ('claude', 'codex')),
+        model TEXT NOT NULL,
+        started_at TEXT NOT NULL,
+        ended_at TEXT,
+        status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'done', 'failed', 'limited', 'stopped')),
+        input_tokens INTEGER,
+        output_tokens INTEGER,
+        cached_tokens INTEGER,
+        cost_usd REAL,
+        session_id TEXT,
+        week_share REAL,
+        resume_at TEXT,
+        raw_path TEXT,
+        error TEXT
+    );
+    CREATE INDEX agent_runs_change ON agent_runs (change_id, id);
+    CREATE INDEX agent_runs_app ON agent_runs (app_id, id);
+
+    CREATE TABLE run_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts TEXT NOT NULL,
+        app_id TEXT,
+        change_id TEXT,
+        run_id INTEGER,
+        kind TEXT NOT NULL CHECK (kind IN ('step', 'say', 'tool', 'command', 'limit', 'done', 'state')),
+        sentence TEXT NOT NULL,
+        step TEXT,
+        state TEXT,
+        detail TEXT NOT NULL DEFAULT 'null'
+    );
+    CREATE INDEX run_events_change ON run_events (change_id, id);
+    CREATE TRIGGER run_events_no_update BEFORE UPDATE ON run_events
+    BEGIN SELECT RAISE(ABORT, 'run events are append-only'); END;
+    CREATE TRIGGER run_events_no_delete BEFORE DELETE ON run_events
+    BEGIN SELECT RAISE(ABORT, 'run events are append-only'); END;
+
+    CREATE TABLE allowance (
+        engine TEXT NOT NULL CHECK (engine IN ('claude', 'codex')),
+        span TEXT NOT NULL CHECK (span IN ('short', 'week', 'day')),
+        used_percent REAL,
+        spent_usd REAL,
+        resets_at TEXT,
+        read_at TEXT NOT NULL,
+        PRIMARY KEY (engine, span)
+    );
+
+    CREATE TABLE attempts_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        finding_id TEXT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
+        n INTEGER NOT NULL,
+        started_at TEXT NOT NULL,
+        finished_at TEXT,
+        outcome TEXT CHECK (outcome IN ('merged', 'proposed', 'failed_gate', 'agent_failed', 'parked', 'question', 'error')),
+        how TEXT NOT NULL CHECK (how IN ('recipe', 'agent')),
+        base_sha TEXT,
+        head_sha TEXT,
+        branch TEXT,
+        pr_url TEXT,
+        cost_usd REAL,
+        agent_session TEXT,
+        proofs TEXT NOT NULL DEFAULT '[]',
+        diff TEXT,
+        error TEXT,
+        UNIQUE (finding_id, n)
+    );
+    INSERT INTO attempts_new (id, finding_id, n, started_at, finished_at, outcome, how, base_sha, head_sha, branch, pr_url, cost_usd, agent_session, proofs, diff, error)
+        SELECT id, finding_id, n, started_at, finished_at, outcome, how, base_sha, head_sha, branch, pr_url, cost_usd, agent_session, proofs, diff, error FROM attempts;
+    DROP TABLE attempts;
+    ALTER TABLE attempts_new RENAME TO attempts;
+
+    CREATE TABLE reviews_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        app_id TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('security', 'health', 'ideas', 'bugs')),
+        started_at TEXT NOT NULL,
+        finished_at TEXT,
+        status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'ok', 'failed', 'limited', 'skipped')),
+        head_sha TEXT,
+        dossier_hash TEXT,
+        dossier TEXT,
+        prompt_version INTEGER,
+        prompt_hash TEXT,
+        model TEXT,
+        cost_usd REAL NOT NULL DEFAULT 0,
+        duration_ms INTEGER,
+        kept INTEGER NOT NULL DEFAULT 0,
+        dropped INTEGER NOT NULL DEFAULT 0,
+        drops TEXT NOT NULL DEFAULT '{}',
+        answer TEXT,
+        error TEXT,
+        manual INTEGER NOT NULL DEFAULT 0
+    );
+    INSERT INTO reviews_new (id, app_id, kind, started_at, finished_at, status, head_sha, dossier_hash, dossier, prompt_version, prompt_hash, model, cost_usd, duration_ms, kept, dropped, drops, answer, error, manual)
+        SELECT id, app_id, kind, started_at, finished_at, status, head_sha, dossier_hash, dossier, prompt_version, prompt_hash, model, cost_usd, duration_ms, kept, dropped, drops, answer, error, manual FROM reviews;
+    DROP TABLE reviews;
+    ALTER TABLE reviews_new RENAME TO reviews;
+    CREATE INDEX reviews_app ON reviews (app_id, kind, id);
+    `,
+    },
 ]
 
 export const SCHEMA_VERSION = MIGRATIONS.length

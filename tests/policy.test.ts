@@ -37,6 +37,7 @@ test('defaults, global config, the app policy and .maintain.toml stack in that o
     expect(policy).toEqual({
         ...DEFAULT_POLICY,
         mode: 'propose',
+        freedom: 'ask',
         maxAttempts: 3,
         maxFixesPerDay: 2,
         autoMerge: ['deps/outdated:patch'],
@@ -49,6 +50,7 @@ test('without any file the policy is the default and the tier is the app tier', 
     expect(policy).toEqual({
         ...DEFAULT_POLICY,
         autoMerge: DEFAULT_AUTO_MERGE,
+        freedom: 'ask',
         maxAttempts: 3,
     })
 })
