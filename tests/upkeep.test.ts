@@ -13,7 +13,9 @@ import type { Detector } from '../src/core/detector.ts'
 import { outputPatterns } from '../src/core/outputs.ts'
 import { gitAt, spanProblem } from '../src/review/grounding.ts'
 import type { Recipe } from '../src/core/recipe.ts'
+import { getFinding } from '../src/core/finding.ts'
 import { attemptFix } from '../src/fix/index.ts'
+import { approve } from '../src/fix/intents.ts'
 import { type World, makeWorld } from './fixkit.ts'
 import { makeHome, makeRepo } from './kit.ts'
 
@@ -138,6 +140,33 @@ test('a small update goes on past a stuck member and a package held for security
     )
     expect(result.status).toBe('proposed')
     expect(getChange(world!.db, id).what).toBe('Update 1 building block')
+})
+
+test('an update the app moved under is made again instead of asking to refuse it', async () => {
+    const { id } = await run({
+        commands: [set('good'), set('bad')],
+        allowedPaths: ['good', 'bad'],
+    })
+    const { repo, db, env, app } = world!
+    repo.commit('feat: from elsewhere', { good: 'theirs\n' })
+    repo.git(
+        'push',
+        '-q',
+        repo.remotePath as string,
+        `HEAD:${app.defaultBranch}`,
+    )
+
+    await approve(env, getFinding(db, id)!, app)
+    expect(getFinding(db, id)).toMatchObject({
+        state: 'open',
+        hold: false,
+        branch: null,
+        intent: 'fix',
+    })
+    const redone = await attemptFix(env, id, { force: true })
+    expect(redone.status).toBe('proposed')
+    expect((await approve(env, getFinding(db, id)!, app)).status).toBe('done')
+    expect(getFinding(db, id)?.state).toBe('merged')
 })
 
 test('what installing and building write is not the change, with no .gitignore', async () => {
