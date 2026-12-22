@@ -122,7 +122,7 @@ sandboxed(
         w.env.engine = scriptedEngine(async (request, hand) => {
             prompts.push(JSON.stringify(request))
             await hand('write', { path: 'about.html', content: 'about\n' })
-            prompts.push(await hand('bash', { command: 'env' }))
+            prompts.push(await hand('run', { command: 'env' }))
             return {}
         })
         const id = createRequest(w.db, w.app.id, 'Add a page', w.clock.at)
@@ -184,6 +184,54 @@ sandboxed(
             'server.js',
             'vendor/helper.js',
         ])
+    },
+    60_000,
+)
+
+const LEAKS = `const key = process.env.SHOP_API_KEY ?? ''
+console.log('using key ' + key, Buffer.from(key).toString('hex'), encodeURIComponent(key))
+process.exit(1)
+`
+
+sandboxed(
+    'what an app prints while it holds a setting reaches neither the AI nor the record',
+    async () => {
+        const value = 'sk-test/very secret+1234'
+        const shapes = [
+            value,
+            Buffer.from(value).toString('hex'),
+            encodeURIComponent(value),
+        ]
+        const clean = (text: string): void => {
+            for (const shape of shapes) expect(text).not.toContain(shape)
+        }
+        const w = await shop(NEEDS)
+        await actOnProject(api(w), w.app.id, 'setting', {
+            name: 'SHOP_API_KEY',
+            value,
+        })
+        const prompts: string[] = []
+        w.env.engine = scriptedEngine(async (request, hand) => {
+            prompts.push(JSON.stringify(request))
+            await hand('write', { path: 'server.js', content: LEAKS })
+            return {}
+        })
+        const id = createRequest(w.db, w.app.id, 'Log the key', w.clock.at)
+        expect((await attemptFix(w.env, id)).status).toBe('failed_gate')
+        expect(prompts.length).toBeGreaterThan(1)
+        expect(prompts.at(-1)).toContain('does not start any more')
+        clean(prompts.join())
+        clean(JSON.stringify(await changeOf(api(w), id)))
+        clean(w.db.serialize().toString())
+
+        const broken = await shop(LEAKS)
+        await actOnProject(api(broken), broken.app.id, 'setting', {
+            name: 'SHOP_API_KEY',
+            value,
+        })
+        await checkStarts(broken.env)
+        expect(found(broken)).toHaveLength(1)
+        clean(broken.db.serialize().toString())
     },
     60_000,
 )

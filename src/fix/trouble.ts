@@ -9,19 +9,22 @@ const LACKS =
 
 const NAME = /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g
 
+export const namesAsked = (output: string): string[] =>
+    output
+        .split('\n')
+        .filter((line) => LACKS.test(line))
+        .flatMap((line) => line.match(NAME) ?? [])
+        .filter((name) => !name.startsWith('ERR_'))
+
 async function lackingSetting(
     env: FixEnv,
     dir: string,
-    output: string,
+    asked: readonly string[],
 ): Promise<string | null> {
-    for (const line of output.split('\n')) {
-        if (!LACKS.test(line)) continue
-        for (const name of line.match(NAME) ?? []) {
-            if (name.startsWith('ERR_')) continue
-            // A name the code never reads is an error code or a constant of some library.
-            const read = await git(env, dir, ['grep', '--cached', '-qwF', name])
-            if (read.code === 0) return name
-        }
+    for (const name of asked) {
+        // A name the code never reads is an error code or a constant of some library.
+        const read = await git(env, dir, ['grep', '--cached', '-qwF', name])
+        if (read.code === 0) return name
     }
     return null
 }
@@ -45,7 +48,7 @@ export async function troubleOf(
 ): Promise<Trouble | null> {
     const failed = look.status === null ? look.crashed : look.status >= 500
     if (look.opens || !failed) return null
-    const setting = await lackingSetting(env, dir, look.output)
+    const setting = await lackingSetting(env, dir, look.asked)
     if (setting) return { why: null, setting }
     const why =
         WHY.find(([pattern]) => pattern.test(look.output))?.[1]

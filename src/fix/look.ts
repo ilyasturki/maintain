@@ -19,7 +19,7 @@ import { INSIDE_DIR, INSIDE_PORT, openOutside } from './outside.ts'
 import { appFolder, tail, usesBun } from './proof.ts'
 import { cloneCtx, openScratch, scratchDir } from './sandbox.ts'
 import { type Settings, settingsOf } from './settings.ts'
-import { notOpened, troubleOf } from './trouble.ts'
+import { namesAsked, notOpened, troubleOf } from './trouble.ts'
 import { openMade } from './view.ts'
 
 export type Start = { ways: string[]; folder: string }
@@ -29,7 +29,9 @@ export type Look = {
     crashed: boolean
     status: number | null
     picture: Buffer | null
+    // Empty when the run carried a setting: what it printed may hold the value in any shape.
     output: string
+    asked: string[]
 }
 
 const LOOK_SECONDS = 120
@@ -97,11 +99,6 @@ function takePicture(path: string): Buffer | null {
         closeSync(fd)
     }
 }
-
-const redacted = (text: string, settings: Settings): string =>
-    Object.values(settings)
-        .filter((value) => value.length >= 3)
-        .reduce((out, value) => out.replaceAll(value, '•••'), text)
 
 async function copyInside(
     env: FixEnv,
@@ -202,12 +199,14 @@ export async function look(
     const opens =
         said.status !== null
         && (said.status < 400 || said.status === 401 || said.status === 403)
+    const carried = Object.keys(settings).length > 0
     return {
         opens,
         crashed: said.crashed,
         status: said.status,
         picture: opens ? bytes : null,
-        output: redacted(said.output, settings),
+        output: carried ? '' : said.output,
+        asked: namesAsked(said.output).filter((name) => !(name in settings)),
     }
 }
 
@@ -297,12 +296,17 @@ export async function openingOf(
                     }
                 )
             }
+            // With a setting, only the step is told: even the status is the app's to choose.
+            const carried = Object.keys(settings).length > 0
+            const printed = carried ? '' : `:\n${tail(after?.output ?? '', 30)}`
+            const answered =
+                carried ? 'shows an error' : `answers ${after?.status}`
             return {
                 ok: false,
                 detail:
                     after?.status ?
-                        `the app starts but its first page answers ${after.status}:\n${tail(after.output, 30)}`
-                    :   `the app does not start any more:\n${tail(after?.output ?? '', 30)}`,
+                        `the app starts but its first page ${answered}${printed}`
+                    :   `the app does not start any more${printed}`,
                 durationMs,
             }
         },
