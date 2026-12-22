@@ -423,17 +423,19 @@ export function setRules(db: Db, ctx: Ctx, app: App, given: string[]): App {
     return { ...app, rules }
 }
 
+export function webAddress(given: string | null): string | null {
+    const text = given?.trim()
+    if (!text) return null
+    const parsed = URL.parse(
+        /^[a-z]+:\/\//i.test(text) ? text : `https://${text}`,
+    )
+    if (!parsed || !/^https?:$/.test(parsed.protocol) || parsed.username)
+        throw new UsageError('This is not a web address')
+    return parsed.href
+}
+
 export function setUrl(db: Db, app: App, given: string | null): App {
-    let url: string | null = null
-    if (given?.trim()) {
-        const text = given.trim()
-        const parsed = URL.parse(
-            /^[a-z]+:\/\//i.test(text) ? text : `https://${text}`,
-        )
-        if (!parsed || !/^https?:$/.test(parsed.protocol) || parsed.username)
-            throw new UsageError('This is not a web address')
-        url = parsed.href
-    }
+    const url = webAddress(given)
     db.query('UPDATE apps SET url = ? WHERE id = ?').run(url, app.id)
     return { ...app, url }
 }

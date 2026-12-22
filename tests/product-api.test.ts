@@ -6,6 +6,7 @@ import type { Change, Home, Plan, Project, Setup } from '../src/api/product.ts'
 import { isPlain } from '../src/api/sentences.ts'
 import { startServer } from '../src/api/server.ts'
 import { recordAllowance } from '../src/core/allowance.ts'
+import { insertAttempt, updateAttempt } from '../src/core/attempts.ts'
 import {
     askQuestion,
     createRequest,
@@ -18,7 +19,7 @@ import type { Detector } from '../src/core/detector.ts'
 import { type RawFinding, getFinding } from '../src/core/finding.ts'
 import { getMeta } from '../src/core/meta.ts'
 import { acquireLock } from '../src/fix/lock.ts'
-import { requireApp } from '../src/core/registry.ts'
+import { listApps, requireApp } from '../src/core/registry.ts'
 import type { Focus, Freedom } from '../src/core/types.ts'
 import { holdDaemon, makeHome, makeRepo } from './kit.ts'
 import { type SeedFinding, type SeedSpec, seedDb } from './seed.ts'
@@ -406,6 +407,49 @@ test('putting online, undoing and trying again are taken at once and refused whe
         const { error } = (await refused.json()) as { error: string }
         expect(isPlain(error)).toBe(true)
     }
+})
+
+test('a change the watch rolled back can be tried again', async () => {
+    const s = setup([{ ...update, state: 'reverted' }])
+    const id = s.ids[0] as string
+    expect((await s.get<Change>(`/changes/${id}`)).state).toBe('undone')
+    const again = await s.post<Change>(`/changes/${id}/retry`)
+    expect(again.state).toBe('planned')
+    expect(getFinding(s.db, id)?.intent).toBe('fix')
+})
+
+test('a change answered after a failed try waits its turn again', async () => {
+    const s = setup([{ ...update, state: 'needs_you' }])
+    const id = s.ids[0] as string
+    s.db.query('UPDATE findings SET attempts = 1 WHERE id = ?').run(id)
+    const n = insertAttempt(s.db, {
+        findingId: id,
+        how: 'agent',
+        startedAt: NOW.toISOString(),
+    })
+    updateAttempt(s.db, id, n, { outcome: 'question' })
+    const questionId = askQuestion(s.db, id, 'Which one?', [], NOW)
+    const answered = await s.post<Change>(`/changes/${id}/answer`, {
+        questionId,
+        answer: 'Blue',
+    })
+    expect(answered).toMatchObject({ state: 'planned', failure: null })
+})
+
+test('a setup refused for its web address adds no app', async () => {
+    const s = setup([], { focus: null })
+    const app = makeRepo({
+        parent: join(s.home.path, 'code'),
+        name: 'TEST-menu',
+        files: { 'index.js': '1\n' },
+    })
+    const refused = await s.send('/setup/start', {
+        path: app.path,
+        focus: 'maintain',
+        url: 'ftp://menu.example',
+    })
+    expect(refused.status).toBe(400)
+    expect(listApps(s.db).map((a) => a.id)).toEqual(['fern', 'lunchbox'])
 })
 
 test('setup finds the apps of this machine and plans without starting anything', async () => {

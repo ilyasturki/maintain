@@ -16,6 +16,7 @@ import {
     setFreedom,
     setPaused,
     setUrl,
+    webAddress,
 } from '../core/registry.ts'
 import { scan } from '../core/scan.ts'
 import { FOCUSES, type Focus, type Watcher } from '../core/types.ts'
@@ -281,7 +282,7 @@ export async function startSetup(env: QueryEnv, body: Body): Promise<Project> {
     const url =
         body.url === undefined || body.url === null || body.url === '' ?
             null
-        :   textOf(body, 'url', 'This is not a web address')
+        :   webAddress(textOf(body, 'url', 'This is not a web address'))
     let { app } = await addApp(db, ctx, folder).catch((error: unknown) => {
         throw error instanceof UserError ? new UsageError(NO_HISTORY) : error
     })

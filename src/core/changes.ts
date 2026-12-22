@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { listAttempts } from './attempts.ts'
 import type { Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { recordEvent } from './events.ts'
@@ -143,7 +144,14 @@ export function changeState(db: Db, finding: Finding): ChangeState {
         case 'open':
             if (finding.hold)
                 return getChange(db, finding.id).undoneAt ? 'undone' : 'refused'
-            return finding.attempts > 0 ? 'failed' : 'planned'
+            return (
+                    finding.attempts > 0
+                        && listAttempts(db, finding.id).findLast(
+                            (a) => a.outcome !== 'parked',
+                        )?.outcome !== 'question'
+                ) ?
+                    'failed'
+                :   'planned'
         case 'queued':
         case 'fixing':
             return 'working'

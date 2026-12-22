@@ -206,7 +206,7 @@ const CHANGE: Record<string, ChangeAction> = {
         )
             refuseWith('There is nothing to try again here')
         const now = env.ctx.now()
-        if (finding.state === 'dismissed')
+        if (finding.state === 'dismissed' || finding.state === 'reverted')
             transition(env.db, finding.id, 'open', { actor: 'user', now })
         patchChange(env.db, finding.id, { retryAt: null })
         intend(env, finding, 'fix')
