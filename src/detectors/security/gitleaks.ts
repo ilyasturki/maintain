@@ -1,5 +1,5 @@
 import type { Ctx } from '../../core/ctx.ts'
-import { safeGit } from '../../core/git.ts'
+import { safeGit, safeGitEnv } from '../../core/git.ts'
 import type { Detector } from '../../core/detector.ts'
 import type { RawFinding } from '../../core/finding.ts'
 import type { SecurityConfig } from '../../core/policy.ts'
@@ -74,7 +74,10 @@ async function leaks(ctx: Ctx, app: App, mode: 'dir' | 'git') {
         {
             cwd: app.path,
             timeoutMs: 600_000,
-            env: { GITLEAKS_CONFIG_TOML: await config(ctx, app) },
+            env: safeGitEnv({
+                extra: { GITLEAKS_CONFIG_TOML: await config(ctx, app) },
+            }),
+            cleanEnv: true,
         },
     )
     if (result.missing) throw new Error(notInstalled('gitleaks'))
