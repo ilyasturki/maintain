@@ -20,9 +20,11 @@ import {
     REQUEST_DETECTOR,
     askQuestion,
     getChange,
+    isStopping,
     patchChange,
     recordState,
     setStep,
+    settleStop,
 } from '../core/changes.ts'
 import type { Db } from '../core/db.ts'
 import { recordEvent } from '../core/events.ts'
@@ -304,6 +306,7 @@ async function startAttempt(
         const fresh = getFinding(db, finding.id)
         if (fresh?.state !== finding.state || fresh.intent !== finding.intent)
             return skipped('it changed while it waited its turn')
+        patchChange(db, finding.id, { refusedAt: null })
         if (finding.fix === 'merge-pr') {
             const result = await runMergePr(env, finding, app, policy, (f) =>
                 moveToFixing(env, f),
@@ -321,6 +324,7 @@ async function startAttempt(
             budgetUsd,
         )
     } finally {
+        settleStop(db, finding.id, ctx.now())
         lock.release()
     }
 }
@@ -392,6 +396,7 @@ async function runLocked(
             throw new Parked(isPaused(db, app.id) ?? 'the work was stopped')
         const paused = isPaused(db, app.id)
         if (paused) throw new Parked(paused)
+        if (isStopping(db, finding.id)) throw new Parked('you stopped it')
     }
 
     const prove = async (

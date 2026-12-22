@@ -9,6 +9,7 @@ import {
     fingerprint,
     getFinding,
     mergeStillLive,
+    setIntent,
     transition,
 } from './finding.ts'
 import { recordRunEvent } from './live.ts'
@@ -159,6 +160,25 @@ export function changeState(db: Db, finding: Finding): ChangeState {
         case 'resolved':
             return 'online'
     }
+}
+
+// The owner said no while it was being made: the work ends at its next step.
+export const isStopping = (db: Db, id: string): boolean =>
+    getChange(db, id).refusedAt !== null
+    && getFinding(db, id)?.state === 'fixing'
+
+export function settleStop(db: Db, id: string, now: Date): void {
+    if (getChange(db, id).refusedAt === null) return
+    const finding = getFinding(db, id)
+    if (!finding) return
+    if (finding.state === 'proposed')
+        setIntent(db, id, 'reject', { actor: 'user', now })
+    else if (['open', 'needs_you', 'gave_up'].includes(finding.state)) {
+        if (finding.intent) setIntent(db, id, null, { actor: 'user', now })
+        transition(db, id, 'dismissed', { actor: 'user', now })
+        patchChange(db, id, { failure: null, failureNext: null })
+    } else return
+    recordState(db, id, now)
 }
 
 const STATE_SENTENCE: Record<ChangeState, string> = {

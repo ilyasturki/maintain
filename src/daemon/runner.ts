@@ -93,6 +93,14 @@ export function startRunner(options: RunnerOptions): Runner {
             )
             .get(appId) !== null
 
+    const stopAsked = (appId: string): boolean =>
+        db
+            .query(
+                `SELECT 1 FROM findings JOIN changes USING (id)
+                 WHERE app_id = ? AND state = 'fixing' AND refused_at IS NOT NULL LIMIT 1`,
+            )
+            .get(appId) !== null
+
     // Resolves to whether something was done, so more may be waiting behind it.
     async function pass(app: App, stop: AbortSignal): Promise<boolean> {
         const tick: TickEnv = {
@@ -161,7 +169,11 @@ export function startRunner(options: RunnerOptions): Runner {
             try {
                 const apps = new Map(listApps(db).map((app) => [app.id, app]))
                 for (const [id, { controller, ordersOnly }] of working)
-                    if (!apps.has(id) || (!ordersOnly && isPaused(db, id)))
+                    if (
+                        !apps.has(id)
+                        || (!ordersOnly && isPaused(db, id))
+                        || stopAsked(id)
+                    )
                         controller.abort()
                 const { appsAtOnce } = await loadGlobalSettings(
                     env.ctx,

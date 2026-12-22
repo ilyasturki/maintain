@@ -1,6 +1,6 @@
 import { listAttempts, updateAttempt } from '../core/attempts.ts'
 import type { Db } from '../core/db.ts'
-import { patchChange, recordState } from '../core/changes.ts'
+import { patchChange, recordState, settleStop } from '../core/changes.ts'
 import { getFinding, transition } from '../core/finding.ts'
 import { endAgentRun, runningAgents } from '../agent/record.ts'
 import { keepRetry } from './attempt.ts'
@@ -48,6 +48,7 @@ export function recoverInterrupted(env: FixEnv): number {
         if (unfinished.some((a) => startedByRetry(db, id, a.n)))
             keepRetry(env, id)
         else recordState(db, id, now)
+        settleStop(db, id, now)
     }
     for (const run of runningAgents(db))
         if (!run.appId || !busy(run.appId)) {
