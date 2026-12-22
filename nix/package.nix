@@ -6,6 +6,7 @@
   osv-scanner,
   gitleaks,
   bubblewrap,
+  util-linux,
 }:
 
 let
@@ -85,6 +86,7 @@ stdenv.mkDerivation {
         osv-scanner
         gitleaks
         bubblewrap
+        util-linux
       ]
     }
     runHook postInstall

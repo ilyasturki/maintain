@@ -1,20 +1,33 @@
 import { afterEach, expect, test } from 'bun:test'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import {
+    existsSync,
+    mkdirSync,
+    readFileSync,
+    rmSync,
+    writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import type { Change, Home, Project } from '../src/api/product.ts'
 import { isPlain } from '../src/api/sentences.ts'
 import { startServer } from '../src/api/server.ts'
 import { parkAi, recordAllowance } from '../src/core/allowance.ts'
-import { askQuestion } from '../src/core/changes.ts'
+import { insertAttempt, listAttempts } from '../src/core/attempts.ts'
+import { askQuestion, createRequest, getChange } from '../src/core/changes.ts'
 import { realCtx } from '../src/core/ctx.ts'
 import { openDb } from '../src/core/db.ts'
+import { getFinding } from '../src/core/finding.ts'
+import { setMeta } from '../src/core/meta.ts'
+import { listApps, setFreedom } from '../src/core/registry.ts'
 import type { FindingState, Intent } from '../src/core/types.ts'
+import { SCANS_WAITING_KEY } from '../src/daemon/runner.ts'
 import { DETECTORS } from '../src/detectors/index.ts'
+import { attemptFix } from '../src/fix/attempt.ts'
 import { acquireLock } from '../src/fix/lock.ts'
 import { processQueue } from '../src/fix/queue.ts'
-import { holdDaemon, makeHome } from './kit.ts'
+import { VERSION_RECIPE, makeWorld, noLicense, staleVersion } from './fixkit.ts'
+import { holdDaemon, makeHome, makeRepo } from './kit.ts'
 import { type SeedAttempt, type SeedFinding, seedDb } from './seed.ts'
-import { stubEngine } from './stub-engine.ts'
+import { stubEngine, until } from './stub-engine.ts'
 
 const cleanups: (() => unknown)[] = []
 afterEach(async () => {
@@ -200,7 +213,17 @@ function world(state: string, condition: Condition) {
         db.query('DELETE FROM allowance').run()
         engine.status = stubEngine().status
     }
-    return { id, get, takes, lift }
+    const send = (path: string, body?: unknown): Promise<Response> => {
+        const base = `http://127.0.0.1:${server.port}`
+        return fetch(`${base}/api${path}`, {
+            method: 'POST',
+            headers: { 'x-maintain': '1', origin: base },
+            body: body === undefined ? undefined : JSON.stringify(body),
+        })
+    }
+    const status = async (path: string): Promise<number> =>
+        (await fetch(`http://127.0.0.1:${server.port}/api${path}`)).status
+    return { id, db, get, send, status, takes, lift }
 }
 
 const paused = (c: Condition) => c === 'all paused' || c === 'app paused'
@@ -296,4 +319,145 @@ test.each(
             expect(await w.takes(new Date(at(8 * 24)))).toBe(true)
         }
     },
+)
+
+test('what the owner typed does not use up the tries of the agent’s own work', async () => {
+    const w = world('planned', 'nothing in the way')
+    const typed = createRequest(w.db, 'fern', 'Add search', new Date(at(-3)))
+    for (let n = 1; n <= 20; n++)
+        insertAttempt(w.db, {
+            ...failedAttempt,
+            n,
+            findingId: typed,
+            startedAt: at(-2),
+        })
+    w.db
+        .query("UPDATE findings SET state = 'dismissed' WHERE id = ?")
+        .run(typed)
+    expect(await w.takes(NOW)).toBe(true)
+})
+
+test('a change online for more than 7 days can no longer be undone', async () => {
+    const w = world('online', 'nothing in the way')
+    w.db
+        .query('UPDATE findings SET merged_at = ? WHERE id = ?')
+        .run(at(-8 * 24), w.id)
+    expect((await w.get<Change>(`/changes/${w.id}`)).canUndo).toBe(false)
+    expect((await w.send(`/changes/${w.id}/undo`)).status).toBe(409)
+})
+
+test('an address that cannot be read answers 404', async () => {
+    const w = world('planned', 'nothing in the way')
+    expect(await w.status('/projects/%E0%A4')).toBe(404)
+    expect(await w.status('/changes/%E0%A4')).toBe(404)
+})
+
+test('a setup that is refused leaves no app behind', async () => {
+    const w = world('planned', 'nothing in the way')
+    const repo = makeRepo({ files: { 'README.md': 'x\n' } })
+    cleanups.push(() => repo.cleanup())
+    const response = await w.send('/setup/start', {
+        path: repo.path,
+        focus: 'maintain',
+        url: 'ftp://nowhere',
+    })
+    expect(response.status).toBe(400)
+    expect(listApps(w.db).map((app) => app.id)).toEqual(['fern', 'lunchbox'])
+})
+
+test('nothing to do is only said after a look, and busy only when it holds work back', async () => {
+    const resting = world('refused', 'nothing in the way')
+    resting.db.query('DELETE FROM runs').run()
+    const card = async (): Promise<string | undefined> =>
+        (await resting.get<Home>('/home')).apps.find((a) => a.id === 'lunchbox')
+            ?.line
+    expect(await card()).toBe('Not looked at yet, the first look is coming')
+    setMeta(resting.db, SCANS_WAITING_KEY, NOW.toISOString())
+    expect(await card()).toBe('Not looked at yet: this computer is busy')
+    expect((await resting.get<Home>('/home')).status.stoppedBecause).toBe(
+        'busy',
+    )
+
+    const working = world('working', 'nothing in the way')
+    working.db.query('DELETE FROM runs').run()
+    setMeta(working.db, SCANS_WAITING_KEY, NOW.toISOString())
+    const { status } = await working.get<Home>('/home')
+    expect(status.stoppedBecause).toBeNull()
+    expect(status.sentence).not.toContain('busy')
+})
+
+const AGENT_MERGES = {
+    detectors: [staleVersion(VERSION_RECIPE, 'agent'), noLicense],
+    config: '[verify]\ncommand = "sh test.sh"\n',
+    globalConfig: '[policy]\nagentAutoMerge = true\n',
+}
+const FIX = 'cp latest.txt VERSION'
+
+test('signed out, nothing is sent and no try is lost, and it goes on once signed in', async () => {
+    const w = await makeWorld(AGENT_MERGES)
+    cleanups.push(() => w.cleanup())
+    await w.scanAll()
+    const id = w.findingId()
+    const signedOut = join(w.stub.dir, 'signed-out')
+    const asked = join(w.stub.dir, 'last-args')
+    // Signed out in the middle of the work, then before the next one.
+    w.stub.mode('invalid', `touch ${signedOut}`)
+    expect((await attemptFix(w.env, id)).status).toBe('parked')
+    expect(getFinding(w.db, id)?.state).toBe('open')
+    rmSync(asked)
+    expect((await attemptFix(w.env, id)).status).toBe('skipped')
+    expect(existsSync(asked)).toBe(false)
+    rmSync(signedOut)
+    w.stub.mode('success', FIX)
+    expect((await attemptFix(w.env, id)).status).toBe('merged')
+    expect(
+        listAttempts(w.db, id).filter((a) => a.outcome !== 'parked'),
+    ).toHaveLength(1)
+})
+
+test('with full freedom, a change that stops at ready says why', async () => {
+    const w = await makeWorld({ ...AGENT_MERGES, ownerCheckedOut: true })
+    cleanups.push(() => w.cleanup())
+    await w.scanAll()
+    setFreedom(w.db, w.ctx, w.app, 'everything')
+    w.stub.mode('success', FIX)
+    const id = w.findingId()
+    expect((await attemptFix(w.env, id)).status).toBe('proposed')
+    expect(getChange(w.db, id).failure).toBe(
+        'It did not go online by itself: your copy of the app is open on this computer, and it is never moved without you.',
+    )
+})
+
+// A killed process nobody has reaped yet is dead too.
+const alive = (pid: number): boolean => {
+    try {
+        return !readFileSync(`/proc/${pid}/stat`, 'utf8').includes(') Z ')
+    } catch {
+        return false
+    }
+}
+
+test.skipIf(!Bun.which('setpriv'))(
+    'the AI’s process dies with the program, even killed outright',
+    async () => {
+        const box = makeHome()
+        cleanups.push(() => box.cleanup())
+        const file = join(box.path, 'pid')
+        const ctx = join(import.meta.dir, '../src/core/ctx.ts')
+        const program = Bun.spawn([
+            process.execPath,
+            '-e',
+            `const { realCtx } = await import('${ctx}')
+             await realCtx({ quiet: true }).exec('sh', ['-c', 'echo $$ > ${file}; exec sleep 60'], { group: true })`,
+        ])
+        cleanups.push(() => program.kill('SIGKILL'))
+        await until('the child starts', () =>
+            existsSync(file) ? readFileSync(file, 'utf8').trim() !== '' : false,
+        )
+        const child = Number(readFileSync(file, 'utf8'))
+        expect(alive(child)).toBe(true)
+        program.kill('SIGKILL')
+        await until('the child dies', () => !alive(child))
+    },
+    30_000,
 )

@@ -252,3 +252,31 @@ test('a mode set in the config alone starts nothing on an app without a job', as
     expect(b.engine.runs).toEqual([])
     expect(b.world.db.query('SELECT 1 FROM attempts').get()).toBeNull()
 }, 30_000)
+
+test('put online and undo are carried out at once while everything is paused', async () => {
+    const b = await bench()
+    const base = serve(b)
+    const post = async (path: string): Promise<number> =>
+        (
+            await fetch(`${base}/api${path}`, {
+                method: 'POST',
+                headers: { 'x-maintain': '1', origin: base },
+            })
+        ).status
+    b.engine.release()
+    const id = createRequest(
+        b.world.db,
+        b.world.app.id,
+        'Add search',
+        new Date(),
+    )
+    const state = async (): Promise<string> =>
+        ((await (await fetch(`${base}/api/changes/${id}`)).json()) as Change)
+            .state
+    await until('the change is ready', async () => (await state()) === 'ready')
+    expect(await post('/home/pause')).toBe(200)
+    expect(await post(`/changes/${id}/online`)).toBe(200)
+    await until('it is online', async () => (await state()) === 'online')
+    expect(await post(`/changes/${id}/undo`)).toBe(200)
+    await until('it is undone', async () => (await state()) === 'undone')
+}, 60_000)

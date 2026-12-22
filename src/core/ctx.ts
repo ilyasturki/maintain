@@ -28,6 +28,9 @@ export type ExecResult = {
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error'
 
+// Util-linux: has the kernel kill the child when this process dies, even by kill -9.
+const SETPRIV = Bun.which('setpriv')
+
 export type CacheEntry = { text: string; at: Date }
 
 export type TlsPeer = {
@@ -153,13 +156,25 @@ export function realCtx(
             },
         },
         async exec(cmd, args, opts = {}) {
+            const env =
+                opts.cleanEnv ? (opts.env as Record<string, string>)
+                : opts.env ? { ...process.env, ...opts.env }
+                : process.env
+            const tied =
+                opts.group
+                && SETPRIV
+                && Bun.which(cmd, {
+                    PATH: env.PATH ?? '',
+                    cwd: opts.cwd ?? process.cwd(),
+                })
+            const argv =
+                tied ?
+                    [SETPRIV, '--pdeathsig', 'KILL', '--', cmd, ...args]
+                :   [cmd, ...args]
             const spawn = () =>
-                Bun.spawn([cmd, ...args], {
+                Bun.spawn(argv, {
                     cwd: opts.cwd,
-                    env:
-                        opts.cleanEnv ? (opts.env as Record<string, string>)
-                        : opts.env ? { ...process.env, ...opts.env }
-                        : process.env,
+                    env,
                     stdin:
                         opts.input === undefined ? 'ignore'
                         : opts.closeInputOn ? 'pipe'

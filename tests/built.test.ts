@@ -79,7 +79,7 @@ test('a bare maintain prints help and exits 0; version prints the version', () =
         const version = run(home, ['version'])
         expect(version.stdout.toString().trim()).toMatch(/^\d+\.\d+\.\d+/)
         expect(run(home, ['mode', '--help']).stdout.toString()).toContain(
-            'Modes: report, propose, auto',
+            'Modes: propose, auto',
         )
     } finally {
         home.cleanup()
