@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import type { Ctx, ExecOptions } from '../core/ctx.ts'
 import { ownerFix } from '../core/policy.ts'
 import type { FixEnv } from './env.ts'
@@ -249,7 +249,11 @@ export function cloneCtx(
             const known = options.copyOf ?? opts.cwd
             const vault = vaultOf(known)
             const { binds, filter } = basics(env.home)
-            const flake = options.handling ? null : flakeOf(env.home, known)
+            let flake = options.handling ? null : flakeOf(env.home, known)
+            if (flake) {
+                const { flakeApps } = await ownerFix(env.ctx, env.configDir)
+                if (!flakeApps?.includes(basename(known))) flake = null
+            }
             return ctx.exec(
                 'bwrap',
                 bwrapArgv(way.cmd, way.args, {

@@ -1,5 +1,11 @@
 import { expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    symlinkSync,
+    writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fakeCtx, realCtx, type FakeCtx } from '../src/core/ctx.ts'
@@ -624,4 +630,35 @@ test('an invalid [security] table names the key', async () => {
     })
     await expect(secretFile.run(app, ctx)).rejects.toThrow(ConfigError)
     await expect(secretFile.run(app, ctx)).rejects.toThrow('security.allow')
+})
+
+test("vuln: the app's own list of ignored advisories follows its requirements", async () => {
+    const repo = makeRepo({
+        files: {
+            'api/requirements.txt': 'flask==1.0\n',
+            'api/osv-scanner.toml': '[[IgnoredVulns]]\nid = "TEST-1"\n',
+        },
+    })
+    const bin = mkdtempSync(join(tmpdir(), 'TEST-osv-'))
+    const seen = join(bin, 'seen')
+    writeFileSync(
+        join(bin, 'osv-scanner'),
+        `#!/bin/sh
+[ "$1" = --version ] && exit 0
+for last; do :; done
+cat "$(dirname "\${last#:}")/osv-scanner.toml" > ${seen}
+echo '{"results":[]}'
+`,
+        { mode: 0o755 },
+    )
+    const path = process.env.PATH
+    process.env.PATH = `${bin}:${path}`
+    try {
+        await vuln.run({ ...app, path: repo.path }, realCtx({ quiet: true }))
+        expect(readFileSync(seen, 'utf8')).toContain('TEST-1')
+    } finally {
+        process.env.PATH = path
+        repo.cleanup()
+        discard(bin)
+    }
 })

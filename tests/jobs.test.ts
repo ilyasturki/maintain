@@ -79,6 +79,7 @@ case "$m" in
   garbage) echo 'not json'; exit 1 ;;
   crash) echo boom >&2; exit 2 ;;
   write) echo x > intruder.txt; exit 0 ;;
+  head) git rev-parse --verify -q HEAD > /dev/null || exit 2; exit 0 ;;
   *) exit 0 ;;
 esac
 `,
@@ -357,6 +358,13 @@ test('a check that writes into the repository is broken, and the clone is put ba
     expect(
         existsSync(join(w.home.path, 'state/jobs', w.app.id, 'intruder.txt')),
     ).toBe(false)
+})
+
+test('a check can read the commit it runs on', async () => {
+    const w = await setup()
+    simpleCheck(w)
+    setMode(w, 'head')
+    expect((await run(w, 'simple')).status).toBe('green')
 })
 
 test('--dry-run prints the command and runs nothing', async () => {

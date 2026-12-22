@@ -13,7 +13,7 @@ import type { Ctx } from '../core/ctx.ts'
 import { discard } from '../core/discard.ts'
 import type { Proof } from '../core/attempts.ts'
 import type { App } from '../core/registry.ts'
-import type { FixEnv } from './env.ts'
+import { FixError, type FixEnv } from './env.ts'
 import { stillOf } from './git.ts'
 import { INSIDE_DIR, INSIDE_PORT, openOutside } from './outside.ts'
 import { appFolder, tail, usesBun } from './proof.ts'
@@ -109,7 +109,7 @@ async function copyInside(
     to: string,
 ): Promise<void> {
     mkdirSync(to, { recursive: true })
-    await cloneCtx(env, {
+    const copied = await cloneCtx(env, {
         network: false,
         sandbox: true,
         files: [from],
@@ -118,6 +118,10 @@ async function copyInside(
         timeoutMs: COPY_MS,
         group: true,
     })
+    if (copied.code !== 0)
+        throw new FixError(
+            `the app cannot be copied: ${copied.timedOut ? 'it took too long' : copied.stderr.trim().slice(0, 400)}`,
+        )
 }
 
 export async function look(

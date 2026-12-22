@@ -429,7 +429,11 @@ async function runLocked(
     ): Promise<AttemptResult> => {
         const goesOn = outcome === 'question' || outcome === 'parked'
         if (goesOn && how === 'agent') {
-            if (agentTouched) await saveWork(env, dir, base, finding.id)
+            if (agentTouched)
+                await saveWork(env, dir, base, finding.id).catch(
+                    (error: Error) =>
+                        ctx.log('warn', `the work was lost: ${error.message}`),
+                )
         } else forgetWork(env, finding.id)
         if (prepared && outcome !== 'merged' && outcome !== 'proposed')
             await discardBranch(env, dir, branch, base)

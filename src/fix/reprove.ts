@@ -2,6 +2,7 @@ import type { Attempt, Proof } from '../core/attempts.ts'
 import type { Finding } from '../core/finding.ts'
 import { loadConfigs, resolveFixLimits } from '../core/policy.ts'
 import type { App } from '../core/registry.ts'
+import { detachAt } from './clone.ts'
 import { FixError, type FixEnv } from './env.ts'
 import { computeDiff, scanClone } from './gates.ts'
 import { prepareFlake } from './flake.ts'
@@ -55,6 +56,7 @@ export async function reprove(
     const install = () =>
         installDependencies(installCtx, dir, timeout, app.stacks, still)
     try {
+        await detachAt(env, dir, base)
         await layTree(env, dir, base, 'all')
         await prepareFlake(env, app, dir, sandbox)
         const command = await detectProof(
@@ -83,6 +85,7 @@ export async function reprove(
         const before = await scanClone(ctx, detectors, app, still)
         const tree = await gitOut(env, dir, ['rev-parse', `${branch}^{tree}`])
         await checkTree(env, dir, base, tree)
+        await detachAt(env, dir, branch)
         await layTree(env, dir, tree, 'all')
         await install()
         const diff = await computeDiff(env, dir, base, tree)
@@ -150,6 +153,7 @@ export async function breaksWithout(
     const proofCtx = cloneCtx(env, { network: false, sandbox })
     const installCtx = cloneCtx(env, { network: true, sandbox })
     const check = async (ref: string): Promise<ProofRun | null> => {
+        await detachAt(env, dir, ref)
         await layTree(env, dir, ref, 'all')
         await prepareFlake(env, app, dir, sandbox)
         const command = await detectProof(

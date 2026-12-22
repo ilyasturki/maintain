@@ -90,6 +90,7 @@ sandboxed(
         )
         expect(planted.code).not.toBe(0)
         writeFileSync(join(w.env.configDir, 'config.toml'), '')
+        expect((await w.inApp(SHOW)).stdout).not.toContain('FOO=bar')
         await prepareFlake(w.env, w.app, w.dir, true)
         expect((await w.inApp(SHOW)).stdout).not.toContain('FOO=bar')
     },

@@ -10,7 +10,7 @@ import type { App } from '../core/registry.ts'
 import type { ReviewSettings } from '../core/settings.ts'
 import type { Severity } from '../core/types.ts'
 import { loadGlobalSettings } from '../daemon/global.ts'
-import { syncClone } from '../fix/clone.ts'
+import { detachAt, syncClone } from '../fix/clone.ts'
 import { isPaused } from '../fix/eligibility.ts'
 import type { FixEnv } from '../fix/env.ts'
 import { prepareFlake } from '../fix/flake.ts'
@@ -283,6 +283,7 @@ export async function runReview(
                         status: 'unchanged',
                     }
                 }
+                await detachAt(env, dir, head)
                 await layStill(env, dir, head)
             }
             const hunting = kind === 'bugs' && !dry

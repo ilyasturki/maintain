@@ -63,6 +63,8 @@ const OSV_ARGS = [
 const SCAN_COPY = `copy=$(mktemp -d) || exit 2
 trap 'find "$copy" -delete' EXIT
 cat > "$copy/${REQUIREMENTS}"
+if [ -n "$1" ]; then printf '%s' "$1" > "$copy/osv-scanner.toml"; fi
+shift
 osv-scanner "$@" -L ":$copy/${REQUIREMENTS}"`
 
 type OsvVuln = {
@@ -255,9 +257,12 @@ async function scanLockfiles(
         if (plain.includes(path)) continue
         const lines = await ownRequirements(ctx, app, path, tracked)
         if (lines.length === 0) continue
+        const ignored = await ctx.readFile(
+            join(app.path, dirOf(path), 'osv-scanner.toml'),
+        )
         const copy = await read(
             'sh',
-            ['-c', SCAN_COPY, 'sh', ...OSV_ARGS],
+            ['-c', SCAN_COPY, 'sh', ignored ?? '', ...OSV_ARGS],
             `${lines.join('\n')}\n`,
         )
         found.set(path, [...copy.values()].flat())

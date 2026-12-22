@@ -179,9 +179,26 @@ export async function syncClone(
                 ENDINGS.unreachable,
             )
         const online = `upstream/${app.defaultBranch}`
-        if (await commitOf(env, dir, online)) return { dir, baseRef: online }
+        if (await commitOf(env, dir, online)) {
+            await packHistory(env, dir)
+            return { dir, baseRef: online }
+        }
     }
+    await packHistory(env, dir)
     return { dir, baseRef: await withSaved(env, app, dir) }
+}
+
+// The vault has `gc.auto` off, so this is the only repack it ever gets.
+async function packHistory(env: FixEnv, dir: string): Promise<void> {
+    await git(env, dir, [
+        '-c',
+        'gc.auto=6700',
+        '-c',
+        'gc.autoDetach=false',
+        'gc',
+        '--auto',
+        '-q',
+    ])
 }
 
 export async function fetchFrom(
@@ -229,6 +246,19 @@ export async function push(
         '--',
         to,
         ...refs,
+    ])
+}
+
+export async function detachAt(
+    env: FixEnv,
+    dir: string,
+    ref: string,
+): Promise<void> {
+    await gitOut(env, dir, [
+        'update-ref',
+        '--no-deref',
+        'HEAD',
+        `${ref}^{commit}`,
     ])
 }
 

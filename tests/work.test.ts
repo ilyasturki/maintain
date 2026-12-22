@@ -156,6 +156,22 @@ test('a question keeps the work, and its answer resumes it', async () => {
     expect(w.repo.git('show', `${branch}:theme.css`)).toBe('half\ngreen')
 })
 
+test('a question is still asked when the work cannot be taken', async () => {
+    const { w, id, state } = await ask('Add a colour theme', [
+        ({ cwd }) => {
+            Bun.spawnSync(['git', 'init', '-q', 'inner'], { cwd })
+            write(cwd, 'inner/file', 'x\n')
+            return {
+                status: 'needs_human',
+                question: 'Which colour do you want?',
+                answers: ['Blue', 'Green'],
+            }
+        },
+    ])
+    expect((await attemptFix(w.env, id)).status).toBe('needs_you')
+    expect(state()).toBe('question')
+})
+
 test('work cut by a stop is found again at the next start', async () => {
     const stop = new AbortController()
     const { w, id, engine } = await ask('Add a page', [

@@ -15,7 +15,7 @@ import { parkAi } from '../core/allowance.ts'
 import type { App } from '../core/registry.ts'
 import { SEVERITIES, type Severity } from '../core/types.ts'
 import { loadGlobalSettings } from '../daemon/global.ts'
-import { syncClone } from '../fix/clone.ts'
+import { detachAt, syncClone } from '../fix/clone.ts'
 import { isPaused } from '../fix/eligibility.ts'
 import type { FixEnv } from '../fix/env.ts'
 import { layStill, layTree, takeTree } from '../fix/folder.ts'
@@ -302,6 +302,7 @@ async function prepare(
         '--verify',
         `${baseRef}^{commit}`,
     ])
+    await detachAt(env, dir, head)
     if (runs) await layTree(env, dir, head, 'all')
     else await layStill(env, dir, head)
     return { dir, still: stillOf(dir), head }

@@ -5,7 +5,7 @@ import type { Db } from '../core/db.ts'
 import { resolveMissing, upsertDetected } from '../core/finding.ts'
 import { getMeta, setMeta } from '../core/meta.ts'
 import { type App, listApps } from '../core/registry.ts'
-import { commitOf, syncClone } from './clone.ts'
+import { commitOf, detachAt, syncClone } from './clone.ts'
 import { isPaused } from './eligibility.ts'
 import type { FixEnv } from './env.ts'
 import { layTree } from './folder.ts'
@@ -77,6 +77,7 @@ async function checkStart(env: FixEnv, app: App): Promise<void> {
     const keep = (trouble: Trouble | null): void =>
         setMeta(env.db, stateKey(app.id), JSON.stringify({ at, key, trouble }))
     if (known?.key === key) return keep(known.trouble)
+    await detachAt(env, dir, sha)
     await layTree(env, dir, sha, 'all')
     const start = await startOf(env.ctx, stillOf(dir), app.stacks)
     let trouble: Trouble | null = null
