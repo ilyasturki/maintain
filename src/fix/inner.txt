@@ -1,0 +1,31 @@
+// Runs inside the sandbox, by the tool's own executable: its only way out is the socket next to it.
+import { spawn } from 'node:child_process'
+import { connect, createServer } from 'node:net'
+import { constants } from 'node:os'
+
+const [, , socket, port, cwd, cmd, ...args] = process.argv
+
+const server = createServer((inside) => {
+    const outside = connect(socket)
+    const close = () => {
+        inside.destroy()
+        outside.destroy()
+    }
+    inside.on('error', close).on('close', close)
+    outside.on('error', close).on('close', close)
+    inside.pipe(outside)
+    outside.pipe(inside)
+})
+
+server.listen(Number(port), '127.0.0.1', () => {
+    const env = { ...process.env }
+    delete env.BUN_BE_BUN
+    const child = spawn(cmd, args, { cwd, env, stdio: 'inherit' })
+    child.on('error', (error) => {
+        process.stderr.write(`cannot run ${cmd}: ${error.message}\n`)
+        process.exit(127)
+    })
+    child.on('exit', (code, signal) =>
+        process.exit(code ?? 128 + (constants.signals[signal] ?? 0)),
+    )
+})

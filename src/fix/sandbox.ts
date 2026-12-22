@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import type { Ctx, ExecOptions } from '../core/ctx.ts'
 import { allowsUnsandboxed } from '../core/policy.ts'
 import type { FixEnv } from './env.ts'
+import { OUTSIDE_ENV, outsideOf, throughOutside } from './outside.ts'
 
 const ENV_ALLOW = [
     'PATH',
@@ -31,14 +32,50 @@ const TOOLCHAIN_DIRS = [
     '.local/share/mise',
 ]
 
-const HIDDEN_SYSTEM_DIRS = [
-    '/run/user',
-    '/run/podman',
-    '/mnt',
-    '/media',
-    '/srv',
+const TOOLCHAINS = [
+    'node',
+    'npm',
+    'pnpm',
+    'yarn',
+    'bun',
+    'deno',
+    'go',
+    'cargo',
+    'python3',
+    'pip',
+    'uv',
+    'poetry',
+    'ruby',
+    'php',
+    'java',
+    'dotnet',
+    'nix',
 ]
-const HIDDEN_SOCKETS = ['/run/docker.sock', '/var/run/docker.sock']
+
+const HIDDEN_SYSTEM_DIRS = ['/run', '/mnt', '/media', '/srv']
+const NEEDED_IN_RUN = ['/run/current-system', '/run/opengl-driver']
+const NIX_SOCKET_DIR = '/nix/var/nix/daemon-socket'
+
+function signInDirs(source: Record<string, string | undefined>): string[] {
+    const home = source.HOME
+    return [
+        source.CLAUDE_CONFIG_DIR,
+        source.CODEX_HOME,
+        ...(home ?
+            [
+                '.claude',
+                '.codex',
+                '.config/claude',
+                '.config/gh',
+                '.ssh',
+                '.gnupg',
+            ].map((dir) => join(home, dir))
+        :   []),
+    ].filter((dir) => dir !== undefined)
+}
+
+const holds = (dir: string, inner: string): boolean =>
+    dir === inner || inner.startsWith(`${dir}/`)
 
 export function scratchDir(home: string, dir: string): string {
     if (dir === home || dir.startsWith(`${home}/`)) return `${dir}.scratch`
@@ -79,7 +116,6 @@ export function sandboxProbeArgv(): string[] {
     return bwrapArgv('/bin/sh', ['-c', 'true'], {
         cwd,
         scratch,
-        network: false,
         realHome: process.env.HOME,
         path: process.env.PATH,
     })
@@ -146,7 +182,14 @@ export function toolchainDirs(
     const under = (dir: string): boolean =>
         dir !== realHome && dir.startsWith(`${realHome}/`)
     const found = [
-        ...(path ?? '').split(':').filter((dir) => dir && under(dir)),
+        ...(path ?? '')
+            .split(':')
+            .filter(
+                (dir) =>
+                    dir
+                    && under(dir)
+                    && TOOLCHAINS.some((name) => exists(join(dir, name))),
+            ),
         ...TOOLCHAIN_DIRS.map((dir) => join(realHome, dir)),
     ]
     return [...new Set(found)].filter((dir) => exists(dir))
@@ -158,10 +201,12 @@ export function bwrapArgv(
     options: {
         cwd: string
         scratch: string
-        network: boolean
         realHome?: string
         maintainHome?: string
         path?: string
+        nix?: boolean
+        signIns?: readonly string[]
+        binds?: readonly string[]
         exists?: (path: string) => boolean
         resolve?: (path: string) => string
     },
@@ -169,16 +214,22 @@ export function bwrapArgv(
     const exists = options.exists ?? existsSync
     const resolveLink =
         options.resolve ?? ((path: string) => realpathSync(path))
+    const signIns = options.signIns ?? []
     const hide = [
         ...(options.realHome ? [options.realHome] : []),
         ...(options.maintainHome ? [options.maintainHome] : []),
         ...HIDDEN_SYSTEM_DIRS.filter((dir) => exists(dir)),
+        ...(options.nix || !exists(NIX_SOCKET_DIR) ? [] : [NIX_SOCKET_DIR]),
+        ...signIns.filter(
+            (dir) =>
+                exists(dir)
+                && !(options.realHome && holds(options.realHome, dir)),
+        ),
     ]
-    const sockets = HIDDEN_SOCKETS.filter((file) => exists(file))
-    const tools =
+    const tools = (
         options.realHome ?
             toolchainDirs(options.realHome, options.path, exists)
-        :   []
+        :   []).filter((dir) => !signIns.some((inner) => holds(dir, inner)))
     const tmpTools = (options.path ?? '')
         .split(':')
         .filter((dir) => dir.startsWith('/tmp/') && exists(dir))
@@ -187,7 +238,7 @@ export function bwrapArgv(
         '--new-session',
         '--unshare-pid',
         '--unshare-ipc',
-        ...(options.network ? [] : ['--unshare-net']),
+        '--unshare-net',
         '--ro-bind',
         '/',
         '/',
@@ -198,7 +249,7 @@ export function bwrapArgv(
         '--tmpfs',
         '/tmp',
         ...hide.flatMap((dir) => ['--tmpfs', dir]),
-        ...sockets.flatMap((file) => ['--ro-bind', '/dev/null', file]),
+        ...NEEDED_IN_RUN.flatMap((dir) => ['--ro-bind-try', dir, dir]),
         ...tmpTools.flatMap((dir) => ['--ro-bind', dir, dir]),
         ...tools.flatMap((dir) => ['--ro-bind', resolveLink(dir), dir]),
         '--bind',
@@ -210,8 +261,9 @@ export function bwrapArgv(
         '--bind',
         options.scratch,
         options.scratch,
+        ...(options.binds ?? []),
         '--chdir',
-        options.cwd,
+        options.binds ? '/tmp' : options.cwd,
         '--',
         cmd,
         ...args,
@@ -220,12 +272,17 @@ export function bwrapArgv(
 
 export function cloneCtx(
     env: FixEnv,
-    options: { network: boolean; sandbox: boolean; scratch?: string },
+    options: {
+        network: boolean
+        sandbox: boolean
+        scratch?: string
+        nix?: boolean
+    },
 ): Ctx {
     const { ctx } = env
     return {
         ...ctx,
-        exec(cmd, args, given: ExecOptions = {}) {
+        async exec(cmd, args, given: ExecOptions = {}) {
             const opts = env.signal ? { signal: env.signal, ...given } : given
             const scratch =
                 options.scratch
@@ -244,15 +301,27 @@ export function cloneCtx(
             if (home && clean.PATH !== undefined)
                 clean.PATH = sandboxPath(home, clean.PATH) ?? clean.PATH
             mkdirSync(scratch as string, { recursive: true })
+            const way =
+                options.network ?
+                    throughOutside(
+                        (await outsideOf(ctx)).dir,
+                        opts.cwd,
+                        cmd,
+                        args,
+                    )
+                :   { binds: undefined, cmd, args }
+            if (options.network) Object.assign(clean, OUTSIDE_ENV)
             return ctx.exec(
                 'bwrap',
-                bwrapArgv(cmd, args, {
+                bwrapArgv(way.cmd, way.args, {
                     cwd: opts.cwd,
                     scratch: scratch as string,
-                    network: options.network,
-                    realHome: process.env.HOME,
+                    realHome: home,
                     maintainHome: env.home,
                     path: clean.PATH,
+                    signIns: signInDirs(process.env),
+                    nix: options.nix ?? existsSync(join(opts.cwd, 'flake.nix')),
+                    ...(way.binds ? { binds: way.binds } : {}),
                 }),
                 { ...opts, env: clean, cleanEnv: true },
             )

@@ -308,29 +308,34 @@ test('a second attempt reuses the open pull request of its branch and updates it
 test('the sandbox hides the home and the tool data, drops the network unless asked, and keeps only the clone writable', () => {
     const present = new Set([
         '/home/me/.bun/bin',
+        '/home/me/.bun/bin/bun',
+        '/home/me/my-scripts',
         '/home/me/.rustup',
         '/clone/.git',
-        '/run/user',
+        '/run',
+        '/nix/var/nix/daemon-socket',
     ])
     const options = {
         cwd: '/clone',
         scratch: '/clone.scratch',
         realHome: '/home/me',
         maintainHome: '/home/me/.local/state/maintain',
-        path: '/usr/bin:/home/me/.bun/bin:/home/me/.cache/other',
+        path: '/usr/bin:/home/me/.bun/bin:/home/me/.cache/other:/home/me/my-scripts',
         exists: (path: string) => present.has(path),
         resolve: (path: string) => path,
     }
-    const offline = bwrapArgv('sh', ['-c', 'x'], { ...options, network: false })
+    const offline = bwrapArgv('sh', ['-c', 'x'], options)
     const text = offline.join(' ')
     expect(offline).toContain('--unshare-net')
     expect(text).toContain(
         '--tmpfs /home/me --tmpfs /home/me/.local/state/maintain',
     )
-    expect(text).toContain('--tmpfs /run/user')
+    expect(text).toContain('--tmpfs /run ')
+    expect(text).toContain('--tmpfs /nix/var/nix/daemon-socket')
     expect(text).toContain('--ro-bind /home/me/.bun/bin /home/me/.bun/bin')
     expect(text).toContain('--ro-bind /home/me/.rustup /home/me/.rustup')
     expect(text).not.toContain('.cache/other')
+    expect(text).not.toContain('my-scripts')
     expect(text).toContain('--ro-bind / /')
     expect(text).toContain('--bind /clone /clone')
     expect(text).toContain('--ro-bind /clone/.git /clone/.git')
@@ -338,26 +343,24 @@ test('the sandbox hides the home and the tool data, drops the network unless ask
         text.indexOf('--bind /clone /clone'),
     )
     expect(offline.slice(-4)).toEqual(['--', 'sh', '-c', 'x'])
-    const withSockets = bwrapArgv('sh', [], {
+    const nix = bwrapArgv('sh', [], { ...options, nix: true }).join(' ')
+    expect(nix).not.toContain('daemon-socket')
+    const signedIn = bwrapArgv('sh', [], {
         ...options,
-        network: false,
-        exists: (path: string) =>
-            path === '/run/docker.sock' || path === '/run/podman',
+        path: '/home/me/.claude/bin:/home/me/.bun/bin',
+        signIns: ['/home/me/.bun/bin/auth', '/opt/sign-in'],
+        exists: (path: string) => path === '/opt/sign-in' || present.has(path),
     }).join(' ')
-    expect(withSockets).toContain('--ro-bind /dev/null /run/docker.sock')
-    expect(withSockets).toContain('--tmpfs /run/podman')
+    expect(signedIn).toContain('--tmpfs /opt/sign-in')
+    expect(signedIn).not.toContain('--ro-bind /home/me/.bun/bin')
     const inTmp = bwrapArgv('sh', [], {
         ...options,
-        network: false,
         path: '/tmp/bin:/usr/bin',
         exists: (path: string) => path === '/tmp/bin' || present.has(path),
     }).join(' ')
     expect(inTmp).toContain('--ro-bind /tmp/bin /tmp/bin')
     expect(inTmp.indexOf('--tmpfs /tmp')).toBeLessThan(
         inTmp.indexOf('--ro-bind /tmp/bin'),
-    )
-    expect(bwrapArgv('sh', [], { ...options, network: true })).not.toContain(
-        '--unshare-net',
     )
 })
 
