@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { BRAND } from '../../src/core/brand.ts'
     import { confirmation } from './lib/confirm.svelte.ts'
     import './tokens.css'
     import Confirm from './lib/components/Confirm.svelte'
@@ -19,7 +20,7 @@
     const count = $derived(store.inbox?.count ?? 0)
 
     $effect(() => {
-        document.title = count > 0 ? `(${count}) maintain` : 'maintain'
+        document.title = count > 0 ? `(${count}) ${BRAND}` : BRAND
     })
 
     $effect(() => {

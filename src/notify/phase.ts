@@ -1,3 +1,4 @@
+import { BRAND } from '../core/brand.ts'
 import type { Ctx } from '../core/ctx.ts'
 import type { Db } from '../core/db.ts'
 import { getMeta, setMeta } from '../core/meta.ts'
@@ -74,7 +75,7 @@ export function queueDigest(
         const apps = listApps(db).length
         const message: Message = {
             kind: 'heartbeat',
-            title: 'maintain is alive',
+            title: `${BRAND} is alive`,
             body: `Watching ${apps} app${apps === 1 ? '' : 's'}. Nothing needs you.`,
             link: settings.baseUrl ? `${settings.baseUrl}/` : null,
             priority: 'min',

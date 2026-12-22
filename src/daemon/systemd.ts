@@ -1,3 +1,4 @@
+import { BRAND } from '../core/brand.ts'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -17,7 +18,7 @@ export function unitText(options: UnitOptions): string {
         .map(([key, value]) => `Environment=${quote(`${key}=${value}`)}\n`)
         .join('')
     return `[Unit]
-Description=maintain: keeps your apps maintained
+Description=${BRAND}: keeps your apps maintained
 After=network-online.target
 
 [Service]

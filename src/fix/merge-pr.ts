@@ -1,3 +1,4 @@
+import { BRAND } from '../core/brand.ts'
 import {
     type Assessment,
     allowedBy,
@@ -26,8 +27,8 @@ export function evidenceOf(finding: Finding): Evidence {
 
 export function commentFor(a: Assessment, app: App): string {
     if (a.replacedBy)
-        return `Closed by maintain: #${a.replacedBy} replaces this pull request, it updates the same packages.`
-    return `Closed by maintain: ${a.missingFile} no longer exists on ${app.defaultBranch}, so there is nothing left to update.`
+        return `Closed by ${BRAND}: #${a.replacedBy} replaces this pull request, it updates the same packages.`
+    return `Closed by ${BRAND}: ${a.missingFile} no longer exists on ${app.defaultBranch}, so there is nothing left to update.`
 }
 
 export function auditLine(a: Assessment, verb: 'merged' | 'closed'): string {

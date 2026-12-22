@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { BRAND } from '../../../../src/core/brand.ts'
     import { router } from '../router.svelte.ts'
     import { store } from '../store.svelte.ts'
     import { timeOf } from '../words.ts'
@@ -19,7 +20,7 @@
 </script>
 
 <header class="top">
-    <a class="mark mono" href="#/"><i></i>maintain</a>
+    <a class="mark mono" href="#/"><i></i>{BRAND}</a>
     <nav aria-label="Main">
         {#each links as link (link.name)}
             <a

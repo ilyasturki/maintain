@@ -1,3 +1,4 @@
+import { BRAND } from '../core/brand.ts'
 import type { Db } from '../core/db.ts'
 import { type Finding, getFinding } from '../core/finding.ts'
 import {
@@ -322,7 +323,7 @@ export function buildDigest(db: Db, options: DigestOptions): Digest | null {
         counts,
         message: {
             kind: 'digest',
-            title: `maintain: ${parts.join(', ')}`,
+            title: `${BRAND}: ${parts.join(', ')}`,
             body: lines.join('\n'),
             link: options.baseUrl ? `${options.baseUrl}/` : null,
             priority: 'default',
