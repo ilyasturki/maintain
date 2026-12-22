@@ -10,12 +10,16 @@ export class Refused extends Error {
 
 export class Unreachable extends Error {}
 
-async function send<T>(path: string, init?: RequestInit): Promise<T> {
+async function send<T>(
+    path: string,
+    init?: RequestInit,
+    seconds = 20,
+): Promise<T> {
     let response: Response
     try {
         response = await fetch(path, {
             ...init,
-            signal: AbortSignal.timeout(20_000),
+            signal: AbortSignal.timeout(seconds * 1000),
         })
     } catch {
         throw new Unreachable('No answer. Nothing was changed')
@@ -28,7 +32,8 @@ async function send<T>(path: string, init?: RequestInit): Promise<T> {
     return body
 }
 
-export const get = <T>(path: string): Promise<T> => send<T>(path)
+export const get = <T>(path: string, seconds?: number): Promise<T> =>
+    send<T>(path, undefined, seconds)
 
 type Fill<P extends string> =
     P extends `${infer A}:id${infer B}` ? `${A}${string}${B}` : P

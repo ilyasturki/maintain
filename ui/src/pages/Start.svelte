@@ -22,6 +22,7 @@
         plan: 'The plan',
     }
     const KEPT = 'start'
+    const PLAN_SECONDS = 120
     type Picked = {
         path: string
         name: string
@@ -76,15 +77,35 @@
     })
 
     let plan = $state.raw<Plan | null>(null)
-    const planning = new Action()
+    let planError = $state('')
+    let slow = $state(false)
     $effect(() => {
         const { path, focus } = picked
         if (step !== 'plan' || !path || !focus) return
         plan = null
-        void planning.run(async () => {
-            const query = new URLSearchParams({ dir: path, path, focus })
-            plan = (await get<Setup>(`/api/setup?${query}`)).plan
-        })
+        planError = ''
+        slow = false
+        let left = false
+        const timer = setTimeout(() => (slow = true), 300)
+        const query = new URLSearchParams({ dir: path, path, focus })
+        const look = async (): Promise<void> => {
+            try {
+                const setup = await get<Setup>(
+                    `/api/setup?${query}`,
+                    PLAN_SECONDS,
+                )
+                if (!left) plan = setup.plan
+            } catch (error) {
+                if (!left) planError = (error as Error).message
+            } finally {
+                clearTimeout(timer)
+            }
+        }
+        void look()
+        return () => {
+            left = true
+            clearTimeout(timer)
+        }
     })
 
     const nameIn = (path: string): string =>
@@ -94,12 +115,12 @@
         const path = folder.trim()
         if (!path) return
         void search.run(async () => {
-            const query = new URLSearchParams({
-                dir: path,
-                path,
-                focus: 'maintain',
-            })
-            await get<Setup>(`/api/setup?${query}`)
+            const query = new URLSearchParams({ dir: path })
+            const { apps } = await get<Setup>(`/api/setup?${query}`)
+            if (!apps.some((app) => app.path === path.replace(/\/+$/, ''))) {
+                query.set('path', path)
+                await get<Setup>(`/api/setup?${query}`, PLAN_SECONDS)
+            }
             picked = { ...picked, path, name: nameIn(path), url: '' }
             go('#/start/job')
         })
@@ -310,20 +331,27 @@
                     Once you press Start, this happens on {picked.name}, in this
                     order:
                 </p>
-                <ol class="plan">
-                    {#each plan?.sentences ?? [] as { sentence } (sentence)}
-                        <li>{sentence}</li>
-                    {/each}
-                </ol>
-                {#if planning.error}
-                    <p class="wrong lead" role="alert">
-                        {stop(planning.error)}
-                    </p>
-                {/if}
+                <div class="plan">
+                    {#if planError}
+                        <p class="wrong" role="alert">{stop(planError)}</p>
+                    {:else if !plan && slow}
+                        <p class="q" role="status">
+                            Looking at {picked.name} to write this list. It can take
+                            a minute.
+                        </p>
+                    {/if}
+                    <ol>
+                        {#each plan?.sentences ?? [] as { sentence } (sentence)}
+                            <li>{sentence}</li>
+                        {/each}
+                    </ol>
+                </div>
                 <p class="small q note">
                     Nothing goes online without your yes.
                     {ai.connected ?
-                        `${engine} stops by itself at ${ai.stopAtPercent}% of your week.`
+                        plan?.share ?
+                            `${engine} spends at most ${plan.share}% of your week on it.`
+                        :   `${engine} stops by itself at ${ai.stopAtPercent}% of your week.`
                     :   `${engine} is not connected yet, so only what needs no AI is done.`}
                 </p>
                 <button
@@ -424,9 +452,11 @@
         margin-top: 12px;
     }
     .plan {
-        list-style: none;
         margin: 20px 0;
-        min-height: 10rem;
+        min-height: 15.5rem;
+    }
+    .plan ol {
+        list-style: none;
     }
     .plan li {
         padding: 13px 0;

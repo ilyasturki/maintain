@@ -326,7 +326,7 @@ function serveUi(uiDir: string | null, pathname: string): Response {
     })
 }
 
-const LONG = /\/(live|add|start|export)$/
+const LONG = /\/(live|setup|add|start|export)$/
 
 export function startServer(options: ServerOptions): Bun.Server<undefined> {
     requireTokenFor(options.host, options.token ?? null)
@@ -400,7 +400,7 @@ export function startServer(options: ServerOptions): Bun.Server<undefined> {
         port: options.port,
         hostname: options.host,
         async fetch(request, server) {
-            // Live feeds stay open, and copying an app can take minutes.
+            // Live feeds stay open, and copying or reading an app can take minutes.
             if (LONG.test(new URL(request.url).pathname))
                 server.timeout(request, 0)
             return secured(await handle(request))

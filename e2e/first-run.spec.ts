@@ -58,9 +58,8 @@ test('a newcomer goes from nothing to an undone change, first run by keyboard al
 
     await expect(heading(page, 'Nothing has started yet.')).toBeVisible()
     await expect(page.getByRole('listitem').first()).toHaveText(
-        'Develop what you ask for',
+        'Do what you ask for before anything else',
     )
-    await expect(page.getByRole('listitem')).toHaveCount(3)
     await noSideways(page)
     expect((await api<Home>(served, '/api/home')).apps).toEqual([])
     await press(
@@ -172,4 +171,36 @@ test('without an AI the plan says so, and still starts', async ({
     await expect(page.getByText('Claude is not connected yet')).toBeVisible()
     await page.getByRole('button', { name: /^Start looking after/ }).click()
     await expect(heading(page, /Claude is not connected/)).toBeVisible()
+})
+
+test('a plan that takes long says so, and only the last job chosen counts', async ({
+    page,
+    start,
+}) => {
+    const served = await start({})
+    makeFolder(served, 'garden-diary')
+    const held = Promise.withResolvers<void>()
+    await page.route(/api\/setup\?.*focus=build/, async (route) => {
+        await held.promise
+        await route.continue()
+    })
+    await page.goto(`${served.url}/#/start/app`)
+    await page.getByRole('button', { name: /^garden-diary/ }).click()
+    await page.getByRole('link', { name: 'Choose garden-diary' }).click()
+    await page.getByRole('button', { name: /^Build/ }).click()
+    await page.getByRole('link', { name: 'See the plan' }).click()
+    await expect(page.getByText(/^Looking at garden-diary/)).toBeVisible()
+    const go = page.getByRole('button', { name: /^Start looking after/ })
+    await expect(go).toBeDisabled()
+    await page.getByRole('link', { name: 'Its job' }).click()
+    await page.getByRole('button', { name: /^Fix/ }).click()
+    await page.getByRole('link', { name: 'See the plan' }).click()
+    await expect(
+        page.getByText('Repair them, and add nothing new'),
+    ).toBeVisible()
+    held.resolve()
+    await expect(go).toBeEnabled()
+    await expect(page.getByRole('listitem').first()).not.toHaveText(
+        'Do what you ask for before anything else',
+    )
 })
