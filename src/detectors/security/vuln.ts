@@ -698,6 +698,14 @@ export function closedNames(before: Json, after: Json): string[] {
     return namesIn(before).filter((name) => !left.has(name))
 }
 
+const MANIFESTS = new Set([
+    'package.json',
+    'Cargo.toml',
+    'pyproject.toml',
+    'requirements.txt',
+    'go.mod',
+])
+
 export const vuln: Detector = {
     id: 'security/vuln',
     watcher: 'security',
@@ -712,7 +720,12 @@ export const vuln: Detector = {
                 && !path.split('/').includes('node_modules')
                 && !isAllowed(path, config.allow),
         )
-        if (lockfiles.length === 0) return []
+        if (lockfiles.length === 0) {
+            // So that a computer with no scanner is said even before there is a lockfile.
+            if (tracked.some((path) => MANIFESTS.has(basename(path))))
+                await run(ctx, 'osv-scanner', ['--version'], app.path)
+            return []
+        }
 
         const scanned = await run(
             ctx,

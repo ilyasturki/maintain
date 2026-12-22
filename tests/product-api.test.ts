@@ -624,6 +624,28 @@ test('the plan does not clear an app it could not check', async () => {
     expect(said(plan!)[0]).toContain('could not be done')
 })
 
+test('with no scanner the plan and the app say what to install', async () => {
+    const unscanned: Detector = {
+        ...reports('security', []),
+        id: 'security/vuln',
+        run: async () => {
+            throw new Error('osv-scanner is not installed')
+        },
+    }
+    const s = setup([], { focus: null, detectors: [unscanned] })
+    const app = makeRepo({
+        parent: s.home.path,
+        name: 'TEST-menu',
+        files: { 'index.js': '1\n' },
+    })
+    const query = new URLSearchParams({ path: app.path, dir: app.path })
+    const { plan } = await s.get<Setup>(`/setup?${query}`)
+    expect(said(plan!)[0]).toBe(
+        'Security holes cannot be checked: install osv-scanner on this computer',
+    )
+    expect(said(plan!).join()).not.toContain('could not be done')
+})
+
 async function readEvents(
     response: Response,
     count: number,

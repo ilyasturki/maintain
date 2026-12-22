@@ -4,6 +4,7 @@ import { basename, isAbsolute } from 'node:path'
 import { UsageError, UserError } from '../core/errors.ts'
 import { appShare } from '../core/allowance.ts'
 import { type Db, openDb } from '../core/db.ts'
+import { NO_SCANNER, noScanner } from './sentences.ts'
 import type { Finding } from '../core/finding.ts'
 import { type Lane, laneOf } from '../core/focus.ts'
 import { addCopy, guessAddress, isAddress } from '../core/copies.ts'
@@ -66,6 +67,7 @@ type Seen = {
     yours: number
     noChecks: boolean
     securityChecked: boolean
+    unscanned: boolean
 }
 
 // A folder nobody looked at yet is scanned into a database that is thrown away.
@@ -123,7 +125,13 @@ function seenIn(db: Db, appId: string): Seen {
                 AND id IN (SELECT MAX(id) FROM runs WHERE app_id = ? GROUP BY detector)`,
         )
         .get(appId)
-    return { lanes, yours, noChecks, securityChecked: !unchecked }
+    return {
+        lanes,
+        yours,
+        noChecks,
+        securityChecked: !unchecked,
+        unscanned: noScanner(db, appId),
+    }
 }
 
 const many = (n: number, one: string, more: string): string =>
@@ -136,7 +144,7 @@ const say = (kind: PlanSentence['kind'], sentence: string): PlanSentence => ({
 
 function sentencesFor(
     focus: Focus,
-    { lanes, yours, noChecks, securityChecked }: Seen,
+    { lanes, yours, noChecks, securityChecked, unscanned }: Seen,
     hasBlocks: boolean,
 ): PlanSentence[] {
     const holes = lanes.security?.length ?? 0
@@ -157,6 +165,7 @@ function sentencesFor(
         !noChecks ? [fixing]
         : broken ? [fixing, checks]
         : [checks]
+    const toInstall = unscanned ? [say('look', NO_SCANNER)] : []
     const asked = say('new', 'Do what you ask for before anything else')
     const needsYou =
         yours ?
@@ -170,6 +179,7 @@ function sentencesFor(
     if (focus === 'fix')
         return [
             ...repairs,
+            ...toInstall,
             say(
                 'look',
                 'Read the app and look for up to 5 bugs, the ones its users would feel first',
@@ -192,18 +202,25 @@ function sentencesFor(
                 'look',
                 'Read the app and suggest up to 3 small ideas, starting none without your yes',
             ),
+            ...toInstall,
             ...(holes ? [close] : []),
             ...repairs,
             ...needsYou,
         ]
-    return [
-        holes ? close
+    const watched =
+        holes ? [close]
+        : unscanned ? []
         : securityChecked ?
-            say('look', 'Watch for security holes: none found today')
-        :   say(
-                'look',
-                'Check for security holes, which could not be done just now',
-            ),
+            [say('look', 'Watch for security holes: none found today')]
+        :   [
+                say(
+                    'look',
+                    'Check for security holes, which could not be done just now',
+                ),
+            ]
+    return [
+        ...toInstall,
+        ...watched,
         ...repairs,
         ...(updates.length === 1 ? [say('update', updates[0] as string)]
         : updates.length > 1 ?

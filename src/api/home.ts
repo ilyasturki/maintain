@@ -43,7 +43,7 @@ import type {
     StoppedBecause,
 } from './product.ts'
 import type { QueryEnv } from './queries.ts'
-import { purposeWords, whatOf } from './sentences.ts'
+import { NO_SCANNER, noScanner, purposeWords, whatOf } from './sentences.ts'
 import { settingsOf } from '../fix/settings.ts'
 import { startState } from '../fix/starts.ts'
 import { notStarting } from '../fix/trouble.ts'
@@ -347,6 +347,7 @@ function restingLine(env: QueryEnv, outlook: Outlook, app: App): string {
         return getMeta(env.db, SCANS_WAITING_KEY) ?
                 'Not looked at yet: this computer is busy'
             :   'Not looked at yet, the first look is coming'
+    if (noScanner(env.db, app.id)) return NO_SCANNER
     const found = env.db
         .query(
             "SELECT 1 FROM findings WHERE app_id = ? AND state = 'open' AND hold = 0 LIMIT 1",

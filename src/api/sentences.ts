@@ -1,5 +1,6 @@
 import type { Attempt, Proof } from '../core/attempts.ts'
 import type { ChangeRow } from '../core/changes.ts'
+import type { Db } from '../core/db.ts'
 import type { Finding } from '../core/finding.ts'
 import { type Lane, laneOf } from '../core/focus.ts'
 import type { ChangeState, Outcome } from '../core/types.ts'
@@ -71,6 +72,17 @@ export function whyOf(
             said
         :   WHY[laneOf(finding)]
 }
+
+export const NO_SCANNER =
+    'Security holes cannot be checked: install osv-scanner on this computer'
+
+export const noScanner = (db: Db, appId: string): boolean =>
+    db
+        .query<{ error: string | null }, [string]>(
+            `SELECT error FROM runs WHERE app_id = ? AND detector = 'security/vuln'
+             ORDER BY id DESC LIMIT 1`,
+        )
+        .get(appId)?.error === 'osv-scanner is not installed'
 
 const OUTCOME: Record<Outcome, string | null> = {
     failed_gate: 'It did not work, so nothing was changed.',
