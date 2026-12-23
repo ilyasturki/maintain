@@ -11,12 +11,7 @@ import {
 } from './finding.ts'
 import { safeGit } from './git.ts'
 import { keepInside } from './inside.ts'
-import {
-    adopt,
-    refreshApp,
-    savedOnly,
-    repairsBehind,
-} from './online.ts'
+import { adopt, refreshApp, savedOnly, repairsBehind } from './online.ts'
 import { type App, listApps, ownFolder } from './registry.ts'
 import { FIXES, SEVERITIES, type Watcher } from './types.ts'
 

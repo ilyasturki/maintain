@@ -123,9 +123,7 @@ const justRead = (db: Db, ctx: Ctx, appId: string): boolean => {
 
 export const isBeingCopied = (db: Db, ctx: Ctx, appId: string): boolean => {
     const since = onlineState(db, appId)?.copyingSince
-    return Boolean(
-        since && ctx.now().getTime() - Date.parse(since) < COPY_MS,
-    )
+    return Boolean(since && ctx.now().getTime() - Date.parse(since) < COPY_MS)
 }
 
 async function addressOf(ctx: Ctx, folder: string): Promise<string | null> {

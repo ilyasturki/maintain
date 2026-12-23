@@ -27,7 +27,9 @@
     {#if change.failure}
         <p class="small q">
             {stop(change.failure.sentence)}
-            {change.failure.retryAt || change.canUndo ? change.failure.next : ''}
+            {change.failure.retryAt || change.canUndo ?
+                change.failure.next
+            :   ''}
         </p>
     {:else if ENDED[change.state]}
         <p class="small q">{ENDED[change.state]}.</p>
