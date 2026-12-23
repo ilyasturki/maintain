@@ -263,7 +263,7 @@ async function runDetector(
     return summary
 }
 
-function knownFor(db: Db, app: App): Known {
+export function knownFor(db: Db, app: App): Known {
     const covered = new Map<string, string>()
     const rows = db
         .query<{ subject: string; evidence: string }, [string]>(

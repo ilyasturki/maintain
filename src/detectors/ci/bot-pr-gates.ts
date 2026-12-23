@@ -22,6 +22,7 @@ import {
     baseName,
     compare,
     diffVersions,
+    wentBack,
     isDependencyFile,
     readVersions,
     worst,
@@ -188,9 +189,14 @@ async function readChanges(
     files: PullFile[],
     baseSha: string,
     headSha: string,
-): Promise<{ packages: PackageChange[]; unreadable: string[] }> {
+): Promise<{
+    packages: PackageChange[]
+    unreadable: string[]
+    back: ReturnType<typeof wentBack>
+}> {
     const packages: PackageChange[] = []
     const unreadable: string[] = []
+    const back: ReturnType<typeof wentBack> = []
     for (const file of files) {
         const name = baseName(file.filename)
         if (name.endsWith('.nix')) continue
@@ -223,6 +229,7 @@ async function readChanges(
             unreadable.push(file.filename)
             continue
         }
+        back.push(...wentBack(left, right))
         const isManifest =
             /^(package\.json|Cargo\.toml|go\.mod|pyproject\.toml)$/.test(name)
         for (const change of diffVersions(left, right, isManifest))
@@ -234,7 +241,7 @@ async function readChanges(
         if (!known || change.class === 'major' || known.class === 'patch')
             seen.set(change.name, change)
     }
-    return { packages: [...seen.values()], unreadable }
+    return { packages: [...seen.values()], unreadable, back }
 }
 
 const PAGE = 100
@@ -323,6 +330,12 @@ export async function assessPull(
         : risky ?
             `major update of ${risky.name}${risky.from && risky.to ? ` (${risky.from} to ${risky.to})` : ' (added or removed)'}`
         :   'no version change could be read from the files',
+    )
+    gate(
+        'nothing goes back to an older version',
+        read.back.length === 0,
+        'no package goes back',
+        `it takes ${read.back[0]?.name} back from ${read.back[0]?.from} to ${read.back[0]?.to}`,
     )
     gate(
         'every check is green',

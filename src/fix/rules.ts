@@ -1,9 +1,11 @@
 import type { Proof } from '../core/attempts.ts'
 import {
     type PackageChange,
+    type Versions,
     diffVersions,
     isDependencyFile,
     readVersions,
+    wentBack,
 } from '../detectors/ci/bot-pr-versions.ts'
 import type { FixEnv } from './env.ts'
 import type { Diff } from './gates.ts'
@@ -143,7 +145,43 @@ export async function movedPackages(
     base: string,
     diff: Pick<Diff, 'changes' | 'tree'>,
 ): Promise<PackageChange[]> {
-    const moved: PackageChange[] = []
+    return (await versionsOf(env, dir, base, diff)).flatMap(([before, after]) =>
+        diffVersions(before, after, false),
+    )
+}
+
+// An update never takes a building block back: only an undo may.
+export async function gateOlder(
+    env: FixEnv,
+    dir: string,
+    base: string,
+    diff: Pick<Diff, 'changes' | 'tree'>,
+): Promise<Proof> {
+    const back = (await versionsOf(env, dir, base, diff)).flatMap(
+        ([before, after]) => wentBack(before, after),
+    )
+    return {
+        name: 'gate:older',
+        ok: back.length === 0,
+        detail:
+            back.length === 0 ?
+                'no package goes back to an older version'
+            :   back
+                    .map(
+                        ({ name, from, to }) => `${name} from ${from} to ${to}`,
+                    )
+                    .join(', '),
+        durationMs: 0,
+    }
+}
+
+async function versionsOf(
+    env: FixEnv,
+    dir: string,
+    base: string,
+    diff: Pick<Diff, 'changes' | 'tree'>,
+): Promise<[before: Versions, after: Versions][]> {
+    const found: [Versions, Versions][] = []
     for (const { path } of diff.changes) {
         if (!isDependencyFile(path)) continue
         const at = async (ref: string) => {
@@ -151,9 +189,9 @@ export async function movedPackages(
             return shown.code === 0 ? readVersions(path, shown.stdout) : null
         }
         const [before, after] = [await at(base), await at(diff.tree)]
-        if (before && after) moved.push(...diffVersions(before, after, false))
+        if (before && after) found.push([before, after])
     }
-    return moved
+    return found
 }
 
 export const RULE_GATE = 'gate:rules'

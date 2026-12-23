@@ -9,7 +9,7 @@ export type PackageChange = {
     class: UpdateClass
 }
 
-type Versions = Map<string, string[]>
+export type Versions = Map<string, string[]>
 
 const SEMVER = /(\d+)\.(\d+)(?:\.(\d+))?/
 
@@ -312,6 +312,28 @@ export function diffVersions(
         out.push(change)
     }
     return out.toSorted((a, b) => a.name.localeCompare(b.name))
+}
+
+const ONE_VERSION = /^[\^~=v]*\d[\w.+-]*$/
+
+// What an app had in one version and would now have in an older one.
+export function wentBack(
+    before: Versions,
+    after: Versions,
+): { name: string; from: string; to: string }[] {
+    return [...before].flatMap(([name, [from, ...others]]) => {
+        const now = after.get(name) ?? []
+        if (
+            from === undefined
+            || others.length > 0
+            || now.length === 0
+            || name.startsWith('flake input ')
+            || ![from, ...now].every((version) => ONE_VERSION.test(version))
+        )
+            return []
+        const to = top(now)
+        return compare(to, from) < 0 ? [{ name, from, to }] : []
+    })
 }
 
 export function worst(changes: PackageChange[]): UpdateClass | null {

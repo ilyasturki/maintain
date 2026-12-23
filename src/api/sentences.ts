@@ -214,6 +214,7 @@ const STOPPED_BY: Record<string, string> = {
     agent: 'The AI finished the work',
     publish: 'The change could be sent',
     'pr-checks': 'The checks where its code lives pass',
+    'gate:older': 'No building block goes back to an older version',
     'gate:paths': 'Only the files it may touch were changed',
     'gate:tests-kept': "None of the app's checks was removed",
     'gate:test-integrity': "None of the app's checks was weakened",

@@ -22,12 +22,14 @@ import {
 } from './gates.ts'
 import { type ProofCommand, type ProofRun, tail, worsened } from './proof.ts'
 import type { LockfileCheck } from './reinstall.ts'
+import { gateOlder } from './rules.ts'
 
 export const GATE_WORDS: Record<string, string> = {
     'gate:paths': 'it changed files it may not touch',
     'gate:size': 'it changed much more than expected',
     'gate:install': 'the app no longer installs after the change',
     'gate:tests-kept': 'it removed or skipped tests',
+    'gate:older': 'it would put a package back to an older version',
     'gate:no-secret': 'it would have committed a secret',
     'gate:proof': "the app's own checks fail after the change",
     'gate:bug': 'the bug is still there after the change',
@@ -146,6 +148,7 @@ export async function runGates(input: GateInput): Promise<boolean> {
         record(gateSize(diff, input.limits)),
         record(gateTests(diff)),
         record(gateSecrets(diff)),
+        record(await gateOlder(env, dir, base, diff)),
         ...(input.lockfile ?
             [
                 record({

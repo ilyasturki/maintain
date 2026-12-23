@@ -232,7 +232,15 @@ export async function approve(
                 if (!again.ok)
                     return stop({
                         kind: 'stop',
-                        ending: ENDINGS.othersBroke,
+                        ending:
+                            (
+                                again.proofs.some(
+                                    ({ name, ok }) =>
+                                        name === 'gate:older' && !ok,
+                                )
+                            ) ?
+                                ENDINGS.older
+                            :   ENDINGS.othersBroke,
                         reason: `the branch moved after it was proven (${proven.headSha.slice(0, 8)} to ${tip.slice(0, 8)}) and the checks fail on the new commit: ${again.reason}`,
                     })
                 await keepPictures(env, app, {

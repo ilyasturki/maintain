@@ -348,6 +348,21 @@ export function setIntent(
     })()
 }
 
+// The same finding as it is now, while it is being worked on.
+export function planAnew(db: Db, finding: Finding, raw: RawFinding): void {
+    const { title, detail, evidence, recipe = null } = raw
+    Object.assign(finding, { title, detail, evidence, recipe })
+    db.query(
+        'UPDATE findings SET title = ?, detail = ?, evidence = ?, recipe = ? WHERE id = ?',
+    ).run(
+        title,
+        detail,
+        JSON.stringify(evidence),
+        recipe && JSON.stringify(recipe),
+        finding.id,
+    )
+}
+
 export function upsertDetected(
     db: Db,
     appId: string,

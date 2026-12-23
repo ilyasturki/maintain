@@ -6,11 +6,16 @@ import { scrub } from '../core/scrub.ts'
 import { findSecret, isSecretFile } from '../core/secrets.ts'
 import type { DiffSummary, Proof } from '../core/attempts.ts'
 import type { Ctx } from '../core/ctx.ts'
-import type { Detector } from '../core/detector.ts'
-import { type Finding, fingerprint, waitsForOwner } from '../core/finding.ts'
+import type { Detector, Known } from '../core/detector.ts'
+import {
+    type Finding,
+    type RawFinding,
+    fingerprint,
+    waitsForOwner,
+} from '../core/finding.ts'
 import type { FixLimits } from '../core/policy.ts'
 import type { App } from '../core/registry.ts'
-import { SEVERITIES, type Severity } from '../core/types.ts'
+import { SEVERITIES } from '../core/types.ts'
 import type { FixEnv } from './env.ts'
 import { gitOut } from './git.ts'
 import { NEVER, isLockfile, kindPaths } from './paths.ts'
@@ -319,15 +324,7 @@ export function gateSecrets(diff: Diff): Proof {
 export type Key = string
 
 export type ScanResult = {
-    findings: Map<
-        Key,
-        {
-            severity: Severity
-            detector: string
-            title: string
-            evidence?: Json
-        }
-    >
+    findings: Map<Key, RawFinding & { detector: string }>
     errors: Map<string, string>
 }
 
@@ -336,21 +333,17 @@ export async function scanClone(
     detectors: Detector[],
     app: App,
     root: string,
+    known?: Known,
 ): Promise<ScanResult> {
     const cloneApp: App = { ...app, path: root }
     const result: ScanResult = { findings: new Map(), errors: new Map() }
     for (const detector of detectors) {
         if (!detector.applies(cloneApp)) continue
         try {
-            for (const raw of await detector.run(cloneApp, ctx))
+            for (const raw of await detector.run(cloneApp, ctx, known))
                 result.findings.set(
                     fingerprint(app.id, detector.id, raw.kind, raw.subject),
-                    {
-                        severity: raw.severity,
-                        detector: detector.id,
-                        title: raw.title,
-                        evidence: raw.evidence,
-                    },
+                    { ...raw, detector: detector.id },
                 )
         } catch (error) {
             result.errors.set(

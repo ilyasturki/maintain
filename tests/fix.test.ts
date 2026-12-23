@@ -145,6 +145,7 @@ test('a recipe fix on a side app is sent alone to the remote default branch', as
         'gate:size',
         'gate:tests-kept',
         'gate:no-secret',
+        'gate:older',
         'gate:proof',
         'gate:detector-clean',
         'gate:no-new-findings',

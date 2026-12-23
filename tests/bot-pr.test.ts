@@ -146,6 +146,7 @@ test('a green robot lockfile bump of two packages is safe to merge alone, with e
         'only the robot pushed',
         'only dependency files change',
         'patch or minor updates only',
+        'nothing goes back to an older version',
         'every check is green',
         'the default branch is green',
         'not a draft',

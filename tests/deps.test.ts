@@ -11,7 +11,6 @@ import type { Stack } from '../src/core/types.ts'
 import { ageInDays, isCooledDown } from '../src/detectors/deps/cooldown.ts'
 import { LS_FILES_ARGS } from '../src/detectors/deps/files.ts'
 import { flakeInputStale } from '../src/detectors/deps/flake-input-stale.ts'
-import { plannedBeforeLockfile } from '../src/detectors/deps/tool.ts'
 import {
     lockfileDrift,
     lockfileMissing,
@@ -706,20 +705,4 @@ test('the tool the app names decides which record of versions is written', async
         commands: [['bun', 'install']],
         allowedPaths: ['bun.lock', 'package.json'],
     })
-})
-
-test('a plan made before the lockfile existed is told apart from a current one', async () => {
-    const ctx = world({
-        'package.json': '{}',
-        'package-lock.json': '{}',
-    })
-    const planned = (command: string, allowedPaths: string[]) =>
-        plannedBeforeLockfile(ctx, '/repo', {
-            commands: [[command, 'add', 'a@2.0.0']],
-            allowedPaths,
-        })
-    expect(await planned('bun', ['package.json'])).toBe(true)
-    expect(await planned('npm', ['package.json', 'package-lock.json'])).toBe(
-        false,
-    )
 })

@@ -143,6 +143,10 @@ export const ENDINGS = {
         'Your app does not have this change any more, so there is nothing to undo.',
         'Nothing to do.',
     ),
+    older: say(
+        'It would have put a building block back to an older version, so nothing was changed.',
+        'Ask it to try again, or say no to it.',
+    ),
     rulesUnread: say(
         'Your rules could not be read against this change just now, so it did not go online.',
         'Put it online again in a while, or say no to it.',
@@ -171,6 +175,7 @@ const GATE_ENDINGS: Record<string, EndingName> = {
     'gate:size': 'size',
     'gate:tests-kept': 'tests',
     'gate:test-integrity': 'tests',
+    'gate:older': 'older',
     'gate:no-secret': 'secret',
     'gate:proof': 'checks',
     'gate:start': 'start',

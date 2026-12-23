@@ -1,7 +1,7 @@
 import { whatOf } from '../api/sentences.ts'
 import { isNoticed, keepNoticed } from '../core/noticed.ts'
 import { scrub } from '../core/scrub.ts'
-import { plannedBeforeLockfile } from '../detectors/deps/tool.ts'
+import { knownFor } from '../core/scan.ts'
 import { basename } from 'node:path'
 import type { Recipe } from '../core/recipe.ts'
 import { isRepoPath } from '../core/inside.ts'
@@ -33,6 +33,7 @@ import { recordEvent } from '../core/events.ts'
 import {
     type Finding,
     getFinding,
+    planAnew,
     setIntent,
     transition,
     waitsForOwner,
@@ -766,8 +767,29 @@ async function runLocked(
         await observeMade(env, dir, base)
         await settle()
         const detectors = await detectorsFor(env, finding)
-        const before: ScanResult = await scanClone(ctx, detectors, app, still)
+        const before: ScanResult = await scanClone(
+            ctx,
+            detectors,
+            app,
+            still,
+            knownFor(db, app),
+        )
         checkPause()
+        // Planned on what was online then: another change may have moved the same building blocks since.
+        if (
+            /^(?:deps|security)\//.test(finding.detector)
+            && !before.errors.has(finding.detector)
+        ) {
+            const now = before.findings.get(finding.id)
+            if (now && (now.recipe || !finding.recipe))
+                planAnew(db, finding, now)
+            else if (
+                !now
+                && detectors.some(({ id }) => id === finding.detector)
+                && ['outdated', 'vuln'].includes(finding.kind)
+            )
+                return await over('nothing is left to update')
+        }
 
         const extraPaths: string[] = []
         let summary: string | null = null
@@ -951,36 +973,11 @@ async function runLocked(
             return null
         }
 
-        const planAgain = async () => {
-            const planned = finding.recipe
-            if (
-                !planned
-                || !/^(deps|security)\//.test(finding.detector)
-                || !(await plannedBeforeLockfile(ctx, dir, planned))
-            )
-                return
-            const found = await detectors
-                .find((d) => d.id === finding.detector)
-                ?.run({ ...app, path: dir }, ctx)
-            const now = found?.find(
-                (raw) =>
-                    raw.kind === finding.kind
-                    && raw.subject === finding.subject,
-            )?.recipe
-            if (!now) return
-            finding.recipe = now
-            db.query('UPDATE findings SET recipe = ? WHERE id = ?').run(
-                JSON.stringify(now),
-                finding.id,
-            )
-        }
-
         const recipeRound = async (): Promise<
             AttemptResult | Problem | null
         > => {
             enter('changing')
             const skipped: string[] = []
-            await planAgain()
             keeps = heldOf(db, app, finding)
             const listed = itemsOf(finding).map(({ name }) => name)
             const kept = [...new Set(keeps.map(({ name }) => name))]
