@@ -344,7 +344,7 @@ test('resuming from another window opens the shutter of an app page', async ({
     })
     await expect(page.locator('.window')).toHaveAttribute(
         'data-look',
-        'dimmed',
+        'clear',
         { timeout: 5000 },
     )
     await expect(page.locator('.notice')).toHaveCount(0)

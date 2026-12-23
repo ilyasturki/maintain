@@ -166,7 +166,7 @@
                         picture={change.after ?? app?.picture ?? null}
                         look={making || change.after ? 'bright'
                         : app?.state === 'paused' ? 'closed'
-                        : 'dimmed'}
+                        : 'clear'}
                         calls={!store.lost
                             && (stage === 'ready' || stage === 'question')}
                     />

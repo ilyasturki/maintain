@@ -1,5 +1,5 @@
 <script lang="ts" module>
-    export type Look = 'bright' | 'dimmed' | 'closed'
+    export type Look = 'bright' | 'clear' | 'dimmed' | 'closed'
 </script>
 
 <script lang="ts">

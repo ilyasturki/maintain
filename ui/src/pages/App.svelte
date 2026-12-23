@@ -268,14 +268,14 @@
                 class="window"
                 data-look={paused || everything ? 'closed'
                 : works ? 'bright'
-                : 'dimmed'}
+                : 'clear'}
             >
                 <Glass
                     name={card.name}
                     picture={card.picture}
                     look={card.state === 'paused' ? 'closed'
                     : works ? 'bright'
-                    : 'dimmed'}
+                    : 'clear'}
                     calls={first !== null && !store.lost}
                     pane={router.pane === id ? 'pane' : undefined}
                 />

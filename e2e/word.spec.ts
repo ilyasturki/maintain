@@ -140,3 +140,21 @@ test('a frame is orange only beside an orange button, and a suggestion is counte
         note(page).getByRole('button', { name: 'Repair it' }),
     ).toBeVisible()
 })
+
+test('the picture is shaded at home only, and never where one decides', async ({
+    page,
+    start,
+}) => {
+    const served = await start(house({ working: [] }))
+    const veil = page.locator('.veil').first()
+    const paths = [
+        ['', '1'],
+        ['#/apps/clubcalendar', '0'],
+        [`#/changes/${served.ids.question}`, '0'],
+    ] as const
+    for (const [path, shade] of paths) {
+        await page.goto('about:blank')
+        await page.goto(`${served.url}/${path}`)
+        await expect(veil).toHaveCSS('opacity', shade)
+    }
+})
