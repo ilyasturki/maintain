@@ -19,6 +19,10 @@ const button: Shape = {
     height: 40,
     color: [200, 30, 30],
 }
+const word = (x: number, color: Shape['color'] = [0, 0, 0]): Shape[] => [
+    { x, y: 300, width: 40, height: 7, color },
+    { x: x + 4, y: 307, width: 30, height: 7, color },
+]
 const page = (...shapes: Shape[]) => drawn(shapes, 1280, 800)
 
 function seen(before: Buffer, after: Buffer, whole = '-whole') {
@@ -64,10 +68,6 @@ test('a change at the edge keeps the part inside the page', () => {
 })
 
 test('a change inside a line shows the words around it, not the next column', () => {
-    const word = (x: number, color: Shape['color'] = [0, 0, 0]): Shape[] => [
-        { x, y: 300, width: 40, height: 7, color },
-        { x: x + 4, y: 307, width: 30, height: 7, color },
-    ]
     const line = [...word(200), ...word(250), ...word(300)]
     const { spot } = seen(
         page(...line, ...word(350), ...word(900)),

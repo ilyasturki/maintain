@@ -218,6 +218,64 @@ test('names in a row line up, and what waits leaves most of a phone to the apps'
     }
 })
 
+test('a rule says what it keeps, on the change and in the rules', async ({
+    page,
+    start,
+}) => {
+    const rule = 'Never touch marked'
+    const [app] = APPS
+    const served = await start(
+        house({
+            working: [],
+            apps: [{ ...app!, rules: [rule] }],
+            findings: {
+                update: {
+                    ...FINDINGS.ready,
+                    app: app!.id,
+                    watcher: 'deps',
+                    detector: 'deps/outdated',
+                    kind: 'outdated',
+                    fix: 'deterministic',
+                    evidence: {
+                        class: 'patch',
+                        packages: ['express', 'marked'].map((name) => ({
+                            name,
+                            current: '1.0.0',
+                            target: '1.0.1',
+                            coveredBy: null,
+                        })),
+                    },
+                    attempts: [
+                        {
+                            how: 'recipe',
+                            outcome: 'proposed',
+                            proofs: [
+                                ...passed(4),
+                                {
+                                    name: 'kept-by-rule',
+                                    ok: true,
+                                    level: 'not-run',
+                                    detail: `marked kept as it is by the owner's rule "${rule}"`,
+                                    durationMs: 0,
+                                },
+                            ],
+                        },
+                    ],
+                },
+            },
+        }),
+    )
+    await page.goto(`${served.url}/#/changes/${served.ids.update}`)
+    await expect(
+        page.getByText(`Your rule “${rule}” kept marked out of it.`),
+    ).toHaveCount(1)
+    await noSideways(page)
+    await page.goto(`${served.url}/#/apps/${app!.id}?open=rules`)
+    await expect(page.getByRole('dialog')).toContainText(
+        'Keeps marked as it is.',
+    )
+})
+
 test('no to a change can say why, for the next try or always', async ({
     page,
     start,
