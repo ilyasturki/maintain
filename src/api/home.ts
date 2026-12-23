@@ -467,7 +467,7 @@ function saysOf(
     const line = restingLine(env, outlook, app)
     if (!look || !RUNS_DRY.has(line)) return ended(line)
     return Date.parse(look) - time < MINUTE ?
-            'Resting, about to look for problems again.'
+            'It looks for problems again in a moment.'
         :   `Resting. It looks for problems again ${whenIn(env).at(look, time)}.`
 }
 

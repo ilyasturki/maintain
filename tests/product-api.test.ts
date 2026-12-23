@@ -1102,7 +1102,7 @@ test('an app about to be looked over again says so', async () => {
         "INSERT INTO runs (app_id, watcher, detector, started_at, finished_at, ok, found) VALUES ('lunchbox', 'deps', 'deps/seed', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 1, 0)",
     )
     const { says } = await s.get<Project>('/projects/lunchbox')
-    expect(says).toBe('Resting, about to look for problems again.')
+    expect(says).toBe('It looks for problems again in a moment.')
 })
 
 test('a fault of the program is told in plain words', async () => {

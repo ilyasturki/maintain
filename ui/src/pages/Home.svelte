@@ -63,14 +63,9 @@
         <h1 tabindex="-1" aria-live="polite">
             {said.head}{#if calls}<br />{needing(needs.length)}{/if}
         </h1>
-        <p class="q">
-            {said.line ?? ''}
-            {#if !said.command}{@render since()}{/if}
-        </p>
-        {#if said.command}
-            <Command command={said.command} />
-            {@render since()}
-        {/if}
+        {#if said.line}<p class="q">{said.line}</p>{/if}
+        {#if said.command}<Command command={said.command} />{/if}
+        {@render since()}
         {#if !store.lost && home.status.running && home.status.paused}<Resume
             />{/if}
     </div>

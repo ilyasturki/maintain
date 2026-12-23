@@ -418,7 +418,7 @@
                                         'suggestion',
                                         'suggestions',
                                     )
-                                :   coming.length || 'No changes'}
+                                :   coming.length || 'Nothing planned'}
                             </span>
                         </button>
                         <button onclick={() => openSheet('rules')}>
@@ -484,7 +484,7 @@
             {#if project.says && coming.length + ideas.length > 0 && !works && !store.lost}
                 <p class="item q">{project.says}</p>
             {:else if coming.length + ideas.length === 0}
-                <p class="q">No changes planned.</p>
+                <p class="q">Nothing planned.</p>
             {/if}
         </Sheet>
     {:else if project && open?.startsWith('same-')}
