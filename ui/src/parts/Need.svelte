@@ -1,7 +1,8 @@
 <script lang="ts">
     import type { NeedsYou } from '../../../src/api/product.ts'
     import { on, post } from '../lib/api.ts'
-    import { Action, reload } from '../lib/store.svelte.ts'
+    import { openSheet } from '../lib/router.svelte.ts'
+    import { Action, reload, sayYes } from '../lib/store.svelte.ts'
     import { stop } from '../lib/words.ts'
 
     type Props = {
@@ -10,7 +11,6 @@
         named?: boolean
         bare?: boolean
         wide?: boolean
-        next?: { label: string; go(): void } | null
     }
     let {
         need,
@@ -18,10 +18,11 @@
         named = true,
         bare = false,
         wide = false,
-        next = null,
     }: Props = $props()
 
     const act = new Action()
+    let everywhere = $derived(need.same.length + 1)
+    const choose = () => openSheet(`same-${on(need.changeId)}`)
     let options = $derived(need.question?.options ?? [])
     let short = $derived(
         options.length > 0
@@ -48,12 +49,16 @@
 
 <div class="box" class:wide>
     <p>
-        {#if named}<b>{name}:</b>{/if}
+        {#if named}<b>{everywhere > 1 ? `${everywhere} apps` : name}:</b>{/if}
         {#if need.type === 'question'}
             {stop(need.question?.text ?? need.what)}
         {:else if need.type === 'ready'}
             {stop(need.what)}
             {need.failure ? stop(need.failure.sentence)
+            : everywhere > 1 && named ?
+                need.checked ?
+                    'Checked on each, ready for your yes.'
+                :   'Ready for your yes.'
             : need.checked ? 'Checked, ready for your yes.'
             : 'Ready for your yes.'}
         {:else if need.type === 'idea'}
@@ -61,8 +66,7 @@
             {need.noticed ?
                 bare ? ''
                 :   'Seen on the way, waiting for your yes.'
-            : bare ? stop(need.why)
-            : 'An idea, waiting for your yes.'}
+            :   stop(need.why)}
         {:else}
             {stop(need.what)}
             {stop(need.failure?.sentence ?? 'It did not work')}
@@ -81,7 +85,7 @@
             {/each}
         {:else if need.type === 'idea'}
             <button
-                class="btn call"
+                class="btn solid"
                 disabled={act.busy}
                 onclick={() => idea('accept')}
             >
@@ -94,17 +98,39 @@
             >
                 No
             </button>
+        {:else if everywhere > 1 && named}
+            <button
+                class="btn call"
+                disabled={act.busy}
+                onclick={() =>
+                    act.run(() =>
+                        sayYes(
+                            [need, ...need.same].map(
+                                ({ changeId }) => changeId,
+                            ),
+                        ),
+                    )}
+            >
+                Yes to all {everywhere}
+            </button>
+            <button class="btn" onclick={choose}>Choose</button>
         {:else}
-            <a class="btn call" href="#/changes/{on(need.changeId)}">
+            <a
+                class="btn {bare ? 'solid' : 'call'}"
+                href="#/changes/{on(need.changeId)}"
+            >
                 {need.type === 'question' ? 'Answer'
                 : need.type === 'ready' ? 'Look and decide'
                 : 'See what to do'}
             </a>
         {/if}
-        {#if next}
-            <button class="later" onclick={next.go}>{next.label}</button>
-        {/if}
     </div>
+    {#if everywhere > 1 && !named}
+        <button class="lnk" onclick={choose}>
+            Ready on {everywhere - 1}
+            {everywhere === 2 ? 'other app' : 'other apps'} too
+        </button>
+    {/if}
     {#if act.error}<p class="wrong" role="alert">{stop(act.error)}</p>{/if}
 </div>
 
@@ -127,16 +153,8 @@
     .wide .row > a {
         flex: 1;
     }
-    .later {
-        margin-left: auto;
+    .lnk {
         min-height: 44px;
-        color: var(--ink-2);
-        font-size: 0.8125rem;
-        padding: 0 4px;
-    }
-    @media (hover: hover) {
-        .later:hover {
-            color: var(--ink);
-        }
+        justify-self: start;
     }
 </style>

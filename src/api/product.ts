@@ -104,6 +104,8 @@ export type NeedsYou = {
     noticed: boolean
     checked: boolean
     costShare: number | null
+    // The other apps the same change is ready for: one yes can answer them all.
+    same: { projectId: string; changeId: string }[]
 }
 
 export type ProjectCard = {
@@ -158,6 +160,8 @@ export type Project = ProjectCard & {
     notes: string[]
     settings: string[]
     needsYou: NeedsYou[]
+    // Nice to have, and waiting for a yes nobody has to give.
+    ideas: NeedsYou[]
     now: NowItem | null
     coming: ChangeSummary[]
     done: ChangeSummary[]
@@ -194,6 +198,7 @@ export type Technical = {
 }
 
 export type Change = ChangeSummary & {
+    idea: boolean
     step: Step | null
     stepStartedAt: Iso | null
     // You stopped it, and the work is ending.
@@ -344,6 +349,8 @@ export type PostRoutes = {
     '/api/projects/:id/pause': { body: null; answer: Project }
     '/api/projects/:id/resume': { body: null; answer: Project }
     '/api/projects/:id/ask': { body: { text: string }; answer: Change }
+    // One yes for the same change on several apps.
+    '/api/together': { body: { ids: string[] }; answer: Together }
     '/api/changes/:id/accept': { body: null; answer: Change }
     '/api/changes/:id/refuse': { body: { reason?: string }; answer: Change }
     '/api/changes/:id/answer': {
@@ -358,6 +365,11 @@ export type PostRoutes = {
     '/api/ai/daily': { body: { usd: number }; answer: Home }
     '/api/home/pause': { body: null; answer: Home }
     '/api/home/resume': { body: null; answer: Home }
+}
+
+export type Together = {
+    done: number
+    refused: { projectId: string; sentence: string }[]
 }
 
 export type ProductError = { error: string }

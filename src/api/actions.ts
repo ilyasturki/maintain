@@ -47,7 +47,7 @@ import {
 import { setDailyUsd } from './ai.ts'
 import { homeOf, projectOf, requireProject } from './home.ts'
 import { actNow } from './now.ts'
-import type { Change, Home, Project } from './product.ts'
+import type { Change, Home, Project, Together } from './product.ts'
 import type { QueryEnv } from './queries.ts'
 
 const OPENING_MS = 8000
@@ -313,6 +313,33 @@ export async function actOnChange(
     if (!run) return null
     run(env, finding, body)
     return changeOf(env, id)
+}
+
+const MOST_TOGETHER = 500
+
+export function actTogether(env: QueryEnv, { ids }: Body): Together {
+    if (
+        !Array.isArray(ids)
+        || ids.length === 0
+        || ids.length > MOST_TOGETHER
+        || ids.some((id) => typeof id !== 'string')
+    )
+        throw new UsageError('Choose at least one app')
+    const findings = [...new Set(ids as string[])].map((id) =>
+        requireChange(env.db, id),
+    )
+    const refused: Together['refused'] = []
+    for (const finding of findings)
+        try {
+            CHANGE.online?.(env, finding, {})
+        } catch (error) {
+            if (!(error instanceof TransitionError)) throw error
+            refused.push({
+                projectId: finding.appId,
+                sentence: 'It changed in the meantime',
+            })
+        }
+    return { done: findings.length - refused.length, refused }
 }
 
 export async function pauseAll(env: QueryEnv, paused: boolean): Promise<Home> {

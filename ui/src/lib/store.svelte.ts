@@ -1,14 +1,13 @@
 import { untrack } from 'svelte'
 import type {
     Change,
-    ChangeSummary,
     Home,
     LiveEvent,
     NeedsYou,
     Project,
     ProjectCard,
 } from '../../../src/api/product.ts'
-import { Refused, get, on } from './api.ts'
+import { Refused, get, on, post } from './api.ts'
 
 type Said = { sentence: string; changeId: string | null }
 
@@ -36,7 +35,11 @@ class Store {
     }
 
     needs(id: string): NeedsYou[] {
-        return this.home?.needsYou.filter((need) => need.projectId === id) ?? []
+        return (
+            this.home?.needsYou.filter(
+                (need) => need.projectId === id && need.same.length === 0,
+            ) ?? []
+        )
     }
 
     // False as soon as nobody answers: a window never pretends that work goes on.
@@ -199,7 +202,11 @@ export class Action {
     }
 }
 
-export const isIdea = (change: ChangeSummary | Change): boolean =>
-    store.home?.needsYou.some(
-        (need) => need.type === 'idea' && need.changeId === change.id,
-    ) ?? false
+export async function sayYes(ids: string[]): Promise<void> {
+    const { done, refused } = await post<'/api/together'>('/api/together', {
+        ids,
+    })
+    await reload()
+    if (done === 0 && refused[0])
+        throw new Error(`${refused[0].sentence}. Nothing went online`)
+}

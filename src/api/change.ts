@@ -268,6 +268,9 @@ export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
     const proven = ['merged', 'proposed'].includes(last?.outcome ?? '')
     return {
         ...summary,
+        idea:
+            isIdea(finding, change)
+            && requireApp(db, finding.appId).focus === 'build',
         step: moving ? change.step : null,
         stepStartedAt: moving ? change.stepStartedAt : null,
         stopping: summary.state === 'working' && isStopping(db, id),

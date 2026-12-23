@@ -14,7 +14,6 @@
     } from '../lib/router.svelte.ts'
     import {
         Action,
-        isIdea,
         loadHome,
         loadProject,
         saidOf,
@@ -24,6 +23,7 @@
         FREEDOMS,
         JOBS,
         capital,
+        count,
         day,
         lasting,
         stop,
@@ -33,6 +33,7 @@
     import Glass from '../parts/Glass.svelte'
     import Need from '../parts/Need.svelte'
     import Sheet from '../parts/Sheet.svelte'
+    import Together from '../parts/Together.svelte'
 
     const REMOVE_SECONDS = 40
 
@@ -42,10 +43,11 @@
     let project = $derived(store.project?.id === id ? store.project : null)
     let needs = $derived(project?.needsYou ?? store.needs(id))
     let urgent = $derived(needs.find((need) => need.type !== 'idea') ?? null)
-    let ideas = $derived(needs.filter((need) => need.type === 'idea'))
-    let coming = $derived(
-        (project?.coming ?? []).filter((change) => !isIdea(change)),
-    )
+    let ideas = $derived([
+        ...needs.filter((need) => need.type === 'idea'),
+        ...(project?.ideas ?? []),
+    ])
+    let coming = $derived(project?.coming ?? [])
     let works = $derived(card?.state === 'working' && store.alive)
     let everything = $derived(store.home?.status.paused === true)
     let paused = $derived(
@@ -409,9 +411,14 @@
                         </button>
                         <button onclick={() => openSheet('next')}>
                             <span>Coming up</span><span>
-                                {project ?
-                                    coming.length + ideas.length || 'Nothing'
-                                :   ''}
+                                {!project ? ''
+                                : ideas.length > 0 ?
+                                    count(
+                                        ideas.length,
+                                        'waits for you',
+                                        'wait for you',
+                                    )
+                                :   coming.length || 'Nothing'}
                             </span>
                         </button>
                         <button onclick={() => openSheet('rules')}>
@@ -457,9 +464,9 @@
             {#each ideas as idea (idea.changeId)}
                 <div class="item">
                     <p class="small q">
-                        {idea.noticed ?
-                            stop(idea.why)
-                        :   'An idea, waiting for your yes'}
+                        {idea.noticed ? stop(idea.why)
+                        : idea.type === 'idea' ? 'An idea, waiting for your yes'
+                        : 'Made and checked, if you want it'}
                     </p>
                     <Need need={idea} name={card.name} named={false} bare />
                 </div>
@@ -485,6 +492,11 @@
                 <p class="q">Nothing planned.</p>
             {/if}
         </Sheet>
+    {:else if project && open?.startsWith('same-')}
+        <Together
+            id={open.slice('same-'.length)}
+            needs={[...project.needsYou, ...project.ideas]}
+        />
     {:else if project && open === 'rules'}
         <Sheet title="Your rules">
             <div bind:this={list}>

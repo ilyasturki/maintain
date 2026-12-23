@@ -171,11 +171,10 @@ test('home: what is happening, who needs you, each app and what was done', async
         stopAtPercent: 60,
         problem: null,
     })
-    expect(home.needsYou.map((n) => n.type)).toEqual([
-        'question',
-        'ready',
-        'idea',
-    ])
+    expect(home.needsYou.map((n) => n.type)).toEqual(['question', 'ready'])
+    const lunchbox = await s.get<Project>('/projects/lunchbox')
+    expect(lunchbox.ideas).toMatchObject([{ type: 'idea' }])
+    expect(lunchbox.needsYou).toHaveLength(2)
     expect(home.needsYou[0]?.question).toMatchObject({
         text: 'Which colour?',
         options: ['Red', 'Blue'],
@@ -189,6 +188,80 @@ test('home: what is happening, who needs you, each app and what was done', async
         { id: s.ids[2], state: 'online', kind: 'update', canUndo: true },
     ])
     expect(sentences(home).filter((text) => !isPlain(text))).toEqual([])
+})
+
+test('the same change on several apps is one question, answered for all or for some', async () => {
+    const at = (app: string, more: Partial<SeedFinding> = {}): SeedFinding => ({
+        ...update,
+        detector: 'deps/updates',
+        title: 'Update the building blocks',
+        state: 'proposed',
+        branch: 'b',
+        app,
+        ...more,
+    })
+    const s = setup(
+        [
+            at('lunchbox'),
+            at('fern'),
+            at('fern', { subject: 'made', fix: 'agent' }),
+            at('lunchbox', { detector: 'ci/missing', subject: 'checks' }),
+            at('fern', { detector: 'ci/missing', subject: 'checks' }),
+        ],
+        { running: true },
+    )
+    s.db.query("UPDATE apps SET focus = 'maintain'").run()
+    const [mine, other, made, checks, theirs] = s.ids as [
+        string,
+        string,
+        string,
+        string,
+        string,
+    ]
+    const home = await s.get<Home>('/home')
+    expect(home.needsYou.map((n) => [n.changeId, n.same.length])).toEqual(
+        expect.arrayContaining([
+            [expect.any(String), 1],
+            [made, 0],
+        ]),
+    )
+    expect(home.needsYou).toHaveLength(2)
+    expect(home.apps.map((app) => app.state)).toEqual(['calling', 'calling'])
+    const { needsYou, ideas } = await s.get<Project>('/projects/lunchbox')
+    expect(needsYou).toMatchObject([
+        { changeId: mine, same: [{ projectId: 'fern', changeId: other }] },
+    ])
+    expect(ideas).toMatchObject([
+        { changeId: checks, same: [{ changeId: theirs }] },
+    ])
+
+    expect((await s.send('/together', { ids: [] })).status).toBe(400)
+    expect(await s.post('/together', { ids: [mine] })).toEqual({
+        done: 1,
+        refused: [],
+    })
+    expect(getFinding(s.db, mine)?.intent).toBe('approve')
+    expect(getFinding(s.db, other)?.intent).toBeNull()
+    expect(await s.post('/together', { ids: [mine, other] })).toMatchObject({
+        done: 1,
+        refused: [{ projectId: 'lunchbox' }],
+    })
+    expect(getFinding(s.db, other)?.intent).toBe('approve')
+    expect(getFinding(s.db, made)?.intent).toBeNull()
+})
+
+test('an app with nothing but extras to accept does not call', async () => {
+    const s = setup([
+        {
+            ...update,
+            detector: 'ci/missing',
+            state: 'proposed',
+            branch: 'b',
+        },
+    ])
+    const home = await s.get<Home>('/home')
+    expect(home.needsYou).toEqual([])
+    expect(home.apps.find(({ id }) => id === 'lunchbox')?.state).toBe('resting')
 })
 
 test.each([

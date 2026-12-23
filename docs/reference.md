@@ -612,7 +612,7 @@ minReleaseAgeDays = 5
 
 ### The API
 
-`maintain start` answers JSON under `/api`: `GET /home`, `/projects/:id`, `/changes/:id`, `/changes/:id/runs/:run`, `/setup`, `/ai`, `/repositories`, `/pictures/:name`, `/idle`, `/export`, and the event streams `/live` and `/changes/:id/live`; `POST` routes do what a button of the web app does. Their shapes are the types of `src/api/product.ts` (`GetRoutes`, `PostRoutes`).
+`maintain start` answers JSON under `/api`: `GET /home`, `/projects/:id`, `/changes/:id`, `/changes/:id/runs/:run`, `/setup`, `/ai`, `/repositories`, `/pictures/:name`, `/idle`, `/export`, and the event streams `/live` and `/changes/:id/live`; `POST` routes do what a button of the web app does, `/together` the same yes on several changes at once. Their shapes are the types of `src/api/product.ts` (`GetRoutes`, `PostRoutes`).
 A POST needs the header `x-maintain: 1` and an `Origin` that matches the host, so another site open in the browser cannot trigger one.
 A request whose `Host` is not loopback is refused while the server is bound to loopback, which stops DNS rebinding.
 Errors are `{ "error": "..." }` with 400, 403, 404 or 409.

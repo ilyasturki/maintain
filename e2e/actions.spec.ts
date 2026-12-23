@@ -23,17 +23,19 @@ test('home decides one thing at a time', async ({ page, start }) => {
     await page.goto(served.url)
     const need = page.getByRole('region', { name: 'Needs you' })
     await expect(page.getByRole('heading', { level: 1 })).toContainText(
-        'Four things need you.',
+        'Three things need you.',
     )
-    await expect(page).toHaveTitle(/^\(4\)/)
+    await expect(page).toHaveTitle(/^\(3\)/)
+    await need.getByRole('button', { name: 'Next' }).click()
+    await expect(need).toContainText('Sign in with Google')
+    await need.getByRole('button', { name: 'Previous' }).click()
     await need.getByRole('button', { name: 'Waiting list' }).click()
     await expect(need).toContainText('Sign in with Google')
     expect((await change('question')).question?.answer).toBe('Waiting list')
 
-    await need.getByRole('button', { name: 'Next one' }).click()
+    await need.getByRole('button', { name: 'Next' }).click()
     await expect(need).toContainText('the payment page did not open')
-    await need.getByRole('button', { name: 'Next one' }).click()
-    await need.getByRole('button', { name: 'Accept' }).click()
+    await need.getByRole('button', { name: 'Previous' }).click()
     await expect(page.getByRole('heading', { level: 1 })).toContainText(
         'Two things need you.',
     )
@@ -48,6 +50,55 @@ test('home decides one thing at a time', async ({ page, start }) => {
         .poll(async () => (await home()).needsYou.map((n) => n.changeId))
         .toEqual([ids.tried])
     await expect(page).toHaveTitle(/^\(1\)/)
+})
+
+test('one yes puts the same change online on every app, or on the chosen ones', async ({
+    page,
+    start,
+}) => {
+    const apps = APPS.map((app) => ({ ...app, paused: false }))
+    const served = await start({
+        apps,
+        findings: Object.fromEntries(
+            apps.map((app) => [
+                app.id,
+                {
+                    app: app.id,
+                    watcher: 'deps' as const,
+                    detector: 'deps/updates',
+                    title: 'Update the building blocks',
+                    fix: 'deterministic' as const,
+                    state: 'proposed' as const,
+                    branch: 'b',
+                    attempts: [
+                        {
+                            how: 'recipe' as const,
+                            outcome: 'proposed' as const,
+                            proofs: passed(12),
+                        },
+                    ],
+                },
+            ]),
+        ),
+    })
+    await page.goto(served.url)
+    await expect(page.getByRole('heading', { level: 1 })).toContainText(
+        'One thing needs you.',
+    )
+    const need = page.getByRole('region', { name: 'Needs you' })
+    await expect(need).toContainText('4 apps: Update the building blocks.')
+    await expect(page.locator('[data-calls=true]')).toHaveCount(0)
+    await need.getByRole('button', { name: 'Choose' }).click()
+    await sheet(page).getByRole('checkbox', { name: 'Fern' }).uncheck()
+    await sheet(page).getByRole('checkbox', { name: 'Lunchbox' }).uncheck()
+    await noSideways(page)
+    await sheet(page)
+        .getByRole('button', { name: 'Put it online on 2 apps' })
+        .click()
+    await expect(sheet(page)).toHaveCount(0)
+    await expect(need).toContainText('2 apps: Update the building blocks.')
+    await need.getByRole('button', { name: 'Yes to all 2' }).click()
+    await expect(need).toHaveCount(0)
 })
 
 test('what was done since the last visit is one tap away, with Undo', async ({
@@ -287,6 +338,7 @@ test('asking, refusing an idea and reading what was done', async ({
     )
     await page.getByRole('button', { name: /^Coming up/ }).click()
     await expect(sheet(page)).toContainText('Print the week')
+    await expect(sheet(page)).toContainText('An idea, waiting for your yes')
     await sheet(page).getByRole('button', { name: 'No' }).click()
     await expect(sheet(page)).not.toContainText('share their week')
     expect(

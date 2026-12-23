@@ -8,6 +8,7 @@ import {
     type Body,
     actOnChange,
     actOnProject,
+    actTogether,
     pauseAll,
     removeProject,
     setDaily,
@@ -124,7 +125,8 @@ async function post(
         if (head === 'work') {
             env.runner?.workNow?.()
             answer = await idleOf(env)
-        } else if (head === 'delete') answer = erase(env, body)
+        } else if (head === 'together') answer = actTogether(env, body)
+        else if (head === 'delete') answer = erase(env, body)
     } else if (length === 2) {
         if (head === 'projects' && id === 'add')
             answer = await addProject(env, body)
@@ -173,6 +175,7 @@ const HEADS = new Set([
     'export',
     'work',
     'delete',
+    'together',
 ])
 
 // Resolves to null when the address is not one of the product's.

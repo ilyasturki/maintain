@@ -2,7 +2,7 @@
     import type { LiveEvent, PostRoutes } from '../../../src/api/product.ts'
     import { on, post } from '../lib/api.ts'
     import { openSheet, router } from '../lib/router.svelte.ts'
-    import { Action, isIdea, loadHome, store } from '../lib/store.svelte.ts'
+    import { Action, loadHome, store } from '../lib/store.svelte.ts'
     import {
         STEPS,
         capital,
@@ -22,7 +22,6 @@
     let app = $derived(change && store.card(change.projectId))
     let name = $derived(app?.name ?? 'your app')
     let stage = $derived(change?.state)
-    let idea = $derived(change ? isIdea(change) : false)
     let making = $derived(stage === 'working' && store.alive)
     let moving = $derived(
         ['working', 'going-online', 'undoing'].includes(stage ?? ''),
@@ -302,7 +301,7 @@
                                     Not this
                                 </button>
                             </div>
-                        {:else if idea}
+                        {:else if change.idea}
                             <div class="acts">
                                 <button
                                     class="btn call"

@@ -132,18 +132,19 @@ function nowItems(env: QueryEnv, appId: string | null = null): NowItem[] {
 
 const NEEDS_ORDER: NeedsYou['type'][] = ['question', 'ready', 'failure', 'idea']
 
-function needsYouOf(
-    env: QueryEnv,
-    outlook: Outlook,
-    app: App | null = null,
-): NeedsYou[] {
+// What makes an app nicer to look after, and breaks nothing when nobody answers.
+const EXTRAS = new Set(['ci/missing', 'deps/lockfile-missing'])
+
+type Asked = NeedsYou & { extra: boolean; group: string | null }
+
+function askedOf(env: QueryEnv, outlook: Outlook): Asked[] {
     const focusOf = new Map(listApps(env.db).map((a) => [a.id, a.focus]))
     return findingsWhere(
         env,
         "f.state IN ('proposed', 'needs_you', 'gave_up') OR (f.state = 'open' AND (f.fix = 'feature' OR f.detector = 'review/noticed'))",
-        app?.id ?? null,
+        null,
     )
-        .flatMap((finding): NeedsYou[] => {
+        .flatMap((finding): Asked[] => {
             if (finding.intent) return []
             const change = getChange(env.db, finding.id)
             const question = openQuestion(env.db, finding.id)
@@ -161,25 +162,37 @@ function needsYouOf(
                 :   null
             if (!type) return []
             const summary = summaryOf(env, finding, outlook)
+            const what = whatOf(finding, change)
+            const failure = failureFor(
+                env,
+                finding,
+                change,
+                shownState(env, finding),
+                outlook,
+            )
+            const alike =
+                type === 'ready'
+                && !failure
+                && !change.asked
+                && !['agent', 'feature'].includes(finding.fix)
             return [
                 {
                     type,
                     projectId: finding.appId,
                     changeId: finding.id,
-                    what: whatOf(finding, change),
+                    what,
                     why: summary.why,
                     since: question?.askedAt ?? summary.at,
                     question: type === 'question' ? toQuestion(question) : null,
-                    failure: failureFor(
-                        env,
-                        finding,
-                        change,
-                        shownState(env, finding),
-                        outlook,
-                    ),
+                    failure,
                     noticed: isNoticed(finding),
                     checked: type === 'ready' && isChecked(env.db, finding.id),
                     costShare: costShareOf(env.db, finding.id),
+                    same: [],
+                    extra:
+                        (type === 'idea' && !isNoticed(finding))
+                        || EXTRAS.has(finding.detector),
+                    group: alike ? `${finding.detector} ${what}` : null,
                 },
             ]
         })
@@ -189,6 +202,37 @@ function needsYouOf(
                 || a.since.localeCompare(b.since),
         )
 }
+
+const needOf = (
+    { extra: _extra, group, ...need }: Asked,
+    all: Asked[],
+): NeedsYou => {
+    const others =
+        group ?
+            all.filter(
+                (each) =>
+                    each.group === group && each.changeId !== need.changeId,
+            )
+        :   []
+    return {
+        ...need,
+        checked: need.checked && others.every(({ checked }) => checked),
+        same: others.map(({ projectId, changeId }) => ({
+            projectId,
+            changeId,
+        })),
+    }
+}
+
+// The same change on several apps is asked once.
+const oncePerGroup = (all: Asked[]): NeedsYou[] =>
+    all
+        .filter(
+            (each, i) =>
+                !each.group
+                || all.findIndex(({ group }) => group === each.group) === i,
+        )
+        .map((each) => needOf(each, all))
 
 function doneSince(
     env: QueryEnv,
@@ -480,7 +524,7 @@ function cardOf(
     outlook: Outlook,
     app: App,
     now: NowItem | null,
-    needs: NeedsYou[],
+    needs: Pick<NeedsYou, 'type' | 'noticed'>[],
 ): ProjectCard {
     const [first] = needs
     const state: AppState =
@@ -494,11 +538,8 @@ function cardOf(
             needs.length > 1 ? `${needs.length} things need you`
             : first?.type === 'question' ? 'Has a question for you'
             : first?.type === 'ready' ? 'A change is ready for you'
-            : first?.type === 'idea' ?
-                first.noticed ?
-                    'Saw something broken'
-                :   'Has an idea for you'
-            :   'Something needs your decision'
+            : first?.noticed ? 'Saw something broken'
+            : 'Something needs your decision'
         const queue = queueOf(env, outlook, app)
         const held = runs(queue) ? null : soonest(holdsOf(queue))
         return held && (isDaily(held) || held.hold === 'part') ?
@@ -806,20 +847,20 @@ export async function homeOf(env: QueryEnv): Promise<Home> {
     ])
     const apps = listApps(env.db)
     const status = statusOf(env, outlook, apps, looks)
-    const needsYou = needsYouOf(env, outlook)
+    const asked = askedOf(env, outlook).filter((each) => !each.extra)
     const since = visit(env)
     return {
         now: env.ctx.now().toISOString(),
         status,
         ai: outlook.ai,
-        needsYou,
+        needsYou: oncePerGroup(asked),
         apps: apps.map((app) =>
             cardOf(
                 env,
                 outlook,
                 app,
                 status.now.find((item) => item.projectId === app.id) ?? null,
-                needsYou.filter((item) => item.projectId === app.id),
+                asked.filter((item) => item.projectId === app.id),
             ),
         ),
         done: doneSince(
@@ -844,8 +885,16 @@ export async function projectOf(env: QueryEnv, id: string): Promise<Project> {
         nextLooks(env),
     ])
     const [now = null] = nowItems(env, app.id)
-    const needsYou = needsYouOf(env, outlook, app)
-    const coming = queueOf(env, outlook, app).slice(0, COMING)
+    const everywhere = askedOf(env, outlook)
+    const own = everywhere.filter((each) => each.projectId === app.id)
+    const [ideas, needsYou] = [true, false].map((extra) =>
+        own
+            .filter((each) => each.extra === extra)
+            .map((each) => needOf(each, everywhere)),
+    ) as [NeedsYou[], NeedsYou[]]
+    const coming = queueOf(env, outlook, app)
+        .filter(({ id: each }) => !ideas.some((i) => i.changeId === each))
+        .slice(0, COMING)
     return {
         ...cardOf(env, outlook, app, now, needsYou),
         says: saysOf(env, outlook, app, now, looks.get(app.id)),
@@ -853,6 +902,7 @@ export async function projectOf(env: QueryEnv, id: string): Promise<Project> {
         pausedAt: app.pausedAt ?? null,
         startedAt: app.startedAt ?? null,
         needsYou,
+        ideas,
         now,
         coming: coming.map((queued) =>
             summaryOf(env, getFinding(env.db, queued.id) as Finding, outlook),

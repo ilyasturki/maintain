@@ -10,6 +10,7 @@
     import Need from '../parts/Need.svelte'
     import Resume from '../parts/Resume.svelte'
     import Sheet from '../parts/Sheet.svelte'
+    import Together from '../parts/Together.svelte'
     import Win from '../parts/Win.svelte'
 
     let { home }: { home: Home } = $props()
@@ -28,19 +29,10 @@
         ),
     )
     let need = $derived(needs[index])
-    let next = $derived(
-        needs.length < 2 ?
-            null
-        :   {
-                label:
-                    index < needs.length - 1 ? 'Next one'
-                    : needs.length === 2 ? 'Previous'
-                    : 'First one',
-                go: () =>
-                    (shown =
-                        needs[(index + 1) % needs.length]?.changeId ?? null),
-            },
-    )
+    const turn = (by: number): void => {
+        shown =
+            needs[(index + by + needs.length) % needs.length]?.changeId ?? null
+    }
     const nameOf = (id: string): string =>
         home.apps.find((app) => app.id === id)?.name ?? id
     let size = $derived(
@@ -85,8 +77,15 @@
     {#if need && !store.lost}
         <section class="dock" aria-label="Needs you">
             {#key need.changeId}
-                <Need {need} name={nameOf(need.projectId)} {next} />
+                <Need {need} name={nameOf(need.projectId)} />
             {/key}
+            {#if needs.length > 1}
+                <div class="turn small q">
+                    <button onclick={() => turn(-1)}>Previous</button>
+                    <span>{index + 1} of {needs.length}</span>
+                    <button onclick={() => turn(1)}>Next</button>
+                </div>
+            {/if}
         </section>
     {/if}
     <section class="wall {size}" aria-label="Your apps">
@@ -111,6 +110,13 @@
         </ul>
         {#if home.done.length === 0}<p class="q">Nothing new.</p>{/if}
     </Sheet>
+{/if}
+
+{#if router.route.open?.startsWith('same-')}
+    <Together
+        id={router.route.open.slice('same-'.length)}
+        needs={home.needsYou}
+    />
 {/if}
 
 {#if router.route.open === 'how'}
@@ -180,6 +186,24 @@
         box-shadow:
             0 -1px 0 var(--line),
             0 -10px 24px -18px oklch(0 0 0 / 0.4);
+    }
+    .turn {
+        display: flex;
+        align-items: center;
+        gap: 20px;
+        margin: 4px 0 -8px;
+    }
+    .turn button {
+        min-height: 44px;
+        min-width: 44px;
+    }
+    .turn button:active {
+        color: var(--ink);
+    }
+    @media (hover: hover) {
+        .turn button:hover {
+            color: var(--ink);
+        }
     }
     @media (max-height: 480px) {
         .dock {

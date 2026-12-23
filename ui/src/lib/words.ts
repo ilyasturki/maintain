@@ -123,11 +123,8 @@ export const callLine = (needs: NeedsYou[]): string =>
     needs.length > 1 ? `${needs.length} things need you`
     : needs[0]?.type === 'question' ? 'Has a question for you'
     : needs[0]?.type === 'ready' ? 'A change is ready for you'
-    : needs[0]?.type === 'idea' ?
-        needs[0].noticed ?
-            'Saw something broken'
-        :   'Has an idea for you'
-    :   'Something did not work'
+    : needs[0]?.noticed ? 'Saw something broken'
+    : 'Something did not work'
 
 export const ENDED: Partial<Record<ChangeState, string>> = {
     undone: 'Undone',
