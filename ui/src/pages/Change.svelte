@@ -47,6 +47,16 @@
             )
             await loadHome()
         })
+    let why = $state('')
+    let ruled = $state('')
+    const sayWhy = async (always: boolean) => {
+        const text = why.trim()
+        if (!text) return
+        await send('why', { text, always })
+        if (act.error) return
+        why = ''
+        ruled = always ? text : ''
+    }
     const answer = (text: string) =>
         send('answer', { questionId: change?.question?.id, answer: text })
 
@@ -245,6 +255,49 @@
                     {/if}
                 {/if}
 
+                {#each change.whys as line (line)}
+                    <p class="proof">
+                        You said: “{line}”. {change.state === 'refused' ?
+                            'If you bring it back, the next try keeps to it.'
+                        :   'It is made to keep to it.'}
+                    </p>
+                {/each}
+                {#if ruled && change.state === 'refused'}
+                    <p class="proof" role="status">
+                        “{ruled}” is now a rule of {name}, kept by every change.
+                    </p>
+                {/if}
+                {#if change.state === 'refused' && !store.lost}
+                    <form
+                        class="whynot"
+                        onsubmit={(event) => {
+                            event.preventDefault()
+                            void sayWhy(false)
+                        }}
+                    >
+                        <label for="whynot">Why not? Only if you like</label>
+                        <input
+                            id="whynot"
+                            class="input"
+                            autocomplete="off"
+                            maxlength="300"
+                            bind:value={why}
+                        />
+                        <div class="acts">
+                            <button class="btn" disabled={act.busy}>
+                                For the next try
+                            </button>
+                            <button
+                                class="btn"
+                                type="button"
+                                disabled={act.busy}
+                                onclick={() => sayWhy(true)}
+                            >
+                                Always, as a rule
+                            </button>
+                        </div>
+                    </form>
+                {/if}
                 {#if change.state !== 'working'}
                     {#each change.kept as line (line)}
                         <p class="proof">{line}</p>
@@ -593,6 +646,10 @@
     }
     .acts .btn.call {
         flex: 1.6;
+    }
+    .whynot {
+        display: grid;
+        gap: 10px;
     }
     .answers {
         display: grid;

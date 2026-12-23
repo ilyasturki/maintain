@@ -3,6 +3,7 @@ import { appendFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { listAttempts } from '../src/core/attempts.ts'
 import { getChange } from '../src/core/changes.ts'
+import { whysOf } from '../src/core/whys.ts'
 import type { Detector } from '../src/core/detector.ts'
 import { getFinding, setIntent } from '../src/core/finding.ts'
 import type { Freedom } from '../src/core/types.ts'
@@ -212,6 +213,28 @@ test('a rule given while a change waits is kept when it is put online', async ()
     setIntent(w.db, id, 'approve', { actor: 'user', now: w.clock.at })
     await processIntent(w.env, id)
     expect(online(w)).toMatchObject({ express: '1.0.1', marked: '1.0.0' })
+})
+
+test('why a change was turned down is kept by its next try, and by no other change', async () => {
+    const { w, id } = await updates([], [], 'ask')
+    expect((await attemptFix(w.env, id)).status).toBe('proposed')
+    setIntent(w.db, id, 'reject', {
+        actor: 'user',
+        now: w.clock.at,
+        reason: MARKED,
+    })
+    await processIntent(w.env, id)
+    expect(whysOf(w.db, id)).toEqual([MARKED])
+    expect((await attemptFix(w.env, id, { force: true })).status).toBe(
+        'proposed',
+    )
+    expect(keptOf(listAttempts(w.db, id).at(-1)?.proofs ?? [])).toEqual([
+        { names: 'marked', rule: MARKED },
+    ])
+    setIntent(w.db, id, 'approve', { actor: 'user', now: w.clock.at })
+    await processIntent(w.env, id)
+    expect(online(w)).toMatchObject({ express: '1.0.1', marked: '1.0.0' })
+    expect(whysOf(w.db, 'another')).toEqual([])
 })
 
 test('what someone else added to a waiting change is read against the rules too', async () => {

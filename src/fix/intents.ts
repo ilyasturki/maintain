@@ -1,3 +1,4 @@
+import { keepWhy, withWhys } from '../core/whys.ts'
 import { listAttempts, updateAttempt } from '../core/attempts.ts'
 import {
     type Finding,
@@ -358,6 +359,7 @@ export async function reject(
     finding: Finding,
     app: App,
 ): Promise<IntentResult> {
+    keepWhy(env.db, finding.id, finding.intentReason ?? '')
     const outcome = await withLock(env, app, async () => {
         if (finding.fix !== 'merge-pr') {
             const { dir } = await syncClone(env, app)
@@ -395,6 +397,7 @@ export async function rejectIdea(
     finding: Finding,
     app: App,
 ): Promise<IntentResult> {
+    keepWhy(env.db, finding.id, finding.intentReason ?? '')
     const settle = (): IntentResult => {
         transition(env.db, finding.id, 'dismissed', {
             actor: 'user',
@@ -688,7 +691,10 @@ async function runIntent(
             status: 'skipped',
             reason: 'no intent',
         }
-    const app = targetApp(appById(env, finding.appId), finding)
+    const app = targetApp(
+        withWhys(env.db, appById(env, finding.appId), finding.id),
+        finding,
+    )
     const pressed = { ...env, pressed: true }
     switch (finding.intent) {
         case 'approve':

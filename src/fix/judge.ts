@@ -7,6 +7,7 @@ import type { Db } from '../core/db.ts'
 import type { Finding } from '../core/finding.ts'
 import { getMeta, setMeta } from '../core/meta.ts'
 import { type App, listApps } from '../core/registry.ts'
+import { whysOf, withWhys } from '../core/whys.ts'
 import { isDependencyFile } from '../detectors/ci/bot-pr-versions.ts'
 import { AGENT_MODEL } from './agent-step.ts'
 import { ENDINGS, brokenEnding } from './endings.ts'
@@ -105,13 +106,14 @@ const REMEMBERED = 400
 function keepVerdicts(
     db: Db,
     app: App,
+    changeId: string,
     rules: readonly string[],
     items: readonly Item[],
     held: readonly Held[],
 ): void {
     const known = verdictsOf(db, app.id)
     const kept: Verdicts = {}
-    for (const rule of rulesNow(db, app)) {
+    for (const rule of rulesNow(db, app, changeId)) {
         const before = Object.entries(known[rule] ?? {})
         const now =
             rules.includes(rule) ?
@@ -125,8 +127,16 @@ function keepVerdicts(
     setMeta(db, verdictsKey(app.id), JSON.stringify(kept))
 }
 
-export const rulesNow = (db: Db, app: Pick<App, 'id'>): string[] =>
-    listApps(db).find(({ id }) => id === app.id)?.rules ?? []
+export const rulesNow = (
+    db: Db,
+    app: Pick<App, 'id'>,
+    changeId: string,
+): string[] => [
+    ...new Set([
+        ...(listApps(db).find(({ id }) => id === app.id)?.rules ?? []),
+        ...whysOf(db, changeId),
+    ]),
+]
 
 type Sorted = { held: Held[]; rules: string[]; items: Item[] }
 
@@ -170,7 +180,7 @@ const closes = (finding: Finding): boolean =>
 
 // Whether the AI has to read the rules before this change, which it does not make itself, can go on.
 export function needsJudge(db: Db, app: App, finding: Finding): boolean {
-    const rules = app.rules ?? []
+    const rules = withWhys(db, app, finding.id).rules ?? []
     if (rules.length === 0 || closes(finding)) return false
     if (finding.fix !== 'deterministic' && finding.fix !== 'merge-pr')
         return false
@@ -182,7 +192,12 @@ export function needsJudge(db: Db, app: App, finding: Finding): boolean {
 
 export const heldOf = (db: Db, app: App, finding: Finding): Held[] =>
     isUpdate(finding) && !closes(finding) ?
-        sort(db, app.id, app.rules ?? [], itemsOf(finding)).held
+        sort(
+            db,
+            app.id,
+            withWhys(db, app, finding.id).rules ?? [],
+            itemsOf(finding),
+        ).held
     :   []
 
 // Every part of it is what a rule keeps: it is neither done nor offered.
@@ -279,7 +294,7 @@ export async function judgeUpdates(
     app: App,
     finding: Finding,
     items: readonly Item[] = itemsOf(finding),
-    only: readonly string[] = rulesNow(env.db, app),
+    only: readonly string[] = rulesNow(env.db, app, finding.id),
 ): Promise<{ held: Held[]; costUsd: number }> {
     const known = sort(
         env.db,
@@ -290,7 +305,7 @@ export async function judgeUpdates(
     )
     if (known.items.length === 0) return { held: known.held, costUsd: 0 }
     const said = await ask(env, finding, known.rules, known.items)
-    keepVerdicts(env.db, app, known.rules, known.items, said.held)
+    keepVerdicts(env.db, app, finding.id, known.rules, known.items, said.held)
     return { held: [...known.held, ...said.held], costUsd: said.costUsd }
 }
 
@@ -321,7 +336,7 @@ export async function judgeChange(
 ): Promise<{ held: Held | null; costUsd: number }> {
     const { db } = env
     const { rules: read, ours } = readOf(db, finding.id)
-    const now = rulesNow(db, app)
+    const now = rulesNow(db, app, finding.id)
     const rules = now.filter((rule) => !read.includes(rule))
     if (rules.length === 0) return { held: null, costUsd: 0 }
     const plain = await gateRules(env, dir, base, diff, rules)

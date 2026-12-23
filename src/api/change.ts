@@ -19,7 +19,8 @@ import { isNoticed } from '../core/noticed.ts'
 import { type RunEvent, runEventsOf } from '../core/live.ts'
 import { requireApp } from '../core/registry.ts'
 import type { ChangeState, Json } from '../core/types.ts'
-import { ENDINGS } from '../fix/endings.ts'
+import { whysOf } from '../core/whys.ts'
+import { ENDINGS, brokenEnding } from '../fix/endings.ts'
 import { keptOf } from '../fix/judge.ts'
 import type { WaitFor } from '../fix/eligibility.ts'
 import { isLocked } from '../fix/lock.ts'
@@ -182,12 +183,22 @@ export function failureFor(
         && (online?.readAt ?? '') > lastEvent(env.db, finding)
     )
         return ANSWERS_AGAIN
-    return failureOf(
+    const failure = failureOf(
         state,
         change,
         listAttempts(env.db, finding.id).at(-1) ?? null,
         state === 'failed' ? onItsOwn(env, outlook, finding) : null,
     )
+    const said = whysOf(env.db, finding.id).find(
+        (why) => brokenEnding(why).failure === change.failure,
+    )
+    return failure && said ?
+            {
+                sentence: `It went against what you said, “${said}”, so nothing was changed.`,
+                next: failure.next.replace(/^Change the rule/, 'Try again'),
+                retryAt: failure.retryAt,
+            }
+        :   failure
 }
 
 // What a change that has not started waits for, null once it has.
@@ -333,6 +344,7 @@ export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
     const attempts = listAttempts(db, id)
     const last = attempts.at(-1) ?? null
     const runs = agentRunsOf(db, id)
+    const whys = whysOf(db, id)
     const moving = !['planned', 'failed', 'tried'].includes(summary.state)
     const seen = seenOf(env.home, change.beforePicture, change.afterPicture)
     const proven = ['merged', 'proposed'].includes(last?.outcome ?? '')
@@ -345,9 +357,12 @@ export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
         stepStartedAt: moving ? change.stepStartedAt : null,
         stopping: summary.state === 'working' && isStopping(db, id),
         proof: proven && last ? proofOf(last.proofs, seen.told) : null,
-        kept: keptOf(last?.proofs ?? []).map(
-            ({ names, rule }) => `Your rule “${rule}” kept ${names} out of it.`,
+        kept: keptOf(last?.proofs ?? []).map(({ names, rule }) =>
+            whys.includes(rule) ?
+                `You said “${rule}”, so ${names} stayed out of it.`
+            :   `Your rule “${rule}” kept ${names} out of it.`,
         ),
+        whys,
         notOpened:
             (proven
                 && last?.proofs.find((proof) => proof.name === 'start:unopened')

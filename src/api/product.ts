@@ -228,6 +228,8 @@ export type Change = ChangeSummary & {
     proof: string | null
     // One sentence for each rule that kept a part of it out.
     kept: string[]
+    // What you said when you turned it down, which its next try keeps to.
+    whys: string[]
     // One sentence when the app could not be opened with this change in it.
     notOpened: string | null
     // One sentence when something in the app tried to give the AI orders.
@@ -379,6 +381,10 @@ export type PostRoutes = {
     '/api/together': { body: { ids: string[] }; answer: Together }
     '/api/changes/:id/accept': { body: null; answer: Change }
     '/api/changes/:id/refuse': { body: { reason?: string }; answer: Change }
+    '/api/changes/:id/why': {
+        body: { text: string; always?: boolean }
+        answer: Change
+    }
     '/api/changes/:id/answer': {
         body: { questionId: number; answer: string }
         answer: Change

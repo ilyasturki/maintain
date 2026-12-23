@@ -1,12 +1,14 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
+import type { Project } from '../src/api/product.ts'
 import { makeRepo } from '../tests/kit.ts'
 import {
     APPS,
     FINDINGS,
     type World,
     ago,
+    api,
     expect,
     house,
     noSideways,
@@ -190,6 +192,34 @@ test('an app without checks says that only its opening is proven, and offers to 
     await expect(page.getByRole('heading', { level: 1 })).toContainText(
         'Add checks',
     )
+})
+
+test('no to a change can say why, for the next try or always', async ({
+    page,
+    start,
+}) => {
+    const served = await start(house())
+    await page.goto(`${served.url}/#/changes/${served.ids.idea}`)
+    await page.getByRole('button', { name: 'No', exact: true }).click()
+    const why = page.getByLabel('Why not? Only if you like')
+    await why.fill('Too much for one page')
+    await why.press('Enter')
+    await expect(page.locator('main')).toContainText(
+        'You said: “Too much for one page”. If you bring it back, the next try keeps to it.',
+    )
+    await why.fill('Never add accounts')
+    await page.getByRole('button', { name: 'Always, as a rule' }).click()
+    await expect(page.locator('main')).toContainText(
+        '“Never add accounts” is now a rule of Lunchbox, kept by every change.',
+    )
+    await noSideways(page)
+    const { rules } = await api<Project>(served, '/api/projects/lunchbox')
+    expect(rules).toContain('Never add accounts')
+    await page.getByRole('button', { name: 'Bring it back' }).click()
+    await expect(page.locator('main')).toContainText(
+        'It is made to keep to it.',
+    )
+    await expect(why).toHaveCount(0)
 })
 
 test('what is online comes to the folder in one press, or the page says why not', async ({

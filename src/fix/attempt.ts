@@ -45,6 +45,7 @@ import {
     resolveFixLimits,
     resolvePolicy,
 } from '../core/policy.ts'
+import { withWhys } from '../core/whys.ts'
 import { type App, listApps } from '../core/registry.ts'
 import type { FindingState, Outcome, Policy, Tier } from '../core/types.ts'
 import { commitMessage, prBody } from './body.ts'
@@ -316,7 +317,10 @@ export async function attemptFix(
         reason,
         attempt: null,
     })
-    const app = targetApp(appById(env, finding.appId), finding)
+    const app = targetApp(
+        withWhys(env.db, appById(env, finding.appId), finding.id),
+        finding,
+    )
     const { policy, tier } = await resolvePolicy(
         ctx,
         app,

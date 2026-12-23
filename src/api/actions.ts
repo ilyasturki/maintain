@@ -18,6 +18,7 @@ import {
     transition,
 } from '../core/finding.ts'
 import { recordRunEvent } from '../core/live.ts'
+import { dropWhy, keepWhy } from '../core/whys.ts'
 import { setGlobalPause } from '../core/meta.ts'
 import {
     type App,
@@ -80,8 +81,8 @@ export function textOf(body: Body, key: string, missing: string): string {
 function reasonOf(body: Body): string | undefined {
     const { reason } = body
     if (reason === undefined || reason === null) return undefined
-    if (typeof reason !== 'string' || reason.length > 500)
-        throw new UsageError('Keep the reason under 500 characters')
+    if (typeof reason !== 'string' || reason.length > 300)
+        throw new UsageError('Keep the reason under 300 characters')
     return reason.trim() || undefined
 }
 
@@ -245,6 +246,7 @@ const CHANGE: Record<string, ChangeAction> = {
         if (state === 'refused') refuseWith('You said no to this already')
         if (finding.state === 'proposed')
             return intend(env, finding, 'reject', reason)
+        keepWhy(env.db, finding.id, reason ?? '')
         const now = env.ctx.now()
         transition(env.db, finding.id, 'dismissed', {
             actor: 'user',
@@ -253,6 +255,20 @@ const CHANGE: Record<string, ChangeAction> = {
         })
         patchChange(env.db, finding.id, { refusedAt: now.toISOString() })
         recordState(env.db, finding.id, now)
+    },
+    why(env, finding, body) {
+        if (shownState(env, finding) !== 'refused')
+            refuseWith('Say why once you have said no to it')
+        const said = textOf(body, 'text', 'Write why in one line first')
+        if (said.length > 300)
+            throw new UsageError('Keep it under 300 characters')
+        if (body.always !== true) return keepWhy(env.db, finding.id, said)
+        const app = requireProject(env, finding.appId)
+        const line = said.replace(/\s+/g, ' ')
+        if (!app.rules?.includes(line))
+            setRules(env.db, env.ctx, app, [...(app.rules ?? []), line])
+        dropWhy(env.db, finding.id, line)
+        env.runner?.nudge(app.id)
     },
     stop(env, finding) {
         if (shownState(env, finding) !== 'working')
