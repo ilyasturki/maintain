@@ -360,7 +360,7 @@ export async function openingOf(
             :   {
                     name: LOOK,
                     ok: true,
-                    detail: 'its page shows as much as before, and no new error',
+                    detail: 'its page keeps its text and its files, with no new error',
                 }
         )
     }

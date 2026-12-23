@@ -182,7 +182,7 @@ test('an app without checks says that only its page is looked at, and offers to 
     )
     await sheet.getByRole('radio', { name: /^Everything alone/ }).check()
     await expect(sheet).toContainText(
-        'has no checks of its own: a change only has to open its page and show as much as before.',
+        'has no checks of its own: a change goes online once its page opens, neither empty nor in error. Colours and layout are not judged.',
     )
     await noSideways(page)
     await sheet.getByRole('button', { name: 'Add checks first' }).click()

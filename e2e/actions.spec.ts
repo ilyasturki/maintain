@@ -339,7 +339,7 @@ test('an app changes job, rules and what goes online alone', async ({
 
     await page.getByRole('button', { name: /^Before going online/ }).click()
     await expect(sheet(page)).toContainText(
-        'New features go online too. An app with no checks of its own only has to install, start and open its page as before.',
+        'New features go online too. An app with no checks of its own only has to install, start and open. An empty or broken page waits for you; colours and layout are not judged.',
     )
     await page.getByRole('radio', { name: /^Everything alone/ }).check()
     await expect.poll(async () => (await project()).freedom).toBe('everything')

@@ -213,7 +213,7 @@ const CHECK: Record<string, string> = {
     'gate:proof': "The app's own checks pass",
     'gate:bug': 'The bug no longer happens',
     'gate:start': 'The app installs, builds and starts, and its page opens',
-    'start:look': 'Its page shows as much as before',
+    'start:look': 'Its page is not empty and shows no error',
     'gate:rules': 'Your rules are respected',
     'gate:no-secret': 'No password was left inside',
     'gate:detector-clean': 'The problem is gone',
