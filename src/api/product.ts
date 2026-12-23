@@ -98,6 +98,8 @@ export type NeedsYou = {
     since: Iso
     question: Question | null
     failure: Failure | null
+    // Something broken seen while doing another change, not an idea.
+    noticed: boolean
     checked: boolean
     costShare: number | null
 }

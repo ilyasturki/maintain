@@ -5,6 +5,7 @@ import type { AgentResult } from '../agent/run.ts'
 import { FIX_SCHEMA, type FixVerdict } from '../agent/schema.ts'
 import { getChange, lastQuestion, patchChange } from '../core/changes.ts'
 import type { Finding } from '../core/finding.ts'
+import { knownTrouble } from '../core/noticed.ts'
 import type { App } from '../core/registry.ts'
 import { buildPrompt } from '../review/build.ts'
 import type { FixEnv } from './env.ts'
@@ -74,6 +75,7 @@ export async function runAgentStep(
         previous: step.previous,
         answered: question?.answer ? question : null,
         continued: step.continued,
+        known: knownTrouble(db, app.id),
     }
     const onPlan = (what: string): void => patchChange(db, finding.id, { what })
     const onWrite = (path: string): void => addAuthored(dir, [path])

@@ -15,6 +15,7 @@ import { UserError } from '../core/errors.ts'
 import { type Finding, getFinding, mergeStillLive } from '../core/finding.ts'
 import { kindOf } from '../core/focus.ts'
 import { isGloballyPaused } from '../core/meta.ts'
+import { isNoticed } from '../core/noticed.ts'
 import { requireApp } from '../core/registry.ts'
 import type { ChangeState } from '../core/types.ts'
 import { ENDINGS } from '../fix/endings.ts'
@@ -81,7 +82,7 @@ export const canUndo = (
         && now.getTime() - Date.parse(finding.mergedAt) <= UNDO_MS)
 
 export const isIdea = (finding: Finding, change: ChangeRow): boolean =>
-    finding.fix === 'feature'
+    (finding.fix === 'feature' || isNoticed(finding))
     && finding.state === 'open'
     && !finding.hold
     && finding.intent === null
@@ -170,7 +171,10 @@ function nextFor(
     state: ChangeState,
 ): string | null {
     if (state !== 'planned') return null
-    if (isIdea(finding, change)) return 'An idea, waiting for your yes.'
+    if (isIdea(finding, change))
+        return isNoticed(finding) ?
+                'Seen on the way, waiting for your yes.'
+            :   'An idea, waiting for your yes.'
     if (!requireApp(env.db, finding.appId).focus)
         return 'It waits until you choose a job for the app.'
     const next = outlook.look(finding)

@@ -453,7 +453,11 @@
         <Sheet title="Coming up">
             {#each ideas as idea (idea.changeId)}
                 <div class="item">
-                    <p class="small q">An idea, waiting for your yes</p>
+                    <p class="small q">
+                        {idea.noticed ?
+                            stop(idea.why)
+                        :   'An idea, waiting for your yes'}
+                    </p>
                     <Need need={idea} name={card.name} named={false} bare />
                 </div>
             {/each}

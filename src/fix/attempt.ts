@@ -1,3 +1,6 @@
+import { whatOf } from '../api/sentences.ts'
+import { isNoticed, keepNoticed } from '../core/noticed.ts'
+import { scrub } from '../core/scrub.ts'
 import { plannedBeforeLockfile } from '../detectors/deps/tool.ts'
 import { basename } from 'node:path'
 import type { Recipe } from '../core/recipe.ts'
@@ -843,6 +846,13 @@ async function runLocked(
             const verdict = result.structured as FixVerdict
             summary = verdict.summary
             page = pageOf(verdict.page)
+            keepNoticed(
+                db,
+                finding,
+                whatOf(finding, getChange(db, finding.id)),
+                (verdict.noticed ?? []).map(scrub),
+                ctx.now(),
+            )
             if (verdict.planted?.trim())
                 add({
                     name: 'planted',
@@ -1601,7 +1611,8 @@ function heldBack(
 ): { failure: string; failureNext: string } {
     const why =
         finding.fix !== 'feature' && waitsForOwner(finding) ?
-            'what a review of your app found always waits for you'
+            isNoticed(finding) ? 'what was seen on the way always waits for you'
+            :   'what a review of your app found always waits for you'
         : onlineRed ? 'its checks have not passed'
         : heldBySettings ?
             'your settings keep what the AI wrote waiting for you'

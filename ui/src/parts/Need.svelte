@@ -58,7 +58,11 @@
             : 'Ready for your yes.'}
         {:else if need.type === 'idea'}
             {stop(need.what)}
-            {bare ? stop(need.why) : 'An idea, waiting for your yes.'}
+            {need.noticed ?
+                bare ? ''
+                :   'Seen on the way, waiting for your yes.'
+            : bare ? stop(need.why)
+            : 'An idea, waiting for your yes.'}
         {:else}
             {stop(need.what)}
             {stop(need.failure?.sentence ?? 'It did not work')}
@@ -81,7 +85,7 @@
                 disabled={act.busy}
                 onclick={() => idea('accept')}
             >
-                Accept
+                {need.noticed ? 'Repair it' : 'Accept'}
             </button>
             <button
                 class="btn"

@@ -1,3 +1,4 @@
+import { isNoticed } from '../core/noticed.ts'
 import type { Attempt, Proof } from '../core/attempts.ts'
 import type { ChangeRow } from '../core/changes.ts'
 import type { Db } from '../core/db.ts'
@@ -75,7 +76,11 @@ export function whatOf(finding: Finding, change: ChangeRow): string {
     if (change.asked) return finding.title
     const repair = REPAIR[finding.detector]
     if (repair && !['none', 'manual'].includes(finding.fix)) return repair
-    return isPlain(finding.title) ? finding.title : WHAT[laneOf(finding)]
+    return (
+        isPlain(finding.title) ? finding.title
+        : isNoticed(finding) ? WHAT.breakage
+        : WHAT[laneOf(finding)]
+    )
 }
 
 function redone(cause: string, state: ChangeState): string {

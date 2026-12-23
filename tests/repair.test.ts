@@ -9,7 +9,8 @@ import { checksId } from '../src/core/checks.ts'
 import { daemonLockPath } from '../src/daemon/lock.ts'
 import { acquireLock } from '../src/fix/lock.ts'
 import { recordEvent } from '../src/core/events.ts'
-import { getFinding, setIntent } from '../src/core/finding.ts'
+import { getFinding, setIntent, transition } from '../src/core/finding.ts'
+import { keepNoticed } from '../src/core/noticed.ts'
 import { restoreRepairs } from '../src/core/past.ts'
 import { setMeta } from '../src/core/meta.ts'
 import type { Recipe } from '../src/core/recipe.ts'
@@ -254,6 +255,7 @@ test('checks someone repaired let the rest go on', async () => {
     const { w, id } = await broken(() => ({}))
     for (const _ of [1, 2]) await turn(w)
     byHand(w, 'add.js', 'export const add = (a, b) => a + b\n')
+    w.clock.at = new Date(w.clock.at.getTime() + 60_000)
     await watchMerged(w.env)
     expect(getFinding(w.db, checksId(w.app.id))?.state).toBe('resolved')
     await turn(w)
@@ -362,4 +364,75 @@ test('forty updates of the same package give forty lines, old data included', as
     expect(await done(w)).toHaveLength(40)
     await w.scanAll()
     expect(await done(w)).toHaveLength(40)
+})
+
+const BUTTON = 'The button to write to us leads to a page that does not exist'
+
+test('something broken seen on the way waits for a yes, once', async () => {
+    const said = [
+        BUTTON,
+        'The button to write to us leads to a page which does not exist.',
+        'The total is wrong when the cart is empty',
+        'The search box forgets what was typed',
+    ]
+    const { w, id, engine } = await updating(
+        'exit 1',
+        [],
+        [
+            ({ cwd }) => {
+                write(cwd, 'VERSION', '1.0.1\n')
+                return { noticed: said }
+            },
+            ({ cwd }) => {
+                write(cwd, 'contact.html', '<h1>Write to us</h1>\n')
+                return { noticed: [] }
+            },
+        ],
+    )
+    w.app = setFocus(w.db, w.ctx, w.app, 'maintain')
+    expect((await attemptFix(w.env, id)).status).toBe('merged')
+    const seen = async () =>
+        (await projectOf(api(w), w.app.id)).needsYou.filter((n) => n.noticed)
+    const [first, second, ...more] = await seen()
+    expect(more).toEqual([])
+    expect(first?.type).toBe('idea')
+    expect([first?.what, second?.what].toSorted()).toEqual([
+        BUTTON,
+        'The total is wrong when the cart is empty',
+    ])
+    expect(first?.why).toStartWith('Seen while doing “')
+
+    await turn(w)
+    expect(engine.runs).toHaveLength(1)
+    const button = (await seen()).find((n) => n.what === BUTTON)?.changeId
+    patchChange(w.db, button as string, {
+        acceptedAt: w.ctx.now().toISOString(),
+    })
+    await turn(w)
+    expect(engine.runs).toHaveLength(2)
+    expect(engine.runs[1]?.prompt).toContain('The total is wrong')
+    expect(getFinding(w.db, button as string)?.state).toBe('proposed')
+})
+
+test('nothing is added when the AI saw nothing, or what the user refused', async () => {
+    const { w, id } = await updating('exit 1', [], [() => ({})])
+    const from = getFinding(w.db, id)!
+    const keep = (...seen: string[]) =>
+        keepNoticed(w.db, from, 'Update it', seen, w.ctx.now())
+    const all = () =>
+        w.db
+            .query<{ id: string }, []>(
+                "SELECT id FROM findings WHERE detector = 'review/noticed'",
+            )
+            .all()
+    keep('', '   ')
+    expect(all()).toEqual([])
+    keep(BUTTON)
+    const [row] = all()
+    transition(w.db, row!.id, 'dismissed', {
+        actor: 'user',
+        now: w.ctx.now(),
+    })
+    keep(`${BUTTON}.`)
+    expect(all()).toHaveLength(1)
 })

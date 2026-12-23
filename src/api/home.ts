@@ -1,3 +1,4 @@
+import { isNoticed } from '../core/noticed.ts'
 import { runningAgents } from '../agent/record.ts'
 import { shareBackAt } from '../core/allowance.ts'
 import { foundNothing, kindsFor } from '../review/schedule.ts'
@@ -138,7 +139,7 @@ function needsYouOf(
     const focusOf = new Map(listApps(env.db).map((a) => [a.id, a.focus]))
     return findingsWhere(
         env,
-        "f.state IN ('proposed', 'needs_you', 'gave_up') OR (f.state = 'open' AND f.fix = 'feature')",
+        "f.state IN ('proposed', 'needs_you', 'gave_up') OR (f.state = 'open' AND (f.fix = 'feature' OR f.detector = 'review/noticed'))",
         app?.id ?? null,
     )
         .flatMap((finding): NeedsYou[] => {
@@ -152,7 +153,8 @@ function needsYouOf(
                     :   'failure'
                 : (
                     isIdea(finding, change)
-                    && focusOf.get(finding.appId) === 'build'
+                    && (isNoticed(finding)
+                        || focusOf.get(finding.appId) === 'build')
                 ) ?
                     'idea'
                 :   null
@@ -174,6 +176,7 @@ function needsYouOf(
                         shownState(env, finding),
                         outlook,
                     ),
+                    noticed: isNoticed(finding),
                     checked: type === 'ready' && isChecked(env.db, finding.id),
                     costShare: costShareOf(env.db, finding.id),
                 },
@@ -457,8 +460,11 @@ function cardOf(
             needs.length > 1 ? `${needs.length} things need you`
             : first?.type === 'question' ? 'Has a question for you'
             : first?.type === 'ready' ? 'A change is ready for you'
-            : first?.type === 'idea' ? 'Has an idea for you'
-            : 'Something needs your decision'
+            : first?.type === 'idea' ?
+                first.noticed ?
+                    'Saw something broken'
+                :   'Has an idea for you'
+            :   'Something needs your decision'
         const queue = queueOf(env, outlook, app)
         const held = runs(queue) ? null : soonest(holdsOf(queue))
         return held && (isDaily(held) || held.hold === 'part') ?

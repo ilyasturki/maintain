@@ -49,6 +49,7 @@ export type FixVerdict = {
     answers?: string[]
     page?: string
     planted?: string
+    noticed?: string[]
 }
 
 export const FIX_SCHEMA: JsonSchema = {
@@ -68,5 +69,6 @@ export const FIX_SCHEMA: JsonSchema = {
         answers: { type: 'array', items: { type: 'string' } },
         page: { type: 'string' },
         planted: { type: 'string' },
+        noticed: { type: 'array', items: { type: 'string' } },
     },
 }

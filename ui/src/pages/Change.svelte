@@ -309,7 +309,17 @@
                                     disabled={act.busy}
                                     onclick={() => send('accept', null)}
                                 >
-                                    Accept
+                                    {(
+                                        store
+                                            .needs(change.projectId)
+                                            .find(
+                                                (need) =>
+                                                    need.changeId
+                                                    === change?.id,
+                                            )?.noticed
+                                    ) ?
+                                        'Repair it'
+                                    :   'Accept'}
                                 </button>
                                 <button
                                     class="btn"
