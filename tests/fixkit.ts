@@ -162,7 +162,7 @@ export type World = {
 }
 
 export type WorldOptions = {
-    files?: Record<string, string>
+    files?: Record<string, string | Uint8Array>
     detectors?: Detector[]
     remote?: boolean
     config?: string

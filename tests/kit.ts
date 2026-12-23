@@ -57,7 +57,7 @@ export function makeHome(): Home {
 }
 
 export type RepoSpec = {
-    files?: Record<string, string>
+    files?: Record<string, string | Uint8Array>
     commits?: { message: string; files: Record<string, string> }[]
     remote?: boolean
     name?: string
@@ -67,8 +67,8 @@ export type RepoSpec = {
 export type Repo = {
     path: string
     remotePath: string | null
-    write(file: string, content: string): void
-    commit(message: string, files?: Record<string, string>): string
+    write(file: string, content: string | Uint8Array): void
+    commit(message: string, files?: Record<string, string | Uint8Array>): string
     git(...args: string[]): string
     cleanup(): void
 }
@@ -78,14 +78,14 @@ export function makeRepo(spec: RepoSpec = {}): Repo {
     const path = join(root, spec.name ?? 'work')
     mkdirSync(path, { recursive: true })
     git(path, 'init', '-q', '-b', 'main')
-    const write = (file: string, content: string): void => {
+    const write = (file: string, content: string | Uint8Array): void => {
         const target = join(path, file)
         mkdirSync(dirname(target), { recursive: true })
         writeFileSync(target, content)
     }
     const commit = (
         message: string,
-        files: Record<string, string> = {},
+        files: Record<string, string | Uint8Array> = {},
     ): string => {
         for (const [file, content] of Object.entries(files))
             write(file, content)

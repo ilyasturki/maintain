@@ -12,7 +12,10 @@ import { giveUpIntent } from '../src/fix/intents.ts'
 import { findBrowser } from '../src/fix/look.ts'
 import { sandboxAvailable } from '../src/fix/sandbox.ts'
 import { type Sighted, newDoubt, unlike } from '../src/fix/sight.ts'
+import { wentFlat } from '../src/api/png.ts'
+import { drawn } from './drawn.ts'
 import { type World, makeWorld } from './fixkit.ts'
+import { PAGE_CASES, type PageCase } from './pages.ts'
 import { makeRepo } from './kit.ts'
 import { scriptedEngine } from './scripted-engine.ts'
 
@@ -31,7 +34,7 @@ const page = (text: string, more: Partial<Sighted> = {}): Sighted => ({
     status: 200,
     opens: true,
     served: { text, parts: 0 },
-    shown: { text, parts: 0, errors: [] },
+    shown: { text, parts: 0, errors: [], missing: [] },
     ...more,
 })
 const MENU =
@@ -55,15 +58,55 @@ test('a page that shows less than before is told from one that says something el
     expect(seen(page('Login', { status: 401 }))).toContain('login')
 
     const raises = (...errors: string[]) =>
-        page(MENU, { shown: { text: MENU, parts: 0, errors } })
+        page(MENU, { shown: { text: MENU, parts: 0, errors, missing: [] } })
     expect(seen(raises('one'), raises('one'))).toBeNull()
     expect(seen(raises('one', 'two'), raises('one'))).toContain('fails')
 
+    expect(seen(page('Error: ENOENT: no such file at open'))).toContain(
+        'shows an error',
+    )
+    expect(seen(page(`${MENU} Print error: call us.`), null)).toBeNull()
+
     const picture = (parts: number) =>
-        page('', { shown: { text: '', parts, errors: [] } })
+        page('', { shown: { text: '', parts, errors: [], missing: [] } })
     expect(seen(picture(3), picture(4))).toBeNull()
     expect(seen(picture(0), picture(4))).toContain('blank')
     expect(seen(page(''), page(''))).toBeNull()
+})
+
+const asking = (...missing: string[]) =>
+    page(MENU, { shown: { text: MENU, parts: 0, errors: [], missing } })
+
+test('a file of the page that is no longer found is named, unless it was missing before', () => {
+    expect(seen(asking('/js/reveal.js'))).toBe(
+        'Its first page asks for reveal.js, not found in the app.',
+    )
+    expect(seen(asking('/a.css', '/b.js', '/c.js'))).toContain(
+        'a.css and 2 other files',
+    )
+    expect(seen(asking('/a.png'), asking('/a.png'))).toBeNull()
+    expect(
+        seen(asking('/a-BX3fa91c.png'), asking('/a-Dk20zzQ1.png')),
+    ).toBeNull()
+    expect(seen(asking('/a.png', '/b.png'), asking('/a.png'))).toContain(
+        'b.png',
+    )
+    expect(seen(asking('/%3Cb%3E run this'))).toContain('one of its files')
+    expect(seen(asking('/a.css'), page(MENU, { shown: null }))).toBeNull()
+})
+
+const drawing = (width: number, height: number) =>
+    drawn([{ x: 20, y: 20, width, height, color: [90, 40, 20] }])
+
+test('a page gone nearly flat is blank, whatever its words', () => {
+    expect(wentFlat(drawing(300, 200), drawn([]))).toBe(true)
+    expect(wentFlat(drawing(300, 200), drawing(10, 10))).toBe(true)
+    expect(wentFlat(drawing(300, 200), drawing(60, 20))).toBe(false)
+    expect(wentFlat(drawn([]), drawn([]))).toBe(false)
+    expect(wentFlat(drawing(20, 10), drawing(10, 10))).toBe(false)
+    expect(unlike(page(MENU), page(MENU), 'Its first page', true)).toContain(
+        'blank',
+    )
 })
 
 test('without a browser on one side, what was served is compared on both', () => {
@@ -253,6 +296,58 @@ sandboxed(
         expect(sent.told.seen).toContain('was not seen')
     },
     120_000,
+)
+
+async function bakery(
+    app: PageCase['app'],
+    checks: Record<string, string> = NO_CHECKS,
+): Promise<World> {
+    const w = (world = await makeWorld({
+        detectors: [],
+        config: '',
+        files: { ...app, ...checks },
+    }))
+    w.env.sandbox = undefined
+    w.env.allowUnsandboxed = undefined
+    w.app = setFocus(w.db, w.ctx, w.app, 'build')
+    w.app = setFreedom(w.db, w.ctx, w.app, 'everything')
+    return w
+}
+
+for (const { name, app, edits, seen: words } of PAGE_CASES)
+    inBrowser(
+        `${name}: ${words ? 'waits, and says what was seen' : 'goes online alone'}`,
+        async () => {
+            const w = await bakery(app)
+            const { status, told } = await change(w, edits)
+            if (words) expect(told.seen).toContain(words)
+            else expect(told.seen).toBeNull()
+            expect(status).toBe(words ? 'proposed' : 'merged')
+        },
+        60_000,
+    )
+
+inBrowser(
+    'a page that starts invisible waits when the checks of the app pass too',
+    async () => {
+        const { app, edits } = PAGE_CASES.find(
+            ({ name }) => name === 'starts-invisible',
+        ) as PageCase
+        const w = await bakery(app, {
+            ...NO_CHECKS,
+            'package.json':
+                '{"name":"bakery","scripts":{"test":"node --test"}}',
+            'menu.test.js': "require('node:test').test('menu', () => {})\n",
+        })
+        const { status, told } = await change(w, edits)
+        expect(status).toBe('proposed')
+        expect(told.seen).toContain('blank')
+        expect(told.technical.checks).toContainEqual({
+            name: "The app's own checks pass",
+            result: 'yes',
+        })
+    },
+    60_000,
 )
 
 const winter = (w: World): void => {

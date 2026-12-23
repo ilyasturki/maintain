@@ -7,12 +7,15 @@ export type Sighted = {
     status: number | null
     opens: boolean
     served: Sight
-    // As a browser shows it, with the errors its scripts raised; null when none did.
-    shown: (Sight & { errors: string[] }) | null
+    // As a browser shows it, with the errors its scripts raised and the files of its own it did not find; null when none did.
+    shown: (Sight & { errors: string[]; missing: string[] }) | null
 }
 
 const SHOWS_ERROR =
     /\b[A-Z]\w*(?:Error|Exception)\b(?=:|\s+at\b)|Internal Server Error|Cannot (?:GET|read propert)|Traceback \(most recent|client-side exception|Unhandled (?:Runtime|Rejection|Exception)|Fatal error|(?:is not defined|is not a function)\b|Failed to compile|(?:Cannot find|Can't resolve) (?:module|package)|(?:404|Page) not found|Something went wrong/i
+const BARE_ERROR = /\bError:/
+const showsError = ({ text }: Sight): boolean =>
+    SHOWS_ERROR.test(text) || BARE_ERROR.test(text)
 
 const lengthOf = ({ text }: Sight): number => text.replace(/\s+/g, '').length
 
@@ -27,11 +30,42 @@ function lostWords(before: Sight, after: Sight): boolean {
 // Under it, a few letters more or less say nothing.
 const ENOUGH = 20
 
-// In a sentence, what makes the page after the change less than the one before; no word of the app is in it.
+// A build names the same file anew each time.
+const unhashed = (path: string): string =>
+    path.replace(/[-.](?=[\w-]*[\dA-Z])[\w-]{8,}(?=\.\w+$)/, '')
+
+function lostFile(was: Sighted | null, now: Sighted): string | null {
+    const known = new Set(was?.shown?.missing.map(unhashed))
+    const lost = now.shown?.missing.filter((path) => !known.has(unhashed(path)))
+    if (!lost?.length) return null
+    const name = lost[0]?.split('/').pop() ?? ''
+    const file = /^[\w@.-]{1,60}$/.test(name) ? name : 'one of its files'
+    const more =
+        lost.length === 1 ? ''
+        : lost.length === 2 ? ' and another file'
+        : ` and ${lost.length - 1} other files`
+    return `asks for ${file}${more}, not found in the app`
+}
+
+// In a sentence, what makes the page after the change less than the one before; the name of a lost file is all it holds of the app.
 export function unlike(
     was: Sighted | null,
     now: Sighted,
     page: string,
+    wentFlat = false,
+): string | null {
+    const seen = unlikeToSee(was, now, page, wentFlat)
+    const compared = now.shown && (!was?.opens || was.shown)
+    const lost = compared ? lostFile(was?.opens ? was : null, now) : null
+    if (!lost) return seen
+    return seen ? `${seen} It ${lost}.` : `${page} ${lost}.`
+}
+
+function unlikeToSee(
+    was: Sighted | null,
+    now: Sighted,
+    page: string,
+    wentFlat: boolean,
 ): string | null {
     const before = was?.opens ? was : null
     if (before && (before.status ?? 0) < 400 && (now.status ?? 0) >= 400)
@@ -43,19 +77,16 @@ export function unlike(
     if (!old) {
         if (size === 0 && seen.parts === 0)
             return `${page} opens, but it is blank.`
-        if (SHOWS_ERROR.test(seen.text)) return `${page} shows an error.`
+        if (showsError(seen)) return `${page} shows an error.`
     } else {
         const had = lengthOf(old)
-        if (
-            SHOWS_ERROR.test(seen.text)
-            && !SHOWS_ERROR.test(old.text)
-            && lostWords(old, seen)
-        )
+        if (showsError(seen) && !showsError(old) && lostWords(old, seen))
             return `${page} now shows an error in place of what was there.`
         if (
-            had + old.parts > 0
-            && size <= had / 10
-            && seen.parts <= old.parts / 10
+            wentFlat
+            || (had + old.parts > 0
+                && size <= had / 10
+                && seen.parts <= old.parts / 10)
         )
             return `${page} had something on it before, and is now blank or nearly.`
         if (had >= ENOUGH && size < had / 2)

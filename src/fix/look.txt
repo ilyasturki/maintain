@@ -175,6 +175,8 @@ function drive() {
     const waiting = new Map()
     const heard = new Map()
     const thrown = []
+    const asked = new Map()
+    const missing = new Set()
     let last = 0
     let rest = ''
     let gone = false
@@ -188,6 +190,18 @@ function drive() {
     child.on('error', fail)
     child.on('exit', fail)
     child.stdio[3].on('error', fail)
+    const follow = (method, params) => {
+        if (method === 'Network.requestWillBeSent')
+            asked.set(params.requestId, params.request.url)
+        const { response, type, canceled } = params
+        const isPart = /^(Stylesheet|Script|Image|Font)$/.test(type)
+        // An app that answers any address with its first page answers a lost file with it too.
+        const lost =
+            method === 'Network.responseReceived' ?
+                response.status >= 400 || response.mimeType === 'text/html'
+            :   method === 'Network.loadingFailed' && !canceled
+        if (isPart && lost) missing.add(asked.get(params.requestId))
+    }
     const words = new TextDecoder()
     child.stdio[4].on('data', (chunk) => {
         const parts = (rest + words.decode(chunk, { stream: true })).split('\0')
@@ -197,18 +211,20 @@ function drive() {
             if (!id) {
                 if (method === 'Runtime.exceptionThrown')
                     thrown.push(params.exceptionDetails)
+                if (method?.startsWith('Network.')) follow(method, params)
                 heard.get(method)?.()
                 continue
             }
-            const asked = waiting.get(id)
+            const answer = waiting.get(id)
             waiting.delete(id)
-            if (error) asked?.reject(new Error(error.message))
-            else asked?.resolve(result)
+            if (error) answer?.reject(new Error(error.message))
+            else answer?.resolve(result)
         }
     })
     return {
         child,
         thrown,
+        missing,
         send(method, params = {}, sessionId = undefined) {
             const id = ++last
             return new Promise((resolve, reject) => {
@@ -226,16 +242,52 @@ function drive() {
     }
 }
 
+const SEEN = '__seen_by_eye'
+const FURTHEST = 40_000
+
+// Keeps what the eye can see now, so a part that hides again once scrolled past still counts.
+const LOOK_OVER = `(() => {
+    const root = document.scrollingElement ?? document.documentElement
+    const sideways = ![root, document.body].some((part) => part && /hidden|clip/.test(getComputedStyle(part).overflowX))
+    const width = sideways ? Math.max(innerWidth, root.scrollWidth) : innerWidth
+    const onPage = (node) => {
+        const range = document.createRange()
+        if (node.nodeType === Node.TEXT_NODE) range.selectNodeContents(node)
+        else range.selectNode(node)
+        return [...range.getClientRects()].some(
+            (box) => box.width * box.height > 0 && box.right > 0 && box.left < width && box.bottom + scrollY > 0,
+        )
+    }
+    const visit = (part, above) => {
+        const style = getComputedStyle(part)
+        if (style.display !== 'contents' && !part.checkVisibility()) return
+        const opacity = above * style.opacity
+        const { width: across, height: down } = part.getBoundingClientRect()
+        const closed = part !== document.body && !/visible/.test(style.overflow) && (across < 2 || down < 2)
+        if (opacity < 0.1 || closed) return
+        const shows = style.visibility === 'visible'
+        if (shows && part.matches('${PARTS}') && part.naturalWidth !== 0 && onPage(part))
+            window.${SEEN}.add(part)
+        for (const child of part.childNodes)
+            if (child.nodeType === Node.ELEMENT_NODE) visit(child, opacity)
+            else if (shows && child.nodeType === Node.TEXT_NODE && child.data.trim() && onPage(child))
+                window.${SEEN}.add(child)
+    }
+    if (document.body) visit(document.body, getComputedStyle(document.documentElement).opacity)
+})()`
+
 // Screen by screen first, for what a page draws only once it is scrolled to.
 // Answers whether something scrolls inside the page, which no picture of it can hold.
 const SCROLL = `(async () => {
     const still = document.createElement('style')
-    still.textContent = '*, *::before, *::after { transition: none !important; animation-duration: 1ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important }'
+    still.textContent = '*, *::before, *::after { transition: none !important; animation-duration: 1ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; animation-timeline: auto !important }'
     document.head?.append(still)
     const page = document.scrollingElement ?? document.documentElement
-    for (let y = 0; y < Math.min(page.scrollHeight, ${tallest}); y += 600) {
+    window.${SEEN} = new Set()
+    for (let y = 0; y < Math.min(page.scrollHeight, ${FURTHEST}); y += 600) {
         window.scrollTo({ top: y, behavior: 'instant' })
         await new Promise((next) => requestAnimationFrame(() => setTimeout(next, 60)))
+        ;${LOOK_OVER}
     }
     window.scrollTo({ top: 0, behavior: 'instant' })
     return [...document.querySelectorAll('body *')].some((part) => {
@@ -248,13 +300,31 @@ const SCROLL = `(async () => {
     })
 })()`
 
-const SIGHT = `(() => ({
-    text: (document.body?.innerText ?? '').slice(0, ${LONGEST}),
-    parts: [...document.querySelectorAll('${PARTS}')].filter((part) => {
-        const { width, height } = part.getBoundingClientRect()
-        return width * height > 0 && part.checkVisibility() && part.naturalWidth !== 0
-    }).length,
-}))()`
+const SIGHT = `(() => {
+    ${LOOK_OVER}
+    const lineOf = (part) =>
+        /^(inline|contents)$/.test(getComputedStyle(part).display) && part.parentElement ?
+            lineOf(part.parentElement)
+        :   part
+    const all = document.createTreeWalker(document.body ?? document, NodeFilter.SHOW_ALL)
+    let text = ''
+    let line = null
+    let parts = 0
+    while (all.nextNode() && text.length < ${LONGEST}) {
+        const node = all.currentNode
+        if (node.nodeName === 'BR') line = null
+        if (!window.${SEEN}.has(node)) continue
+        if (node.nodeType !== Node.TEXT_NODE) {
+            parts++
+            continue
+        }
+        const now = lineOf(node.parentElement)
+        if (now !== line) text += '\\n'
+        line = now
+        text += node.data
+    }
+    return { text: text.slice(0, ${LONGEST}), parts }
+})()`
 
 // Numbers and addresses change from one start to the next.
 const errorOf = ({ exception, text }) =>
@@ -265,7 +335,7 @@ const errorOf = ({ exception, text }) =>
         .slice(0, 300)
 
 async function shootWhole(url) {
-    const { child, thrown, send, once } = drive()
+    const { child, thrown, missing, send, once } = drive()
     const timer = setTimeout(() => child.kill('SIGKILL'), 45_000)
     try {
         const { targetId } = await send('Target.createTarget', {
@@ -286,6 +356,7 @@ async function shootWhole(url) {
         }
         await page('Page.enable')
         await page('Runtime.enable')
+        await page('Network.enable')
         await page('Emulation.setDeviceMetricsOverride', {
             width: 1280,
             height: 800,
@@ -330,6 +401,10 @@ async function shootWhole(url) {
             shown: sight.value && {
                 ...sight.value,
                 errors: [...new Set(thrown.map(errorOf))],
+                missing: [...missing].flatMap((address) => {
+                    const { origin, pathname } = new URL(address, url)
+                    return origin === new URL(url).origin ? [pathname] : []
+                }),
             },
         }
     } catch {

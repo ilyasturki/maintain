@@ -9,6 +9,7 @@ import {
     writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
+import { wentFlat } from '../api/png.ts'
 import type { Ctx } from '../core/ctx.ts'
 import { discard } from '../core/discard.ts'
 import type { Proof } from '../core/attempts.ts'
@@ -339,6 +340,11 @@ export async function openingOf(
             before,
             after,
             page === '/' ? 'Its first page' : 'The page it changes',
+            Boolean(
+                before?.picture
+                && after.picture
+                && wentFlat(before.picture, after.picture),
+            ),
         )
         const blind =
             after.shown === null || (before?.opens && before.shown === null)

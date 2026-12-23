@@ -143,3 +143,47 @@ export function changedIn(
     }
     return { box: wholeLine(box, b), width, height }
 }
+
+const SAME_COLOR = 16
+const NEARLY_FLAT = 0.001
+
+const FIRST_SCREEN = 800
+
+// The share of the first screen that stands out from its commonest colour; null when it cannot be read.
+function drawnShare(bytes: Buffer): number | null {
+    const image = decode(bytes)
+    if (!image) return null
+    const { size, width } = image
+    const data = image.data.subarray(0, FIRST_SCREEN * width * size)
+    const colors = Math.min(size, 3)
+    const at = (i: number): number =>
+        colors < 3 ? (data[i] as number) : data.readUIntBE(i, 3)
+    const counts = new Map<number, number>()
+    for (let i = 0; i < data.length; i += size)
+        counts.set(at(i), (counts.get(at(i)) ?? 0) + 1)
+    let ground = 0
+    for (const [color, count] of counts)
+        if (count > (counts.get(ground) ?? 0)) ground = color
+    const channels =
+        colors < 3 ?
+            [ground]
+        :   [ground >> 16, (ground >> 8) & 255, ground & 255]
+    let apart = 0
+    for (let i = 0; i < data.length; i += size)
+        if (
+            channels.some(
+                (value, c) =>
+                    Math.abs((data[i + c] as number) - value) > SAME_COLOR,
+            )
+        )
+            apart++
+    return (apart * size) / data.length
+}
+
+// Whether a page that opened on something drawn is now nearly one flat colour.
+export function wentFlat(before: Buffer, after: Buffer): boolean {
+    if (before.equals(after)) return false
+    const now = drawnShare(after)
+    if (now === null || now >= NEARLY_FLAT) return false
+    return (drawnShare(before) ?? 0) > Math.max(NEARLY_FLAT, now * 10)
+}
