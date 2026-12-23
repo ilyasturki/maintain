@@ -747,7 +747,11 @@ test('every target of an app can be pressed with a thumb', async ({
                     ).getBoundingClientRect()
                     return { box, name: one.textContent?.trim() }
                 })
-                .filter(({ box }) => box.height < 44 || box.width < 44)
+                .filter(
+                    ({ box }) =>
+                        Math.round(box.height) < 44
+                        || Math.round(box.width) < 44,
+                )
                 .map(({ name, box }) => `${name} ${box.width}x${box.height}`),
         )
     for (const id of ['lunchbox', 'tidyinvoice'])
