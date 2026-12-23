@@ -1,0 +1,290 @@
+import { afterEach, expect, test } from 'bun:test'
+import { appendFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { listAttempts } from '../src/core/attempts.ts'
+import { getChange } from '../src/core/changes.ts'
+import type { Detector } from '../src/core/detector.ts'
+import { getFinding, setIntent } from '../src/core/finding.ts'
+import type { Freedom } from '../src/core/types.ts'
+import { setFocus, setFreedom, setRules } from '../src/core/registry.ts'
+import { attemptFix, processIntent } from '../src/fix/index.ts'
+import { ENDINGS } from '../src/fix/endings.ts'
+import { keptOf } from '../src/fix/judge.ts'
+import { namedBy, isPlainRule } from '../src/fix/rules.ts'
+import { without } from '../src/fix/narrow.ts'
+import { type World, makeWorld } from './fixkit.ts'
+import { git } from './kit.ts'
+import { type Turn, scriptedEngine } from './scripted-engine.ts'
+import { seedDb } from './seed.ts'
+import { STUB_STATUS } from './stub-engine.ts'
+
+const NAMES = ['express', 'marked', 'nanoid']
+
+// Below the root, so that nothing is installed from it.
+const LIST = 'api/requirements.txt'
+const listing = NAMES.map((name) => `${name}==1.0.0\n`).join('')
+
+const read = (text: string): Record<string, string> =>
+    Object.fromEntries(
+        text
+            .split('\n')
+            .filter(Boolean)
+            .map((line) => line.split('==') as [string, string]),
+    )
+
+const MOVE = `for one in "$@"; do
+    sed -i "s/^\${one%@*}==.*/\${one%@*}==\${one##*@}/" ${LIST}
+done
+`
+
+const outdated: Detector = {
+    id: 'deps/outdated',
+    watcher: 'deps',
+    title: 'Packages are up to date',
+    applies: () => true,
+    async run(app, ctx) {
+        const listed = read((await ctx.readFile(join(app.path, LIST))) ?? '')
+        const behind = Object.entries(listed)
+            .filter(([, version]) => version === '1.0.0')
+            .map(([name]) => name)
+        if (behind.length === 0) return []
+        return [
+            {
+                kind: 'outdated',
+                subject: 'small',
+                severity: 'info',
+                title: `Update ${behind.length} building blocks`,
+                detail: `Newer versions of ${behind.join(', ')} should not change how your app works.`,
+                evidence: {
+                    class: 'patch',
+                    packages: behind.map((name) => ({
+                        name,
+                        current: '1.0.0',
+                        target: '1.0.1',
+                        coveredBy: null,
+                    })),
+                },
+                fix: 'deterministic',
+                recipe: {
+                    commands: [
+                        [
+                            'sh',
+                            'move.sh',
+                            ...behind.map((name) => `${name}@1.0.1`),
+                        ],
+                    ],
+                    allowedPaths: [LIST],
+                },
+            },
+        ]
+    },
+}
+
+let world: World | null = null
+afterEach(() => {
+    world?.cleanup()
+    world = null
+})
+
+async function updates(
+    rules: string[],
+    turns: Turn[] = [],
+    freedom: Freedom = 'everything',
+) {
+    const w = (world = await makeWorld({
+        detectors: [outdated],
+        files: { 'package.json': '{}\n', [LIST]: listing, 'move.sh': MOVE },
+    }))
+    w.app = setFocus(w.db, w.ctx, w.app, 'maintain')
+    w.app = setFreedom(w.db, w.ctx, w.app, freedom)
+    setRules(w.db, w.ctx, w.app, rules)
+    const engine = scriptedEngine(...turns)
+    w.env.engine = engine
+    await w.scanAll()
+    return { w, id: w.findingId(), engine }
+}
+
+const online = (w: World): Record<string, string> => read(w.online(LIST))
+
+const says = (broken: { thing: number; rule: number }[]): Turn =>
+    (() => ({ broken })) as unknown as Turn
+
+const week = (usedPercent: number) => ({
+    span: 'week' as const,
+    usedPercent,
+    spentUsd: null,
+    resetsAt: '2027-01-01T00:00:00.000Z',
+})
+
+const MARKED = 'Never touch marked.'
+const WORDY =
+    'Never touch what turns my recipes into pages. They are written for the version I have.'
+
+test('a rule that names a package keeps it out of the group, the rest goes, and no AI is asked', async () => {
+    const { w, id, engine } = await updates([MARKED])
+    expect((await attemptFix(w.env, id)).status).toBe('merged')
+    expect(online(w)).toEqual({
+        express: '1.0.1',
+        marked: '1.0.0',
+        nanoid: '1.0.1',
+    })
+    expect(engine.runs).toHaveLength(0)
+    expect(getChange(w.db, id)).toMatchObject({
+        what: 'Update 2 building blocks',
+        why: 'Newer versions of express, nanoid should not change how your app works.',
+    })
+    expect(keptOf(listAttempts(w.db, id).at(-1)?.proofs ?? [])).toEqual([
+        { names: 'marked', rule: MARKED },
+    ])
+})
+
+test('what a rule keeps is neither tried again nor given to the AI again', async () => {
+    const { w, id, engine } = await updates(
+        [WORDY],
+        [says([{ thing: 2, rule: 1 }])],
+    )
+    await attemptFix(w.env, id)
+    expect(online(w).marked).toBe('1.0.0')
+    expect(online(w).express).toBe('1.0.1')
+    expect(engine.runs).toHaveLength(1)
+    expect(engine.runs[0]?.access).toBe('read')
+    git(w.repo.path, 'checkout', '-q', 'main')
+    git(w.repo.path, 'pull', '-q')
+    git(w.repo.path, 'commit', '-q', '--allow-empty', '-m', 'more')
+    git(w.repo.path, 'push', '-q')
+    w.db.query("UPDATE findings SET watch = 'none'").run()
+    await w.scanAll()
+    expect(getFinding(w.db, id)?.state).toBe('open')
+    expect((await attemptFix(w.env, id)).status).toBe('skipped')
+    expect(engine.runs).toHaveLength(1)
+})
+
+test('an app with no rule costs no AI', async () => {
+    const { w, id, engine } = await updates([])
+    await attemptFix(w.env, id)
+    expect(online(w).marked).toBe('1.0.1')
+    expect(engine.runs).toHaveLength(0)
+})
+
+test('signed out, a change its rules must be read for waits, and nothing is sent', async () => {
+    const { w, id, engine } = await updates([WORDY])
+    engine.status = async () => ({ ...STUB_STATUS, signedIn: false })
+    const before = w.online(LIST)
+    const result = await attemptFix(w.env, id)
+    expect(result).toMatchObject({
+        status: 'skipped',
+        reason: 'the AI is not signed in',
+    })
+    expect(w.online(LIST)).toBe(before)
+})
+
+test('at the limit of the AI, the same change waits, and goes once there is room', async () => {
+    const { w, id, engine } = await updates([WORDY], [says([])])
+    seedDb(w.db, { allowance: [week(80)] })
+    const before = w.online(LIST)
+    expect((await attemptFix(w.env, id)).status).toBe('skipped')
+    expect(w.online(LIST)).toBe(before)
+    expect(engine.runs).toHaveLength(0)
+    seedDb(w.db, { allowance: [week(10)] })
+    expect((await attemptFix(w.env, id)).status).toBe('merged')
+})
+
+test('an answer that cannot be used is a doubt: nothing is sent', async () => {
+    const { w, id } = await updates([WORDY], [says([{ thing: 9, rule: 1 }])])
+    const before = w.online(LIST)
+    await attemptFix(w.env, id)
+    expect(w.online(LIST)).toBe(before)
+    expect(getChange(w.db, id).failure).toBe(
+        'Your rules could not be read against this change, so nothing was changed.',
+    )
+})
+
+test('a rule given while a change waits is kept when it is put online', async () => {
+    const { w, id } = await updates([], [], 'ask')
+    expect((await attemptFix(w.env, id)).status).toBe('proposed')
+    setRules(w.db, w.ctx, w.app, [MARKED])
+    setIntent(w.db, id, 'approve', { actor: 'user', now: w.clock.at })
+    await processIntent(w.env, id)
+    expect(online(w).express).toBe('1.0.0')
+    expect(getFinding(w.db, id)).toMatchObject({ state: 'open', intent: 'fix' })
+    await processIntent(w.env, id)
+    expect(getFinding(w.db, id)?.state).toBe('proposed')
+    setIntent(w.db, id, 'approve', { actor: 'user', now: w.clock.at })
+    await processIntent(w.env, id)
+    expect(online(w)).toMatchObject({ express: '1.0.1', marked: '1.0.0' })
+})
+
+test('what someone else added to a waiting change is read against the rules too', async () => {
+    const { w, id, engine } = await updates(
+        ['Keep the prices in euros.'],
+        [says([]), says([{ thing: 1, rule: 1 }])],
+        'ask',
+    )
+    await attemptFix(w.env, id)
+    const { branch } = getFinding(w.db, id) as { branch: string }
+    const dir = w.kept()
+    git(dir, 'checkout', '-q', branch)
+    appendFileSync(join(dir, LIST), '# It costs 3 dollars\n')
+    git(dir, 'commit', '-qam', 'more')
+    git(dir, 'checkout', '-q', 'main')
+    setIntent(w.db, id, 'approve', { actor: 'user', now: w.clock.at })
+    await processIntent(w.env, id)
+    expect(engine.runs.at(-1)?.prompt).toContain('It costs 3 dollars')
+    expect(getFinding(w.db, id)?.state).toBe('needs_you')
+    expect(getChange(w.db, id).failure).toBe(
+        'The change went against your rule "Keep the prices in euros.", so nothing was changed.',
+    )
+    expect(online(w).express).toBe('1.0.0')
+})
+
+test('the code reads a rule alone only when every word of it is understood', () => {
+    expect(namedBy('Never touch marked.', NAMES)).toEqual(['marked'])
+    expect(namedBy("Don't update react or express", NAMES)).toEqual([])
+    expect(namedBy('Never touch marked unless I say so', NAMES)).toEqual([])
+    expect(namedBy('Never remove marked', NAMES)).toEqual([])
+    expect(isPlainRule('Never touch marked.', NAMES)).toBe(true)
+    expect(isPlainRule('Never touch src/legacy/')).toBe(true)
+    expect(isPlainRule('No new packages.')).toBe(true)
+    expect(isPlainRule('Keep the prices in euros.')).toBe(false)
+    expect(isPlainRule(`${MARKED} My recipes need it.`, NAMES)).toBe(false)
+})
+
+const left = (...commands: string[][]) =>
+    without({ commands, allowedPaths: [] }, ['a', '@b/c'], ['a'])?.commands
+
+test('a package is taken out of every shape of command', () => {
+    expect(left(['npm', 'install', '--save-exact', 'a@2', '@b/c@2'])).toEqual([
+        ['npm', 'install', '--save-exact', '@b/c@2'],
+    ])
+    expect(
+        left(
+            ['cargo', 'update', '--package', 'a@1', '--precise', '2'],
+            ['cargo', 'add', '@b/c@2'],
+        ),
+    ).toEqual([['cargo', 'add', '@b/c@2']])
+    expect(left(['go', 'get', 'a@2', '@b/c@2'], ['go', 'mod', 'tidy'])).toEqual(
+        [
+            ['go', 'get', '@b/c@2'],
+            ['go', 'mod', 'tidy'],
+        ],
+    )
+    expect(left(['uv', 'lock', '--upgrade-package', 'a==2'])).toBeUndefined()
+    expect(left(['bun', 'update'])).toBeUndefined()
+})
+
+test('a group with a kept part, added to by someone, is still checked and asked again', async () => {
+    const { w, id } = await updates([MARKED], [], 'ask')
+    await attemptFix(w.env, id)
+    const { branch } = getFinding(w.db, id) as { branch: string }
+    const dir = w.kept()
+    git(dir, 'checkout', '-q', branch)
+    appendFileSync(join(dir, LIST), '# a word\n')
+    git(dir, 'commit', '-qam', 'more')
+    git(dir, 'checkout', '-q', 'main')
+    setIntent(w.db, id, 'approve', { actor: 'user', now: w.clock.at })
+    expect(await processIntent(w.env, id)).toMatchObject({
+        ending: ENDINGS.othersAdded,
+    })
+    expect((await processIntent(w.env, id)).status).toBe('done')
+    expect(online(w)).toMatchObject({ express: '1.0.1', marked: '1.0.0' })
+})

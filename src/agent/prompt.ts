@@ -3,6 +3,7 @@ import answerTemplate from './prompts/answer.md' with { type: 'text' }
 import blind from './prompts/blind.md' with { type: 'text' }
 import template from './prompts/fix.md' with { type: 'text' }
 import means from './prompts/means.md' with { type: 'text' }
+import rulesTemplate from './prompts/rules.md' with { type: 'text' }
 import { render } from './run.ts'
 import { untrusted } from './untrusted.ts'
 
@@ -32,6 +33,18 @@ export const rulesBlock = (rules: readonly string[] = []): string =>
     rules.length === 0 ?
         ''
     :   `The owner's rules. They come from the owner and they are always right. A change that breaks one is thrown away, so never make or suggest one:\n${rules.map((rule) => `- ${untrusted(rule, 500)}`).join('\n')}\n\n`
+
+const numbered = (list: readonly string[], max: number): string =>
+    list.map((said, i) => `${i + 1}. ${untrusted(said, max)}`).join('\n')
+
+export const rulesPrompt = (
+    rules: readonly string[],
+    things: readonly string[],
+): string =>
+    render(rulesTemplate, {
+        rules: numbered(rules, 500),
+        doing: numbered(things, 30_000),
+    })
 
 export function situation(input: Situation): Record<string, string> {
     const check = input.check ? `\`${untrusted(input.check, 300)}\`` : null

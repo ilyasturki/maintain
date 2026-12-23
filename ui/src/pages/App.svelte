@@ -527,6 +527,11 @@
                             </form>
                         {:else}
                             <p>{text}</p>
+                            {#if project.ruleKeeps[index]}
+                                <p class="small q">
+                                    {project.ruleKeeps[index]}
+                                </p>
+                            {/if}
                             <div class="tools">
                                 <button
                                     class="lnk"

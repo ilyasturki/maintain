@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from 'bun:test'
 import { listAttempts } from '../src/core/attempts.ts'
 import { getFinding, setIntent } from '../src/core/finding.ts'
+import { setRules } from '../src/core/registry.ts'
 import type { Detector } from '../src/core/detector.ts'
 import { ciBotPr } from '../src/detectors/ci/pulls.ts'
 import { evidenceLines } from '../src/cli/run.ts'
@@ -197,6 +198,17 @@ test('in auto mode a safe robot pull request is merged alone, bound to the judge
     expect(names).toContain('every check is green')
     expect(proofNames(w.db, id).every((p) => p.ok)).toBe(true)
     expect(listAttempts(w.db, id)[0]?.headSha).toBe('h1')
+})
+
+test('a robot pull request that moves what a rule keeps is not merged, nor taken again', async () => {
+    const { w, hub, ids } = await setup([PATCH])
+    const id = ids[1] as string
+    setRules(w.db, w.ctx, w.app, ['Never touch shop.'])
+    await attemptFix(w.env, id)
+    expect(hub.merged).toEqual([])
+    expect(getFinding(w.db, id)?.state).toBe('open')
+    expect((await attemptFix(w.env, id)).status).toBe('skipped')
+    expect(hub.merged).toEqual([])
 })
 
 test('in propose mode the pull request stays proposed, and approve merges the judged commit', async () => {

@@ -12,6 +12,16 @@ const RUNTIMES: Record<string, string> = {
     rust: 'Rust',
 }
 
+const some = (names: string[]): string =>
+    `${names.slice(0, 5).join(', ')}${names.length > 5 ? ` and ${names.length - 5} more` : ''}`
+
+export const newerWords = {
+    major: (names: string[]): string =>
+        `A new major version of ${some(names)} can change how your app works, so it is done on its own.`,
+    small: (names: string[]): string =>
+        `Newer versions of ${some(names)} should not change how your app works.`,
+}
+
 export const titles = {
     updates: (n: number) =>
         `Update ${one(n, '1 building block', 'building blocks')}`,

@@ -243,6 +243,11 @@
                     {/if}
                 {/if}
 
+                {#if change.state !== 'working'}
+                    {#each change.kept as line (line)}
+                        <p class="proof">{line}</p>
+                    {/each}
+                {/if}
                 {#if change.notOpened && change.state !== 'working'}
                     <p class="proof q">{change.notOpened}</p>
                 {/if}

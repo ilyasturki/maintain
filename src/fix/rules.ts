@@ -1,4 +1,10 @@
 import type { Proof } from '../core/attempts.ts'
+import {
+    type PackageChange,
+    diffVersions,
+    isDependencyFile,
+    readVersions,
+} from '../detectors/ci/bot-pr-versions.ts'
 import type { FixEnv } from './env.ts'
 import type { Diff } from './gates.ts'
 import { git } from './git.ts'
@@ -80,7 +86,7 @@ async function newPackages(
     env: FixEnv,
     dir: string,
     base: string,
-    diff: Diff,
+    diff: Pick<Diff, 'changes' | 'tree'>,
 ): Promise<string[]> {
     const added: string[] = []
     for (const { path } of diff.changes.filter((c) => LISTS.test(c.path))) {
@@ -94,23 +100,109 @@ async function newPackages(
     return added
 }
 
+const ASIDE =
+    /^(?:never|ever|do|not|don['’]t|must|mustn['’]t|no|one|body|nobody|please|the|a|an|any|anything|all|of|in|inside|under|to|or|and|nor|is|are|be|my|our|your|app|files?|folders?|director(?:y|ies)|touch(?:ed)?|changed?|edit|modify|alter|updated?|rewrite|rename|moved?|removed?|deleted?|drop)$/i
+const NEW_ASIDE =
+    /^(?:new|add(?:ing)?|install(?:ing)?|more|extra|packages?|dependenc(?:y|ies)|librar(?:y|ies)|modules?|without|asking|me|first)$/i
+
+const sentencesOf = (rule: string): string[] =>
+    rule.split(/(?<=[.;!?])\s+|\n+/).filter((part) => /\w/.test(part))
+
+const wordsOf = (sentence: string): string[] =>
+    sentence
+        .split(/[\s,;:]+/)
+        .map((word) => word.replace(/^["'`(]+|["'`).!?]+$/g, ''))
+        .filter(Boolean)
+
+const TOUCHES = new RegExp(`\\b(?:${TOUCH})\\b`, 'i')
+
+const forbidsTouching = (sentence: string): boolean =>
+    [...sentence.matchAll(FORBIDDEN)].some((found) =>
+        TOUCHES.test(found[1] as string),
+    )
+
+// The building blocks a rule forbids to move in so many words, so that no AI has to read it.
+export function namedBy(rule: string, names: readonly string[]): string[] {
+    return sentencesOf(rule).flatMap((sentence) => {
+        if (!forbidsTouching(sentence)) return []
+        const words = wordsOf(sentence).filter((word) => !ASIDE.test(word))
+        const named = names.filter((name) =>
+            words.some((word) => word.toLowerCase() === name.toLowerCase()),
+        )
+        const others = words.filter(
+            (word) =>
+                !/^(?:packages?|librar(?:y|ies)|versions?)$/i.test(word)
+                && !names.some(
+                    (name) => name.toLowerCase() === word.toLowerCase(),
+                ),
+        )
+        return others.length === 0 ? named : []
+    })
+}
+
+// Whether the code alone can hold a move of these building blocks to this rule, every word of it read.
+export function isPlainRule(
+    rule: string,
+    names: readonly string[] = [],
+): boolean {
+    return sentencesOf(rule).every((sentence) => {
+        if (namedBy(sentence, names).length > 0) return true
+        const paths = pathsIn(sentence)
+        const left = wordsOf(sentence).filter(
+            (word) => !ASIDE.test(word) && !paths.includes(word),
+        )
+        if (readRule(sentence)) return left.length === 0
+        return (
+            FORBIDS.test(sentence)
+            && NEW_PACKAGE.test(sentence)
+            && !new RegExp(`\\b(?:${TOUCH}|${REMOVE})\\b`, 'i').test(sentence)
+            && left.every((word) => NEW_ASIDE.test(word))
+        )
+    })
+}
+
+export async function movedPackages(
+    env: FixEnv,
+    dir: string,
+    base: string,
+    diff: Pick<Diff, 'changes' | 'tree'>,
+): Promise<PackageChange[]> {
+    const moved: PackageChange[] = []
+    for (const { path } of diff.changes) {
+        if (!isDependencyFile(path)) continue
+        const at = async (ref: string) => {
+            const shown = await git(env, dir, ['show', `${ref}:${path}`])
+            return shown.code === 0 ? readVersions(path, shown.stdout) : null
+        }
+        const [before, after] = [await at(base), await at(diff.tree)]
+        if (before && after) moved.push(...diffVersions(before, after, false))
+    }
+    return moved
+}
+
 export const RULE_GATE = 'gate:rules'
 
 export async function gateRules(
     env: FixEnv,
     dir: string,
     base: string,
-    diff: Diff,
+    diff: Pick<Diff, 'changes' | 'tree'>,
     rules: readonly string[],
 ): Promise<Proof | null> {
     let checked = 0
     const broken = (said: string, how: string): Proof => ({
         name: RULE_GATE,
         ok: false,
-        detail: `the owner's rule "${said}" is broken: ${how}`,
+        detail: brokenBy(said, how),
         durationMs: 0,
     })
+    const moved =
+        rules.length === 0 ?
+            []
+        :   (await movedPackages(env, dir, base, diff)).map(({ name }) => name)
     for (const said of rules) {
+        const [named] = namedBy(said, moved)
+        if (named) return broken(said, `${named} was moved`)
         const rule = readRule(said)
         if (rule) {
             checked++
@@ -137,6 +229,9 @@ export async function gateRules(
             }
         )
 }
+
+export const brokenBy = (rule: string, how: string): string =>
+    `the owner's rule "${rule}" is broken: ${how}`
 
 export const brokenRule = (proof: Pick<Proof, 'detail'>): string | null =>
     /^the owner's rule "([\s\S]*)" is broken: /.exec(proof.detail)?.[1] ?? null

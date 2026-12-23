@@ -7,12 +7,14 @@ import {
     summaryOf,
 } from '../detectors/ci/bot-pr-gates.ts'
 import { insertAttempt, listAttempts, updateAttempt } from '../core/attempts.ts'
+import { patchChange } from '../core/changes.ts'
 import { type Finding, transition } from '../core/finding.ts'
 import type { App } from '../core/registry.ts'
 import type { FindingState, Outcome, Policy } from '../core/types.ts'
 import type { Proof } from '../core/attempts.ts'
 import { type AttemptResult, note } from './attempt.ts'
 import { ENDINGS } from './endings.ts'
+import { judgeUpdates, stoppedByRules, Unjudged } from './judge.ts'
 import type { FixEnv } from './env.ts'
 import { gh, mergePullRequest } from './publish.ts'
 import { type Stuck, stuckMerge } from './stuck.ts'
@@ -201,6 +203,13 @@ export async function runMergePr(
                 reason: failedWords(a) || a?.reason || 'it is no longer safe',
             })
         if (!app.remote) throw new Error('the app has no GitHub remote')
+        if (a.action === 'merge') {
+            const { held } = await judgeUpdates(env, app, finding)
+            if (held[0])
+                return conclude('parked', 'open', {
+                    reason: `the owner's rule "${held[0].rule}" is broken`,
+                })
+        }
         const reasons = holdReasons(finding, policy, true)
         const sha = a.pull.sha
         const link = { branch: a.headRef, prUrl: a.pull.url }
@@ -233,6 +242,11 @@ export async function runMergePr(
                 patch: { ...link, mergedAlone: true, watch: 'none' },
             })
         }
+        const { held } = await judgeUpdates(env, app, finding)
+        if (held[0])
+            return conclude('parked', 'open', {
+                reason: `the owner's rule "${held[0].rule}" is broken`,
+            })
         const merged = await mergePullRequest(env, a.pull.url, sha)
         if ('error' in merged)
             return conclude('proposed', 'proposed', {
@@ -259,6 +273,12 @@ export async function runMergePr(
             },
         })
     } catch (error) {
+        if (error instanceof Unjudged && error.away)
+            return conclude('parked', 'open', {
+                reason: `the owner's rules wait to be read: ${error.message}`,
+            })
+        if (error instanceof Unjudged)
+            patchChange(db, finding.id, ENDINGS.rulesUnjudged)
         return conclude('error', 'open', {
             reason: error instanceof Error ? error.message : String(error),
         })
@@ -343,6 +363,11 @@ export async function approveBotPr(
         note(env, finding, 'closed', { reason: auditLine(a, 'closed') })
         return { ok: true, sha: null }
     }
+    const stuck = await stoppedByRules(async () => {
+        const { held } = await judgeUpdates(env, app, finding)
+        return { held: held[0] ?? null }
+    })
+    if (stuck) return { ok: false, reason: stuck.reason, stuck }
     const merged = await mergePullRequest(env, a.pull.url, a.pull.sha)
     if ('error' in merged)
         return {

@@ -15,6 +15,7 @@ import {
 export const REDO = {
     moved: 'Your app changed at the same place since',
     checks: 'The checks that run online did not pass',
+    rule: 'One of your rules keeps part of it as it is',
     gone: 'The prepared change was not there any more',
 } as const
 

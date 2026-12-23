@@ -288,6 +288,7 @@ export function proofOf(
 const PURPOSE: Record<string, string> = {
     fix: 'Repairing',
     build: 'Making it',
+    rules: 'Reading your rules',
     'review:security': 'Looking for security problems',
     'review:ideas': 'Looking for ideas',
     'review:health': 'Looking for what could break',

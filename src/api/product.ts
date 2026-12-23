@@ -150,6 +150,8 @@ export type Project = ProjectCard & {
     // One sentence on what it does now, or what it waits for; null without a job.
     says: string | null
     rules: string[]
+    // What each rule keeps as it is, in the same order; null when it holds nothing back now.
+    ruleKeeps: (string | null)[]
     pausedAt: Iso | null
     startedAt: Iso | null
     // The setting it cannot start without, and the names of those already given. Values are never sent back.
@@ -218,6 +220,8 @@ export type Change = ChangeSummary & {
     stopping: boolean
     // What was checked, in a sentence or two; null when nothing could be.
     proof: string | null
+    // One sentence for each rule that kept a part of it out.
+    kept: string[]
     // One sentence when the app could not be opened with this change in it.
     notOpened: string | null
     // One sentence when something in the app tried to give the AI orders.

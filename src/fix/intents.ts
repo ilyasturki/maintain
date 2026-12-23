@@ -33,6 +33,8 @@ import {
     refusal,
 } from './deliver.ts'
 import { ENDINGS, type Ending } from './endings.ts'
+import { judgeChange, readRules, stoppedByRules, isUpdate } from './judge.ts'
+import { type Diff, computeDiff } from './gates.ts'
 import { approveBotPr } from './merge-pr.ts'
 import { breaksWithout, reprove } from './reprove.ts'
 import {
@@ -232,12 +234,43 @@ export async function approve(
                             ...again.proofs,
                         ],
                     })
+                readRules(env.db, finding.id, [], false)
+                const against = await stoppedByRules(() =>
+                    judgeChange(
+                        env,
+                        app,
+                        finding,
+                        dir,
+                        proven.baseSha as string,
+                        again.diff as Diff,
+                    ),
+                )
+                if (against?.kind === 'stop') return stop(against)
                 return stop({
                     kind: 'wait',
                     ending: ENDINGS.othersAdded,
                     reason: `someone added to ${branch} after it was proven (${proven.headSha.slice(0, 8)} to ${tip.slice(0, 8)}): it asks again`,
                 })
             }
+            const against = await stoppedByRules(
+                async () => {
+                    const from = proven.baseSha as string
+                    const tree = await gitOut(env, dir, [
+                        'rev-parse',
+                        `${tip}^{tree}`,
+                    ])
+                    return await judgeChange(
+                        env,
+                        app,
+                        finding,
+                        dir,
+                        from,
+                        await computeDiff(env, dir, from, tree),
+                    )
+                },
+                proven.how === 'recipe' && isUpdate(finding),
+            )
+            if (against) return stop(against)
             let sha: string
             let place: Place = 'sent'
             if (app.remote && finding.prUrl) {

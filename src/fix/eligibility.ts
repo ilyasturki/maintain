@@ -1,3 +1,4 @@
+import { isKept, needsJudge } from './judge.ts'
 import { aiStop, shareBackAt } from '../core/allowance.ts'
 import { waitsForChecks } from '../core/checks.ts'
 import type { Db } from '../core/db.ts'
@@ -242,6 +243,9 @@ export function nextStep(
                 `${finding.attempts} attempts made, the limit is ${policy.maxAttempts}`,
             )
     }
+    if (isKept(db, app, finding))
+        return never('a rule of the owner keeps it as it is')
+    const readsRules = needsJudge(db, app, finding)
     const paused = isPaused(db, app.id)
     if (paused) return waits('paused', paused)
     if (!force && waitsForChecks(db, finding))
@@ -305,7 +309,7 @@ export function nextStep(
         }
     }
     const left = limits.dailyBudgetUsd - spentToday(db, now) - promisedUsd
-    if (usesAi(finding)) {
+    if (usesAi(finding) || readsRules) {
         if (left <= 0) {
             if (limits.dailyBudgetUsd <= 0)
                 return never('the daily agent budget is 0 $')
@@ -335,7 +339,7 @@ export function nextStep(
         })
     if (conditions.sandboxed === false)
         return waits('sandbox', 'bubblewrap cannot be used here')
-    if (usesAi(finding) && conditions.signedIn === false)
+    if ((usesAi(finding) || readsRules) && conditions.signedIn === false)
         return waits('sign-in', 'the AI is not signed in')
     // The one that ends last decides when the work goes on.
     const [longest] = holds.toSorted((a, b) =>

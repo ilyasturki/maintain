@@ -1,3 +1,4 @@
+import type { Json } from '../../core/types.ts'
 import type { Ctx } from '../../core/ctx.ts'
 import type { Detector, Known } from '../../core/detector.ts'
 import type { RawFinding } from '../../core/finding.ts'
@@ -11,7 +12,7 @@ import { collectRust } from './ecosystems/rust.ts'
 import type { Collector, Entry, Manifest, Pkg, Release } from './types.ts'
 import { repoFiles } from './files.ts'
 import { refreshingNixHash } from './nix-hash.ts'
-import { titles } from '../titles.ts'
+import { newerWords, titles } from '../titles.ts'
 import {
     compareVersions,
     parseVersion,
@@ -183,6 +184,41 @@ function eachOf(parts: Part[]): Pick<Recipe, 'each'> {
         :   {}
 }
 
+function updateTitle(
+    entries: { name: string; target: string }[],
+    major: boolean,
+): string {
+    const names = new Set(entries.map(({ name }) => name))
+    const [first] = entries
+    return (
+        !major ? titles.updates(names.size)
+        : names.size === 1 && first ?
+            titles.newVersion(first.name, first.target)
+        :   titles.newVersions(names.size)
+    )
+}
+
+// What an update is called once some of what it was to move stayed where it was.
+export function movedWords(
+    evidence: Json,
+    moved: ReadonlySet<string>,
+): { what: string; why: string } | null {
+    const { packages = [], class: cls } = evidence as {
+        packages?: { name: string; target: string; coveredBy: string | null }[]
+        class?: string
+    }
+    const meant = packages.filter(({ coveredBy }) => !coveredBy)
+    const went = meant.filter(({ name }) => moved.has(name))
+    if (went.length === 0 || went.length === meant.length) return null
+    const major = cls === 'major'
+    return {
+        what: updateTitle(went, major),
+        why: newerWords[major ? 'major' : 'small']([
+            ...new Set(went.map(({ name }) => name)),
+        ]),
+    }
+}
+
 function updateFinding(
     subject: string,
     cls: UpdateClass,
@@ -197,12 +233,8 @@ function updateFinding(
         0,
     )
     const major = cls === 'major'
-    const [first] = entries as [Part['entries'][number]]
-    const listed = `${names.slice(0, 5).join(', ')}${names.length > 5 ? ` and ${names.length - 5} more` : ''}`
     const detail = [
-        major ?
-            `A new major version of ${listed} can change how your app works, so it is done on its own.`
-        :   `Newer versions of ${listed} should not change how your app works.`,
+        newerWords[major ? 'major' : 'small'](names),
         covered > 0 ?
             `${covered} more ${covered === 1 ? 'is' : 'are'} handled with the security holes.`
         :   null,
@@ -211,10 +243,7 @@ function updateFinding(
         kind: 'outdated',
         subject,
         severity: major ? 'low' : 'info',
-        title:
-            !major ? titles.updates(names.length)
-            : names.length === 1 ? titles.newVersion(first.name, first.target)
-            : titles.newVersions(names.length),
+        title: updateTitle(entries, major),
         detail: detail.filter(Boolean).join(' '),
         evidence: {
             manifest: parts.map((part) => part.manifest.path).join(', '),

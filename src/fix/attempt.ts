@@ -65,6 +65,7 @@ import {
 } from './agent-step.ts'
 import {
     ENDINGS,
+    brokenEnding,
     type Ending,
     agentEnding,
     baselineEnding,
@@ -94,6 +95,7 @@ import {
     stuckDelivery,
     stuckMerge,
 } from './stuck.ts'
+import { movedWords } from '../detectors/deps/outdated.ts'
 import { titles } from '../detectors/titles.ts'
 import { closedNames, vulnerableNames } from '../detectors/security/vuln.ts'
 import { detectorsFor } from '../jobs/detector.ts'
@@ -154,6 +156,21 @@ import { NETWORK, START_DETECTOR } from './starts.ts'
 import { checksFail, checksPass } from './checks.ts'
 import { CHECKS_DETECTOR, checksId, failsBefore } from '../core/checks.ts'
 import { runMergePr } from './merge-pr.ts'
+import {
+    type Held,
+    KEPT,
+    Unjudged,
+    isUpdate,
+    itemsOf,
+    judgeChange,
+    judgeUpdates,
+    keptWords,
+    needsJudge,
+    readRules,
+    stoppedByRules,
+} from './judge.ts'
+import { without } from './narrow.ts'
+import { RULE_GATE, brokenBy, movedPackages } from './rules.ts'
 import { type LockfileCheck, refreshAfterAgent } from './reinstall.ts'
 import { tryRepairs } from './repairs.ts'
 import { loadGlobalSettings } from '../daemon/global.ts'
@@ -305,7 +322,8 @@ export async function attemptFix(
     const resolved = await resolveFixLimits(ctx, app, env.configDir)
     const limits =
         finding.fix === 'feature' ? buildLimits(resolved, review) : resolved
-    const signedIn = !usesAi(finding) || (await engineReady(env))
+    const asksAi = usesAi(finding) || needsJudge(db, app, finding)
+    const signedIn = !asksAi || (await engineReady(env))
     const next = nextStep(db, ctx.now(), app, finding, policy, limits, {
         force: options.force,
         review,
@@ -313,7 +331,7 @@ export async function attemptFix(
         signedIn,
     })
     if (next.will !== 'run') return skipped(next.reason)
-    const held = usesAi(finding) ? next.budgetUsd : 0
+    const held = asksAi ? next.budgetUsd : 0
     promise(db, held)
     try {
         return await startAttempt(
@@ -761,6 +779,29 @@ async function runLocked(
                 durationMs: result.durationMs,
             })
         }
+        let keeps: Held[] = []
+        readRules(db, finding.id, [], true)
+        const judging = async <T>(
+            ask: () => Promise<T & { costUsd: number }>,
+        ): Promise<T> => {
+            try {
+                const judged = await ask()
+                cost += judged.costUsd
+                return judged
+            } catch (error) {
+                if (!(error instanceof Unjudged)) throw error
+                checkPause()
+                if (error.away)
+                    throw new Parked(
+                        `the owner's rules wait to be read: ${error.message}`,
+                        error.until,
+                    )
+                throw new FixError(
+                    `the owner's rules could not be read: ${error.message}`,
+                    ENDINGS.rulesUnjudged,
+                )
+            }
+        }
         let continued = false
         let page = '/'
         let deadline = 0
@@ -798,6 +839,7 @@ async function runLocked(
                 deadline,
             })
             continued = true
+            readRules(db, finding.id, app.rules ?? [])
             cost += costUsd
             session = result.sessionId ?? session
             note(
@@ -919,6 +961,33 @@ async function runLocked(
             enter('changing')
             const skipped: string[] = []
             await planAgain()
+            if (isUpdate(finding))
+                keeps = (await judging(() => judgeUpdates(env, app, finding)))
+                    .held
+            const listed = itemsOf(finding).map(({ name }) => name)
+            const kept = [...new Set(keeps.map(({ name }) => name))]
+            const narrow = (recipe: Recipe): Recipe | null =>
+                kept.length > 0 ? without(recipe, listed, kept) : recipe
+            if (
+                listed.length > 0
+                && listed.every((name) => kept.includes(name))
+            )
+                return await conclude('parked', 'open', {
+                    reason: `a rule of the owner keeps ${kept.join(', ')} as it is`,
+                })
+            for (const rule of new Set(keeps.map((held) => held.rule)))
+                add({
+                    name: KEPT,
+                    ok: true,
+                    level: 'not-run',
+                    detail: keptWords(
+                        keeps
+                            .filter((held) => held.rule === rule)
+                            .map(({ name }) => name),
+                        rule,
+                    ),
+                    durationMs: 0,
+                })
             for (const { path, content } of finding.recipe?.writes ?? []) {
                 if (!isRepoPath(path))
                     throw new FixError(
@@ -1060,7 +1129,16 @@ async function runLocked(
                 } else if (together) return together
                 return await apply(steps)
             }
-            const recipe = finding.recipe as Recipe
+            const recipe = narrow(finding.recipe as Recipe)
+            if (!recipe)
+                return {
+                    ...stopped(
+                        'the packages could not be moved without the kept ones',
+                        kept.join(', '),
+                    ),
+                    ending: brokenEnding(keeps[0]?.rule as string),
+                    broken: false,
+                }
             const failed = await update(recipe)
             if (failed && failed !== 'skipped') return failed
             let ran = finding.recipe?.commands.length ?? 0
@@ -1087,18 +1165,19 @@ async function runLocked(
                 const left = await remaining()
                 if (left) {
                     const names = vulnerableNames(left)
-                    if (left.recipe) {
+                    const newer = left.recipe && narrow(left.recipe)
+                    if (newer) {
                         add({
                             name: 'retarget',
                             ok: true,
                             detail: `${names} still has known problems after the update: trying the newer fixed versions`,
                             durationMs: 0,
                         })
-                        const again = await update(left.recipe)
+                        const again = await update(newer)
                         if (again && again !== 'skipped') return again
-                        ran += left.recipe.commands.length
+                        ran += newer.commands.length
                     }
-                    const last = left.recipe ? await remaining() : left
+                    const last = newer ? await remaining() : left
                     const closed =
                         last && closedNames(finding.evidence, last.evidence)
                     if (closed?.length)
@@ -1295,7 +1374,21 @@ async function runLocked(
                 :   {}),
             })
             checkPause()
-            if (green && (await bugIsGone())) return diff
+            const moved =
+                keeps.length > 0 ?
+                    await movedPackages(env, dir, base, diff)
+                :   []
+            const against = keeps.find(({ name }) =>
+                moved.some((one) => one.name === name),
+            )
+            if (against)
+                add({
+                    name: RULE_GATE,
+                    ok: false,
+                    detail: brokenBy(against.rule, `${against.name} was moved`),
+                    durationMs: 0,
+                })
+            if (green && !against && (await bugIsGone())) return diff
             const red = proofs.filter(
                 (p) =>
                     p.name.startsWith('gate:')
@@ -1372,6 +1465,24 @@ async function runLocked(
                 detail: `sent back to the agent: ${checked.reason}`,
                 durationMs: 0,
             })
+        }
+        const { held: broken } = await judging(() =>
+            judgeChange(env, app, finding, dir, base, diff),
+        )
+        if (broken)
+            return await conclude('failed_gate', 'gave_up', {
+                reason: `the owner's rule "${broken.rule}" is broken`,
+                ending: brokenEnding(broken.rule),
+            })
+        if (finding.kind === 'outdated') {
+            const moved = await movedPackages(env, dir, base, diff)
+            const words = movedWords(
+                finding.evidence,
+                new Set(moved.map(({ name }) => name)),
+            )
+            if (words) patchChange(db, finding.id, words)
+            else if (moved.length > 0)
+                patchChange(db, finding.id, { what: null })
         }
         const proofStrength =
             command.strength !== 'strong' && proofs.some(isOpen) ?
@@ -1519,6 +1630,11 @@ async function runLocked(
             await settleStuck(env, proposed, app, dir, stuck)
             return waiting
         }
+        const stoppedNow = (): Promise<Stuck | null> =>
+            stoppedByRules(
+                () => judgeChange(env, app, finding, dir, base, diff),
+                isUpdate(finding),
+            )
         let mergedSha: string
         let place: Place = 'sent'
         if (prUrl) {
@@ -1535,6 +1651,8 @@ async function runLocked(
             if (checks.state === 'red' || checks.state === 'timeout')
                 return await waits(stuckChecks(checks))
             checkPause()
+            const against = await stoppedNow()
+            if (against) return await waits(against)
             const merged = await mergePullRequest(
                 env,
                 prUrl,
@@ -1545,6 +1663,8 @@ async function runLocked(
             mergedSha = merged.sha
         } else {
             checkPause()
+            const against = await stoppedNow()
+            if (against) return await waits(against)
             save()
             const delivered = await deliver(
                 env,

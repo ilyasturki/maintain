@@ -33,6 +33,8 @@ import {
     loadOutlook,
     whenIn,
 } from './outlook.ts'
+import { heldOf } from '../fix/judge.ts'
+import { PAST } from '../core/past.ts'
 import { capital, ended, headlineOf } from './headline.ts'
 import type {
     AppState,
@@ -882,6 +884,26 @@ export async function homeOf(env: QueryEnv): Promise<Home> {
     }
 }
 
+function keepsOf(env: QueryEnv, app: App): (string | null)[] {
+    const waiting = findingsWhere(
+        env,
+        `f.state IN ('open', 'proposed', 'merged', 'gave_up', 'needs_you') AND instr(f.subject, '${PAST}') = 0`,
+        app.id,
+    ).flatMap((finding) => heldOf(env.db, app, finding))
+    return (app.rules ?? []).map((rule) => {
+        const names = [
+            ...new Set(
+                waiting
+                    .filter((held) => held.rule === rule)
+                    .map(({ name }) => name),
+            ),
+        ]
+        return names.length === 0 ?
+                null
+            :   `Keeps ${names.length < 3 ? names.join(' and ') : `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`} as ${names.length === 1 ? 'it is' : 'they are'}.`
+    })
+}
+
 export async function projectOf(env: QueryEnv, id: string): Promise<Project> {
     const app = requireProject(env, id)
     const [outlook, looks] = await Promise.all([
@@ -903,6 +925,7 @@ export async function projectOf(env: QueryEnv, id: string): Promise<Project> {
         ...cardOf(env, outlook, app, now, needsYou),
         says: saysOf(env, outlook, app, now, looks.get(app.id)),
         rules: app.rules ?? [],
+        ruleKeeps: keepsOf(env, app),
         pausedAt: app.pausedAt ?? null,
         startedAt: app.startedAt ?? null,
         needsYou,

@@ -143,6 +143,14 @@ export const ENDINGS = {
         'Your app does not have this change any more, so there is nothing to undo.',
         'Nothing to do.',
     ),
+    rulesUnread: say(
+        'Your rules could not be read against this change just now, so it did not go online.',
+        'Put it online again in a while, or say no to it.',
+    ),
+    rulesUnjudged: say(
+        'Your rules could not be read against this change, so nothing was changed.',
+        'Try again, or say no to it.',
+    ),
     gone: say(
         'The main version of your app is no longer where it is kept online, so nothing was changed.',
         'Put it back there, then try again.',
@@ -173,14 +181,16 @@ const GATE_ENDINGS: Record<string, EndingName> = {
     'gate:install': 'install',
 }
 
+export const brokenEnding = (rule: string): Ending =>
+    say(
+        `The change went against your rule "${rule}", so nothing was changed.`,
+        'Change the rule, or say no to it.',
+    )
+
 export function endingOf(red: readonly Proof[]): Ending {
     const rule = red.find((proof) => proof.name === RULE_GATE)
     const said = rule && brokenRule(rule)
-    if (said)
-        return say(
-            `The change went against your rule "${said}", so nothing was changed.`,
-            'Change the rule, or say no to it.',
-        )
+    if (said) return brokenEnding(said)
     const name = red.map((proof) => GATE_ENDINGS[proof.name]).find(Boolean)
     return ENDINGS[name ?? 'stuck']
 }

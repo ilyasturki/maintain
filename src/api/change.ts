@@ -20,6 +20,7 @@ import { type RunEvent, runEventsOf } from '../core/live.ts'
 import { requireApp } from '../core/registry.ts'
 import type { ChangeState, Json } from '../core/types.ts'
 import { ENDINGS } from '../fix/endings.ts'
+import { keptOf } from '../fix/judge.ts'
 import type { WaitFor } from '../fix/eligibility.ts'
 import { isLocked } from '../fix/lock.ts'
 import { nextCandidates } from '../fix/queue.ts'
@@ -344,6 +345,9 @@ export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
         stepStartedAt: moving ? change.stepStartedAt : null,
         stopping: summary.state === 'working' && isStopping(db, id),
         proof: proven && last ? proofOf(last.proofs, seen.told) : null,
+        kept: keptOf(last?.proofs ?? []).map(
+            ({ names, rule }) => `Your rule “${rule}” kept ${names} out of it.`,
+        ),
         notOpened:
             (proven
                 && last?.proofs.find((proof) => proof.name === 'start:unopened')
