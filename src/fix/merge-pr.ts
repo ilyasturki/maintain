@@ -14,13 +14,20 @@ import { isDoubted } from '../core/whys.ts'
 import type { FindingState, Outcome, Policy } from '../core/types.ts'
 import type { Proof } from '../core/attempts.ts'
 import { type AttemptResult, note } from './attempt.ts'
-import { ENDINGS } from './endings.ts'
-import { Unjudged, leaveOut, readPull, stoppedByRules } from './judge.ts'
+import { ENDINGS, heldFor, refusedBefore } from './endings.ts'
+import {
+    Unjudged,
+    keepRefusal,
+    leaveOut,
+    readPull,
+    refusedBy,
+    stoppedByRules,
+} from './judge.ts'
 import { ruleProof } from './rules.ts'
 import type { FixEnv } from './env.ts'
 import { gh, mergePullRequest } from './publish.ts'
 import { type Stuck, stuckMerge } from './stuck.ts'
-import { DOUBTED, decide } from './verdict.ts'
+import { DOUBTED, decide, refusedOnce } from './verdict.ts'
 
 type Evidence = { number?: number; sha?: string; action?: string }
 
@@ -208,7 +215,10 @@ export async function runMergePr(
         const broken = async (): Promise<AttemptResult | null> => {
             const read = await readPull(env, app, finding, a)
             const [first] = read.broken
-            if (first) leaveOut(db, app, finding, read.broken, [])
+            if (first) {
+                leaveOut(db, app, finding, read.broken, [])
+                keepRefusal(env, finding, first.rule)
+            }
             proofs = [
                 ...gateProofs(a),
                 ...(first ? [ruleProof(first)]
@@ -223,12 +233,16 @@ export async function runMergePr(
         }
         const stopped = a.action === 'merge' ? await broken() : null
         if (stopped) return stopped
+        const refused = refusedBy(db, app, finding.id)
         const reasons = [
             ...holdReasons(finding, policy, true),
             ...(isDoubted(db, finding.id) ? [DOUBTED] : []),
+            ...(refused === null ? [] : [refusedOnce(refused)]),
         ]
         const sha = a.pull.sha
         const link = { branch: a.headRef, prUrl: a.pull.url }
+        if (refused !== null)
+            patchChange(db, finding.id, heldFor(refusedBefore(refused)))
         if (reasons.length > 0)
             return conclude('proposed', 'proposed', {
                 reason: reasons.join('; '),

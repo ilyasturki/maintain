@@ -69,6 +69,8 @@ import {
     START_GATE,
     ENDINGS,
     brokenEnding,
+    heldFor,
+    refusedBefore,
     type Ending,
     agentEnding,
     baselineEnding,
@@ -89,6 +91,7 @@ import {
     BIG_JUMP,
     isBigJump,
     DOUBTED,
+    refusedOnce,
     STILL_RED,
     decide,
     isStillRed,
@@ -180,6 +183,8 @@ import {
     needsReading,
     readChange,
     stoppedByRules,
+    keepRefusal,
+    refusedBy,
 } from './judge.ts'
 import { without } from './narrow.ts'
 import {
@@ -573,6 +578,7 @@ async function runLocked(
                     onlineRed || isStillRed(proofs),
                     agentTouched && !policy.agentAutoMerge,
                     isDoubted(db, finding.id),
+                    refusedBy(db, app, finding.id),
                     doubt !== null,
                     proofs,
                     strength,
@@ -1259,15 +1265,17 @@ async function runLocked(
         const againstRules = (broken: readonly Broken[]): Problem => {
             const [first] = broken as [Broken]
             for (const one of broken) add(ruleProof(one))
+            const canLeaveOut =
+                !agentTouched
+                && isUpdate(finding)
+                && leaveOut(db, app, finding, broken, proofs)
+            if (!canLeaveOut) keepRefusal(env, finding, first.rule)
             return {
                 reason: gateWords(RULE_GATE),
                 ending: brokenEnding(first),
                 output: broken.map((one) => ruleProof(one).detail).join('\n'),
                 broken: false,
-                without:
-                    !agentTouched
-                    && isUpdate(finding)
-                    && leaveOut(db, app, finding, broken, proofs),
+                without: canLeaveOut,
             }
         }
         const checkRound = async (): Promise<Problem | Diff> => {
@@ -1529,6 +1537,7 @@ async function runLocked(
         const watch = github && workflow
         onlineRed = mergeBlocked !== null
         doubt = doubtIn(proofs, command.strength !== 'strong')
+        const refused = refusedBy(db, app, finding.id)
         const reasons = decide({
             finding,
             policy,
@@ -1540,6 +1549,7 @@ async function runLocked(
             extraBlockers: [
                 ...(mergeBlocked ? [mergeBlocked] : []),
                 ...(isDoubted(db, finding.id) ? [DOUBTED] : []),
+                ...(refused === null ? [] : [refusedOnce(refused)]),
                 ...(doubt === null ? [] : [doubt]),
                 ...(proofs.some((p) => p.level === 'amber') ?
                     ['a check was flagged amber and needs a human look']
@@ -1770,6 +1780,7 @@ function heldBack(
     onlineRed: boolean,
     heldBySettings: boolean,
     doubted: boolean,
+    refusedRule: string | null,
     unlike: boolean,
     proofs: readonly Proof[],
     strength: string | null,
@@ -1780,6 +1791,7 @@ function heldBack(
             :   'what a review of your app found always waits for you'
         : onlineRed ? 'its checks have not passed'
         : doubted ? 'you said no to it before, so it waits for your yes'
+        : refusedRule !== null ? refusedBefore(refusedRule)
         : unlike ? 'its page needs your eyes first'
         : heldBySettings ?
             'your settings keep what the AI wrote waiting for you'
@@ -1795,10 +1807,7 @@ function heldBack(
         : strength !== null && strength !== 'strong' ?
             'your app has no checks of its own, and it was not seen to open'
         :   'your settings keep this kind of change waiting for you'
-    return {
-        failure: `It did not go online by itself: ${why}.`,
-        failureNext: 'Put it online when you are ready, or say no to it.',
-    }
+    return heldFor(why)
 }
 
 function hasEvent(env: FixEnv, findingId: string, action: string): boolean {

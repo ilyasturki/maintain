@@ -7,6 +7,7 @@ import { aiStop, parkAi } from '../core/allowance.ts'
 import { isPlain } from '../api/sentences.ts'
 import type { Proof } from '../core/attempts.ts'
 import type { Db } from '../core/db.ts'
+import { recordEvent } from '../core/events.ts'
 import type { Finding } from '../core/finding.ts'
 import { getMeta, setMeta } from '../core/meta.ts'
 import { type App, listApps } from '../core/registry.ts'
@@ -482,6 +483,41 @@ export async function readPull(
     })
 }
 
+const REFUSED = 'rule_refused'
+
+export const keepRefusal = (
+    { db, ctx }: Pick<FixEnv, 'db' | 'ctx'>,
+    finding: Pick<Finding, 'id' | 'appId'>,
+    rule: string,
+): void =>
+    void recordEvent(db, {
+        ts: ctx.now().toISOString(),
+        appId: finding.appId,
+        findingId: finding.id,
+        actor: 'runner',
+        action: REFUSED,
+        detail: { rule },
+    })
+
+// The rule an earlier try went against since the change was last online, while it still stands: a later reading
+// that says otherwise is not enough to send it alone.
+export function refusedBy(
+    db: Db,
+    app: Pick<App, 'id'>,
+    changeId: string,
+): string | null {
+    const rows = db
+        .query<{ rule: string }, [string, string, string]>(
+            `SELECT json_extract(detail, '$.rule') AS rule FROM events
+             WHERE finding_id = ? AND action = ? AND id > COALESCE((SELECT MAX(id) FROM events
+                 WHERE finding_id = ? AND action IN ('merged', 'merged_alone')), 0)
+             ORDER BY id DESC`,
+        )
+        .all(changeId, REFUSED, changeId)
+    const standing = rulesNow(db, app, changeId)
+    return rows.find(({ rule }) => standing.includes(rule))?.rule ?? null
+}
+
 // Why a prepared change may not go online yet: a rule forbids it, or cannot be read now.
 export async function stoppedByRules(
     env: FixEnv,
@@ -502,8 +538,10 @@ export async function stoppedByRules(
             !parts
             || mendedByAi
             || !leaveOut(env.db, app, finding, broken, proofs)
-        )
+        ) {
+            keepRefusal(env, finding, first.rule)
             return { kind: 'stop', ending: brokenEnding(first), reason }
+        }
         return isKept(env.db, app, finding) ?
                 { kind: 'kept', reason }
             :   { kind: 'redo', cause: 'rule', reason }

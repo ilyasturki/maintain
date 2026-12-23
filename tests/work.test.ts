@@ -14,9 +14,10 @@ import {
     openQuestion,
 } from '../src/core/changes.ts'
 import { realCtx } from '../src/core/ctx.ts'
-import { getFinding } from '../src/core/finding.ts'
-import { setRules } from '../src/core/registry.ts'
-import { attemptFix, processQueue } from '../src/fix/index.ts'
+import { getFinding, setIntent } from '../src/core/finding.ts'
+import { setFocus, setFreedom, setRules } from '../src/core/registry.ts'
+import { keepRefusal, refusedBy } from '../src/fix/judge.ts'
+import { attemptFix, processIntent, processQueue } from '../src/fix/index.ts'
 import { recoverInterrupted } from '../src/fix/recover.ts'
 import { sandboxAvailable } from '../src/fix/sandbox.ts'
 import {
@@ -263,6 +264,44 @@ test('what the AI made is read against the rules, and goes back to it with what 
             .at(-1)
             ?.proofs.find(({ name }) => name === 'gate:rules')?.ok,
     ).toBe(true)
+})
+
+test('what was refused once for a rule waits for a yes when a later reading lets it through', async () => {
+    const rule = 'Keep the prices in euros'
+    const against = { rule: 1, moved: 0, how: 'It uses dollars.' }
+    const { w, id } = await ask(
+        'Add a delivery price',
+        [
+            ({ cwd }) => {
+                write(cwd, 'price.txt', '3 dollars\n')
+                return {}
+            },
+            () => ({ broken: [against] }) as never,
+            ({ cwd }) => {
+                write(cwd, 'price.txt', 'only 3 dollars\n')
+                return {}
+            },
+            () => ({ broken: [] }) as never,
+        ],
+        {},
+        [rule],
+    )
+    w.app = setFocus(w.db, w.ctx, w.app, 'build')
+    w.app = setFreedom(w.db, w.ctx, w.app, 'everything')
+    expect((await attemptFix(w.env, id)).status).toBe('proposed')
+    expect(getChange(w.db, id).failure).toBe(
+        `It did not go online by itself: an earlier try went against your rule "${rule}", so it waits for your yes.`,
+    )
+    setIntent(w.db, id, 'approve', { actor: 'user', now: w.clock.at })
+    expect((await processIntent(w.env, id)).status).toBe('done')
+    expect(w.online('price.txt')).toBe('only 3 dollars')
+
+    const other = createRequest(w.db, w.app.id, 'Say it again', w.clock.at)
+    expect(refusedBy(w.db, w.app, id)).toBeNull()
+    keepRefusal(w.env, { id: other, appId: w.app.id }, rule)
+    expect(refusedBy(w.db, w.app, other)).toBe(rule)
+    setRules(w.db, w.ctx, w.app, [])
+    expect(refusedBy(w.db, w.app, other)).toBeNull()
 })
 
 test('an app whose checks already fail has them repaired before an update', async () => {

@@ -22,6 +22,9 @@ export type Verdict = {
 
 export const DOUBTED = 'the owner said no to it before, and why'
 
+export const refusedOnce = (rule: string): string =>
+    `an earlier try went against the owner's rule "${rule}"`
+
 export const BIG_JUMP =
     'This update changes more than usual, so it waits for you.'
 
