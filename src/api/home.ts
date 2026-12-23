@@ -466,7 +466,7 @@ function saysOf(
     if (trouble) return ended(trouble)
     const line = restingLine(env, outlook, app)
     return look && RUNS_DRY.has(line) ?
-            `Resting. It looks again ${whenIn(env).at(look, time)}.`
+            `Resting. It looks for problems again ${whenIn(env).at(look, time)}.`
         :   ended(line)
 }
 

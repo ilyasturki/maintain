@@ -415,8 +415,8 @@
                                 : ideas.length > 0 ?
                                     count(
                                         ideas.length,
-                                        'waits for you',
-                                        'wait for you',
+                                        'suggestion',
+                                        'suggestions',
                                     )
                                 :   coming.length || 'Nothing'}
                             </span>
@@ -435,7 +435,7 @@
                     {/if}
                     <button onclick={() => openSheet('settings')}>
                         <span>Its settings</span><span>
-                            {card.url ? '' : 'No web address'}
+                            {card.url ? '' : 'Add its web address'}
                         </span>
                     </button>
                 </div>

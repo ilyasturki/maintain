@@ -116,7 +116,7 @@ export function whyOf(
 }
 
 export const NO_SCANNER =
-    'Security holes are not looked for until osv-scanner is installed on this computer.'
+    'To look for known security holes too, install the free program osv-scanner on this computer.'
 
 export const noScanner = (db: Db, appId: string): boolean =>
     db

@@ -28,5 +28,5 @@ export function outage(
 
 export const visit = (iso: string, now: number): string => {
     const which = day(iso, now)
-    return `Done since ${which === 'today' ? moment(iso, now) : which}`
+    return `What was done since ${which === 'today' ? moment(iso, now) : which}`
 }

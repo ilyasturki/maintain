@@ -140,7 +140,7 @@ test('the headline never says running when it is not', () => {
             },
             nextApp: 'Shop',
         }).line,
-    ).toMatch(/^Next, Shop tomorrow at 12:00/)
+    ).toMatch(/^Shop is next, tomorrow at 12:00/)
 })
 
 test('an outage says what the page shows and never that it runs', () => {
@@ -162,7 +162,7 @@ test('moments read the way people say them', () => {
     expect(day(from(30), NOW)).toBe('10 Apr')
     expect(at(from(0), NOW)).toBe('in a moment')
     expect(whenOf({ twelve: false }).until(from(2), NOW)).toBe('until Friday')
-    expect(visit(from(-1), NOW)).toBe('Done since yesterday')
+    expect(visit(from(-1), NOW)).toBe('What was done since yesterday')
     expect(lasting(from(0), NOW)).toBe('just started')
     expect(lasting(from(0, -3), NOW + 5 * 60_000)).toBe('3 h 5 min')
     expect(lasting(from(0, 1), NOW)).toBe('just started')

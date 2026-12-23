@@ -73,7 +73,7 @@ export const JOBS: { id: Focus; name: string; line: string }[] = [
     {
         id: 'build',
         name: 'Build',
-        line: 'Develops what you ask. Its ideas wait for your yes.',
+        line: 'Develops what you ask, and suggests ideas for your yes.',
     },
 ]
 

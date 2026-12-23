@@ -258,7 +258,7 @@ function ifItGoesWrong(
         return 'It has been online for a while. Ask for the opposite change to go back.'
     if (state === 'undone' || state === 'refused')
         return 'Your app does not have this change.'
-    return 'Once it is online, Undo puts your app back as it was.'
+    return 'Once it is online, Undo on this page puts your app back as it was.'
 }
 
 const STOPPED = new Set<string>(['failed_gate', 'agent_failed', 'error'])

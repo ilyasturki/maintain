@@ -155,7 +155,7 @@
                                 look="bright"
                                 alt="{name}, {label.toLowerCase()} this change"
                             />
-                            <span class="small q">{label}</span>
+                            <span class="small q"><u>{label}</u></span>
                         </button>
                     {/each}
                 </div>
@@ -174,8 +174,9 @@
             <div class="verdict" data-state={change.state}>
                 {#if change.state === 'ready'}
                     <p class="proof">
-                        {change.proof
-                            ?? 'No check could prove this one, so look at it before you say yes.'}
+                        {change.proof ?
+                            `Checked: ${change.proof.charAt(0).toLowerCase()}${change.proof.slice(1)}`
+                        :   'No check could prove this one, so look at it before you say yes.'}
                     </p>
                 {:else if change.state === 'working'}
                     <ol class="steps">
@@ -467,6 +468,10 @@
     .pair button > .small {
         display: block;
         padding-top: 12px;
+    }
+    u {
+        text-decoration-color: var(--line);
+        text-underline-offset: 5px;
     }
     .large {
         display: grid;

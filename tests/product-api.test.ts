@@ -737,7 +737,7 @@ test('a missing scanner is one quiet line on the app, never its status nor a ste
         .run(id, NOW.toISOString())
     const project = await s.get<Project>(`/projects/${id}`)
     expect(project.notes).toContain(
-        'Security holes are not looked for until osv-scanner is installed on this computer.',
+        'To look for known security holes too, install the free program osv-scanner on this computer.',
     )
     expect(`${project.line} ${project.says}`).not.toContain('osv-scanner')
     const card = (await s.get<Home>('/home')).apps.find((a) => a.id === id)

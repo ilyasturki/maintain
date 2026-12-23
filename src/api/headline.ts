@@ -89,7 +89,7 @@ export function headlineOf(told: Told, when: When, now: number): Headline {
                 told.held ? ended(told.held)
                 : !next ? null
                 : next.at && told.nextApp ?
-                    `Next, ${told.nextApp} ${when.at(next.at, now)}.`
+                    `${told.nextApp} is next, ${when.at(next.at, now)}.`
                 :   ended(next.sentence),
             )
     }

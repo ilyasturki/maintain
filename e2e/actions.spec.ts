@@ -107,7 +107,7 @@ test('what was done since the last visit is one tap away, with Undo', async ({
 }) => {
     const served = await start(house())
     await page.goto(served.url)
-    await page.getByRole('button', { name: /^Done since/ }).click()
+    await page.getByRole('button', { name: /^What was done since/ }).click()
     await expect(sheet(page)).toContainText(
         'Closed a security hole in the PDF export',
     )
@@ -119,7 +119,7 @@ test('what was done since the last visit is one tap away, with Undo', async ({
     await page.keyboard.press('Escape')
     await expect(sheet(page)).toHaveCount(0)
     await expect(
-        page.getByRole('button', { name: /^Done since/ }),
+        page.getByRole('button', { name: /^What was done since/ }),
     ).toBeFocused()
 })
 
@@ -244,9 +244,33 @@ test('the web address of an app is corrected or removed', async ({
     await field.fill('')
     await field.press('Enter')
     await expect(
-        page.getByRole('button', { name: 'Its settings No web address' }),
+        page.getByRole('button', { name: 'Its settings Add its web address' }),
     ).toBeVisible()
     expect(await url()).toBeNull()
+})
+
+test('the jobs keep their words whole with text twice as large', async ({
+    page,
+    start,
+}) => {
+    const served = await start(house())
+    await page.goto(`${served.url}${lunchbox}`)
+    const jobs = page
+        .getByRole('group', { name: 'Its job' })
+        .getByRole('button')
+    await expect(jobs).toHaveCount(4)
+    await page.evaluate(() => {
+        document.documentElement.style.fontSize = '200%'
+    })
+    const lines = await jobs.evaluateAll((buttons) =>
+        buttons.map((button) => {
+            const words = document.createRange()
+            words.selectNodeContents(button)
+            return words.getClientRects().length
+        }),
+    )
+    expect(lines).toEqual([1, 1, 1, 1])
+    await noSideways(page)
 })
 
 test('an app changes job, rules and what goes online alone', async ({
@@ -418,7 +442,9 @@ test('a change waiting for tomorrow’s tries is not told as a look', async ({
     })
     await page.goto(`${served.url}/#/apps/tidyinvoice`)
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
-    await expect(page.locator('body')).not.toContainText('It looks again')
+    await expect(page.locator('body')).not.toContainText(
+        'It looks for problems again',
+    )
     await page.getByRole('button', { name: /^Coming up/ }).click()
     await expect(sheet(page)).toContainText('tries are used up')
     await expect(sheet(page)).not.toContainText('it looks over')
@@ -433,7 +459,9 @@ test('a change shows its pictures large and its technical details closed', async
     await expect(
         page.getByRole('button', { name: 'Put it online' }),
     ).toBeInViewport()
-    await expect(page.getByText(/Undo puts your app back/)).toBeInViewport()
+    await expect(
+        page.getByText(/Undo on this page puts your app back/),
+    ).toBeInViewport()
     await expect(page.getByText('maintain/google')).toBeHidden()
     await page.getByText('Technical details').click()
     await expect(page.getByText('maintain/google')).toBeVisible()
