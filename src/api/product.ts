@@ -172,16 +172,26 @@ export type AgentRun = {
     id: number
     purpose: string
     engine: EngineId
-    model: string
     startedAt: Iso
     endedAt: Iso | null
-    status: 'running' | 'done' | 'failed' | 'limited' | 'stopped'
-    tokens: { input: number; output: number; cached: number } | null
-    costUsd: number | null
-    weekShare: number | null
-    resumeAt: Iso | null
-    // What the engine printed, one JSON value a line.
-    rawUrl: string | null
+    told: boolean
+}
+
+export type Told = {
+    id: number
+    kind: 'said' | 'did'
+    at: Iso
+    text: string
+    // The file or the command it was about.
+    on: string | null
+}
+
+// What the AI said and did in one run, in order.
+export type RunStory = AgentRun & {
+    projectId: string
+    changeId: string
+    what: string
+    lines: Told[]
 }
 
 // The only part of the API that may hold technical words.
@@ -192,7 +202,7 @@ export type Technical = {
     link: string | null
     commit: string | null
     files: { path: string; added: number; removed: number }[]
-    checks: { name: string; result: 'passed' | 'failed' | 'not run' }[]
+    checks: { name: string; result: 'yes' | 'no' | 'not checked' }[]
     error: string | null
     runs: AgentRun[]
 }
@@ -215,6 +225,7 @@ export type Change = ChangeSummary & {
     spot: { x: number; y: number; width: number; ratio: number } | null
     // An estimate, in percent of the week's allowance; null when it cannot be told.
     costShare: number | null
+    // Dollars, only when the AI is paid with a key.
     costUsd: number | null
     ifItGoesWrong: string
     question: Question | null
@@ -297,6 +308,7 @@ export type GetRoutes = {
     '/api/home': Home
     '/api/projects/:id': Project
     '/api/changes/:id': Change
+    '/api/changes/:id/runs/:run': RunStory
     '/api/setup': Setup
     '/api/ai': EngineChoice[]
     '/api/repositories': Repositories

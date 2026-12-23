@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import type { EngineStatus } from '../src/agent/engine.ts'
 import type { Change, Home, Plan, Project, Setup } from '../src/api/product.ts'
 import { startAgentRun } from '../src/agent/record.ts'
-import { isPlain, proofOf } from '../src/api/sentences.ts'
+import { checksOf, isPlain, proofOf } from '../src/api/sentences.ts'
 import { startServer } from '../src/api/server.ts'
 import { recordAllowance } from '../src/core/allowance.ts'
 import {
@@ -996,4 +996,79 @@ test('an app is removed, its files left alone, and can be chosen again', async (
     const again = await begin()
     expect(again.settings).toEqual([])
     expect(again.coming).toEqual([])
+})
+
+const step = (name: string, ok = true, more: Partial<Proof> = {}): Proof => ({
+    name,
+    ok,
+    detail: '',
+    durationMs: 0,
+    ...more,
+})
+
+test('the details name what was checked in plain words, and never what was not', () => {
+    expect(
+        checksOf([
+            step('install'),
+            step('baseline', false, { level: 'not-run' }),
+            step('policy'),
+            step('gate:paths'),
+            step('gate:proof', true, { level: 'not-run' }),
+            step('gate:detector-clean', true, {
+                detail: 'a CI detector reads the remote runs: the post-merge watch checks it',
+            }),
+        ]),
+    ).toEqual([
+        { name: 'The app installs', result: 'yes' },
+        { name: "The app's own checks pass", result: 'not checked' },
+        { name: 'The problem is gone', result: 'not checked' },
+    ])
+    expect(checksOf([step('gate:proof', true, { level: 'amber' })])).toEqual([
+        {
+            name: "The app's own checks fail no more than before",
+            result: 'yes',
+        },
+    ])
+    const red = checksOf([step('gate:paths', false), step('hands', false)])
+    expect(red).toEqual([
+        {
+            name: 'Only the files it may touch were changed',
+            result: 'no',
+        },
+    ])
+    expect(
+        proofOf(
+            [
+                step('gate:detector-clean', true, {
+                    detail: 'a CI detector reads the remote runs: x',
+                }),
+            ],
+            false,
+        ),
+    ).toBeNull()
+})
+
+test('what a change used is told in dollars only with a key', async () => {
+    for (const [billing, costUsd] of [
+        ['plan', null],
+        ['key', 0.4],
+    ] as const) {
+        const s = setup([{ ...update, state: 'proposed', branch: 'b' }], {
+            ai: { billing },
+        })
+        const run = startAgentRun(s.db, {
+            appId: 'lunchbox',
+            changeId: s.ids[0] as string,
+            purpose: 'fix',
+            engine: 'claude',
+            model: 'opus',
+            at: NOW.toISOString(),
+        })
+        s.db.query('UPDATE agent_runs SET cost_usd = 0.4 WHERE id = ?').run(run)
+        const change = await s.get<Change>(`/changes/${s.ids[0]}`)
+        expect(change.costUsd).toBe(costUsd)
+        expect(change.technical.runs).toMatchObject([
+            { purpose: 'Repairing', told: false },
+        ])
+    }
 })

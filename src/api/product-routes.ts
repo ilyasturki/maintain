@@ -1,6 +1,5 @@
-import { existsSync, statSync } from 'node:fs'
+import { statSync } from 'node:fs'
 import { join } from 'node:path'
-import { agentRunsOf } from '../agent/record.ts'
 import { BRAND } from '../core/brand.ts'
 import { UsageError, UserError } from '../core/errors.ts'
 import { TransitionError } from '../core/finding.ts'
@@ -15,7 +14,7 @@ import {
     setStop,
 } from './actions.ts'
 import { enginesOf, pickEngine } from './ai.ts'
-import { changeOf, requireChange } from './change.ts'
+import { changeOf, requireChange, runOf } from './change.ts'
 import { homeOf, projectOf } from './home.ts'
 import { exportData, idleOf } from './host.ts'
 import { liveResponse } from './live.ts'
@@ -44,20 +43,6 @@ function picture(env: QueryEnv, name: string): Response {
         headers: {
             'content-type': PICTURE_TYPE[extension] as string,
             'cache-control': 'private, max-age=86400',
-        },
-    })
-}
-
-function rawRun(env: QueryEnv, id: string, run: string): Response {
-    requireChange(env.db, id)
-    const found = agentRunsOf(env.db, id).find((row) => String(row.id) === run)
-    if (!found?.rawPath || !existsSync(found.rawPath))
-        throw new UserError('This record no longer exists')
-    return new Response(Bun.file(found.rawPath), {
-        headers: {
-            'content-type': 'text/plain; charset=utf-8',
-            'x-content-type-options': 'nosniff',
-            'cache-control': 'no-store',
         },
     })
 }
@@ -109,7 +94,7 @@ async function get(
         return liveResponse(env, request, url, id)
     }
     if (length === 4 && head === 'changes' && id && last === 'runs' && run)
-        return rawRun(env, id, run)
+        return json(runOf(env, id, run))
     return null
 }
 

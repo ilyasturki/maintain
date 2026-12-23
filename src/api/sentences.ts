@@ -6,8 +6,8 @@ import type { Finding } from '../core/finding.ts'
 import { type Lane, laneOf } from '../core/focus.ts'
 import type { ChangeState, Outcome } from '../core/types.ts'
 import { REDO } from '../fix/stuck.ts'
-import { ALREADY_RED, BIG_JUMP, STILL_RED } from '../fix/verdict.ts'
-import type { Delivery, Failure } from './product.ts'
+import { ALREADY_RED, BIG_JUMP, STILL_RED, isStillRed } from '../fix/verdict.ts'
+import type { Delivery, Failure, Technical } from './product.ts'
 
 const TECHNICAL =
     /\b(branch(es)?|pull requests?|PRs?|merg(e|es|ed|ing)|commit(s|ted)?|lockfiles?|CI|test suites?|findings?|watchers?|detectors?|tiers?|polic(y|ies)|sandbox(ed)?|repositor(y|ies)|repos?|workflows?|stderr|exit code)\b|\.lockb?\b|-lock\.(json|yaml)\b|(^|\s)[~.]?\/\S+|\w+\/\w+\/|`/i
@@ -195,7 +195,7 @@ const passedCount = (detail: string): number | null => {
 
 const CHECK: Record<string, string> = {
     install: 'The app installs',
-    'gate:proof': "The app's own checks",
+    'gate:proof': "The app's own checks pass",
     'gate:bug': 'The bug no longer happens',
     'gate:start': 'The app installs, builds and starts, and its page opens',
     'gate:rules': 'Your rules are respected',
@@ -204,8 +204,41 @@ const CHECK: Record<string, string> = {
     'gate:no-new-findings': 'No new problem appeared',
 }
 
-export const checkName = (proof: Proof): string =>
-    CHECK[proof.name] ?? proof.name
+// Worth a line only when they stopped the change.
+const STOPPED_BY: Record<string, string> = {
+    baseline: 'The app worked before the change',
+    apply: 'The change could be made',
+    agent: 'The AI finished the work',
+    publish: 'The change could be sent',
+    'pr-checks': 'The checks where its code lives pass',
+    'gate:paths': 'Only the files it may touch were changed',
+    'gate:tests-kept': "None of the app's checks was removed",
+    'gate:test-integrity': "None of the app's checks was weakened",
+    'gate:install': 'The app still installs',
+    'gate:lockfile': 'The exact versions the app uses are recorded',
+}
+
+// Some problems have nothing to look for them again: older proofs count that as passed.
+const lookedAgain = (proof: Proof): boolean =>
+    proof.name !== 'gate:detector-clean'
+    || !/has no detector|reads the remote runs/.test(proof.detail)
+
+export function checksOf(proofs: Proof[]): Technical['checks'] {
+    const checks = new Map<string, Technical['checks'][number]['result']>()
+    for (const proof of proofs) {
+        const ran = proof.level !== 'not-run' && lookedAgain(proof)
+        const name =
+            isStillRed([proof]) ?
+                "The app's own checks fail no more than before"
+            :   (CHECK[proof.name]
+                ?? (ran && !proof.ok ? STOPPED_BY[proof.name] : undefined))
+        if (!name) continue
+        if (!ran) checks.set(name, checks.get(name) ?? 'not checked')
+        else if (checks.get(name) !== 'no')
+            checks.set(name, proof.ok ? 'yes' : 'no')
+    }
+    return [...checks].map(([name, result]) => ({ name, result }))
+}
 
 const BUILD_ONLY = /^(npm|bun|pnpm|yarn) run build passes/
 
@@ -216,9 +249,8 @@ export function proofOf(proofs: Proof[], same: boolean): string | null {
                 (proof) =>
                     proof.ok
                     && proof.level !== 'not-run'
-                    && !(
-                        proof.name === 'gate:proof' && proof.level === 'amber'
-                    ),
+                    && lookedAgain(proof)
+                    && !isStillRed([proof]),
             )
             .map((proof) => [proof.name, proof.detail]),
     )
@@ -240,12 +272,8 @@ export function proofOf(proofs: Proof[], same: boolean): string | null {
         : null
     const gone =
         passed.has('gate:bug') ? 'the bug no longer happens'
-        : (
-            passed.has('gate:detector-clean')
-            && !/has no detector/.test(passed.get('gate:detector-clean') ?? '')
-        ) ?
-            'the problem is gone'
-        :   null
+        : passed.has('gate:detector-clean') ? 'the problem is gone'
+        : null
     const told = [gone, app]
         .filter((part) => part !== null)
         .join(app?.includes(' and ') ? ', ' : ' and ')

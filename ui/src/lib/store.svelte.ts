@@ -6,6 +6,7 @@ import type {
     NeedsYou,
     Project,
     ProjectCard,
+    RunStory,
 } from '../../../src/api/product.ts'
 import { Refused, get, on, post } from './api.ts'
 
@@ -15,6 +16,7 @@ class Store {
     home = $state.raw<Home | null>(null)
     project = $state.raw<Project | null>(null)
     change = $state.raw<Change | null>(null)
+    run = $state.raw<RunStory | null>(null)
     missing = $state<string | null>(null)
     lost = $state<'service' | 'network' | null>(null)
     answeredAt = $state(Date.now())
@@ -94,6 +96,15 @@ export function loadChange(id: string): Promise<void> {
     const path = `/api/changes/${on(id)}`
     const put = (change: Change): void => {
         if (wanted?.path === path) store.change = change
+    }
+    wanted = { path, put }
+    return load(path, put)
+}
+
+export function loadRun(id: string, run: string): Promise<void> {
+    const path = `/api/changes/${on(id)}/runs/${on(run)}`
+    const put = (story: RunStory): void => {
+        if (wanted?.path === path) store.run = story
     }
     wanted = { path, put }
     return load(path, put)

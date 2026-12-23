@@ -434,11 +434,37 @@ test('a change shows its pictures large and its technical details closed', async
     await expect(page.getByText('maintain/google')).toBeHidden()
     await page.getByText('Technical details').click()
     await expect(page.getByText('maintain/google')).toBeVisible()
+    await expect(page.getByText('of your plan’s week')).toBeVisible()
     await noSideways(page)
     await page.getByRole('button', { name: /this change After$/ }).click()
     await expect(sheet(page).getByRole('img')).toHaveCount(2)
     await page.goBack()
     await expect(sheet(page)).toHaveCount(0)
+})
+
+test('what the AI did is read on a page of its own, and back', async ({
+    page,
+    start,
+}) => {
+    const served = await start(house())
+    await page.goto(`${served.url}/#/changes/${served.ids.ready}`)
+    await page.getByText('Technical details').click()
+    await page.getByRole('link', { name: 'Read what it did' }).click()
+    await expect(
+        page.getByRole('heading', { level: 1, name: 'What Claude did' }),
+    ).toBeFocused()
+    await expect(page.getByText('I start with the sign-in page.')).toBeVisible()
+    await expect(page.getByText('src/pages/sign-in.svelte')).toBeVisible()
+    await expect(page.getByText('echo done')).toBeHidden()
+    await page.getByText('2 lines typed').click()
+    await expect(page.getByText('echo done')).toBeVisible()
+    await noSideways(page)
+    await page.getByRole('link', { name: 'Sign in with Google' }).click()
+    await expect(
+        page.getByRole('button', { name: 'Put it online' }),
+    ).toBeVisible()
+    await page.goto(`${served.url}/#/changes/${served.ids.ready}/runs/999`)
+    await expect(page.getByText('This record no longer exists.')).toBeVisible()
 })
 
 test('a small change opens on its part, the whole page one tap away', async ({

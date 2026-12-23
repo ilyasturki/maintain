@@ -450,6 +450,34 @@ export const FINDINGS = {
             endedAt: ago(20),
             weekShare: 2,
         },
+        says: [
+            {
+                ts: ago(39),
+                sentence: 'Thinking it through',
+                detail: {
+                    type: 'say',
+                    text: 'I start with the **sign-in** page.',
+                },
+            },
+            {
+                ts: ago(38),
+                sentence: 'Changing the sign-in page',
+                detail: {
+                    type: 'tool',
+                    name: 'Edit',
+                    target: 'src/pages/sign-in.svelte',
+                },
+            },
+            {
+                ts: ago(37),
+                sentence: 'Running the checks',
+                detail: {
+                    type: 'tool',
+                    name: 'run',
+                    target: 'bun test\necho done',
+                },
+            },
+        ],
     },
     question: {
         ...request('clubcalendar', 'Stop double bookings'),

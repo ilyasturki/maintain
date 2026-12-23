@@ -1,5 +1,4 @@
-import { existsSync } from 'node:fs'
-import { agentRunsOf } from '../agent/record.ts'
+import { type AgentRunRow, agentRunsOf } from '../agent/record.ts'
 import { type Proof, listAttempts } from '../core/attempts.ts'
 import {
     type ChangeRow,
@@ -16,8 +15,9 @@ import { type Finding, getFinding, mergeStillLive } from '../core/finding.ts'
 import { kindOf } from '../core/focus.ts'
 import { isGloballyPaused } from '../core/meta.ts'
 import { isNoticed } from '../core/noticed.ts'
+import { type RunEvent, runEventsOf } from '../core/live.ts'
 import { requireApp } from '../core/registry.ts'
-import type { ChangeState } from '../core/types.ts'
+import type { ChangeState, Json } from '../core/types.ts'
 import { ENDINGS } from '../fix/endings.ts'
 import { isStillRed } from '../fix/verdict.ts'
 import type { WaitFor } from '../fix/eligibility.ts'
@@ -25,11 +25,19 @@ import { isLocked } from '../fix/lock.ts'
 import { nextCandidates } from '../fix/queue.ts'
 import { ended } from './headline.ts'
 import { type Outlook, holdWords, loadOutlook, whenIn } from './outlook.ts'
-import type { Change, ChangeSummary, Failure, Question } from './product.ts'
+import type {
+    AgentRun,
+    Change,
+    ChangeSummary,
+    Failure,
+    Question,
+    RunStory,
+    Told,
+} from './product.ts'
 import { seenOf } from './pictures.ts'
 import type { QueryEnv } from './queries.ts'
 import {
-    checkName,
+    checksOf,
     deliveryOf,
     failureOf,
     proofOf,
@@ -253,6 +261,54 @@ function ifItGoesWrong(
     return 'Your app stays as it is until this is online. After that, Undo puts it back as it was.'
 }
 
+const STOPPED = new Set<string>(['failed_gate', 'agent_failed', 'error'])
+
+const toRun = (db: Db, run: AgentRunRow): AgentRun => ({
+    id: run.id,
+    purpose: purposeWords(run.purpose),
+    engine: run.engine,
+    startedAt: run.startedAt,
+    endedAt: run.endedAt,
+    told: runEventsOf(db, run.id).length > 0,
+})
+
+function toldOf({
+    id,
+    ts,
+    sentence,
+    detail,
+}: RunEvent & { detail: Json }): Told {
+    const event = (detail ?? {}) as {
+        type?: string
+        text?: string
+        target?: string | null
+        command?: string
+    }
+    const line = { id, at: ts }
+    return event.type === 'say' && event.text?.trim() ?
+            { ...line, kind: 'said', text: event.text.trim(), on: null }
+        :   {
+                ...line,
+                kind: 'did',
+                text: sentence,
+                on: event.target ?? event.command ?? null,
+            }
+}
+
+export function runOf(env: QueryEnv, id: string, run: string): RunStory {
+    const { db } = env
+    const finding = requireChange(db, id)
+    const row = agentRunsOf(db, id).find((each) => String(each.id) === run)
+    if (!row) throw new UserError('This record no longer exists')
+    return {
+        ...toRun(db, row),
+        projectId: finding.appId,
+        changeId: id,
+        what: whatOf(finding, getChange(db, id)),
+        lines: runEventsOf(db, row.id).map(toldOf),
+    }
+}
+
 export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
     const { db } = env
     requireChange(db, id)
@@ -293,8 +349,10 @@ export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
         spot: seen.spot,
         costShare: sum(runs.map((run) => run.weekShare)),
         costUsd:
-            sum(runs.map((run) => run.costUsd))
-            ?? sum(attempts.map((attempt) => attempt.costUsd)),
+            outlook.ai.billing === 'key' ?
+                (sum(runs.map((run) => run.costUsd))
+                ?? sum(attempts.map((attempt) => attempt.costUsd)))
+            :   null,
         ifItGoesWrong: ifItGoesWrong(
             summary.state,
             summary.canUndo,
@@ -309,38 +367,10 @@ export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
             link: finding.prUrl,
             commit: finding.mergedSha,
             files: last?.diff?.files ?? [],
-            checks: (last?.proofs ?? []).map((proof) => ({
-                name: checkName(proof),
-                result:
-                    proof.level === 'not-run' ? 'not run'
-                    : proof.ok ? 'passed'
-                    : 'failed',
-            })),
-            error: last?.error ?? null,
-            runs: runs.map((run) => ({
-                id: run.id,
-                purpose: purposeWords(run.purpose),
-                engine: run.engine,
-                model: run.model,
-                startedAt: run.startedAt,
-                endedAt: run.endedAt,
-                status: run.status,
-                tokens:
-                    run.inputTokens === null ?
-                        null
-                    :   {
-                            input: run.inputTokens,
-                            output: run.outputTokens ?? 0,
-                            cached: run.cachedTokens ?? 0,
-                        },
-                costUsd: run.costUsd,
-                rawUrl:
-                    run.rawPath && existsSync(run.rawPath) ?
-                        `/api/changes/${id}/runs/${run.id}`
-                    :   null,
-                weekShare: run.weekShare,
-                resumeAt: run.resumeAt,
-            })),
+            checks: checksOf(last?.proofs ?? []),
+            error:
+                STOPPED.has(last?.outcome ?? '') ? (last?.error ?? null) : null,
+            runs: runs.map((run) => toRun(db, run)),
         },
     }
 }

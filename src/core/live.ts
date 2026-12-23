@@ -56,6 +56,20 @@ export function recordRunEvent(db: Db, event: NewRunEvent): number {
     return Number(result.lastInsertRowid)
 }
 
+export function runEventsOf(
+    db: Db,
+    runId: number,
+): (RunEvent & { detail: Json })[] {
+    return db
+        .query<RunEvent & { detail: string | null }, [number]>(
+            `SELECT id, ts, app_id AS appId, change_id AS changeId, run_id AS runId,
+                kind, sentence, step, state, detail
+             FROM run_events WHERE run_id = ? ORDER BY id`,
+        )
+        .all(runId)
+        .map((row) => ({ ...row, detail: JSON.parse(row.detail ?? 'null') }))
+}
+
 export function lastRunEventId(db: Db): number {
     return (
         db

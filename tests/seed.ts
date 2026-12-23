@@ -63,7 +63,7 @@ export type SeedFinding = {
     hold?: boolean
     change?: Partial<Omit<ChangeRow, 'id'>>
     question?: { text: string; options: string[]; askedAt?: string }
-    says?: { ts: string; sentence: string }[]
+    says?: { ts: string; sentence: string; detail?: Record<string, unknown> }[]
     agent?: { purpose: string; at: string; endedAt: string; weekShare?: number }
 }
 
@@ -213,14 +213,7 @@ export function seedDb(db: Db, spec: SeedSpec): string[] {
                     finding.question.options,
                     new Date(finding.question.askedAt ?? AT),
                 )
-            for (const { ts, sentence } of finding.says ?? [])
-                recordRunEvent(db, {
-                    ts,
-                    appId: finding.app,
-                    changeId: id,
-                    kind: 'say',
-                    sentence,
-                })
+            let runId: number | null = null
             if (finding.agent) {
                 const run = startAgentRun(db, {
                     appId: finding.app,
@@ -237,7 +230,18 @@ export function seedDb(db: Db, spec: SeedSpec): string[] {
                 db.query(
                     'UPDATE agent_runs SET week_share = ? WHERE id = ?',
                 ).run(finding.agent.weekShare ?? null, run)
+                runId = run
             }
+            for (const { ts, sentence, detail } of finding.says ?? [])
+                recordRunEvent(db, {
+                    ts,
+                    appId: finding.app,
+                    changeId: id,
+                    runId,
+                    kind: 'say',
+                    sentence,
+                    detail: (detail as Json | undefined) ?? null,
+                })
             recordEvent(db, {
                 ts: AT,
                 appId: finding.app,

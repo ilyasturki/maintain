@@ -1,25 +1,24 @@
 <script lang="ts">
     import type { Change } from '../../../src/api/product.ts'
-    import { capital, count } from '../lib/words.ts'
+    import { on } from '../lib/api.ts'
+    import { count, engineName, usd } from '../lib/words.ts'
 
     let { change }: { change: Change } = $props()
     let tech = $derived(change.technical)
     const total = (key: 'added' | 'removed') =>
         tech.files.reduce((sum, file) => sum + file[key], 0)
-    const share = (value: number) =>
-        value < 1 ? 'less than 1%' : `${Math.round(value)}%`
+    let cost = $derived(
+        change.costUsd !== null ? `Cost ${usd(change.costUsd)}.`
+        : change.costShare === null ? null
+        : change.costShare < 1 ? 'Used less than 1% of your plan’s week.'
+        : `Used about ${Math.round(change.costShare)}% of your plan’s week.`,
+    )
 </script>
 
 <details>
     <summary>Technical details</summary>
     <div class="body">
-        {#if change.costShare !== null || change.costUsd !== null}
-            <p>
-                Used {change.costShare !== null ?
-                    `${share(change.costShare)} of your week`
-                :   `$${(change.costUsd ?? 0).toFixed(2)}`}.
-            </p>
-        {/if}
+        {#if cost}<p>{cost}</p>{/if}
         <p>{tech.title}</p>
         {#if tech.detail && tech.detail !== tech.title}
             <p class="pre">{tech.detail}</p>
@@ -54,20 +53,14 @@
         {/if}
         {#if tech.error}<pre>{tech.error}</pre>{/if}
         {#each tech.runs as run (run.id)}
-            <p>
-                {capital(run.purpose)} with {run.model}{run.tokens ?
-                    `, ${(run.tokens.input + run.tokens.output).toLocaleString('en')} tokens`
-                :   ''}{run.costUsd === null ?
-                    ''
-                :   `, $${run.costUsd.toFixed(2)}`}
-                {#if run.rawUrl}
+            <p class="run">
+                <span>{run.purpose} with {engineName(run)}</span>
+                {#if run.told}
                     <a
                         class="lnk"
-                        href={run.rawUrl}
-                        target="_blank"
-                        rel="noreferrer"
+                        href="#/changes/{on(change.id)}/runs/{run.id}"
                     >
-                        Read all it did
+                        Read what it did
                     </a>
                 {/if}
             </p>
@@ -114,6 +107,13 @@
         display: flex;
         justify-content: space-between;
         gap: 12px;
+    }
+    .run {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        min-height: 44px;
     }
     li span:last-child {
         white-space: nowrap;

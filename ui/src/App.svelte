@@ -8,6 +8,7 @@
     import AppPage from './pages/App.svelte'
     import ChangePage from './pages/Change.svelte'
     import HomePage from './pages/Home.svelte'
+    import RunPage from './pages/Run.svelte'
     import Start from './pages/Start.svelte'
     import AiSheet from './parts/AiSheet.svelte'
     import Command from './parts/Command.svelte'
@@ -97,6 +98,8 @@
         {#key route.id}<AppPage id={route.id} />{/key}
     {:else if route.page === 'change'}
         {#key route.id}<ChangePage id={route.id} />{/key}
+    {:else if route.page === 'run'}
+        <RunPage id={route.id} run={route.run} />
     {:else if route.page === 'start'}
         <Start step={route.id} {home} />
     {:else if !empty}

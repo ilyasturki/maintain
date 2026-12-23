@@ -1,23 +1,29 @@
 import { tick } from 'svelte'
-import { leave, loadChange, loadProject } from './store.svelte.ts'
+import { leave, loadChange, loadProject, loadRun } from './store.svelte.ts'
 
 export const START_STEPS = ['ai', 'app', 'job', 'plan'] as const
 export type StartStep = (typeof START_STEPS)[number]
 
 export type Route = {
-    page: 'home' | 'app' | 'change' | 'start'
+    page: 'home' | 'app' | 'change' | 'run' | 'start'
     id: string
+    run: string
     open: string | null
 }
 
 export function parse(hash: string): Route {
     const [path = '', query = ''] = hash.replace(/^#\/?/, '').split('?')
-    const [head, id = ''] = path.split('/').map(decodeURIComponent)
+    const [head, id = '', part, run = ''] = path
+        .split('/')
+        .map(decodeURIComponent)
     const open = new URLSearchParams(query).get('open')
-    if (head === 'apps' && id) return { page: 'app', id, open }
-    if (head === 'changes' && id) return { page: 'change', id, open }
-    if (head === 'start') return { page: 'start', id: id || 'ai', open }
-    return { page: 'home', id: '', open }
+    if (head === 'apps' && id) return { page: 'app', id, run: '', open }
+    if (head === 'changes' && id && part === 'runs' && run)
+        return { page: 'run', id, run, open }
+    if (head === 'changes' && id) return { page: 'change', id, run: '', open }
+    if (head === 'start')
+        return { page: 'start', id: id || 'ai', run: '', open }
+    return { page: 'home', id: '', run: '', open }
 }
 
 class Router {
@@ -36,12 +42,17 @@ let openedHere = false
 const fetchFor = (route: Route): Promise<void> =>
     route.page === 'app' ? loadProject(route.id)
     : route.page === 'change' ? loadChange(route.id)
+    : route.page === 'run' ? loadRun(route.id, route.run)
     : Promise.resolve(leave())
 
 async function moved(): Promise<void> {
     const from = router.route
     const next = parse(location.hash)
-    if (from.page === next.page && from.id === next.id) {
+    if (
+        from.page === next.page
+        && from.id === next.id
+        && from.run === next.run
+    ) {
         router.route = next
         if (!next.open) openedHere = false
         return
