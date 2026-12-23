@@ -129,6 +129,10 @@ test('a rule that names a package keeps it out of the group, the rest goes, and 
         marked: '1.0.0',
         nanoid: '1.0.1',
     })
+    w.repo.git('fetch', '-q', 'origin')
+    expect(w.repo.git('log', '-1', '--format=%B', 'origin/main')).toContain(
+        'update 2 building blocks',
+    )
     expect(engine.runs).toHaveLength(0)
     expect(getChange(w.db, id)).toMatchObject({
         what: 'Update 2 building blocks',

@@ -1485,14 +1485,17 @@ async function runLocked(
                 reason: `the owner's rule "${broken.rule}" is broken`,
                 ending: brokenEnding(broken.rule),
             })
+        let told = finding
         if (finding.kind === 'outdated') {
             const moved = await movedPackages(env, dir, base, diff)
             const words = movedWords(
                 finding.evidence,
                 new Set(moved.map(({ name }) => name)),
             )
-            if (words) patchChange(db, finding.id, words)
-            else if (moved.length > 0)
+            if (words) {
+                patchChange(db, finding.id, words)
+                told = { ...finding, title: words.what, detail: words.why }
+            } else if (moved.length > 0)
                 patchChange(db, finding.id, { what: null })
         }
         const proofStrength =
@@ -1524,7 +1527,7 @@ async function runLocked(
                 'Eligible to merge alone when the checks of this pull request are green.'
             :   `Waits for the owner: ${reasons.join('; ')}.`
         const body = prBody({
-            finding,
+            finding: told,
             how: agentTouched ? 'agent' : 'recipe',
             proofs,
             diff: diff.summary,
@@ -1539,7 +1542,7 @@ async function runLocked(
             tree,
             parents: [base],
             message: `${[
-                commitMessage(finding),
+                commitMessage(told),
                 ...(waitsForOwner(finding) ? [body.trim()] : []),
             ].join('\n\n')}\n`,
         })
@@ -1585,7 +1588,7 @@ async function runLocked(
                 env,
                 app,
                 branch,
-                commitMessage(finding),
+                commitMessage(told),
                 body,
             )
             if ('error' in pr) {
