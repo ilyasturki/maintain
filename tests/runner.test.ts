@@ -20,12 +20,21 @@ import {
 } from '../src/daemon/runner.ts'
 import { BASE_FILES, type World, makeWorld, staleVersion } from './fixkit.ts'
 import { type Repo, makeRepo } from './kit.ts'
+import { realCtx } from '../src/core/ctx.ts'
+import { sandboxAvailable } from '../src/fix/sandbox.ts'
+import { isLocked } from '../src/fix/lock.ts'
 import { type StubEngine, stubEngine, until } from './stub-engine.ts'
 
 const cleanups: (() => unknown)[] = []
 afterEach(async () => {
     for (const clean of cleanups.splice(0).toReversed()) await clean()
 })
+
+const NEVER_ANSWERS = {
+    ...BASE_FILES,
+    'package.json': '{"name":"slow","scripts":{"start":"bun slow.js"}}',
+    'slow.js': 'setInterval(() => {}, 1000)',
+}
 
 type Bench = {
     world: World
@@ -37,7 +46,12 @@ type Bench = {
 }
 
 async function bench(
-    options: { load?: number; globalConfig?: string; started?: boolean } = {},
+    options: {
+        load?: number
+        globalConfig?: string
+        started?: boolean
+        opened?: boolean
+    } = {},
 ): Promise<Bench> {
     const world = await makeWorld({
         detectors: [staleVersion(undefined, 'agent')],
@@ -45,7 +59,11 @@ async function bench(
         mode: null,
     })
     cleanups.push(() => world.cleanup())
-    const repo = makeRepo({ files: BASE_FILES, remote: true, name: 'second' })
+    const repo = makeRepo({
+        files: options.opened ? NEVER_ANSWERS : BASE_FILES,
+        remote: true,
+        name: 'second',
+    })
     cleanups.push(() => repo.cleanup())
     let { app } = await addApp(world.db, world.ctx, repo.path)
     repo.git('checkout', '-q', '-b', 'wip')
@@ -70,7 +88,7 @@ async function bench(
             load: () => ({ load1: options.load ?? 0, cpus: 1 }),
             fix: {
                 engine,
-                sandbox: false,
+                sandbox: options.opened ?? false,
                 allowUnsandboxed: true,
                 sleep: async () => {},
             },
@@ -346,3 +364,27 @@ test('an app being worked on is removed once its work has ended', async () => {
         { id: b.second.app.id },
     ])
 }, 30_000)
+
+test.skipIf(!(await sandboxAvailable(realCtx({ quiet: true }))))(
+    'opening an app for its picture holds back neither its first look nor its work',
+    async () => {
+        const b = await bench({ opened: true })
+        const { home } = b.world.env
+        const opening = () =>
+            isLocked(`${home}/desks/start/${b.second.app.id}.lock`)
+        await until('it is being opened', opening)
+        createRequest(b.world.db, b.second.app.id, 'Add search', new Date())
+        b.runner.nudge(b.second.app.id)
+        await until('its agent runs', () => b.engine.runs.length > 0)
+        await until(
+            'it was looked over',
+            () =>
+                b.world.db
+                    .query('SELECT 1 FROM runs WHERE app_id = ?')
+                    .get(b.second.app.id) !== null,
+        )
+        expect(opening()).toBe(true)
+        b.engine.release()
+    },
+    60_000,
+)

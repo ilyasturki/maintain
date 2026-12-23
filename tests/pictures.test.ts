@@ -1,15 +1,23 @@
 import { afterEach, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+    existsSync,
+    mkdirSync,
+    readFileSync,
+    rmSync,
+    writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { changeOf } from '../src/api/change.ts'
+import { projectOf } from '../src/api/home.ts'
 import { createRequest, getChange } from '../src/core/changes.ts'
 import { realCtx } from '../src/core/ctx.ts'
-import { listApps, setUrl, typeUrl } from '../src/core/registry.ts'
+import { listApps, setFocus, setUrl, typeUrl } from '../src/core/registry.ts'
 import type { FixEnv } from '../src/fix/env.ts'
 import { attemptFix } from '../src/fix/index.ts'
 import { findBrowser } from '../src/fix/look.ts'
 import { sandboxAvailable } from '../src/fix/sandbox.ts'
 import { pictureApps } from '../src/fix/pictures.ts'
+import { seeApps } from '../src/fix/starts.ts'
 import { type World, makeWorld } from './fixkit.ts'
 import { type Turn, scriptedEngine } from './scripted-engine.ts'
 
@@ -228,4 +236,68 @@ sandboxed(
         expect(now()).toBe(second)
     },
     60_000,
+)
+
+sandboxed(
+    'an app without an address shows its own page, renewed with each version, or says why not',
+    async () => {
+        const w = await shop('<h1>One</h1>\n')
+        w.app = setFocus(w.db, w.ctx, w.app, 'maintain')
+        const api = { ...w.env, version: '' } as Parameters<typeof projectOf>[0]
+        const drawn = async () => (await projectOf(api, w.app.id)).drawn
+        const now = () => listApps(w.db)[0]?.picture ?? null
+        expect(await drawn()).toBe(
+            'This is a drawing until the app has been opened.',
+        )
+        w.env.browser = null
+        await seeApps(w.env)
+        expect(await drawn()).toContain('takes Chrome or Chromium')
+
+        const later = () => {
+            w.clock.at = new Date(w.clock.at.getTime() + 2 * 3_600_000)
+        }
+        w.env.browser = runnable(
+            join(
+                w.env.home,
+                'desks/start',
+                `${w.app.id}.scratch`,
+                'browser.sh',
+            ),
+        )
+        later()
+        await seeApps(w.env)
+        const first = now()
+        expect(seen(w, first)).toBe('<h1>One</h1>\n')
+        expect(await drawn()).toBeNull()
+
+        const put = (file: string, text: string) => {
+            w.repo.commit('next', { [file]: text })
+            w.repo.git('push', '-q', 'origin', 'HEAD:main')
+        }
+        put('page.html', '<h1>Two</h1>\n')
+        later()
+        await seeApps(w.env)
+        expect(seen(w, now())).toBe('<h1>Two</h1>\n')
+        expect(existsSync(join(w.env.home, 'pictures', first ?? ''))).toBe(
+            false,
+        )
+
+        put('server.js', 'oops}}')
+        later()
+        await seeApps(w.env)
+        expect(seen(w, now())).toBe('<h1>Two</h1>\n')
+
+        rmSync(join(w.repo.path, 'server.js'))
+        put('package.json', '{"name":"shop"}')
+        rmSync(join(w.repo.path, 'page.html'))
+        rmSync(join(w.repo.path, 'about.html'))
+        put('README.md', 'A library')
+        later()
+        await seeApps(w.env)
+        expect(now()).toBeNull()
+        expect(await drawn()).toBe(
+            'It has no page to open, so this is a drawing.',
+        )
+    },
+    120_000,
 )

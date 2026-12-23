@@ -11,7 +11,7 @@ import { processQueue } from '../fix/queue.ts'
 import { restoreRepairs } from '../core/past.ts'
 import { recoverInterrupted } from '../fix/recover.ts'
 import { jobsPhase } from '../jobs/phase.ts'
-import { checkAgain } from '../fix/starts.ts'
+import { checkAgain, seeApps } from '../fix/starts.ts'
 import { notifyPhase } from '../notify/phase.ts'
 import { reviewPhase } from '../review/phase.ts'
 import { prodPhase } from './prod-phase.ts'
@@ -22,6 +22,7 @@ import { type TickEnv, fixEnvOf } from './types.ts'
 const SECOND = 1000
 const MINUTE = 60 * SECOND
 const MAX_SCAN_DELAY = 30 * MINUTE
+const SEEN_AT_ONCE = 2
 
 export const SCANS_WAITING_KEY = 'scans_waiting_since'
 
@@ -87,6 +88,7 @@ export function startRunner(options: RunnerOptions): Runner {
     const said = new Map<string, string>()
     const work = waiter(signal)
     const scans = waiter(signal)
+    const sights = waiter(signal)
     let asked = false
 
     const hasOrders = (appId: string): boolean =>
@@ -155,7 +157,7 @@ export function startRunner(options: RunnerOptions): Runner {
     }
 
     async function run(): Promise<void> {
-        await Promise.all([workLoop(), scanLoop()])
+        await Promise.all([workLoop(), scanLoop(), sightLoop()])
         setMeta(db, SCANS_WAITING_KEY, null)
     }
 
@@ -169,6 +171,7 @@ export function startRunner(options: RunnerOptions): Runner {
             working.delete(app.id)
             passes.delete(running)
             work.wake()
+            sights.wake()
         })
         passes.add(running)
     }
@@ -262,6 +265,32 @@ export function startRunner(options: RunnerOptions): Runner {
         }
     }
 
+    // Apart from the work: opening an app costs no AI and holds back nothing.
+    async function sightLoop(): Promise<void> {
+        while (!signal.aborted) {
+            const waiting = listApps(db).map((app) => app.id)
+            const next = async (): Promise<void> => {
+                for (
+                    let id = waiting.shift();
+                    id && !signal.aborted;
+                    id = waiting.shift()
+                )
+                    try {
+                        const { ctx, ...fixEnv } = fixEnvOf({
+                            ...env,
+                            stop: () => signal.aborted,
+                            fix: { ...env.fix, signal },
+                        })
+                        await seeApps({ ...fixEnv, ctx }, id)
+                    } catch (error) {
+                        log('error', `${id}: ${message(error)}`)
+                    }
+            }
+            await Promise.all(Array.from({ length: SEEN_AT_ONCE }, next))
+            await sights.wait(intervalMs)
+        }
+    }
+
     function nudgeOne(id: string): void {
         if (working.has(id)) again.add(id)
         else nextPass.set(id, 0)
@@ -271,6 +300,7 @@ export function startRunner(options: RunnerOptions): Runner {
         for (const id of appId ? [appId] : listApps(db).map((app) => app.id))
             nudgeOne(id)
         work.wake()
+        sights.wake()
         if (appId) scans.wake()
     }
 

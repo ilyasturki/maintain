@@ -4,7 +4,7 @@ import { recordState } from '../core/changes.ts'
 import type { Db } from '../core/db.ts'
 import { resolveMissing, upsertDetected } from '../core/finding.ts'
 import { getMeta, setMeta } from '../core/meta.ts'
-import { type App, listApps } from '../core/registry.ts'
+import { type App, addressOf, listApps } from '../core/registry.ts'
 import { commitOf, detachAt, syncClone } from './clone.ts'
 import { isPaused } from './eligibility.ts'
 import type { FixEnv } from './env.ts'
@@ -12,7 +12,8 @@ import { layTree } from './folder.ts'
 import { stillOf } from './git.ts'
 import { installDependencies } from './install.ts'
 import { acquireLock } from './lock.ts'
-import { look, startOf } from './look.ts'
+import { findBrowser, look, startOf } from './look.ts'
+import { pictureApps, savePicture } from './pictures.ts'
 import { tail } from './proof.ts'
 import { cloneCtx, sandboxActive } from './sandbox.ts'
 import { settingsOf } from './settings.ts'
@@ -29,6 +30,7 @@ export type StartState = {
     at: string
     key: string
     trouble: Trouble | null
+    unseen?: 'no-page' | 'no-browser' | null
 }
 
 const stateKey = (appId: string): string => `start:${appId}`
@@ -72,17 +74,33 @@ async function checkStart(env: FixEnv, app: App): Promise<void> {
     const sha = await commitOf(env, dir, baseRef)
     if (!sha) return
     const settings = settingsOf(env.home, app.id)
+    const address = addressOf(env.db, app)
     const key = createHash('sha256')
-        .update(JSON.stringify([sha, settings]))
+        .update(
+            JSON.stringify([
+                sha,
+                settings,
+                Boolean(address),
+                Boolean(findBrowser(env)),
+            ]),
+        )
         .digest('hex')
-    const keep = (trouble: Trouble | null): void =>
-        setMeta(env.db, stateKey(app.id), JSON.stringify({ at, key, trouble }))
-    if (known?.key === key) return keep(known.trouble)
+    const keep = (
+        trouble: Trouble | null,
+        unseen: StartState['unseen'],
+    ): void =>
+        setMeta(
+            env.db,
+            stateKey(app.id),
+            JSON.stringify({ at, key, trouble, unseen }),
+        )
+    if (known?.key === key) return keep(known.trouble, known.unseen)
     await detachAt(env, dir, sha)
     await layTree(env, dir, sha, 'all')
     const start = await startOf(env.ctx, stillOf(dir), app.stacks)
     let trouble: Trouble | null = null
     let output = ''
+    let page = start !== null
     if (start) {
         const install = await installDependencies(
             cloneCtx(env, { network: true, sandbox: true }),
@@ -99,13 +117,32 @@ async function checkStart(env: FixEnv, app: App): Promise<void> {
             }
             output = install.output
         } else {
-            const seen = await look(env, { dir, start, page: '/', settings })
+            const seen = await look(env, {
+                dir,
+                start,
+                page: '/',
+                settings,
+                screen: true,
+            })
             if (env.signal?.aborted) return
             trouble = await troubleOf(env, dir, seen)
             output = seen.output
+            page = seen.opens || trouble !== null
+            const stored = listApps(env.db).find(({ id }) => id === app.id)
+            if (!stored) return
+            // What is online is the app's own face; this one stands in until it has been seen.
+            if (seen.picture && !(address && stored.picture))
+                savePicture(env, stored, seen.picture)
         }
     }
-    keep(trouble)
+    const pageless = !page && !address
+    if (pageless) savePicture(env, app, null)
+    keep(
+        trouble,
+        pageless ? 'no-page'
+        : findBrowser(env) ? null
+        : 'no-browser',
+    )
     const now = env.ctx.now()
     const broken = trouble && !trouble.setting ? trouble : null
     if (!broken) {
@@ -138,7 +175,7 @@ export async function checkStarts(env: FixEnv, only?: string): Promise<void> {
         if (!app.focus || isPaused(env.db, app.id) || !due(env, app.id))
             continue
         const lock = acquireLock(
-            `${env.home}/work/${app.id}.lock`,
+            `${env.home}/desks/start/${app.id}.lock`,
             env.ctx.now(),
         )
         if (!lock) continue
@@ -150,4 +187,9 @@ export async function checkStarts(env: FixEnv, only?: string): Promise<void> {
             lock.release()
         }
     }
+}
+
+export async function seeApps(env: FixEnv, only?: string): Promise<void> {
+    await pictureApps(env, only)
+    await checkStarts(env, only)
 }

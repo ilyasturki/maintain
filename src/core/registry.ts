@@ -274,6 +274,7 @@ export function removeApp(db: Db, ctx: Ctx, app: App): void {
         setMeta(db, folderKey(app.id), null)
         setMeta(db, goneKey(app.id), null)
         setMeta(db, `online:${app.id}`, null)
+        setMeta(db, `start:${app.id}`, null)
         setMeta(db, typedKey(app.id), null)
     })()
 }

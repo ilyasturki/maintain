@@ -1,6 +1,7 @@
-import { mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { getChange, patchChange } from '../core/changes.ts'
+import { recordRunEvent } from '../core/live.ts'
 import { type App, listApps, addressOf, isTyped } from '../core/registry.ts'
 import { layClean } from './clean.ts'
 import { isPaused } from './eligibility.ts'
@@ -77,7 +78,7 @@ function prune(env: FixEnv): void {
             .all()
             .map((row) => row.name),
     )
-    for (const name of readdirSync(dir)) {
+    for (const name of existsSync(dir) ? readdirSync(dir) : []) {
         const path = join(dir, name)
         if (used.has(name)) continue
         const age =
@@ -85,6 +86,25 @@ function prune(env: FixEnv): void {
             - (statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? 0)
         if (age > UNSAVED_MS) rmSync(path, { force: true })
     }
+}
+
+export function savePicture(
+    env: FixEnv,
+    app: App,
+    picture: Buffer | null,
+): void {
+    if (!picture && !app.picture) return
+    dropPicture(env.home, app.picture)
+    env.db
+        .query('UPDATE apps SET picture = ? WHERE id = ?')
+        .run(picture && keepPicture(env.home, picture), app.id)
+    prune(env)
+    recordRunEvent(env.db, {
+        ts: env.ctx.now().toISOString(),
+        appId: app.id,
+        kind: 'state',
+        sentence: 'Its picture is new',
+    })
 }
 
 export async function pictureApps(env: FixEnv, only?: string): Promise<void> {
@@ -105,7 +125,7 @@ export async function pictureApps(env: FixEnv, only?: string): Promise<void> {
         env.db
             .query('UPDATE apps SET picture_at = ? WHERE id = ?')
             .run(now.toISOString(), app.id)
-        const dir = join(env.home, 'desks', 'picture')
+        const dir = join(env.home, 'desks', 'picture', app.id)
         mkdirSync(dir, { recursive: true })
         let picture: Buffer | null = null
         try {
@@ -119,11 +139,7 @@ export async function pictureApps(env: FixEnv, only?: string): Promise<void> {
                 })
             ).picture
         } catch {}
-        if (!picture) continue
-        dropPicture(env.home, app.picture)
-        env.db
-            .query('UPDATE apps SET picture = ? WHERE id = ?')
-            .run(keepPicture(env.home, picture), app.id)
-        prune(env)
+        const stored = listApps(env.db).find(({ id }) => id === app.id)
+        if (picture && stored) savePicture(env, stored, picture)
     }
 }

@@ -412,7 +412,7 @@ The steps, each one an audit event, each gate a row of the attempt's proofs:
 4. A gate after a red one shows `not run`. Any red gate deletes the branch and records `failed_gate` with the failing proofs; the finding goes to `gave_up`, and waits for the owner. It goes back to `open` only when the next attempt has something new: the agent was away and a recipe failed, the agent's process failed, or an error stopped it. The next attempt is given what went wrong. A given-up update opens again when a scan plans it differently, such as for a newer version. `maintain fix` says `fix refused: <the gate in plain words>` and exits 1.
 5. All green: one Conventional Commit naming the finding, with the commit it proved recorded as the attempt's `head_sha`.
 
-With a chromium or Chrome on the machine, a change that alters what is seen gets a picture before and after, taken by starting the app in the sandbox at the page concerned, and an app with an address gets a picture of it once a day. Without a browser, or when the app does not start, there is no picture and no error.
+With a chromium or Chrome on the machine, a change that alters what is seen gets a picture before and after, taken by starting the app in the sandbox at the page concerned, and an app with an address gets a picture of it once a day. An app without one is started in the sandbox as it is online, and its first page is its picture until the next version; this runs beside the looks and the changes, uses no AI and holds nothing back. Without a browser, for an app with no page or one that does not start, the window shows a drawing and the app's page says why.
 
 Then it proposes or merges, failing closed:
 

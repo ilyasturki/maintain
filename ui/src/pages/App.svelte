@@ -291,6 +291,9 @@
                         {/if}
                     {/if}
                 </p>
+                {#if project?.drawn && !store.lost}
+                    <p class="small q">{project.drawn}</p>
+                {/if}
                 {#each project?.notes ?? [] as note (note)}
                     <p class="small q">{note}</p>
                 {/each}

@@ -1,6 +1,7 @@
 import { type Phase, fixEnvOf } from '../daemon/types.ts'
 import type { AttemptResult } from './attempt.ts'
 import { type QueueResult, processQueue } from './queue.ts'
+import { seeApps } from './starts.ts'
 
 export function describeQueue(result: QueueResult): string[] {
     const { unchosen } = result
@@ -27,11 +28,11 @@ export const fixPhase: Phase = {
     name: 'fix',
     async run(tick) {
         const { ctx, ...env } = fixEnvOf(tick)
-        return {
-            did: describeQueue(
-                await processQueue(ctx, { ...env, app: tick.app }),
-            ),
-        }
+        const did = describeQueue(
+            await processQueue(ctx, { ...env, app: tick.app }),
+        )
+        await seeApps({ ...env, ctx }, tick.app)
+        return { did }
     },
 }
 

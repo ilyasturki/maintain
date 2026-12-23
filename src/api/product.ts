@@ -152,6 +152,8 @@ export type Project = ProjectCard & {
     needsSetting: string | null
     // Why it does not work as it is, when something else than a setting is wrong.
     trouble: string | null
+    // Why its window shows a drawing; null when it shows the app, or when `says` or `trouble` tells it.
+    drawn: string | null
     // What is true of where the app is kept, said beside it.
     notes: string[]
     settings: string[]

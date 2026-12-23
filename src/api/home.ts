@@ -325,6 +325,17 @@ function notStarted(env: QueryEnv, app: App): string | null {
     return trouble ? notStarting(trouble) : null
 }
 
+function drawnFor(env: QueryEnv, app: App): string | null {
+    if (app.picture) return null
+    const state = startState(env.db, app.id)
+    if (state?.trouble) return null
+    if (state?.unseen === 'no-page')
+        return 'It has no page to open, so this is a drawing.'
+    if (state?.unseen === 'no-browser')
+        return 'This is a drawing: seeing the app takes Chrome or Chromium on this computer.'
+    return 'This is a drawing until the app has been opened.'
+}
+
 function broken(env: QueryEnv, app: App): string | null {
     const row = env.db
         .query<{ id: string }, [string]>(
@@ -847,6 +858,7 @@ export async function projectOf(env: QueryEnv, id: string): Promise<Project> {
             summaryOf(env, getFinding(env.db, queued.id) as Finding, outlook),
         ),
         needsSetting: startState(env.db, app.id)?.trouble?.setting ?? null,
+        drawn: drawnFor(env, app),
         notes: await notesOf(env, app),
         trouble:
             lostLine(env, outlook, app)
