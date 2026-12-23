@@ -10,7 +10,7 @@ Rules:
 
 - At most 5 bugs, the ones users would feel first, first. Fewer is better, and an empty list is a good answer when you find nothing real.
 - A bug is behaviour that is wrong today: a wrong result, a crash, a lost or corrupted piece of data, a promise of the README the code breaks. Not a missing feature, not style, not a refactor, not a missing test, not a hypothetical.
-- Anything listed under "Open findings" is already known. Anything under "Settled by the owner" was refused. Skip both, even worded differently.
+- Anything listed under "Open findings" is already known. Anything under "Settled by the owner" was refused. Skip both, even worded differently or seen through another effect of the same wrong code.
 - `file`, `lineStart`, `lineEnd` and `quote` point at the wrong code. `quote` is copied verbatim, at most 12 lines. `file` is relative to the repository root.
 - `title` is one plain sentence saying what goes wrong for a user of the app, without file names, function names or technical words.
 - `why` is one or two plain sentences: when a user runs into it and what they see.
