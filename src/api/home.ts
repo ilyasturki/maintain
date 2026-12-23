@@ -50,7 +50,14 @@ import type {
 } from './product.ts'
 import { type QueryEnv, startWith } from './queries.ts'
 import { pictureUrl } from './pictures.ts'
-import { NO_SCANNER, noScanner, purposeWords, whatOf } from './sentences.ts'
+import { hasOwnChecks } from '../core/checks.ts'
+import {
+    ASK_CHECKS,
+    NO_SCANNER,
+    noScanner,
+    purposeWords,
+    whatOf,
+} from './sentences.ts'
 import { settingsOf } from '../fix/settings.ts'
 import { startState } from '../fix/starts.ts'
 import { notStarting } from '../fix/trouble.ts'
@@ -915,6 +922,21 @@ function keepsOf(env: QueryEnv, app: App): (string | null)[] {
     })
 }
 
+function unprovenOf(env: QueryEnv, app: App): Project['unproven'] {
+    if (hasOwnChecks(env.db, app.id) !== false) return null
+    const start = startState(env.db, app.id)
+    const [asked] = findingsWhere(
+        env,
+        `f.state IN ('open', 'queued', 'fixing', 'proposed', 'needs_you', 'gave_up') AND f.kind = 'request' AND f.title = '${ASK_CHECKS}'`,
+        app.id,
+    )
+    return {
+        opens: !start?.trouble && start?.unseen !== 'no-page',
+        ask: ASK_CHECKS,
+        asked: asked?.id ?? null,
+    }
+}
+
 export async function projectOf(env: QueryEnv, id: string): Promise<Project> {
     const app = requireProject(env, id)
     const [outlook, looks] = await Promise.all([
@@ -937,6 +959,7 @@ export async function projectOf(env: QueryEnv, id: string): Promise<Project> {
         says: saysOf(env, outlook, app, now, looks.get(app.id)),
         rules: app.rules ?? [],
         ruleKeeps: keepsOf(env, app),
+        unproven: unprovenOf(env, app),
         pausedAt: app.pausedAt ?? null,
         startedAt: app.startedAt ?? null,
         needsYou,

@@ -154,7 +154,12 @@ import { type Place, deliver, recordDelivery } from './deliver.ts'
 import { keepPictures } from './pictures.ts'
 import { NETWORK, START_DETECTOR } from './starts.ts'
 import { checksFail, checksPass } from './checks.ts'
-import { CHECKS_DETECTOR, checksId, failsBefore } from '../core/checks.ts'
+import {
+    CHECKS_DETECTOR,
+    checksId,
+    failsBefore,
+    noteOwnChecks,
+} from '../core/checks.ts'
 import { runMergePr } from './merge-pr.ts'
 import {
     type Held,
@@ -650,6 +655,8 @@ async function runLocked(
                 && command.strength === 'strong'
             )
                 command.strength = 'weak'
+            if (baseline.ok)
+                noteOwnChecks(db, app.id, command.strength === 'strong')
             const isRepair = finding.detector === CHECKS_DETECTOR
             if (baseline.ok) {
                 if (isRepair)

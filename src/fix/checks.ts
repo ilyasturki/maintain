@@ -6,6 +6,8 @@ import {
     CHECKS_SUBJECT,
     checksId,
     checksRepair,
+    hasOwnChecks,
+    noteOwnChecks,
 } from '../core/checks.ts'
 import type { Db } from '../core/db.ts'
 import {
@@ -43,7 +45,7 @@ const stateKey = (appId: string): string => `checks:${appId}`
 
 function isKnown(env: FixEnv, appId: string, sha: string): boolean {
     const stored = getMeta(env.db, stateKey(appId))
-    if (!stored) return false
+    if (!stored || hasOwnChecks(env.db, appId) === null) return false
     const last = JSON.parse(stored) as Looked
     return (
         last.sha === sha
@@ -133,11 +135,6 @@ async function look(env: FixEnv, app: App): Promise<void> {
             stateKey(app.id),
             JSON.stringify({ sha, at: ctx.now().toISOString(), missing }),
         )
-    // A change of ours was checked before it went online.
-    const ours = db
-        .query('SELECT 1 FROM findings WHERE app_id = ? AND merged_sha = ?')
-        .get(app.id, sha)
-    if (ours && !checksRepair(db, app.id)) return done()
     const { repo } = await loadConfigs(ctx, app, env.configDir)
     const limits = await resolveFixLimits(ctx, app, env.configDir)
     const timeout = limits.proofTimeoutMinutes * 60_000
@@ -147,7 +144,14 @@ async function look(env: FixEnv, app: App): Promise<void> {
     await prepareFlake(env, app, dir, sandbox)
     const still = stillOf(dir)
     const command = await detectProof(ctx, still, repo.verify, app.stacks)
+    const strong = command.strength === 'strong'
+    noteOwnChecks(db, app.id, strong)
     if (command.strength === 'none') return done()
+    // A change of ours was checked before it went online.
+    const ours = db
+        .query('SELECT 1 FROM findings WHERE app_id = ? AND merged_sha = ?')
+        .get(app.id, sha)
+    if (ours && !checksRepair(db, app.id)) return done()
     const install = await installDependencies(
         cloneCtx(env, { network: true, sandbox }),
         dir,
@@ -164,6 +168,7 @@ async function look(env: FixEnv, app: App): Promise<void> {
     )
     if (env.signal?.aborted) return
     const missing = run.ok ? null : missingIn(run.output)
+    if (strong && run.ok) noteOwnChecks(db, app.id, run.passed !== 0)
     if (run.ok) checksPass(db, app.id, ctx.now())
     else if (!checksRepair(db, app.id))
         checksFail(db, app.id, ctx.now(), {

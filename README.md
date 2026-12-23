@@ -56,13 +56,13 @@ How much goes online without asking you:
 
 - **Ask**: nothing. Every change waits for you.
 - **Small**: updates and repairs that are proven go alone; anything new waits.
-- **Everything**: new things go alone too.
+- **Everything**: new things go alone too. An app with no checks of its own goes online alone here, and only here: it has to install, start and open its page as before, and nothing more is proven. The app's page says so, and offers to add checks first.
 
 No freedom skips a proof. A bug the agent found goes alone only when a check shows the bug before the change and not after it.
 
 ## How a change is proven, and undone
 
-A change is made in the tool's own copy. The app's own checks run before and after it, the result is scanned for passwords, and it must bring no new problem. If the checks cannot run or do not pass, nothing goes online. An app with weak or no checks gets changes that wait for you.
+A change is made in the tool's own copy. The app's own checks run before and after it, the result is scanned for passwords, and it must bring no new problem. When the app's checks passed before the change and fail after it, the change is thrown away. An app with no checks of its own is installed, started and opened instead, and its changes wait for you unless you chose **Everything**.
 
 Online means sent to the default branch of the app's remote. What happens is followed, and a change that is online can be undone for 7 days: the reverse change goes the same way. Every step is kept in a log that cannot be edited. The rules in full are in [How a fix is proven](docs/reference.md#how-a-fix-is-proven).
 

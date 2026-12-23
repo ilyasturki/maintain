@@ -22,6 +22,7 @@ import { realCtx } from '../src/core/ctx.ts'
 import { type Db, openDb } from '../src/core/db.ts'
 import type { Detector } from '../src/core/detector.ts'
 import { type RawFinding, getFinding } from '../src/core/finding.ts'
+import { noteOwnChecks } from '../src/core/checks.ts'
 import { getMeta } from '../src/core/meta.ts'
 import { acquireLock } from '../src/fix/lock.ts'
 import { daemonLockPath } from '../src/daemon/lock.ts'
@@ -1019,6 +1020,22 @@ test('an app is removed, its files left alone, and can be chosen again', async (
     expect(again.coming).toEqual([])
 })
 
+test('an app without checks of its own says so, and that they are being added', async () => {
+    const s = setup([])
+    const seen = async () =>
+        (await s.get<Project>('/projects/lunchbox')).unproven
+    expect(await seen()).toBeNull()
+    noteOwnChecks(s.db, 'lunchbox', true)
+    expect(await seen()).toBeNull()
+    noteOwnChecks(s.db, 'lunchbox', false)
+    const first = await seen()
+    expect(first).toMatchObject({ opens: true, asked: null })
+    const { id } = await s.post<Change>('/projects/lunchbox/ask', {
+        text: first?.ask,
+    })
+    expect((await seen())?.asked).toBe(id)
+})
+
 const step = (name: string, ok = true, more: Partial<Proof> = {}): Proof => ({
     name,
     ok,
@@ -1041,8 +1058,7 @@ test('the details name what was checked in plain words, and never what was not',
         ]),
     ).toEqual([
         { name: 'The app installs', result: 'yes' },
-        { name: "The app's own checks pass", result: 'not checked' },
-        { name: 'The problem is gone', result: 'not checked' },
+        { name: 'Checks of its own', result: 'none' },
     ])
     expect(checksOf([step('gate:proof', true, { level: 'amber' })])).toEqual([
         {

@@ -91,7 +91,7 @@ export const FREEDOMS: { id: Freedom; name: string; line: string }[] = [
     {
         id: 'everything',
         name: 'Everything alone',
-        line: 'New features go online too, without asking you, always proven first.',
+        line: 'New features go online too. An app with no checks of its own only has to install, start and open its page as before.',
     },
 ]
 

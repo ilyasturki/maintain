@@ -8,6 +8,8 @@ import { projectOf } from '../src/api/home.ts'
 import { createRequest } from '../src/core/changes.ts'
 import { realCtx } from '../src/core/ctx.ts'
 import { setFocus, setFreedom } from '../src/core/registry.ts'
+import type { Freedom } from '../src/core/types.ts'
+import { lookAtChecks } from '../src/fix/checks.ts'
 import { attemptFix, processIntent } from '../src/fix/index.ts'
 import { setIntent } from '../src/core/finding.ts'
 import { startOf } from '../src/fix/look.ts'
@@ -281,3 +283,38 @@ test('an app that declares no start is still run', async () => {
     )
     expect(await started({ 'main.py': 'print("a script")' })).toBeUndefined()
 })
+
+sandboxed(
+    'an app with no checks of its own goes online alone only with every freedom, once it is seen to open',
+    async () => {
+        const w = await shop(SERVER, {
+            'tests/a.test.js': '',
+            'bunfig.toml': '',
+        })
+        await lookAtChecks(w.env)
+        const page = async () => (await projectOf(api(w), w.app.id)).unproven
+        expect(await page()).toMatchObject({ opens: true })
+        w.env.engine = write(`${SERVER}// new\n`)
+        const ask = async (freedom: Freedom, words: string) => {
+            w.app = setFreedom(w.db, w.ctx, w.app, freedom)
+            const id = createRequest(w.db, w.app.id, words, w.clock.at)
+            const { status } = await attemptFix(w.env, id)
+            return { status, change: await changeOf(api(w), id) }
+        }
+        expect((await ask('small', 'One')).status).toBe('proposed')
+        const { status, change } = await ask('everything', 'Two')
+        expect(status).toBe('merged')
+        expect(change.proof).toContain('The app opens.')
+        expect(change.technical.checks).toContainEqual({
+            name: 'Checks of its own',
+            result: 'none',
+        })
+        expect(change.technical.checks.map((c) => c.result)).not.toContain(
+            'not checked',
+        )
+
+        w.env.engine = write('throw new Error("TEST boom")\n')
+        expect((await ask('everything', 'Three')).status).not.toBe('merged')
+    },
+    60_000,
+)

@@ -158,3 +158,33 @@ test('the picture is shaded at home only, and never where one decides', async ({
         await expect(veil).toHaveCSS('opacity', shade)
     }
 })
+
+test('an app without checks says that only its opening is proven, and offers to add some', async ({
+    page,
+    start,
+}) => {
+    const served = await start(
+        house({ working: [], meta: { 'own-checks:clubcalendar': 'no' } }),
+    )
+    await page.goto(`${served.url}/#/apps/clubcalendar`)
+    await page.getByRole('button', { name: /^Before going online/ }).click()
+    const sheet = page.getByRole('dialog')
+    await sheet.getByRole('radio', { name: /^Ask me first/ }).check()
+    await expect(sheet).not.toContainText('has no checks of its own')
+    await sheet.getByRole('radio', { name: /^Small things alone/ }).check()
+    await expect(sheet).toContainText(
+        'has no checks of its own, so its changes still wait for your yes.',
+    )
+    await sheet.getByRole('radio', { name: /^Everything alone/ }).check()
+    await expect(sheet).toContainText(
+        'has no checks of its own: only its opening is proven before a change goes online.',
+    )
+    await noSideways(page)
+    await sheet.getByRole('button', { name: 'Add checks first' }).click()
+    await sheet
+        .getByRole('link', { name: 'Follow the checks being added' })
+        .click()
+    await expect(page.getByRole('heading', { level: 1 })).toContainText(
+        'Add checks',
+    )
+})

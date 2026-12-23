@@ -84,8 +84,9 @@
     )
     let steps = $derived(
         (
-            app?.freedom === 'everything'
-                || (app?.freedom === 'small' && change?.kind !== 'new')
+            change?.step !== 'waiting'
+                && (app?.freedom === 'everything'
+                    || (app?.freedom === 'small' && change?.kind !== 'new'))
         ) ?
             STEPS.filter((step) => step.id !== 'waiting')
         :   STEPS,

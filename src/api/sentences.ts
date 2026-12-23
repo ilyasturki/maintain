@@ -218,6 +218,8 @@ const STOPPED_BY: Record<string, string> = {
     'gate:lockfile': 'The exact versions the app uses are recorded',
 }
 
+const BUILD_ONLY = /^(npm|bun|pnpm|yarn) run build passes/
+
 // Some problems have nothing to look for them again: older proofs count that as passed.
 const lookedAgain = (proof: Proof): boolean =>
     proof.name !== 'gate:detector-clean'
@@ -233,14 +235,24 @@ export function checksOf(proofs: Proof[]): Technical['checks'] {
             :   (CHECK[proof.name]
                 ?? (ran && !proof.ok ? STOPPED_BY[proof.name] : undefined))
         if (!name) continue
-        if (!ran) checks.set(name, checks.get(name) ?? 'not checked')
+        const unread = !ran && !/an earlier gate failed/.test(proof.detail)
+        const none =
+            proof.name === 'gate:proof'
+            && (unread
+                || (proof.ok
+                    && (passedCount(proof.detail) === 0
+                        || BUILD_ONLY.test(proof.detail))))
+        if (none) checks.set('Checks of its own', 'none')
+        else if (unread) continue
+        else if (!ran) checks.set(name, checks.get(name) ?? 'not checked')
         else if (checks.get(name) !== 'no')
             checks.set(name, proof.ok ? 'yes' : 'no')
     }
     return [...checks].map(([name, result]) => ({ name, result }))
 }
 
-const BUILD_ONLY = /^(npm|bun|pnpm|yarn) run build passes/
+export const ASK_CHECKS =
+    'Add checks that show the main things people do still work'
 
 export function proofOf(
     proofs: Proof[],
@@ -259,7 +271,7 @@ export function proofOf(
     )
     const proof = passed.get('gate:proof')
     const built = BUILD_ONLY.test(proof ?? '')
-    const own = built ? undefined : proof
+    const own = built || passedCount(proof ?? '') === 0 ? undefined : proof
     const count = own === undefined ? null : passedCount(own)
     const checks =
         own === undefined ? null

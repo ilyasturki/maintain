@@ -140,6 +140,8 @@ test.each(VERDICTS)(
         expect(alone('feature')).toBe(news)
         expect(alone('agent', 'weak')).toBe(false)
         expect(alone('feature', 'weak')).toBe(false)
+        expect(alone('agent', 'started')).toBe(freedom === 'everything')
+        expect(alone('feature', 'started')).toBe(freedom === 'everything')
     },
 )
 

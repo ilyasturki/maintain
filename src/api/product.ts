@@ -152,6 +152,8 @@ export type Project = ProjectCard & {
     // One sentence on what it does now, or what it waits for; null without a job.
     says: string | null
     rules: string[]
+    // Set when it has no checks of its own; `opens` is false when it is not seen to open either.
+    unproven: { opens: boolean; ask: string; asked: string | null } | null
     // What each rule keeps as it is, in the same order; null when it holds nothing back now.
     ruleKeeps: (string | null)[]
     pausedAt: Iso | null
@@ -208,7 +210,7 @@ export type Technical = {
     link: string | null
     commit: string | null
     files: { path: string; added: number; removed: number }[]
-    checks: { name: string; result: 'yes' | 'no' | 'not checked' }[]
+    checks: { name: string; result: 'yes' | 'no' | 'none' | 'not checked' }[]
     leftOut: string | null
     error: string | null
     runs: AgentRun[]

@@ -757,6 +757,42 @@
                     </label>
                 {/each}
             </div>
+            {#if project?.unproven && card.freedom !== 'ask'}
+                {@const { opens, ask, asked } = project.unproven}
+                <div class="unproven">
+                    <p>
+                        {card.name} has no checks of its own{(
+                            card.freedom === 'everything' && opens
+                        ) ?
+                            ': only its opening is proven before a change goes online.'
+                        : opens ? ', so its changes still wait for your yes.'
+                        : ' and is not seen to open, so its changes still wait for your yes.'}
+                    </p>
+                    {#if asked}
+                        <a class="lnk" href="#/changes/{on(asked)}">
+                            Follow the checks being added
+                        </a>
+                    {:else}
+                        <button
+                            class="btn"
+                            disabled={freeAct.busy}
+                            onclick={() =>
+                                freeAct.run(async () => {
+                                    await post<'/api/projects/:id/ask'>(
+                                        `/api/projects/${on(id)}/ask`,
+                                        { text: ask },
+                                    )
+                                    await Promise.all([
+                                        loadHome(),
+                                        loadProject(id),
+                                    ])
+                                })}
+                        >
+                            Add checks first
+                        </button>
+                    {/if}
+                </div>
+            {/if}
             {#if freeAct.error}
                 <p class="wrong" role="alert">{stop(freeAct.error)}</p>
             {/if}
@@ -788,6 +824,12 @@
     .lacks,
     .item > p {
         overflow-wrap: anywhere;
+    }
+    .unproven {
+        display: grid;
+        justify-items: start;
+        gap: 10px;
+        margin-top: 16px;
     }
     form.note {
         display: grid;
