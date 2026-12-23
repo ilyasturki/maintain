@@ -205,6 +205,7 @@ export type Technical = {
     commit: string | null
     files: { path: string; added: number; removed: number }[]
     checks: { name: string; result: 'yes' | 'no' | 'not checked' }[]
+    leftOut: string | null
     error: string | null
     runs: AgentRun[]
 }

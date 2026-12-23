@@ -367,3 +367,6 @@ export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
         },
     }
 }
+            leftOut:
+                last?.proofs.find((proof) => proof.name === 'left-out')?.detail
+                ?? null,

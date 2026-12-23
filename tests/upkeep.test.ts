@@ -1,3 +1,5 @@
+import { changeOf } from '../src/api/change.ts'
+import type { QueryEnv } from '../src/api/queries.ts'
 import { afterEach, expect, test } from 'bun:test'
 import { chmodSync, existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -239,6 +241,8 @@ test('a file the app needs and keeps out of its history fails the proof, and is 
     expect(proofs.find((p) => p.name === 'left-out')?.detail).toContain(
         'local.cfg',
     )
+    const env = { ...world!.env, version: '' } as unknown as QueryEnv
+    expect((await changeOf(env, id)).technical.leftOut).toBe('local.cfg')
 })
 
 const at = (minute: number): string =>

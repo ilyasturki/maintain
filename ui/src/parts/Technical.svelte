@@ -51,6 +51,11 @@
                 {/each}
             </ul>
         {/if}
+        {#if tech.leftOut}
+            <p>
+                Not part of the change, as the app’s .gitignore asks: {tech.leftOut}
+            </p>
+        {/if}
         {#if tech.error}<pre>{tech.error}</pre>{/if}
         {#each tech.runs as run (run.id)}
             <p class="run">
