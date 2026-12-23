@@ -23,25 +23,31 @@ test('home decides one thing at a time', async ({ page, start }) => {
     await page.goto(served.url)
     const need = page.getByRole('region', { name: 'Needs you' })
     await expect(page.getByRole('heading', { level: 1 })).toContainText(
-        'Three things need you.',
+        'Four things need you.',
     )
-    await expect(page).toHaveTitle(/^\(3\)/)
+    await expect(page).toHaveTitle(/^\(4\)/)
     await need.getByRole('button', { name: 'Waiting list' }).click()
     await expect(need).toContainText('Sign in with Google')
     expect((await change('question')).question?.answer).toBe('Waiting list')
 
-    await need.getByRole('button', { name: /^(Next one|Previous)$/ }).click()
+    await need.getByRole('button', { name: 'Next one' }).click()
+    await expect(need).toContainText('the payment page did not open')
+    await need.getByRole('button', { name: 'Next one' }).click()
     await need.getByRole('button', { name: 'Accept' }).click()
     await expect(page.getByRole('heading', { level: 1 })).toContainText(
-        'One thing needs you.',
+        'Two things need you.',
     )
-    expect((await home()).needsYou.map((n) => n.changeId)).toEqual([ids.ready])
+    expect((await home()).needsYou.map((n) => n.changeId).toSorted()).toEqual(
+        [ids.ready, ids.tried].toSorted(),
+    )
 
     await need.getByRole('link', { name: 'Look and decide' }).click()
     await expect(page.getByText('Before', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Not this' }).click()
-    await expect.poll(async () => (await home()).needsYou).toEqual([])
-    await expect(page).toHaveTitle(/^(?!\()/)
+    await expect
+        .poll(async () => (await home()).needsYou.map((n) => n.changeId))
+        .toEqual([ids.tried])
+    await expect(page).toHaveTitle(/^\(1\)/)
 })
 
 test('what was done since the last visit is one tap away, with Undo', async ({
@@ -289,7 +295,9 @@ test('asking, refusing an idea and reading what was done', async ({
 
     await page.goto(`${served.url}/#/apps/tidyinvoice?open=done`)
     await expect(sheet(page)).toContainText('Closed a security hole')
-    await expect(sheet(page)).toContainText('Nothing was changed.')
+    await expect(sheet(page)).not.toContainText('Nothing was changed.')
+    await page.goto(`${served.url}/#/apps/tidyinvoice`)
+    await expect(page.locator('body')).toContainText('Nothing was changed.')
 })
 
 test('a question takes an answer in one’s own words', async ({

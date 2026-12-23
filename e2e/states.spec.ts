@@ -27,7 +27,7 @@ test('a window says bright, resting, paused and waiting, together when true', as
     for (const [id, look, calls] of [
         ['lunchbox', 'bright', 'true'],
         ['clubcalendar', 'dimmed', 'true'],
-        ['tidyinvoice', 'dimmed', 'false'],
+        ['tidyinvoice', 'dimmed', 'true'],
         ['fern', 'closed', 'false'],
     ] as const) {
         await expect(app(page, id)).toHaveAttribute('data-look', look)
