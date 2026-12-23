@@ -253,7 +253,11 @@ const CHANGE: Record<string, ChangeAction> = {
             now,
             reason,
         })
-        patchChange(env.db, finding.id, { refusedAt: now.toISOString() })
+        patchChange(env.db, finding.id, {
+            refusedAt: now.toISOString(),
+            failure: null,
+            failureNext: null,
+        })
         recordState(env.db, finding.id, now)
     },
     why(env, finding, body) {

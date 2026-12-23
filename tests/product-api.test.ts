@@ -483,6 +483,25 @@ test('a question is answered once and its change goes back in line', async () =>
     ).toBe(409)
 })
 
+test('no to a failed change leaves nothing of the failure to act on', async () => {
+    const s = setup([
+        {
+            ...update,
+            subject: 'tried',
+            state: 'gave_up',
+            attempts: [{ how: 'agent', outcome: 'agent_failed' }],
+            change: {
+                failure: 'The AI did not finish the work. Nothing was changed.',
+                failureNext: 'Ask it to try again, or say no to it.',
+            },
+        },
+    ])
+    expect(await s.post<Change>(`/changes/${s.ids[0]}/refuse`)).toMatchObject({
+        state: 'refused',
+        failure: null,
+    })
+})
+
 test('putting online, undoing and trying again are taken at once and refused when they make no sense', async () => {
     const s = setup([
         { ...update, subject: 'ready', state: 'proposed', branch: 'b' },

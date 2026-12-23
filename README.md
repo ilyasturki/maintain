@@ -64,7 +64,7 @@ No freedom skips a proof. A bug the agent found goes alone only when a check sho
 
 A change is made in the tool's own copy. The app's own checks run before and after it, the result is scanned for passwords, and it must bring no new problem. When the app's checks passed before the change and fail after it, the change is thrown away. An app with no checks of its own is installed, started and opened instead, and its changes wait for you unless you chose **Everything**.
 
-Online means sent to the default branch of the app's remote. What happens is followed, and a change that is online can be undone for 7 days: the reverse change goes the same way. Every step is kept in a log that cannot be edited. The rules in full are in [How a fix is proven](docs/reference.md#how-a-fix-is-proven).
+Online means sent to the default branch of the app's remote. What happens is followed, and a change that is online can be undone for 7 days: the reverse change goes the same way, and later changes stay. When a later change needs it, nothing is undone and the page says why. Every step is kept in a log that cannot be edited. The rules in full are in [How a fix is proven](docs/reference.md#how-a-fix-is-proven).
 
 ## What the agent can and cannot reach
 

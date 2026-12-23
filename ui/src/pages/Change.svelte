@@ -297,7 +297,7 @@
                                 disabled={act.busy}
                                 onclick={() => sayWhy(true)}
                             >
-                                Always, as a rule
+                                Always
                             </button>
                         </div>
                     </form>

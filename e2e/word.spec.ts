@@ -290,7 +290,7 @@ test('no to a change can say why, for the next try or always', async ({
         'You said: “Too much for one page”. If you bring it back, the next try keeps to it.',
     )
     await why.fill('Never add accounts')
-    await page.getByRole('button', { name: 'Always, as a rule' }).click()
+    await page.getByRole('button', { name: 'Always', exact: true }).click()
     await expect(page.locator('main')).toContainText(
         '“Never add accounts” is now a rule of Lunchbox, kept by every change.',
     )

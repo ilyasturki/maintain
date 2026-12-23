@@ -19,7 +19,7 @@
         ],
         [
             'How to undo',
-            'Within a week, open the app, then What was done, and press Undo. The app goes back to how it was before that change.',
+            'Within a week, open the app, then What was done, and press Undo. The app goes back to how it was before that change, and keeps the later ones. When they need it, nothing is undone and the page says why.',
         ],
     ])
 </script>
