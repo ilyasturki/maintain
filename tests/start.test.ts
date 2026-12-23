@@ -3,7 +3,9 @@ import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { afterEach, expect, test } from 'bun:test'
 import type { Home } from '../src/api/product.ts'
+import type { CliIo } from '../src/cli/run.ts'
 import { addressOf } from '../src/cli/start.ts'
+import { startCommand } from '../src/cli/unit.ts'
 import { type Home as Folder, GIT_ENV, cli, makeHome } from './kit.ts'
 
 const cleanups: (() => unknown)[] = []
@@ -100,4 +102,38 @@ test('the address printed is one a browser can open', () => {
     expect(addressOf('0.0.0.0', 80)).toBe('http://127.0.0.1:80')
     expect(addressOf('::1', 80)).toBe('http://[::1]:80')
     expect(addressOf('menu.local', 80)).toBe('http://menu.local:80')
+})
+
+const io = (more: Partial<CliIo>) =>
+    ({
+        env: {},
+        sourceDir: '/$bunfs/root',
+        execPath: '/home/sam/my tools/dist/maintain',
+        which: () => null,
+        ...more,
+    }) as CliIo
+
+test('the command shown to start it again is the one that starts it here', () => {
+    expect(startCommand(io({}), 4680)).toBe(
+        "'/home/sam/my tools/dist/maintain' start",
+    )
+    const exec = process.execPath
+    expect(
+        startCommand(io({ execPath: exec, which: () => exec }), 4690),
+    ).toMatch(/^bun start --port 4690$/)
+    expect(
+        startCommand(
+            io({ execPath: exec, which: () => exec, sourceDir: '/srv/src' }),
+            4680,
+        ),
+    ).toBe('bun /srv/src/cli.ts start')
+    expect(startCommand(io({ env: { MAINTAIN_DATA: '/data' } }), 4680)).toBe(
+        'docker start maintain',
+    )
+    expect(
+        startCommand(
+            io({ env: { SYSTEMD_EXEC_PID: String(process.pid) } }),
+            4680,
+        ),
+    ).toBe('systemctl --user start maintain')
 })

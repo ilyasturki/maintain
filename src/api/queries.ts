@@ -1,3 +1,4 @@
+import { BRAND } from '../core/brand.ts'
 import { loadProdConfig } from '../core/prod-config.ts'
 import type { Detector } from '../core/detector.ts'
 import { listAttempts } from '../core/attempts.ts'
@@ -49,7 +50,12 @@ export type QueryEnv = {
     erase?: () => void
     // How the reader's device writes an hour; this computer's own when nobody said.
     clock?: Clock
+    // What the owner types to start this program, as it was started this time.
+    startWith?: string
 }
+
+export const startWith = (env: Pick<QueryEnv, 'startWith'>): string =>
+    env.startWith ?? `${BRAND} start`
 
 function emptyCounts(): SeverityCounts {
     return { critical: 0, high: 0, medium: 0, low: 0, info: 0 }

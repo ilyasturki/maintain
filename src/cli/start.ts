@@ -22,6 +22,7 @@ import { lowerPriority } from '../daemon/priority.ts'
 import { type Level, type Runner, startRunner } from '../daemon/runner.ts'
 import { DETECTORS } from '../detectors/index.ts'
 import type { CliIo } from './run.ts'
+import { startCommand } from './unit.ts'
 
 export type StartOptions = {
     port: number
@@ -163,6 +164,7 @@ export async function startProgram(
         let link = ''
         const page: QueryEnv = {
             ...env,
+            startWith: startCommand(io, options.port),
             // After the answer has left.
             erase: () => {
                 erase = true

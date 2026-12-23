@@ -83,7 +83,7 @@ import { evidenceRows } from '../core/evidence.ts'
 import { causesOf } from '../core/rank.ts'
 import { countsLine, rankedFindings, todayLines, todayText } from './today.ts'
 import { runInit } from './init.ts'
-import { removeUnit, writeUnit } from './unit.ts'
+import { PORT, removeUnit, writeUnit } from './unit.ts'
 import { actorLabel, eventLabel, intentExit, intentText } from './words.ts'
 import { describeTick, runTick } from '../daemon/tick.ts'
 import { type TickEnv, fixEnvOf } from '../daemon/types.ts'
@@ -1740,7 +1740,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                 case 'start':
                 case 'serve':
                 case 'daemon': {
-                    const port = Number(flag(parsed, 'port') ?? 4680)
+                    const port = Number(flag(parsed, 'port') ?? PORT)
                     if (!Number.isInteger(port) || port < 0 || port > 65535)
                         throw new UsageError('--port must be 0 to 65535')
                     const interval = Number(flag(parsed, 'interval') ?? 60)

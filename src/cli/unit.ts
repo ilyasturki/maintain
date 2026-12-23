@@ -1,11 +1,14 @@
 import { existsSync, realpathSync, rmSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
+import { BRAND } from '../core/brand.ts'
 import { UNIT_NAME, installUnit } from '../daemon/systemd.ts'
 import type { CliIo } from './run.ts'
 
 export function defaultUnitDir(io: CliIo): string {
     return `${io.env.XDG_CONFIG_HOME || `${io.env.HOME ?? ''}/.config`}/systemd/user`
 }
+
+export const PORT = 4680
 
 const TOOLS = [
     'git',
@@ -57,9 +60,33 @@ function sameFile(a: string, b: string): boolean {
 }
 
 // A store path or build output changes on every rebuild; the name on PATH keeps pointing at the new one.
-export function stableExec(io: CliIo, exec: string): string {
-    const onPath = whichIn(io, basename(exec))
-    return onPath && sameFile(onPath, exec) ? onPath : exec
+const onPath = (io: CliIo, exec: string): string | null => {
+    const found = whichIn(io, basename(exec))
+    return found && sameFile(found, exec) ? found : null
+}
+
+export const stableExec = (io: CliIo, exec: string): string =>
+    onPath(io, exec) ?? exec
+
+const quoted = (word: string): string =>
+    /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`
+
+export function startCommand(io: CliIo, port: number): string {
+    if (io.env.SYSTEMD_EXEC_PID === String(process.pid))
+        return `systemctl --user start ${BRAND}`
+    if (io.env.MAINTAIN_DATA) return `docker start ${BRAND}`
+    const exec = io.execPath ?? process.execPath
+    const program = onPath(io, exec) ? basename(exec) : exec
+    return [
+        program,
+        ...(io.sourceDir.startsWith('/$bunfs') ?
+            []
+        :   [`${io.sourceDir}/cli.ts`]),
+        'start',
+        ...(port === PORT || port === 0 ? [] : ['--port', String(port)]),
+    ]
+        .map(quoted)
+        .join(' ')
 }
 
 export function writeUnit(
