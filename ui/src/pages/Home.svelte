@@ -17,7 +17,7 @@
 
     let said = $derived(
         store.lost ?
-            outage(store.lost, store.answeredAt, store.now)
+            outage(store.lost, store.answeredAt, store.now, home.startWith)
         :   home.status,
     )
     let needs = $derived(home.needsYou)

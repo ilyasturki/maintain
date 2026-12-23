@@ -173,6 +173,7 @@
                 null,
                 REMOVE_SECONDS,
             )
+            store.project = null
             replace('#/')
             await loadHome()
         })
@@ -224,11 +225,17 @@
     const focused = (node: HTMLElement) => node.focus()
 
     let inLine = $derived(coming.find((change) => change.id === asked?.id))
+    let follows = $derived(
+        inLine?.next
+            ?? (project?.now?.changeId === asked?.id ?
+                'It has started.'
+            :   null),
+    )
     let line = $derived(store.lost ? '' : (project?.says ?? ''))
     let open = $derived(router.route.open)
 </script>
 
-{#if store.missing && !card}
+{#if store.missing}
     <main class="page">
         <Back href="#/" label="All apps" />
         <h1 tabindex="-1">{stop(store.missing)}</h1>
@@ -238,20 +245,13 @@
         <Back href="#/" label="All apps" />
         <div class="head">
             <h1 tabindex="-1">{card.name}</h1>
-            <p class="small q where">
-                {#if card.url}
+            {#if card.url}
+                <p class="small q where">
                     <a href={card.url} target="_blank" rel="noreferrer">
                         {card.url.replace(/^https?:\/\/|\/$/g, '')}
                     </a>
-                {/if}
-                <button
-                    class="lnk"
-                    aria-label={card.url ? 'Edit its web address' : undefined}
-                    onclick={() => openSheet('address')}
-                >
-                    {card.url ? 'Edit' : 'Add its web address'}
-                </button>
-            </p>
+                </p>
+            {/if}
         </div>
         <div class="app">
             <div
@@ -390,17 +390,17 @@
                         <p class="small after" role="status">
                             {#if askAct.error}
                                 <span class="wrong">{stop(askAct.error)}</span>
-                            {:else if asked}
-                                {store.lost ? '' : (
-                                    (inLine?.next ?? 'It has started.')
-                                )}
+                            {:else if asked && follows}
+                                {store.lost ? '' : follows}
                                 <a class="lnk" href="#/changes/{on(asked.id)}">
                                     Follow it
                                 </a>
                             {/if}
                         </p>
                     </form>
-                    <div class="rows">
+                {/if}
+                <div class="rows">
+                    {#if card.focus}
                         <button onclick={() => openSheet('done')}>
                             <span>What was done</span><span>
                                 {project?.done[0] ?
@@ -426,24 +426,19 @@
                                 {project ? project.rules.length || 'None' : ''}
                             </span>
                         </button>
-                        {#if project?.settings.length}
-                            <button onclick={() => openSheet('settings')}>
-                                <span>Its settings</span><span>
-                                    {project.settings.length}
-                                </span>
-                            </button>
-                        {/if}
                         <button onclick={() => openSheet('free')}>
                             <span>Before going online</span><span>
                                 {FREEDOMS.find((f) => f.id === card.freedom)
                                     ?.name}
                             </span>
                         </button>
-                    </div>
-                {/if}
-                <button class="lnk gone" onclick={() => openSheet('remove')}>
-                    Remove this app
-                </button>
+                    {/if}
+                    <button onclick={() => openSheet('settings')}>
+                        <span>Its settings</span><span>
+                            {card.url ? '' : 'No web address'}
+                        </span>
+                    </button>
+                </div>
             </div>
         </div>
     </main>
@@ -577,69 +572,8 @@
         </Sheet>
     {:else if project && open === 'settings'}
         <Sheet title="Its settings">
-            <p class="q intro">
-                What {card.name} needs to start. Kept on this computer: the AI never
-                sees them.
-            </p>
-            {#each project.settings as name (name)}
-                <div class="item">
-                    <p>{name}</p>
-                    {#if changing === name}
-                        <form
-                            class="field"
-                            onsubmit={(event) => saveSetting(event, name)}
-                        >
-                            <input
-                                type="password"
-                                aria-label="New value of {name}"
-                                placeholder="Its new value"
-                                autocomplete="off"
-                                enterkeyhint="done"
-                                bind:value={given}
-                                {@attach focused}
-                            />
-                            <button
-                                class="btn solid"
-                                disabled={settingAct.busy}
-                            >
-                                Save
-                            </button>
-                        </form>
-                    {:else}
-                        <div class="tools">
-                            <button
-                                class="lnk"
-                                data-tool="change"
-                                aria-label="Change {name}"
-                                onclick={() => {
-                                    given = ''
-                                    changing = name
-                                }}
-                            >
-                                Change
-                            </button>
-                            <button
-                                class="lnk"
-                                aria-label="Remove {name}"
-                                disabled={settingAct.busy}
-                                onclick={() => removeSetting(name)}
-                            >
-                                Remove
-                            </button>
-                        </div>
-                    {/if}
-                </div>
-            {/each}
-            {#if project.settings.length === 0}
-                <p class="q">None.</p>
-            {/if}
-            {#if settingAct.error}
-                <p class="wrong" role="alert">{stop(settingAct.error)}</p>
-            {/if}
-        </Sheet>
-    {:else if open === 'address'}
-        <Sheet title="Its web address">
-            <p class="q intro">
+            <p>Its web address</p>
+            <p class="q small">
                 Where people open {card.name}. Its picture is taken there.
             </p>
             <form class="field new" onsubmit={saveAddress}>
@@ -651,7 +585,6 @@
                     autocapitalize="off"
                     spellcheck="false"
                     enterkeyhint="done"
-                    data-first
                     bind:value={address}
                 />
                 <button class="btn solid" disabled={addressAct.busy}>
@@ -663,6 +596,67 @@
             {#if addressAct.error}
                 <p class="wrong" role="alert">{stop(addressAct.error)}</p>
             {/if}
+            {#if project.settings.length > 0}
+                <p class="keys">What it needs to start</p>
+                <p class="q small">
+                    Kept on this computer: the AI never sees them.
+                </p>
+                {#each project.settings as name (name)}
+                    <div class="item">
+                        <p>{name}</p>
+                        {#if changing === name}
+                            <form
+                                class="field"
+                                onsubmit={(event) => saveSetting(event, name)}
+                            >
+                                <input
+                                    type="password"
+                                    aria-label="New value of {name}"
+                                    placeholder="Its new value"
+                                    autocomplete="off"
+                                    enterkeyhint="done"
+                                    bind:value={given}
+                                    {@attach focused}
+                                />
+                                <button
+                                    class="btn solid"
+                                    disabled={settingAct.busy}
+                                >
+                                    Save
+                                </button>
+                            </form>
+                        {:else}
+                            <div class="tools">
+                                <button
+                                    class="lnk"
+                                    data-tool="change"
+                                    aria-label="Change {name}"
+                                    onclick={() => {
+                                        given = ''
+                                        changing = name
+                                    }}
+                                >
+                                    Change
+                                </button>
+                                <button
+                                    class="lnk"
+                                    aria-label="Remove {name}"
+                                    disabled={settingAct.busy}
+                                    onclick={() => removeSetting(name)}
+                                >
+                                    Remove
+                                </button>
+                            </div>
+                        {/if}
+                    </div>
+                {/each}
+            {/if}
+            {#if settingAct.error}
+                <p class="wrong" role="alert">{stop(settingAct.error)}</p>
+            {/if}
+            <button class="lnk gone" onclick={() => openSheet('remove')}>
+                Remove this app
+            </button>
         </Sheet>
     {:else if open === 'remove'}
         <Sheet title="Remove {card.name}?">
@@ -726,19 +720,10 @@
     .head {
         margin: 8px 0 22px;
     }
-    .where {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0 14px;
+    .where a {
+        display: inline-flex;
         align-items: center;
-        margin-top: 4px;
-    }
-    .where > * {
-        font-size: inherit;
-        color: inherit;
-        min-height: 32px;
-        display: flex;
-        align-items: center;
+        min-height: 44px;
         overflow-wrap: anywhere;
     }
     h1 {
@@ -821,8 +806,11 @@
     .intro {
         margin-bottom: 14px;
     }
+    .keys {
+        margin-top: 28px;
+    }
     .gone {
-        justify-self: start;
+        margin-top: 28px;
         min-height: 44px;
         color: var(--ink-2);
         font-size: 0.8125rem;
@@ -850,7 +838,7 @@
             text-decoration: underline;
             text-underline-offset: 4px;
         }
-        .where > :hover {
+        .where a:hover {
             color: var(--ink);
         }
     }

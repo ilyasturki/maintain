@@ -98,6 +98,9 @@
         source = which
         filter = ''
         all = false
+        other = ''
+        unopened = null
+        adding.error = null
     }
 
     let unopened = $state<string | null>(null)

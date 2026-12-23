@@ -59,6 +59,13 @@
     a {
         text-wrap: pretty;
     }
+    @media (max-width: 999px) {
+        a {
+            display: flex;
+            align-items: center;
+            min-height: 44px;
+        }
+    }
     @media (hover: hover) {
         a:hover {
             text-decoration: underline;

@@ -8,6 +8,11 @@
     let dialog = $state<HTMLDialogElement>()
     $effect(() => {
         const opener = document.activeElement
+        const root = document.documentElement
+        root.style.setProperty(
+            '--bar',
+            `${innerWidth - root.getBoundingClientRect().width}px`,
+        )
         dialog?.showModal()
         dialog?.querySelector<HTMLElement>('[data-first]')?.focus()
         return () => {

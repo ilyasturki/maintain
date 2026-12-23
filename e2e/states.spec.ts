@@ -40,7 +40,7 @@ const WHOLE: [string, World, RegExp, RegExp][] = [
         'stopped at the allowance',
         { allowance: allowance(64), working: [] },
         /Claude is stopped until \w+day/,
-        /It used the 60% of your week you allow\. Your apps stay online\./,
+        /60% of your plan’s week is used, the most you allow\. Your apps stay online\./,
     ],
     [
         'paused by the user',
@@ -275,7 +275,7 @@ const TRUE_EVERYWHERE: [string, World, RegExp | null, RegExp, RegExp][] = [
     [
         'the service stopped',
         { running: false, working: [] },
-        /Stopped\..*maintain start/s,
+        /Stopped\..*cli\.ts start/s,
         /It goes on once maintain is started\./,
         /It starts once maintain is started\./,
     ],

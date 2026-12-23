@@ -400,7 +400,7 @@
                         {/if}
                         {#if change.state === 'ready' && trouble}
                             <p role="alert">{trouble}</p>
-                        {:else if ['ready', 'online', 'planned'].includes(change.state)}
+                        {:else if change.state === 'ready' || (change.state === 'online' && !change.canUndo)}
                             <p class="small q">{change.ifItGoesWrong}</p>
                         {/if}
                     </div>
@@ -559,9 +559,18 @@
         background: var(--raised);
         box-shadow: 0 -1px 0 var(--line);
     }
-    .decide:has(.ask) {
-        max-height: 75dvh;
-        overflow-y: auto;
+    @media (max-width: 999px) {
+        .decide:has(.ask) {
+            position: static;
+            background: none;
+            box-shadow: none;
+        }
+        .change:has(.ask) .alone {
+            order: 1;
+        }
+        .change:has(.ask) .more {
+            order: 2;
+        }
     }
     .acts {
         display: flex;
@@ -609,6 +618,11 @@
             align-self: end;
             margin-bottom: 0;
         }
+        .verdict > .decide:has(.ask) {
+            order: 0;
+            grid-row: auto;
+            margin-bottom: 18px;
+        }
     }
     @media (min-width: 1000px) {
         .change {
@@ -641,9 +655,7 @@
             grid-column: 2;
             grid-row: 3;
         }
-        .decide,
-        .decide:has(.ask) {
-            max-height: none;
+        .decide {
             position: static;
             margin: 0;
             padding: 0;

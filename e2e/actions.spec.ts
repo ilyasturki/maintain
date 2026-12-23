@@ -134,7 +134,9 @@ test('how it works stays one tap away from home', async ({ page, start }) => {
         'When it stops',
         'How to undo',
     ])
-    await expect(sheet(page)).toContainText('stops by itself at 60%')
+    await expect(sheet(page)).toContainText(
+        'For all your apps together, Claude stops once 60% of your plan’s week is used.',
+    )
     await page.keyboard.press('Escape')
     await expect(how).toBeFocused()
     await page.goto(`${served.url}/#/start/ai`)
@@ -154,11 +156,13 @@ test('the AI, its allowance and its stop are behind the corner', async ({
     await page.goto(served.url)
     await page.getByRole('button', { name: 'Claude, your Max plan' }).click()
     await expect(sheet(page)).toContainText('sam@example.org')
-    await expect(sheet(page)).toContainText('38% of this week used.')
+    await expect(sheet(page)).toContainText('38% of your plan’s week is used.')
     const mark = page.getByRole('slider')
     await mark.focus()
     for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowRight')
-    await expect(sheet(page)).toContainText('It stops by itself at 80%.')
+    await expect(sheet(page)).toContainText(
+        'It stops once 80% is used, for all your apps together.',
+    )
     await expect
         .poll(
             async () => (await api<Home>(served, '/api/home')).ai.stopAtPercent,
@@ -222,9 +226,8 @@ test('the web address of an app is corrected or removed', async ({
         (await api<Home>(served, '/api/home')).apps.find(
             (app) => app.id === 'lunchbox',
         )?.url
-    await page.goto(`${served.url}/#/apps/lunchbox?open=address`)
+    await page.goto(`${served.url}/#/apps/lunchbox?open=settings`)
     const field = page.getByRole('textbox', { name: 'Web address' })
-    await expect(field).toBeFocused()
     await field.fill('not an address')
     await field.press('Enter')
     await expect(sheet(page)).toContainText('This is not a web address.')
@@ -237,11 +240,11 @@ test('the web address of an app is corrected or removed', async ({
     await page.getByRole('button', { name: 'Keep it' }).click()
     await expect(sheet(page)).toHaveCount(0)
     expect(await url()).toContain('localhost:1')
-    await page.getByRole('button', { name: 'Edit its web address' }).click()
+    await page.getByRole('button', { name: /^Its settings/ }).click()
     await field.fill('')
     await field.press('Enter')
     await expect(
-        page.getByRole('button', { name: 'Add its web address' }),
+        page.getByRole('button', { name: 'Its settings No web address' }),
     ).toBeVisible()
     expect(await url()).toBeNull()
 })
@@ -430,7 +433,7 @@ test('a change shows its pictures large and its technical details closed', async
     await expect(
         page.getByRole('button', { name: 'Put it online' }),
     ).toBeInViewport()
-    await expect(page.getByText(/Undo puts it back/)).toBeInViewport()
+    await expect(page.getByText(/Undo puts your app back/)).toBeInViewport()
     await expect(page.getByText('maintain/google')).toBeHidden()
     await page.getByText('Technical details').click()
     await expect(page.getByText('maintain/google')).toBeVisible()
@@ -547,7 +550,7 @@ test('a setting an app lacks is given on its page, then changed or removed', asy
     await page.getByRole('button', { name: 'Save' }).click()
     await expect(page.getByText('It cannot start until')).toHaveCount(0)
     expect(await stored()).toEqual(['BOOKING_API_KEY'])
-    await page.getByRole('button', { name: 'Its settings 1' }).click()
+    await page.getByRole('button', { name: /^Its settings/ }).click()
     await expect(sheet(page)).not.toContainText('TEST-value-123')
     await page.getByRole('button', { name: 'Change BOOKING_API_KEY' }).click()
     await page.getByLabel('New value of BOOKING_API_KEY').fill('TEST-other')
@@ -660,17 +663,156 @@ test('an app is removed from its page after one question', async ({
     const served = await start(house())
     await page.goto(`${served.url}/#/apps/tidyinvoice`)
     const remove = page.getByRole('button', { name: 'Remove this app' })
+    await page.getByRole('button', { name: /^Its settings/ }).click()
     await remove.click()
     await expect(sheet(page)).toContainText('its files')
     await expect(page.getByRole('button', { name: 'Keep it' })).toBeFocused()
     await noSideways(page)
     await page.keyboard.press('Enter')
-    await expect(sheet(page)).toHaveCount(0)
-    await expect(remove).toBeFocused()
+    await expect(remove).toBeVisible()
     await remove.click()
     await page.getByRole('button', { name: 'Remove it' }).click()
     await expect(page.locator('[data-app]')).toHaveCount(3)
     await expect(page.locator('[data-app=tidyinvoice]')).toHaveCount(0)
     await page.goBack()
-    await expect(page.locator('body')).not.toContainText('undefined')
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+        /This app does not exist/,
+    )
+    await expect(page.getByRole('group', { name: 'Its job' })).toHaveCount(0)
+})
+
+test('what was asked is followed under the box until it is finished', async ({
+    page,
+    start,
+}) => {
+    const served = await start(house())
+    await page.goto(`${served.url}${lunchbox}`)
+    await page.getByLabel('Ask for something').fill('Print the week')
+    await page.getByLabel('Ask for something').press('Enter')
+    const follow = page.locator('form').getByRole('link', { name: 'Follow it' })
+    await expect(follow).toBeVisible()
+    const { coming } = await api<Project>(served, '/api/projects/lunchbox')
+    const asked = coming.find((change) => change.what === 'Print the week')
+    served.move(asked?.id as string, { state: 'dismissed' })
+    await page.evaluate(() =>
+        document.dispatchEvent(new Event('visibilitychange')),
+    )
+    await expect(follow).toHaveCount(0)
+})
+
+test('every target of an app can be pressed with a thumb', async ({
+    page,
+    start,
+    isMobile,
+}) => {
+    test.skip(!isMobile, 'a mouse needs less')
+    const served = await start(house())
+    const small = () =>
+        page.locator('a, button, input, textarea, summary').evaluateAll((all) =>
+            all
+                .filter((one) => one.checkVisibility())
+                .map((one) => {
+                    const box = (
+                        one.closest('label') ?? one
+                    ).getBoundingClientRect()
+                    return { box, name: one.textContent?.trim() }
+                })
+                .filter(({ box }) => box.height < 44 || box.width < 44)
+                .map(({ name, box }) => `${name} ${box.width}x${box.height}`),
+        )
+    for (const id of ['lunchbox', 'tidyinvoice'])
+        for (const open of [
+            '',
+            'done',
+            'next',
+            'rules',
+            'settings',
+            'free',
+            'ai',
+        ]) {
+            await page.goto(
+                `${served.url}/#/apps/${id}${open && `?open=${open}`}`,
+            )
+            await page.reload()
+            await expect(page.getByRole('heading').first()).toBeVisible()
+            if (open) await expect(sheet(page)).toBeVisible()
+            expect(await small(), `${id} ${open}`).toEqual([])
+        }
+    for (const path of ['', `changes/${served.ids.ready}`]) {
+        await page.goto(`${served.url}/#/${path}`)
+        await expect(page.getByRole('heading').first()).toBeVisible()
+        expect(await small(), path).toEqual([])
+    }
+})
+
+test('a long question is read in the page, with its title', async ({
+    page,
+    start,
+}) => {
+    const served = await start(house())
+    await page.goto(`${served.url}/#/changes/${served.ids.question}`)
+    const ask = page.locator('.decide')
+    await expect(ask).toBeVisible()
+    const { position, inner } = await ask.evaluate((box) => ({
+        position: getComputedStyle(box).position,
+        inner: box.scrollHeight - box.clientHeight,
+    }))
+    expect(position).toBe('static')
+    expect(inner).toBeLessThanOrEqual(0)
+})
+
+test('the chosen job stands out, and a panel covers the page without moving it', async ({
+    page,
+    start,
+}) => {
+    const served = await start(house())
+    await page.goto(`${served.url}${lunchbox}`)
+    const job = page.getByRole('group', { name: 'Its job' })
+    await expect(job).toBeVisible()
+    const contrast = await job.evaluate((bar) => {
+        const paint = document.createElement('canvas').getContext('2d')!
+        const light = (...colors: string[]): number => {
+            for (const color of colors) {
+                paint.fillStyle = color
+                paint.fillRect(0, 0, 1, 1)
+            }
+            const [r, g, b] = [...paint.getImageData(0, 0, 1, 1).data].map(
+                (c) => ((c / 255 + 0.055) / 1.055) ** 2.4,
+            ) as [number, number, number]
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+        }
+        const around = light(
+            getComputedStyle(document.documentElement).backgroundColor,
+            getComputedStyle(bar).backgroundColor,
+        )
+        const chosen = light(
+            getComputedStyle(bar.querySelector('[aria-pressed=true]')!)
+                .backgroundColor,
+        )
+        return Math.max(around, chosen) / Math.min(around, chosen)
+    })
+    expect(contrast).toBeGreaterThan(1.25)
+    const title = page.getByRole('heading', { level: 1 })
+    const at = (await title.boundingBox())?.x
+    await page.getByRole('button', { name: /^Your rules/ }).click()
+    await expect(sheet(page)).toBeVisible()
+    expect((await title.boundingBox())?.x).toBe(at)
+    expect(
+        await page.evaluate(
+            () => getComputedStyle(document.documentElement).scrollbarGutter,
+        ),
+    ).toBe('auto')
+})
+
+test('a window at rest says nothing more than its name', async ({
+    page,
+    start,
+}) => {
+    const served = await start(
+        house({ working: [], findings: {}, running: true }),
+    )
+    await page.goto(served.url)
+    await expect(page.locator('[data-app=lunchbox] .cap')).toHaveText(
+        'Lunchbox',
+    )
 })

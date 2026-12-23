@@ -12,7 +12,7 @@
     let calls = $derived(needs.length > 0)
     let line = $derived(
         works || app.state !== 'working' ?
-            app.state === 'calling' && calls ? null
+            app.quiet || (app.state === 'calling' && calls) ? null
             : works ? `Now: ${app.line}`
             : app.line
         :   null,
@@ -67,6 +67,10 @@
         padding-top: 11px;
         font-size: 0.8125rem;
         line-height: 1.38;
+        min-height: calc(11px + 1.45rem + 1.38em);
+    }
+    .many {
+        min-height: 0;
     }
     b {
         display: block;

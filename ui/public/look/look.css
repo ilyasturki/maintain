@@ -27,6 +27,7 @@
     --field: light-dark(oklch(0.99 0.002 245), oklch(0.262 0.019 262));
     --ink: light-dark(oklch(0.23 0.022 260), oklch(0.945 0.006 245));
     --ink-2: light-dark(oklch(0.45 0.022 260), oklch(0.73 0.018 255));
+    --picked: light-dark(oklch(0.99 0.002 245), oklch(0.44 0.022 262));
     --line: light-dark(oklch(0.23 0.03 260 / 0.13), oklch(0.9 0.02 255 / 0.13));
     --frame: light-dark(oklch(0.32 0.016 260), oklch(0.37 0.018 262));
     --reveal: light-dark(oklch(0.86 0.009 245), oklch(0.128 0.016 262));
@@ -164,6 +165,12 @@ code {
     display: inline-flex;
     align-items: center;
 }
+@media (max-width: 999px) {
+    .lnk {
+        min-width: 44px;
+        min-height: 44px;
+    }
+}
 .btn {
     display: inline-flex;
     align-items: center;
@@ -247,7 +254,10 @@ code {
     background: var(--line);
 }
 .seg button {
-    min-height: 42px;
+    min-height: 44px;
+    padding: 4px;
+    min-width: 0;
+    overflow-wrap: anywhere;
     text-align: center;
     border-radius: 6px;
     font-size: 0.8125rem;
@@ -255,7 +265,7 @@ code {
     color: var(--ink-2);
 }
 .seg button[aria-pressed='true'] {
-    background: var(--field);
+    background: var(--picked);
     color: var(--ink);
     box-shadow: 0 1px 3px oklch(0 0 0 / 0.18);
 }
@@ -306,6 +316,12 @@ code {
 @media (min-width: 1000px) {
     html {
         scrollbar-gutter: stable;
+    }
+    /* The veil stops at a reserved gutter; the bar's width keeps the page still. */
+    html:has(dialog[open]) {
+        overflow: hidden;
+        scrollbar-gutter: auto;
+        padding-right: var(--bar, 0);
     }
     h1 {
         font-size: 2.5rem;
