@@ -7,7 +7,7 @@ import type { QueryEnv } from '../src/api/queries.ts'
 import { createRequest, patchChange, settleStop } from '../src/core/changes.ts'
 import { addCopy } from '../src/core/copies.ts'
 import { getFinding, setIntent } from '../src/core/finding.ts'
-import { onlineState } from '../src/core/online.ts'
+import { onlineState, refreshApp } from '../src/core/online.ts'
 import { setFocus, setFreedom } from '../src/core/registry.ts'
 import { FREEDOMS, type Intent } from '../src/core/types.ts'
 import { daemonLockPath } from '../src/daemon/lock.ts'
@@ -135,6 +135,31 @@ test('an app that cannot be reached promises nothing, and gives one time everywh
     expect(trouble).toMatch(time)
     expect(next).toContain(`tries again at ${trouble?.match(time)?.[0]}`)
     expect(next).not.toContain('in a moment')
+})
+
+test('a failed Undo is told as past once the place answers again', async () => {
+    const w = await world()
+    const id = await build(w, 'Add a page', write('page.html', 'new\n'))
+    expect((await decide(w, id, 'approve')).status).toBe('done')
+    const remote = w.repo.remotePath as string
+    renameSync(remote, `${remote}.away`)
+    later(w, TICK_MS)
+    await decide(w, id, 'undo')
+    const shown = async () => await changeOf(query(w), id)
+    expect((await shown()).failure?.sentence).toBe(ENDINGS.unreachable.failure)
+    renameSync(`${remote}.away`, remote)
+    later(w, 24 * 60 * TICK_MS)
+    await refreshApp(w.db, w.ctx, w.app)
+    expect(await shown()).toMatchObject({
+        canUndo: true,
+        failure: {
+            sentence:
+                'It was not undone: the place your app is kept did not answer then. It does now.',
+            next: 'You can undo it again.',
+        },
+    })
+    expect((await decide(w, id, 'undo')).status).toBe('done')
+    expect((await shown()).failure).toBeNull()
 })
 
 test('what someone added to a waiting change is checked, said and asked about, at every level', async () => {

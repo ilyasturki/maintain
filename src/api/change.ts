@@ -14,6 +14,7 @@ import { UserError } from '../core/errors.ts'
 import { type Finding, getFinding, mergeStillLive } from '../core/finding.ts'
 import { kindOf } from '../core/focus.ts'
 import { isGloballyPaused } from '../core/meta.ts'
+import { onlineState } from '../core/online.ts'
 import { isNoticed } from '../core/noticed.ts'
 import { type RunEvent, runEventsOf } from '../core/live.ts'
 import { requireApp } from '../core/registry.ts'
@@ -67,6 +68,13 @@ const UNDO_MS = 7 * 24 * 60 * 60_000
 const PLANTED =
     'Something written in this app tried to give the AI orders of its own. It did not follow them.'
 
+const ANSWERS_AGAIN: Failure = {
+    sentence:
+        'It was not undone: the place your app is kept did not answer then. It does now.',
+    next: 'You can undo it again.',
+    retryAt: null,
+}
+
 const NO_UNDO = new Set<string>([
     ENDINGS.undoClash.failure,
     ENDINGS.undoBreaks.failure,
@@ -109,6 +117,10 @@ export const toQuestion = (row: QuestionRow | null): Question | null =>
 function lastMoved(db: Db, finding: Finding): string {
     if (finding.state === 'merged' || finding.state === 'resolved')
         return finding.mergedAt ?? finding.resolvedAt ?? finding.firstSeen
+    return lastEvent(db, finding)
+}
+
+function lastEvent(db: Db, finding: Finding): string {
     return (
         db
             .query<{ ts: string }, [string]>(
@@ -161,6 +173,14 @@ export function failureFor(
     state: ChangeState,
     outlook: Outlook,
 ): Failure | null {
+    const online = onlineState(env.db, finding.appId)
+    if (
+        finding.state === 'merged'
+        && change.failure === ENDINGS.unreachable.failure
+        && !online?.problem
+        && (online?.readAt ?? '') > lastEvent(env.db, finding)
+    )
+        return ANSWERS_AGAIN
     return failureOf(
         state,
         change,
@@ -361,12 +381,12 @@ export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
             commit: finding.mergedSha,
             files: last?.diff?.files ?? [],
             checks: checksOf(last?.proofs ?? []),
+            leftOut:
+                last?.proofs.find((proof) => proof.name === 'left-out')?.detail
+                ?? null,
             error:
                 STOPPED.has(last?.outcome ?? '') ? (last?.error ?? null) : null,
             runs: runs.map((run) => toRun(db, run)),
         },
     }
 }
-            leftOut:
-                last?.proofs.find((proof) => proof.name === 'left-out')?.detail
-                ?? null,
