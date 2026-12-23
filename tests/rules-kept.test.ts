@@ -241,6 +241,75 @@ test('why a change was turned down is kept by its next try, and by no other chan
     expect(whysOf(w.db, 'another')).toEqual([])
 })
 
+const refuse = async (w: World, id: string, reason?: string) => {
+    setIntent(w.db, id, 'reject', { actor: 'user', now: w.clock.at, reason })
+    expect((await processIntent(w.env, id)).status).toBe('done')
+}
+
+const again = async (w: World, id: string) => {
+    setIntent(w.db, id, 'fix', { actor: 'user', now: w.clock.at })
+    expect((await processIntent(w.env, id)).status).toBe('done')
+    return getFinding(w.db, id)?.state
+}
+
+test('a change turned down and asked for again comes back, whatever was said and with the AI away', async () => {
+    for (const reason of [undefined, '', 'not now', WORDY]) {
+        const { w, id, engine } = await updates([], [], 'ask')
+        engine.status = async () => ({ ...STUB_STATUS, signedIn: false })
+        await attemptFix(w.env, id)
+        await refuse(w, id, reason)
+        expect(await again(w, id)).toBe('proposed')
+        setIntent(w.db, id, 'approve', { actor: 'user', now: w.clock.at })
+        await processIntent(w.env, id)
+        expect(online(w).express).toBe('1.0.1')
+        w.cleanup()
+    }
+})
+
+test('a reason the AI reads as against all of it still brings it back, and it waits for a yes', async () => {
+    const { w, id } = await updates(
+        [],
+        [
+            says([
+                { thing: 1, rule: 1 },
+                { thing: 2, rule: 1 },
+                { thing: 3, rule: 1 },
+            ]),
+        ],
+        'ask',
+    )
+    await attemptFix(w.env, id)
+    await refuse(w, id, 'too risky this week')
+    setFreedom(w.db, w.ctx, w.app, 'everything')
+    expect(await again(w, id)).toBe('proposed')
+    expect(online(w).express).toBe('1.0.0')
+    expect(getChange(w.db, id).failure).toBe(
+        'It did not go online by itself: you said no to it before, so it waits for your yes.',
+    )
+})
+
+test('a reason the AI reads as against one part leaves that part out', async () => {
+    const { w, id } = await updates([], [says([{ thing: 2, rule: 1 }])], 'ask')
+    await attemptFix(w.env, id)
+    await refuse(w, id, WORDY)
+    expect(await again(w, id)).toBe('proposed')
+    expect(keptOf(listAttempts(w.db, id).at(-1)?.proofs ?? [])).toEqual([
+        { names: 'marked', rule: WORDY },
+    ])
+})
+
+test('a rule of the app still waits for the AI after a no', async () => {
+    const { w, id, engine } = await updates([WORDY], [says([])], 'ask')
+    await attemptFix(w.env, id)
+    await refuse(w, id, 'not now')
+    setRules(w.db, w.ctx, w.app, ['Keep my prices in euros.'])
+    seedDb(w.db, { allowance: [week(80)] })
+    expect((await attemptFix(w.env, id, { force: true })).status).toBe(
+        'skipped',
+    )
+    expect(engine.runs).toHaveLength(1)
+})
+
 test('what someone else added to a waiting change is read against the rules too', async () => {
     const { w, id, engine } = await updates(
         ['Keep the prices in euros.'],

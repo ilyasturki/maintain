@@ -228,7 +228,7 @@ export type Change = ChangeSummary & {
     proof: string | null
     // One sentence for each rule that kept a part of it out.
     kept: string[]
-    // What you said when you turned it down, which its next try keeps to.
+    // What you said when you turned it down, which guides its next try.
     whys: string[]
     // One sentence when the app could not be opened with this change in it.
     notOpened: string | null

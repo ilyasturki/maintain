@@ -45,7 +45,7 @@ import {
     resolveFixLimits,
     resolvePolicy,
 } from '../core/policy.ts'
-import { withWhys } from '../core/whys.ts'
+import { isDoubted, withWhys } from '../core/whys.ts'
 import { type App, listApps } from '../core/registry.ts'
 import type { FindingState, Outcome, Policy, Tier } from '../core/types.ts'
 import { commitMessage, prBody } from './body.ts'
@@ -85,6 +85,7 @@ import {
     ALREADY_RED,
     BESIDE,
     BIG_JUMP,
+    DOUBTED,
     STILL_RED,
     decide,
     isStillRed,
@@ -550,6 +551,7 @@ async function runLocked(
                     finding,
                     onlineRed || isStillRed(proofs),
                     agentTouched && !policy.agentAutoMerge,
+                    isDoubted(db, finding.id),
                 ),
             )
         const status: AttemptResult['status'] =
@@ -1517,6 +1519,7 @@ async function runLocked(
             bugProven,
             extraBlockers: [
                 ...(mergeBlocked ? [mergeBlocked] : []),
+                ...(isDoubted(db, finding.id) ? [DOUBTED] : []),
                 ...(proofs.some((p) => p.level === 'amber') ?
                     ['a check was flagged amber and needs a human look']
                 :   []),
@@ -1742,12 +1745,14 @@ function heldBack(
     finding: Finding,
     onlineRed: boolean,
     heldBySettings: boolean,
+    doubted: boolean,
 ): { failure: string; failureNext: string } {
     const why =
         finding.fix !== 'feature' && waitsForOwner(finding) ?
             isNoticed(finding) ? 'what was seen on the way always waits for you'
             :   'what a review of your app found always waits for you'
         : onlineRed ? 'its checks have not passed'
+        : doubted ? 'you said no to it before, so it waits for your yes'
         : heldBySettings ?
             'your settings keep what the AI wrote waiting for you'
         :   'it could not be proven safe enough for that'

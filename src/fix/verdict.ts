@@ -20,6 +20,8 @@ export type Verdict = {
     reasons: string[]
 }
 
+export const DOUBTED = 'the owner said no to it before, and why'
+
 export const BIG_JUMP =
     'This update changes more than usual, so it waits for you.'
 

@@ -138,6 +138,31 @@ export const rulesNow = (
     ]),
 ]
 
+// The user's rules for the app, without what they said of one change.
+export const standingRules = (
+    db: Db,
+    app: Pick<App, 'id' | 'rules'>,
+): string[] => (listApps(db).find(({ id }) => id === app.id) ?? app).rules ?? []
+
+// A reason the AI alone could read never keeps the whole change from being shown again.
+function spare(
+    db: Db,
+    app: App,
+    finding: Pick<Finding, 'fix'>,
+    names: readonly string[],
+    held: Held[],
+): Held[] {
+    const whole =
+        finding.fix === 'merge-pr'
+        || names.every((name) => held.some((h) => h.name === name))
+    if (!whole) return held
+    const standing = standingRules(db, app)
+    return held.filter(
+        ({ name, rule }) =>
+            standing.includes(rule) || namedBy(rule, [name]).length > 0,
+    )
+}
+
 type Sorted = { held: Held[]; rules: string[]; items: Item[] }
 
 // What is known without asking the AI, and what only it can tell.
@@ -180,7 +205,7 @@ const closes = (finding: Finding): boolean =>
 
 // Whether the AI has to read the rules before this change, which it does not make itself, can go on.
 export function needsJudge(db: Db, app: App, finding: Finding): boolean {
-    const rules = withWhys(db, app, finding.id).rules ?? []
+    const rules = standingRules(db, app)
     if (rules.length === 0 || closes(finding)) return false
     if (finding.fix !== 'deterministic' && finding.fix !== 'merge-pr')
         return false
@@ -190,15 +215,13 @@ export function needsJudge(db: Db, app: App, finding: Finding): boolean {
         :   rules.some((rule) => !isPlainRule(rule))
 }
 
-export const heldOf = (db: Db, app: App, finding: Finding): Held[] =>
-    isUpdate(finding) && !closes(finding) ?
-        sort(
-            db,
-            app.id,
-            withWhys(db, app, finding.id).rules ?? [],
-            itemsOf(finding),
-        ).held
-    :   []
+export function heldOf(db: Db, app: App, finding: Finding): Held[] {
+    if (!isUpdate(finding) || closes(finding)) return []
+    const items = itemsOf(finding)
+    const rules = withWhys(db, app, finding.id).rules ?? []
+    const names = items.map(({ name }) => name)
+    return spare(db, app, finding, names, sort(db, app.id, rules, items).held)
+}
 
 // Every part of it is what a rule keeps: it is neither done nor offered.
 export function isKept(db: Db, app: App, finding: Finding): boolean {
@@ -296,17 +319,24 @@ export async function judgeUpdates(
     items: readonly Item[] = itemsOf(finding),
     only: readonly string[] = rulesNow(env.db, app, finding.id),
 ): Promise<{ held: Held[]; costUsd: number }> {
-    const known = sort(
-        env.db,
-        app.id,
-        only,
-        items,
-        itemsOf(finding).map(({ name }) => name),
-    )
-    if (known.items.length === 0) return { held: known.held, costUsd: 0 }
-    const said = await ask(env, finding, known.rules, known.items)
+    const names = itemsOf(finding).map(({ name }) => name)
+    const known = sort(env.db, app.id, only, items, names)
+    const settled = (held: Held[], costUsd = 0) => ({
+        held: spare(env.db, app, finding, names, held),
+        costUsd,
+    })
+    if (known.items.length === 0) return settled(known.held)
+    const standing = standingRules(env.db, app)
+    const optional = !known.rules.some((rule) => standing.includes(rule))
+    let said: { held: Held[]; costUsd: number }
+    try {
+        said = await ask(env, finding, known.rules, known.items)
+    } catch (error) {
+        if (optional && error instanceof Unjudged) return settled(known.held)
+        throw error
+    }
     keepVerdicts(env.db, app, finding.id, known.rules, known.items, said.held)
-    return { held: [...known.held, ...said.held], costUsd: said.costUsd }
+    return settled([...known.held, ...said.held], said.costUsd)
 }
 
 type Read = { rules: string[]; ours: boolean }
@@ -336,7 +366,7 @@ export async function judgeChange(
 ): Promise<{ held: Held | null; costUsd: number }> {
     const { db } = env
     const { rules: read, ours } = readOf(db, finding.id)
-    const now = rulesNow(db, app, finding.id)
+    const now = standingRules(db, app)
     const rules = now.filter((rule) => !read.includes(rule))
     if (rules.length === 0) return { held: null, costUsd: 0 }
     const plain = await gateRules(env, dir, base, diff, rules)

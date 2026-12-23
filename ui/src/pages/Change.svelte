@@ -262,8 +262,8 @@
                 {#each change.whys as line (line)}
                     <p class="proof">
                         You said: “{line}”. {change.state === 'refused' ?
-                            'If you bring it back, the next try keeps to it.'
-                        :   'It is made to keep to it.'}
+                            'If you bring it back, the next try is guided by it, then waits for your yes.'
+                        :   'It was guided by it.'}
                     </p>
                 {/each}
                 {#if ruled && change.state === 'refused'}

@@ -4,9 +4,20 @@ import { getMeta, setMeta } from './meta.ts'
 const key = (changeId: string): string => `whys:${changeId}`
 const MOST = 5
 
-// What the user said when they turned a change down: its next try keeps to it like to a rule.
+// What the user said when they turned a change down: its next try is guided by it, and waits for their yes.
 export const whysOf = (db: Db, changeId: string): string[] =>
     JSON.parse(getMeta(db, key(changeId)) ?? '[]') as string[]
+
+// Whether they turned it down with a reason since it was last online.
+export const isDoubted = (db: Db, changeId: string): boolean =>
+    whysOf(db, changeId).length > 0
+    && db
+        .query<{ said: number }, [string]>(
+            `SELECT COALESCE(MAX(CASE WHEN action = 'rejected' THEN id END), 0)
+                > COALESCE(MAX(CASE WHEN action IN ('merged', 'merged_alone') THEN id END), 0) AS said
+             FROM events WHERE finding_id = ?`,
+        )
+        .get(changeId)?.said === 1
 
 export function keepWhy(db: Db, changeId: string, said: string): void {
     const line = said.replace(/\s+/g, ' ').trim()

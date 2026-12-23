@@ -10,15 +10,22 @@ import { insertAttempt, listAttempts, updateAttempt } from '../core/attempts.ts'
 import { patchChange } from '../core/changes.ts'
 import { type Finding, transition } from '../core/finding.ts'
 import type { App } from '../core/registry.ts'
+import { isDoubted } from '../core/whys.ts'
 import type { FindingState, Outcome, Policy } from '../core/types.ts'
 import type { Proof } from '../core/attempts.ts'
 import { type AttemptResult, note } from './attempt.ts'
 import { ENDINGS } from './endings.ts'
-import { judgeUpdates, stoppedByRules, Unjudged } from './judge.ts'
+import {
+    Unjudged,
+    itemsOf,
+    judgeUpdates,
+    standingRules,
+    stoppedByRules,
+} from './judge.ts'
 import type { FixEnv } from './env.ts'
 import { gh, mergePullRequest } from './publish.ts'
 import { type Stuck, stuckMerge } from './stuck.ts'
-import { decide } from './verdict.ts'
+import { DOUBTED, decide } from './verdict.ts'
 
 type Evidence = { number?: number; sha?: string; action?: string }
 
@@ -210,7 +217,10 @@ export async function runMergePr(
                     reason: `the owner's rule "${held[0].rule}" is broken`,
                 })
         }
-        const reasons = holdReasons(finding, policy, true)
+        const reasons = [
+            ...holdReasons(finding, policy, true),
+            ...(isDoubted(db, finding.id) ? [DOUBTED] : []),
+        ]
         const sha = a.pull.sha
         const link = { branch: a.headRef, prUrl: a.pull.url }
         if (reasons.length > 0)
@@ -364,7 +374,13 @@ export async function approveBotPr(
         return { ok: true, sha: null }
     }
     const stuck = await stoppedByRules(async () => {
-        const { held } = await judgeUpdates(env, app, finding)
+        const { held } = await judgeUpdates(
+            env,
+            app,
+            finding,
+            itemsOf(finding),
+            standingRules(env.db, app),
+        )
         return { held: held[0] ?? null }
     })
     if (stuck) return { ok: false, reason: stuck.reason, stuck }

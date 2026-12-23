@@ -287,7 +287,7 @@ test('no to a change can say why, for the next try or always', async ({
     await why.fill('Too much for one page')
     await why.press('Enter')
     await expect(page.locator('main')).toContainText(
-        'You said: “Too much for one page”. If you bring it back, the next try keeps to it.',
+        'You said: “Too much for one page”. If you bring it back, the next try is guided by it, then waits for your yes.',
     )
     await why.fill('Never add accounts')
     await page.getByRole('button', { name: 'Always', exact: true }).click()
@@ -298,9 +298,7 @@ test('no to a change can say why, for the next try or always', async ({
     const { rules } = await api<Project>(served, '/api/projects/lunchbox')
     expect(rules).toContain('Never add accounts')
     await page.getByRole('button', { name: 'Bring it back' }).click()
-    await expect(page.locator('main')).toContainText(
-        'It is made to keep to it.',
-    )
+    await expect(page.locator('main')).toContainText('It was guided by it.')
     await expect(why).toHaveCount(0)
 })
 
