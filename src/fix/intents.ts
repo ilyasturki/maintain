@@ -34,8 +34,8 @@ import {
     refusal,
 } from './deliver.ts'
 import { ENDINGS, type Ending } from './endings.ts'
-import { judgeChange, readRules, stoppedByRules, isUpdate } from './judge.ts'
-import { type Diff, computeDiff } from './gates.ts'
+import { isUpdate, readChange, stoppedByRules } from './judge.ts'
+import { computeDiff } from './gates.ts'
 import { approveBotPr } from './merge-pr.ts'
 import { breaksWithout, reprove } from './reprove.ts'
 import {
@@ -209,6 +209,26 @@ export async function approve(
                         })),
                     },
                 )
+                const { diff } = again
+                const against =
+                    diff
+                    && (await stoppedByRules(
+                        env,
+                        app,
+                        finding,
+                        proven.proofs,
+                        () =>
+                            readChange(
+                                env,
+                                app,
+                                finding,
+                                dir,
+                                proven.baseSha as string,
+                                diff,
+                            ),
+                        false,
+                    ))
+                if (against?.kind === 'stop') return stop(against)
                 if (!again.ok)
                     return stop({
                         kind: 'stop',
@@ -235,18 +255,6 @@ export async function approve(
                             ...again.proofs,
                         ],
                     })
-                readRules(env.db, finding.id, [], false)
-                const against = await stoppedByRules(() =>
-                    judgeChange(
-                        env,
-                        app,
-                        finding,
-                        dir,
-                        proven.baseSha as string,
-                        again.diff as Diff,
-                    ),
-                )
-                if (against?.kind === 'stop') return stop(against)
                 return stop({
                     kind: 'wait',
                     ending: ENDINGS.othersAdded,
@@ -254,13 +262,17 @@ export async function approve(
                 })
             }
             const against = await stoppedByRules(
+                env,
+                app,
+                finding,
+                proven.proofs,
                 async () => {
                     const from = proven.baseSha as string
                     const tree = await gitOut(env, dir, [
                         'rev-parse',
                         `${tip}^{tree}`,
                     ])
-                    return await judgeChange(
+                    return await readChange(
                         env,
                         app,
                         finding,

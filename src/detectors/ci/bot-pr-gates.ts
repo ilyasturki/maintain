@@ -56,7 +56,7 @@ export type Assessment = {
     missingFile: string | null
     ageHours: number
     checks: Awaited<ReturnType<typeof checksState>>
-    files: { path: string; status: string }[]
+    files: { path: string; status: string; patch?: string }[]
 }
 
 type PullDetail = {
@@ -366,7 +366,11 @@ export async function assessPull(
         missingFile: null,
         ageHours,
         checks,
-        files: files.map((f) => ({ path: f.filename, status: f.status })),
+        files: files.map(({ filename, status, patch }) => ({
+            path: filename,
+            status,
+            patch,
+        })),
     }
 }
 

@@ -191,8 +191,8 @@ export function failureFor(
         last,
         state === 'failed' ? onItsOwn(env, outlook, finding) : null,
     )
-    const said = whysOf(env.db, finding.id).find(
-        (why) => brokenEnding(why).failure === change.failure,
+    const said = whysOf(env.db, finding.id).find((rule) =>
+        change.failure?.startsWith(brokenEnding({ rule }).failure),
     )
     const hindrance = hindranceOf(change, last)
     if (failure && hindrance)

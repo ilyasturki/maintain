@@ -584,7 +584,8 @@
         <Sheet title="Your rules">
             <div bind:this={list}>
                 <p class="q intro">
-                    Every change to {card.name} keeps to them.
+                    Every finished change to {card.name} is read against them before
+                    it goes online. When that cannot be done, it waits.
                 </p>
                 {#each project.rules as text, index (`${index}${text}`)}
                     <div class="item">

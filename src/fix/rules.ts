@@ -102,9 +102,6 @@ async function newPackages(
 
 const ASIDE =
     /^(?:never|ever|do|not|don['’]t|must|mustn['’]t|no|one|body|nobody|please|the|a|an|any|anything|all|of|in|inside|under|to|or|and|nor|is|are|be|my|our|your|app|files?|folders?|director(?:y|ies)|touch(?:ed)?|changed?|edit|modify|alter|updated?|rewrite|rename|moved?|removed?|deleted?|drop)$/i
-const NEW_ASIDE =
-    /^(?:new|add(?:ing)?|install(?:ing)?|more|extra|packages?|dependenc(?:y|ies)|librar(?:y|ies)|modules?|without|asking|me|first)$/i
-
 const sentencesOf = (rule: string): string[] =>
     rule.split(/(?<=[.;!?])\s+|\n+/).filter((part) => /\w/.test(part))
 
@@ -121,7 +118,7 @@ const forbidsTouching = (sentence: string): boolean =>
         TOUCHES.test(found[1] as string),
     )
 
-// The building blocks a rule forbids to move in so many words, so that no AI has to read it.
+// The building blocks a rule forbids to move in so many words.
 export function namedBy(rule: string, names: readonly string[]): string[] {
     return sentencesOf(rule).flatMap((sentence) => {
         if (!forbidsTouching(sentence)) return []
@@ -137,27 +134,6 @@ export function namedBy(rule: string, names: readonly string[]): string[] {
                 ),
         )
         return others.length === 0 ? named : []
-    })
-}
-
-// Whether the code alone can hold a move of these building blocks to this rule, every word of it read.
-export function isPlainRule(
-    rule: string,
-    names: readonly string[] = [],
-): boolean {
-    return sentencesOf(rule).every((sentence) => {
-        if (namedBy(sentence, names).length > 0) return true
-        const paths = pathsIn(sentence)
-        const left = wordsOf(sentence).filter(
-            (word) => !ASIDE.test(word) && !paths.includes(word),
-        )
-        if (readRule(sentence)) return left.length === 0
-        return (
-            FORBIDS.test(sentence)
-            && NEW_PACKAGE.test(sentence)
-            && !new RegExp(`\\b(?:${TOUCH}|${REMOVE})\\b`, 'i').test(sentence)
-            && left.every((word) => NEW_ASIDE.test(word))
-        )
     })
 }
 
@@ -182,56 +158,63 @@ export async function movedPackages(
 
 export const RULE_GATE = 'gate:rules'
 
+// A rule a change breaks, what breaks it in words the page can show, and the building blocks that do.
+export type Broken = { rule: string; how: string; parts: string[] }
+
+// Said otherwise than in so many words, only a reading can tell.
+const EXCEPT = /\b(?:unless|except)\b/i
+
+// The first rule the change breaks in so many words. Finding none says nothing: only a reading can tell a rule is kept.
 export async function gateRules(
     env: FixEnv,
     dir: string,
     base: string,
     diff: Pick<Diff, 'changes' | 'tree'>,
     rules: readonly string[],
-): Promise<Proof | null> {
-    let checked = 0
-    const broken = (said: string, how: string): Proof => ({
-        name: RULE_GATE,
-        ok: false,
-        detail: brokenBy(said, how),
-        durationMs: 0,
-    })
-    const moved =
-        rules.length === 0 ?
-            []
-        :   (await movedPackages(env, dir, base, diff)).map(({ name }) => name)
+): Promise<Broken | null> {
+    if (rules.length === 0) return null
+    const moved = (await movedPackages(env, dir, base, diff)).map(
+        ({ name }) => name,
+    )
     for (const said of rules) {
-        const [named] = namedBy(said, moved)
-        if (named) return broken(said, `${named} was moved`)
+        const parts = namedBy(said, moved)
+        if (parts.length > 0) return movedBy(said, parts)
+        if (EXCEPT.test(said)) continue
         const rule = readRule(said)
-        if (rule) {
-            checked++
-            const hit = diff.changes.find(
+        const hit =
+            rule
+            && diff.changes.find(
                 (change) =>
                     (!rule.removes || change.status === 'D')
                     && rule.paths.some((path) => covers(path, change.path)),
             )
-            if (hit) return broken(said, `${hit.path} was changed`)
-        }
-        if (FORBIDS.test(said) && NEW_PACKAGE.test(said)) {
-            checked++
-            const added = await newPackages(env, dir, base, diff)
-            if (added.length > 0)
-                return broken(said, `${added.join(', ')} was added`)
-        }
-    }
-    return checked === 0 ? null : (
-            {
-                name: RULE_GATE,
-                ok: true,
-                detail: `${checked} of the owner's rules checked in the diff`,
-                durationMs: 0,
+        if (hit)
+            return {
+                rule: said,
+                how: `It changes ${hit.path.split('/').pop()}.`,
+                parts: [],
             }
-        )
+        if (!FORBIDS.test(said) || !NEW_PACKAGE.test(said)) continue
+        const added = await newPackages(env, dir, base, diff)
+        if (added.length > 0)
+            return {
+                rule: said,
+                how: `It adds ${added.join(', ')}.`,
+                parts: [],
+            }
+    }
+    return null
 }
 
-export const brokenBy = (rule: string, how: string): string =>
-    `the owner's rule "${rule}" is broken: ${how}`
+export const movedBy = (rule: string, parts: string[]): Broken => ({
+    rule,
+    how: `It moves ${parts.join(', ')} to another version.`,
+    parts,
+})
 
-export const brokenRule = (proof: Pick<Proof, 'detail'>): string | null =>
-    /^the owner's rule "([\s\S]*)" is broken: /.exec(proof.detail)?.[1] ?? null
+export const ruleProof = (broken: Broken): Proof => ({
+    name: RULE_GATE,
+    ok: false,
+    detail: `the owner's rule "${broken.rule}" is broken: ${broken.how}`,
+    durationMs: 0,
+})

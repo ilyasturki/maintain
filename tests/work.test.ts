@@ -214,8 +214,55 @@ test("the owner's rules are in the trusted part, and a change that breaks one is
     expect(prompt.indexOf(rule)).toBeLessThan(prompt.indexOf('<proposal>\n'))
     expect(state()).toBe('tried')
     expect(getChange(w.db, id).failure).toBe(
-        `The change went against your rule "${rule}", so nothing was changed.`,
+        `The change went against your rule "${rule}", so nothing was changed. It changes terms.md.`,
     )
+})
+
+test('what the AI made is read against the rules, and goes back to it with what breaks one', async () => {
+    const rule = 'Keep the prices in euros'
+    const reads: string[] = []
+    const { w, id, engine } = await ask(
+        'Add a delivery price',
+        [
+            ({ cwd }) => {
+                write(cwd, 'price.txt', '3 dollars\n')
+                return {}
+            },
+            ({ prompt }) => {
+                reads.push(prompt)
+                return {
+                    broken: [
+                        {
+                            rule: 1,
+                            moved: 0,
+                            how: 'It puts the delivery price in dollars.',
+                        },
+                    ],
+                } as never
+            },
+            ({ cwd }) => {
+                write(cwd, 'price.txt', '3 euros\n')
+                return {}
+            },
+            ({ prompt }) => {
+                reads.push(prompt)
+                return { broken: [] } as never
+            },
+        ],
+        {},
+        [rule],
+    )
+    expect((await attemptFix(w.env, id)).status).toBe('proposed')
+    expect(reads[0]).toContain('+3 dollars')
+    expect(engine.runs[2]?.prompt).toContain(
+        'It puts the delivery price in dollars.',
+    )
+    expect(reads[1]).toContain('+3 euros')
+    expect(
+        listAttempts(w.db, id)
+            .at(-1)
+            ?.proofs.find(({ name }) => name === 'gate:rules')?.ok,
+    ).toBe(true)
 })
 
 test('an app whose checks already fail has them repaired before an update', async () => {

@@ -37,13 +37,17 @@ export const rulesBlock = (rules: readonly string[] = []): string =>
 const numbered = (list: readonly string[], max: number): string =>
     list.map((said, i) => `${i + 1}. ${untrusted(said, max)}`).join('\n')
 
-export const rulesPrompt = (
-    rules: readonly string[],
-    things: readonly string[],
-): string =>
+export const rulesPrompt = (change: {
+    rules: readonly string[]
+    files: readonly string[]
+    moved: readonly string[]
+    patch: string
+}): string =>
     render(rulesTemplate, {
-        rules: numbered(rules, 500),
-        doing: numbered(things, 30_000),
+        rules: numbered(change.rules, 500),
+        files: untrusted(change.files.join('\n'), 60_000),
+        moved: numbered(change.moved, 300) || 'None.',
+        patch: untrusted(change.patch, 100_000),
     })
 
 export function situation(input: Situation): Record<string, string> {

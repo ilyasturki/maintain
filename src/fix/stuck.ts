@@ -26,6 +26,8 @@ export type Stuck = { reason: string } & (
     | { kind: 'wait'; ending: Ending }
     | { kind: 'redo'; cause: Cause }
     | { kind: 'already' }
+    // A rule keeps all of it: there is nothing left to offer.
+    | { kind: 'kept' }
     | { kind: 'stop'; ending: Ending }
 )
 
@@ -35,6 +37,7 @@ export const stuckDelivery = (
     delivered: Extract<Delivered, { ok: false }>,
 ): Stuck => {
     const { reason, ending } = delivered
+    if (delivered.stuck) return delivered.stuck
     if (ending === ENDINGS.movedClash || ending === ENDINGS.movedBreaks)
         return { kind: 'redo', cause: 'moved', reason }
     if (ending === ENDINGS.already) return { kind: 'already', reason }
@@ -131,6 +134,17 @@ export async function settleStuck(
             failure: null,
             failureNext: null,
         })
+    } else if (stuck.kind === 'kept') {
+        const theirs = finding.fix === 'merge-pr'
+        if (!theirs) await drop(env, finding, app, dir)
+        transition(db, finding.id, 'open', {
+            actor: 'runner',
+            now,
+            action: 'kept',
+            detail: { reason: stuck.reason },
+            patch: theirs ? {} : { branch: null, prUrl: null },
+        })
+        patchChange(db, finding.id, { failure: null, failureNext: null })
     } else {
         await drop(env, finding, app, dir)
         if (redosSinceTheOwner(env, finding.id) >= REDOS)

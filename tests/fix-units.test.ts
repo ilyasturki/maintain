@@ -173,14 +173,14 @@ test('the agent environment is an allow list and the flags are the settled ones'
 })
 
 const touched = async (rule: string) => {
-    const proof = await gateRules(
+    const broken = await gateRules(
         {} as FixEnv,
         '',
         '',
         { changes: [{ path: 'src/app.ts', status: 'M' }] } as Diff,
         [rule],
     )
-    return proof?.ok ?? null
+    return broken?.how ?? null
 }
 
 test('a repair of the online checks is not forbidden the workflow it is given', () => {
@@ -201,11 +201,13 @@ test('a repair of the online checks is not forbidden the workflow it is given', 
 })
 
 test('a rule blocks only the change it forbids', async () => {
-    expect(await touched('Never touch src/')).toBe(false)
-    expect(await touched('No one should ever touch src/')).toBe(false)
-    expect(await touched('No edit to src/app.ts')).toBe(false)
-    expect(await touched("Don't delete or ever modify src/app.ts")).toBe(false)
-    expect(await touched('Never remove src/app.ts')).toBe(true)
+    expect(await touched('Never touch src/')).toBe('It changes app.ts.')
+    expect(await touched('No one should ever touch src/')).not.toBeNull()
+    expect(await touched('No edit to src/app.ts')).not.toBeNull()
+    expect(
+        await touched("Don't delete or ever modify src/app.ts"),
+    ).not.toBeNull()
+    expect(await touched('Never remove src/app.ts')).toBeNull()
     expect(await touched('Do not add comments when you edit src/')).toBeNull()
     expect(
         await touched('Keep it short, no jargon when you edit src/'),

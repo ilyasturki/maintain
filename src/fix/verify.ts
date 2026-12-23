@@ -21,7 +21,6 @@ import {
     pathPolicyFor,
 } from './gates.ts'
 import { type ProofCommand, type ProofRun, tail, worsened } from './proof.ts'
-import { gateRules } from './rules.ts'
 import type { LockfileCheck } from './reinstall.ts'
 
 export const GATE_WORDS: Record<string, string> = {
@@ -133,9 +132,7 @@ export async function runGates(input: GateInput): Promise<boolean> {
         gates.push(proof)
         return add(proof)
     }
-    const rules = await gateRules(env, dir, base, diff, app.rules ?? [])
     const statics = [
-        ...(rules ? [record(rules)] : []),
         record(
             gatePaths(
                 diff,

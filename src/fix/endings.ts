@@ -1,7 +1,7 @@
 import type { Proof } from '../core/attempts.ts'
 import type { Installed } from './install.ts'
 import { type ProofRun, missingIn } from './proof.ts'
-import { RULE_GATE, brokenRule } from './rules.ts'
+import type { Broken } from './rules.ts'
 
 export type Ending = { failure: string; failureNext?: string }
 
@@ -181,16 +181,16 @@ const GATE_ENDINGS: Record<string, EndingName> = {
     'gate:install': 'install',
 }
 
-export const brokenEnding = (rule: string): Ending =>
+export const brokenEnding = ({
+    rule,
+    how,
+}: Pick<Broken, 'rule'> & Partial<Broken>): Ending =>
     say(
-        `The change went against your rule "${rule}", so nothing was changed.`,
+        `The change went against your rule "${rule}", so nothing was changed.${how ? ` ${how}` : ''}`,
         'Change the rule, or say no to it.',
     )
 
 export function endingOf(red: readonly Proof[]): Ending {
-    const rule = red.find((proof) => proof.name === RULE_GATE)
-    const said = rule && brokenRule(rule)
-    if (said) return brokenEnding(said)
     const name = red.map((proof) => GATE_ENDINGS[proof.name]).find(Boolean)
     return ENDINGS[name ?? 'stuck']
 }

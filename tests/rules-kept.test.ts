@@ -11,7 +11,7 @@ import { setFocus, setFreedom, setRules } from '../src/core/registry.ts'
 import { attemptFix, processIntent } from '../src/fix/index.ts'
 import { ENDINGS } from '../src/fix/endings.ts'
 import { keptOf } from '../src/fix/judge.ts'
-import { namedBy, isPlainRule } from '../src/fix/rules.ts'
+import { namedBy } from '../src/fix/rules.ts'
 import { without } from '../src/fix/narrow.ts'
 import { type World, makeWorld } from './fixkit.ts'
 import { git } from './kit.ts'
@@ -107,8 +107,12 @@ async function updates(
 
 const online = (w: World): Record<string, string> => read(w.online(LIST))
 
-const says = (broken: { thing: number; rule: number }[]): Turn =>
-    (() => ({ broken })) as unknown as Turn
+type Said = { rule: number; moved: number; how?: string }
+
+const says = (broken: Said[]): Turn =>
+    (() => ({
+        broken: broken.map((one) => ({ how: '', ...one })),
+    })) as unknown as Turn
 
 const week = (usedPercent: number) => ({
     span: 'week' as const,
@@ -121,8 +125,8 @@ const MARKED = 'Never touch marked.'
 const WORDY =
     'Never touch what turns my recipes into pages. They are written for the version I have.'
 
-test('a rule that names a package keeps it out of the group, the rest goes, and no AI is asked', async () => {
-    const { w, id, engine } = await updates([MARKED])
+test('a rule that names a package keeps it out of the group, and the rest goes once read', async () => {
+    const { w, id, engine } = await updates([MARKED], [says([])])
     expect((await attemptFix(w.env, id)).status).toBe('merged')
     expect(online(w)).toEqual({
         express: '1.0.1',
@@ -133,7 +137,7 @@ test('a rule that names a package keeps it out of the group, the rest goes, and 
     expect(w.repo.git('log', '-1', '--format=%B', 'origin/main')).toContain(
         'update 2 building blocks',
     )
-    expect(engine.runs).toHaveLength(0)
+    expect(engine.runs).toHaveLength(1)
     expect(getChange(w.db, id)).toMatchObject({
         what: 'Update 2 building blocks',
         why: 'Newer versions of express, nanoid should not change how your app works.',
@@ -146,12 +150,12 @@ test('a rule that names a package keeps it out of the group, the rest goes, and 
 test('what a rule keeps is neither tried again nor given to the AI again', async () => {
     const { w, id, engine } = await updates(
         [WORDY],
-        [says([{ thing: 2, rule: 1 }])],
+        [says([{ rule: 1, moved: 2 }]), says([])],
     )
     await attemptFix(w.env, id)
     expect(online(w).marked).toBe('1.0.0')
     expect(online(w).express).toBe('1.0.1')
-    expect(engine.runs).toHaveLength(1)
+    expect(engine.runs).toHaveLength(2)
     expect(engine.runs[0]?.access).toBe('read')
     git(w.repo.path, 'checkout', '-q', 'main')
     git(w.repo.path, 'pull', '-q')
@@ -161,7 +165,7 @@ test('what a rule keeps is neither tried again nor given to the AI again', async
     await w.scanAll()
     expect(getFinding(w.db, id)?.state).toBe('open')
     expect((await attemptFix(w.env, id)).status).toBe('skipped')
-    expect(engine.runs).toHaveLength(1)
+    expect(engine.runs).toHaveLength(2)
 })
 
 test('an app with no rule costs no AI', async () => {
@@ -195,7 +199,7 @@ test('at the limit of the AI, the same change waits, and goes once there is room
 })
 
 test('an answer that cannot be used is a doubt: nothing is sent', async () => {
-    const { w, id } = await updates([WORDY], [says([{ thing: 9, rule: 1 }])])
+    const { w, id } = await updates([WORDY], [says([{ rule: 1, moved: 9 }])])
     const before = w.online(LIST)
     await attemptFix(w.env, id)
     expect(w.online(LIST)).toBe(before)
@@ -205,7 +209,7 @@ test('an answer that cannot be used is a doubt: nothing is sent', async () => {
 })
 
 test('a rule given while a change waits is kept when it is put online', async () => {
-    const { w, id } = await updates([], [], 'ask')
+    const { w, id } = await updates([], [says([])], 'ask')
     expect((await attemptFix(w.env, id)).status).toBe('proposed')
     setRules(w.db, w.ctx, w.app, [MARKED])
     setIntent(w.db, id, 'approve', { actor: 'user', now: w.clock.at })
@@ -220,7 +224,7 @@ test('a rule given while a change waits is kept when it is put online', async ()
 })
 
 test('why a change was turned down is kept by its next try, and by no other change', async () => {
-    const { w, id } = await updates([], [], 'ask')
+    const { w, id } = await updates([], [says([])], 'ask')
     expect((await attemptFix(w.env, id)).status).toBe('proposed')
     setIntent(w.db, id, 'reject', {
         actor: 'user',
@@ -271,9 +275,9 @@ test('a reason the AI reads as against all of it still brings it back, and it wa
         [],
         [
             says([
-                { thing: 1, rule: 1 },
-                { thing: 2, rule: 1 },
-                { thing: 3, rule: 1 },
+                { rule: 1, moved: 1 },
+                { rule: 1, moved: 2 },
+                { rule: 1, moved: 3 },
             ]),
         ],
         'ask',
@@ -289,7 +293,11 @@ test('a reason the AI reads as against all of it still brings it back, and it wa
 })
 
 test('a reason the AI reads as against one part leaves that part out', async () => {
-    const { w, id } = await updates([], [says([{ thing: 2, rule: 1 }])], 'ask')
+    const { w, id } = await updates(
+        [],
+        [says([{ rule: 1, moved: 2 }]), says([])],
+        'ask',
+    )
     await attemptFix(w.env, id)
     await refuse(w, id, WORDY)
     expect(await again(w, id)).toBe('proposed')
@@ -313,7 +321,10 @@ test('a rule of the app still waits for the AI after a no', async () => {
 test('what someone else added to a waiting change is read against the rules too', async () => {
     const { w, id, engine } = await updates(
         ['Keep the prices in euros.'],
-        [says([]), says([{ thing: 1, rule: 1 }])],
+        [
+            says([]),
+            says([{ rule: 1, moved: 0, how: 'It puts a price in dollars.' }]),
+        ],
         'ask',
     )
     await attemptFix(w.env, id)
@@ -328,21 +339,71 @@ test('what someone else added to a waiting change is read against the rules too'
     expect(engine.runs.at(-1)?.prompt).toContain('It costs 3 dollars')
     expect(getFinding(w.db, id)?.state).toBe('needs_you')
     expect(getChange(w.db, id).failure).toBe(
-        'The change went against your rule "Keep the prices in euros.", so nothing was changed.',
+        'The change went against your rule "Keep the prices in euros.", so nothing was changed. It puts a price in dollars.',
     )
     expect(online(w).express).toBe('1.0.0')
 })
 
-test('the code reads a rule alone only when every word of it is understood', () => {
+test('the code says a rule is broken only when it names what moved', () => {
     expect(namedBy('Never touch marked.', NAMES)).toEqual(['marked'])
     expect(namedBy("Don't update react or express", NAMES)).toEqual([])
     expect(namedBy('Never touch marked unless I say so', NAMES)).toEqual([])
     expect(namedBy('Never remove marked', NAMES)).toEqual([])
-    expect(isPlainRule('Never touch marked.', NAMES)).toBe(true)
-    expect(isPlainRule('Never touch src/legacy/')).toBe(true)
-    expect(isPlainRule('No new packages.')).toBe(true)
-    expect(isPlainRule('Keep the prices in euros.')).toBe(false)
-    expect(isPlainRule(`${MARKED} My recipes need it.`, NAMES)).toBe(false)
+})
+
+test('a package named loosely is kept, whatever the code made of the rule', async () => {
+    const { w, id, engine } = await updates(
+        ['Never touch marked.js'],
+        [says([{ rule: 1, moved: 2 }]), says([])],
+    )
+    expect((await attemptFix(w.env, id)).status).toBe('merged')
+    expect(online(w)).toMatchObject({ express: '1.0.1', marked: '1.0.0' })
+    expect(engine.runs[0]?.prompt).toContain('2. marked from 1.0.0 to 1.0.1')
+    expect(engine.runs[0]?.prompt).toContain('+marked==1.0.1')
+})
+
+test('a rule given while a change waits is read on it, once for the same content', async () => {
+    const { w, id, engine } = await updates([], [says([])], 'ask')
+    await attemptFix(w.env, id)
+    expect(engine.runs).toHaveLength(0)
+    setRules(w.db, w.ctx, w.app, ['Never touch the prices file'])
+    seedDb(w.db, { allowance: [week(80)] })
+    setIntent(w.db, id, 'approve', { actor: 'user', now: w.clock.at })
+    await processIntent(w.env, id)
+    expect(online(w).express).toBe('1.0.0')
+    expect(getChange(w.db, id).failure).toBe(ENDINGS.rulesUnread.failure)
+    seedDb(w.db, { allowance: [week(10)] })
+    setIntent(w.db, id, 'approve', { actor: 'user', now: w.clock.at })
+    await processIntent(w.env, id)
+    expect(online(w).express).toBe('1.0.1')
+    expect(engine.runs).toHaveLength(1)
+})
+
+test('a rule given while the work runs stops what it forbids', async () => {
+    const { w, id } = await updates(
+        ['Keep the prices in euros.'],
+        [
+            (() => {
+                setRules(w.db, w.ctx, w.app, [WORDY])
+                return { broken: [] }
+            }) as unknown as Turn,
+            says([{ rule: 1, moved: 0, how: 'It changes your recipes.' }]),
+        ],
+    )
+    await attemptFix(w.env, id)
+    expect(online(w).express).toBe('1.0.0')
+})
+
+test('a rule nothing of the update can be made without keeps all of it, and asks nothing', async () => {
+    const { w, id, engine } = await updates(
+        ['Leave everything alone until June.'],
+        [says([{ rule: 1, moved: 0 }])],
+    )
+    expect((await attemptFix(w.env, id)).status).toBe('parked')
+    expect(getFinding(w.db, id)?.state).toBe('open')
+    expect(online(w).express).toBe('1.0.0')
+    expect((await attemptFix(w.env, id)).status).toBe('skipped')
+    expect(engine.runs).toHaveLength(1)
 })
 
 const left = (...commands: string[][]) =>
@@ -369,7 +430,7 @@ test('a package is taken out of every shape of command', () => {
 })
 
 test('a group with a kept part, added to by someone, is still checked and asked again', async () => {
-    const { w, id } = await updates([MARKED], [], 'ask')
+    const { w, id } = await updates([MARKED], [says([])], 'ask')
     await attemptFix(w.env, id)
     const { branch } = getFinding(w.db, id) as { branch: string }
     const dir = w.kept()

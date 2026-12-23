@@ -15,13 +15,8 @@ import type { FindingState, Outcome, Policy } from '../core/types.ts'
 import type { Proof } from '../core/attempts.ts'
 import { type AttemptResult, note } from './attempt.ts'
 import { ENDINGS } from './endings.ts'
-import {
-    Unjudged,
-    itemsOf,
-    judgeUpdates,
-    standingRules,
-    stoppedByRules,
-} from './judge.ts'
+import { Unjudged, leaveOut, readPull, stoppedByRules } from './judge.ts'
+import { ruleProof } from './rules.ts'
 import type { FixEnv } from './env.ts'
 import { gh, mergePullRequest } from './publish.ts'
 import { type Stuck, stuckMerge } from './stuck.ts'
@@ -210,13 +205,24 @@ export async function runMergePr(
                 reason: failedWords(a) || a?.reason || 'it is no longer safe',
             })
         if (!app.remote) throw new Error('the app has no GitHub remote')
-        if (a.action === 'merge') {
-            const { held } = await judgeUpdates(env, app, finding)
-            if (held[0])
-                return conclude('parked', 'open', {
-                    reason: `the owner's rule "${held[0].rule}" is broken`,
-                })
+        const broken = async (): Promise<AttemptResult | null> => {
+            const read = await readPull(env, app, finding, a)
+            const [first] = read.broken
+            if (first) leaveOut(db, app, finding, read.broken, [])
+            proofs = [
+                ...gateProofs(a),
+                ...(first ? [ruleProof(first)]
+                : read.proof ? [read.proof]
+                : []),
+            ]
+            return first ?
+                    conclude('parked', 'open', {
+                        reason: proofs.at(-1)!.detail,
+                    })
+                :   null
         }
+        const stopped = a.action === 'merge' ? await broken() : null
+        if (stopped) return stopped
         const reasons = [
             ...holdReasons(finding, policy, true),
             ...(isDoubted(db, finding.id) ? [DOUBTED] : []),
@@ -252,11 +258,8 @@ export async function runMergePr(
                 patch: { ...link, mergedAlone: true, watch: 'none' },
             })
         }
-        const { held } = await judgeUpdates(env, app, finding)
-        if (held[0])
-            return conclude('parked', 'open', {
-                reason: `the owner's rule "${held[0].rule}" is broken`,
-            })
+        const late = await broken()
+        if (late) return late
         const merged = await mergePullRequest(env, a.pull.url, sha)
         if ('error' in merged)
             return conclude('proposed', 'proposed', {
@@ -373,16 +376,9 @@ export async function approveBotPr(
         note(env, finding, 'closed', { reason: auditLine(a, 'closed') })
         return { ok: true, sha: null }
     }
-    const stuck = await stoppedByRules(async () => {
-        const { held } = await judgeUpdates(
-            env,
-            app,
-            finding,
-            itemsOf(finding),
-            standingRules(env.db, app),
-        )
-        return { held: held[0] ?? null }
-    })
+    const stuck = await stoppedByRules(env, app, finding, [], () =>
+        readPull(env, app, finding, a),
+    )
     if (stuck) return { ok: false, reason: stuck.reason, stuck }
     const merged = await mergePullRequest(env, a.pull.url, a.pull.sha)
     if ('error' in merged)

@@ -12,6 +12,8 @@ import {
     processQueue,
 } from '../src/fix/index.ts'
 import { type GhWorld, ghCtx } from './gh-kit.ts'
+import { type Turn, scriptedEngine } from './scripted-engine.ts'
+import { STUB_STATUS } from './stub-engine.ts'
 import {
     type GhCall,
     type World,
@@ -209,6 +211,25 @@ test('a robot pull request that moves what a rule keeps is not merged, nor taken
     expect(getFinding(w.db, id)?.state).toBe('open')
     expect((await attemptFix(w.env, id)).status).toBe('skipped')
     expect(hub.merged).toEqual([])
+})
+
+test('a robot pull request is read against a rule in loose words, and waits when it cannot be', async () => {
+    const { w, hub, ids } = await setup([PATCH])
+    const id = ids[1] as string
+    setRules(w.db, w.ctx, w.app, ['Leave the shop library alone'])
+    const engine = scriptedEngine((() => ({
+        broken: [{ rule: 1, moved: 1, how: 'It moves shop.' }],
+    })) as unknown as Turn)
+    engine.status = async () => ({ ...STUB_STATUS, signedIn: false })
+    w.env.engine = engine
+    expect((await attemptFix(w.env, id)).status).toBe('skipped')
+    w.env.engine = { ...engine, status: async () => STUB_STATUS }
+    w.clock.at = new Date(w.clock.at.getTime() + 10 * 60_000)
+    await attemptFix(w.env, id)
+    expect(engine.runs[0]?.prompt).toContain('1. shop from 1.0.0 to 1.0.1')
+    expect(hub.merged).toEqual([])
+    expect((await attemptFix(w.env, id)).status).toBe('skipped')
+    expect(engine.runs).toHaveLength(1)
 })
 
 test('in propose mode the pull request stays proposed, and approve merges the judged commit', async () => {

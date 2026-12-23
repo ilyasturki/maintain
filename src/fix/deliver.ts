@@ -21,14 +21,17 @@ import { ENDINGS, type Ending } from './endings.ts'
 import type { FixEnv } from './env.ts'
 import { carry, commitTree } from './folder.ts'
 import { gitOut, readOwner } from './git.ts'
+import { readChange, stoppedByRules } from './judge.ts'
 import { checkedOutAt } from './publish.ts'
+import type { Diff } from './gates.ts'
 import { reprove } from './reprove.ts'
+import type { Stuck } from './stuck.ts'
 
 export type Place = 'sent' | 'saved'
 
 export type Delivered =
     | { ok: true; sha: string; place: Place }
-    | { ok: false; reason: string; ending: Ending }
+    | { ok: false; reason: string; ending: Ending; stuck?: Stuck }
 
 type Pushed = { ok: true; place: Place } | { ok: false; error: string }
 
@@ -171,6 +174,28 @@ export async function deliver(
                     ok: false,
                     reason: `${baseRef} moved and the checks fail on the new commit: ${again.reason}`,
                     ending: ENDINGS.movedBreaks,
+                }
+            const stuck = await stoppedByRules(
+                env,
+                app,
+                finding,
+                attempt.proofs,
+                () =>
+                    readChange(
+                        env,
+                        app,
+                        finding,
+                        dir,
+                        base,
+                        again.diff as Diff,
+                    ),
+            )
+            if (stuck)
+                return {
+                    ok: false,
+                    reason: stuck.reason,
+                    ending: ENDINGS.rulesUnread,
+                    stuck,
                 }
         }
         const sha = await gitOut(env, dir, ['rev-parse', branch])

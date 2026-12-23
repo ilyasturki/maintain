@@ -1,4 +1,4 @@
-import { isKept, needsJudge } from './judge.ts'
+import { isKept, needsReading } from './judge.ts'
 import { aiStop, shareBackAt } from '../core/allowance.ts'
 import { waitsForChecks } from '../core/checks.ts'
 import type { Db } from '../core/db.ts'
@@ -245,7 +245,7 @@ export function nextStep(
     }
     if (isKept(db, app, finding))
         return never('a rule of the owner keeps it as it is')
-    const readsRules = needsJudge(db, app, finding)
+    const readsRules = needsReading(db, app, finding)
     const paused = isPaused(db, app.id)
     if (paused) return waits('paused', paused)
     if (!force && waitsForChecks(db, finding))
