@@ -970,6 +970,14 @@ test('the proof of a change says first what matters to its user', () => {
             'Nothing you can see has changed.',
         ),
     ).toBeNull()
+    const clean = proof('gate:detector-clean', 'no longer reported')
+    expect(proofOf([clean, opens], null)).toBe(
+        'The problem is gone and the app opens.',
+    )
+    expect(proofOf([clean, opens], null, true)).toBe('The app opens.')
+    expect(checksOf([clean], true)).toEqual([
+        { name: 'The update is in place', result: 'yes' },
+    ])
 })
 
 test('a folder without history and an address that answers nothing are said when chosen', async () => {

@@ -242,13 +242,18 @@ const lookedAgain = (proof: Proof): boolean =>
     proof.name !== 'gate:detector-clean'
     || !/has no detector|reads the remote runs/.test(proof.detail)
 
-export function checksOf(proofs: Proof[]): Technical['checks'] {
+export function checksOf(
+    proofs: Proof[],
+    plainUpdate = false,
+): Technical['checks'] {
     const checks = new Map<string, Technical['checks'][number]['result']>()
     for (const proof of proofs) {
         const ran = proof.level !== 'not-run' && lookedAgain(proof)
         const name =
             isStillRed([proof]) ?
                 "The app's own checks fail no more than before"
+            : plainUpdate && proof.name === 'gate:detector-clean' ?
+                'The update is in place'
             :   (CHECK[proof.name]
                 ?? (ran && !proof.ok ? STOPPED_BY[proof.name] : undefined))
         if (!name) continue
@@ -274,6 +279,7 @@ export const ASK_CHECKS =
 export function proofOf(
     proofs: Proof[],
     pictures: string | null,
+    plainUpdate = false,
 ): string | null {
     const passed = new Map(
         proofs
@@ -304,8 +310,9 @@ export function proofOf(
         : null
     const gone =
         passed.has('gate:bug') ? 'the bug no longer happens'
-        : passed.has('gate:detector-clean') ? 'the problem is gone'
-        : null
+        : passed.has('gate:detector-clean') && !plainUpdate ?
+            'the problem is gone'
+        :   null
     const told = [gone, app]
         .filter((part) => part !== null)
         .join(app?.includes(' and ') ? ', ' : ' and ')

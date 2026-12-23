@@ -376,6 +376,9 @@ export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
     const whys = whysOf(db, id)
     const moving = !['planned', 'failed', 'tried'].includes(summary.state)
     const seen = seenOf(env.home, change.beforePicture, change.afterPicture)
+    const isPlainUpdate = ['outdated', 'flake-input-stale'].includes(
+        finding.kind,
+    )
     const proven = ['merged', 'proposed'].includes(last?.outcome ?? '')
     return {
         ...summary,
@@ -386,7 +389,10 @@ export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
         step: moving ? change.step : null,
         stepStartedAt: moving ? change.stepStartedAt : null,
         stopping: summary.state === 'working' && isStopping(db, id),
-        proof: proven && last ? proofOf(last.proofs, seen.told) : null,
+        proof:
+            proven && last ?
+                proofOf(last.proofs, seen.told, isPlainUpdate)
+            :   null,
         kept: keptOf(last?.proofs ?? [])
             .filter(
                 ({ rule }) =>
@@ -436,7 +442,7 @@ export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
             link: finding.prUrl,
             commit: finding.mergedSha,
             files: last?.diff?.files ?? [],
-            checks: checksOf(last?.proofs ?? []),
+            checks: checksOf(last?.proofs ?? [], isPlainUpdate),
             leftOut:
                 last?.proofs.find((proof) => proof.name === 'left-out')?.detail
                 ?? null,
