@@ -403,7 +403,7 @@ The steps, each one an audit event, each gate a row of the attempt's proofs:
     1. `gate:paths`: the diff stays inside the paths allowed for the finding. A recipe fix may touch what the recipe lists. An agent fix may touch the manifests, lockfiles and source files of a deps or security finding, the workflow files and source of a CI finding, `README*` and `docs/` for a missing README. Nobody may touch `.git`, `.maintain.toml`, a secret file name or a path outside the repository, and a workflow file is only allowed for a CI finding;
     2. `gate:size`: the diff stays under `maxChangedLines` and `maxFiles`, lockfiles not counted;
     3. `gate:tests-kept`: no test file deleted, no test newly skipped;
-    4. `gate:no-secret`: no secret pattern in the added lines;
+    4. `gate:no-secret`: no known shape of a key in the added lines, and no value written for something named password, secret, token or key (in tests, examples and docs, only a long one counts). It needs no other program; `gitleaks` looks through the whole app, and the app's page says when it is missing;
     5. `gate:older`: no package goes back to an older version than the one online. Only an undo may lower one;
     6. `gate:test-integrity`, only when an agent wrote any part of the diff: it counts `expect(`, `assert` and `t.Error`/`t.Fatal` per test file before and after. A modified test file or snapshot is flagged amber ("the agent changed 2 test files"); a deleted test file, fewer assertions or a changed snapshot is red, unless the finding is a red CI run naming that file, which stays amber;
     7. `gate:proof`: the proof passes, with at least as many passing tests as the baseline, and `gate:start`: an app that opened before the change still opens;

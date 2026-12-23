@@ -119,13 +119,24 @@ export function whyOf(
 export const NO_SCANNER =
     'Known security holes are not looked for: that takes osv-scanner, a free program to install on this computer.'
 
+export const NO_SECRET_SCANNER =
+    'Passwords and keys left in the app are looked for only in what a change adds: looking through the whole app takes gitleaks, a free program to install on this computer.'
+
+const lacks = (db: Db, appId: string, detector: string, error: RegExp) =>
+    error.test(
+        db
+            .query<{ error: string | null }, [string, string]>(
+                `SELECT error FROM runs WHERE app_id = ? AND detector = ?
+                 ORDER BY id DESC LIMIT 1`,
+            )
+            .get(appId, detector)?.error ?? '',
+    )
+
 export const noScanner = (db: Db, appId: string): boolean =>
-    db
-        .query<{ error: string | null }, [string]>(
-            `SELECT error FROM runs WHERE app_id = ? AND detector = 'security/vuln'
-             ORDER BY id DESC LIMIT 1`,
-        )
-        .get(appId)?.error === 'osv-scanner is not installed'
+    lacks(db, appId, 'security/vuln', /^osv-scanner is not installed$/)
+
+export const noSecretScanner = (db: Db, appId: string): boolean =>
+    lacks(db, appId, 'security/secret', /^gitleaks could not run/)
 
 const OUTCOME: Record<Outcome, string | null> = {
     failed_gate: 'It did not work, so nothing was changed.',

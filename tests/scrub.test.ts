@@ -119,7 +119,7 @@ test('a key codex prints on the way out is removed before it is cut', async () =
 test('a change that writes a given key into the app is refused', () => {
     claudeEngine(realCtx(), { secrets: { apiKey: KEY } })
     const proof = gateSecrets({
-        addedLines: [`const k = '${KEY}'`],
+        addedLines: [{ path: 'a.ts', text: `const k = '${KEY}'` }],
     } as Parameters<typeof gateSecrets>[0])
     expect(proof.ok).toBe(false)
 })

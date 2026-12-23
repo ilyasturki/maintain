@@ -28,6 +28,7 @@ import { acquireLock } from '../src/fix/lock.ts'
 import { daemonLockPath } from '../src/daemon/lock.ts'
 import { listApps, requireApp } from '../src/core/registry.ts'
 import type { Focus, Freedom } from '../src/core/types.ts'
+import { notInstalled } from '../src/detectors/security/common.ts'
 import { holdDaemon, makeHome, makeRepo } from './kit.ts'
 import { type SeedFinding, type SeedSpec, seedDb } from './seed.ts'
 import { stubEngine } from './stub-engine.ts'
@@ -762,7 +763,16 @@ test('a missing scanner is one quiet line on the app, never its status nor a ste
     expect(project.notes).toContain(
         'Known security holes are not looked for: that takes osv-scanner, a free program to install on this computer.',
     )
+    expect(project.notes.join()).not.toContain('gitleaks')
     expect(`${project.line} ${project.says}`).not.toContain('osv-scanner')
+    s.db
+        .query(
+            "INSERT INTO runs (app_id, watcher, detector, started_at, ok, error) VALUES (?, 'security', 'security/secret', ?, 0, ?)",
+        )
+        .run(id, NOW.toISOString(), notInstalled('gitleaks'))
+    expect((await s.get<Project>(`/projects/${id}`)).notes.join()).toContain(
+        'takes gitleaks, a free program to install',
+    )
     const card = (await s.get<Home>('/home')).apps.find((a) => a.id === id)
     expect(card).toMatchObject({ state: 'resting', quiet: true })
 })

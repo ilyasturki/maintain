@@ -20,7 +20,7 @@ docker run -d --name maintain --restart unless-stopped -p 127.0.0.1:4680:4680 -v
 docker logs maintain    # the link is in there
 ```
 
-The container starts again with the machine and after a failure. Outside it, you need `git`, and `bubblewrap` to change anything. Pictures of your apps need Chromium or Google Chrome. `gh`, `gitleaks` and `osv-scanner` add GitHub, the password check and known security holes.
+The container starts again with the machine and after a failure. Outside it, you need `git`, and `bubblewrap` to change anything. Pictures of your apps, and seeing a page before and after a change, need Chromium or Google Chrome: without one, a change to an app whose own checks pass can still go online alone, and its page says that the app's page was not seen. `gh` adds GitHub, `gitleaks` the search for passwords already in an app, and `osv-scanner` known security holes. When one of the last two is missing, the app's page says so.
 
 On the page, choose an app: one of your GitHub repositories, the address of any git repository, or a folder of this computer. An address is copied under the tool's own data directory, and the work happens on that copy. A folder stays where it is, and nothing in it changes by itself: once a change is online, a button on the app's page brings it there, only when nothing in the folder would be lost. Otherwise the page says why, with the words to give to the AI you build with. The app's web address is guessed from the repository and can be corrected.
 
@@ -62,7 +62,7 @@ No freedom skips a proof. A bug the agent found goes alone only when a check sho
 
 ## How a change is proven, and undone
 
-A change is made in the tool's own copy. The app's own checks run before and after it, the result is scanned for passwords, and it must bring no new problem. When the app's checks passed before the change and fail after it, the change is thrown away. An app with no checks of its own is installed, started and opened instead, and its changes wait for you unless you chose **Everything**.
+A change is made in the tool's own copy. The app's own checks run before and after it, what it adds is scanned for passwords and keys, and it must bring no new problem. When the app's checks passed before the change and fail after it, the change is thrown away. An app with no checks of its own is installed, started and opened instead, and its changes wait for you unless you chose **Everything**.
 
 The page of an app is also opened in a browser before and after the change, checks or not. When it is now blank, lost most of its text, shows an error in place of what was there, or fails in a way it did not before, the change waits for you whatever the freedom, and its page says what was seen beside the two pictures. A page that says something else, because you asked for it, passes.
 

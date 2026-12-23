@@ -36,6 +36,44 @@ export function findSecret(text: string): string | null {
     return HARD_CODED.test(text) ? 'a hard-coded credential' : null
 }
 
+const NAMED =
+    /(?<![A-Za-z0-9])([\w$.-]*?(?:(pass(?:word|wd|phrase|code)?|pwd|secret)|token|key))(?:[_-]?(?:value|default|\d+))?["'`\]]*\s*(?::\s*[\w<>| ]+?\s*=|:=|=>|\?\?|\|\||[:=])\s*/gi
+const QUOTED = /^(["'`])((?:\\.|(?!\1).)*)\1/
+const PLAIN_FILE = /\.(?:ya?ml|ini|conf|cfg|properties|env)$|(?:^|\/)\.env/i
+const PLAIN = /^([^\s"'`#]+)\s*(?:#.*)?$/
+const NOT_WRITTEN =
+    /\s|\$\{|\$\(|\{\{|^\$|^<.*>$|^(?:https?:|[./#@~])|^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$|^([^A-Za-z0-9]|x)+$|^(.)\2+$|change[-_]?me|placeholder|example|\byour[-_]/i
+const A_NAME = /pass(?:word|wd|phrase|code)|secret|token|key/i
+
+function looksWritten(value: string, assigned: boolean, pass: boolean) {
+    if (NOT_WRITTEN.test(value)) return false
+    const mixed = /\d/.test(value) && /[a-z]/i.test(value)
+    if (!pass)
+        return (
+            value.length >= 16 && mixed && !/^[a-z]+(?:[-_.:]\w+)+$/.test(value)
+        )
+    if (value.length < 6) return false
+    if (/\d/.test(value) || /[^\w.-]/.test(value)) return true
+    return assigned && !A_NAME.test(value)
+}
+
+export function writtenSecret(line: string, path = ''): string | null {
+    if (/^\s*(?:export\s+)?(?:declare\s+)?type\s/.test(line)) return null
+    for (const match of line.matchAll(NAMED)) {
+        const rest = line.slice(match.index + match[0].length)
+        const value =
+            QUOTED.exec(rest)?.[2]
+            ?? (PLAIN_FILE.test(path) ? PLAIN.exec(rest)?.[1] : undefined)
+        const pass = match[2] !== undefined
+        const assigned = !/:\s*$/.test(match[0])
+        if (value !== undefined && looksWritten(value, assigned, pass))
+            return pass ?
+                    'a password written in the code'
+                :   'a key written in the code'
+    }
+    return null
+}
+
 export function redact(text: string): string {
     let out = text.replace(PRIVATE_KEY_BLOCK, REDACTED)
     for (const { pattern } of SECRET_SHAPES)

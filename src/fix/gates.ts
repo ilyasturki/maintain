@@ -3,7 +3,8 @@ import { closedNames } from '../detectors/security/vuln.ts'
 import { isRepoPath } from '../core/inside.ts'
 import type { Json } from '../core/types.ts'
 import { scrub } from '../core/scrub.ts'
-import { findSecret, isSecretFile } from '../core/secrets.ts'
+import { findSecret, isSecretFile, writtenSecret } from '../core/secrets.ts'
+import { isTestPath } from '../detectors/security/secret-rules.ts'
 import type { DiffSummary, Proof } from '../core/attempts.ts'
 import type { Ctx } from '../core/ctx.ts'
 import type { Detector, Known } from '../core/detector.ts'
@@ -27,16 +28,22 @@ export type Diff = {
     tree: string
     summary: DiffSummary
     changes: Change[]
-    addedLines: string[]
+    addedLines: Added[]
 }
 
-function addedLinesOf(patch: string): string[] {
-    const added: string[] = []
+export type Added = { path: string; text: string }
+
+function addedLinesOf(patch: string): Added[] {
+    const added: Added[] = []
     let header = false
+    let path = ''
     for (const line of patch.split('\n')) {
         if (line.startsWith('diff --git ')) header = true
         else if (line.startsWith('@@')) header = false
-        else if (!header && line.startsWith('+')) added.push(line.slice(1))
+        else if (header && line.startsWith('+++ '))
+            path = line.slice(4).replace(/^"?b\/|["\t]+$/g, '')
+        else if (!header && line.startsWith('+'))
+            added.push({ path, text: line.slice(1) })
     }
     return added
 }
@@ -152,13 +159,13 @@ export function gateTests(diff: Diff): Proof {
     const deleted = diff.changes
         .filter((c) => c.status === 'D' && isTestFile(c.path))
         .map((c) => c.path)
-    const skipped = diff.addedLines.filter((line) => SKIP.test(line))
+    const skipped = diff.addedLines.filter(({ text }) => SKIP.test(text))
     const problems = [
         ...(deleted.length ?
             [`deleted test files: ${deleted.join(', ')}`]
         :   []),
         ...(skipped.length ?
-            [`newly skipped or focused tests: ${skipped[0]?.trim()}`]
+            [`newly skipped or focused tests: ${skipped[0]?.text.trim()}`]
         :   []),
     ]
     return proof(
@@ -306,10 +313,11 @@ export async function gateTestIntegrity(
 }
 
 export function gateSecrets(diff: Diff): Proof {
-    for (const line of diff.addedLines) {
+    for (const { path, text } of diff.addedLines) {
         const label =
-            scrub(line) === line ?
-                findSecret(line)
+            scrub(text) === text ?
+                (findSecret(text)
+                ?? (isTestPath(path) ? null : writtenSecret(text, path)))
             :   'a key that was given to the program'
         if (label)
             return proof(

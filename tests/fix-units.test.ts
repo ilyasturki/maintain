@@ -381,7 +381,7 @@ const diffOf = (paths: string[], lines: string[] = [], status = 'M'): Diff => ({
         total: { added: paths.length, removed: 0 },
     },
     changes: paths.map((path) => ({ path, status })),
-    addedLines: lines,
+    addedLines: lines.map((text) => ({ path: paths[0] ?? '', text })),
 })
 
 const finding = (over: Partial<Finding> = {}): Finding =>
@@ -526,6 +526,55 @@ test('the secret gate matches common secret shapes in added lines only', () => {
     expect(
         gateSecrets(diffOf(['a'], ['api_key = "' + 'x'.repeat(20) + '"'])).ok,
     ).toBe(false)
+})
+
+const at = (name: string, value: string, sign = ' = '): string =>
+    `${name}${sign}'${value}'`
+
+test('a password or a key written in the code is caught whatever its name and shape', () => {
+    const held = (line: string, path = 'src/db.ts') =>
+        !gateSecrets(diffOf([path], [line])).ok
+    const word = ['Tr0ub4dor', 'hunter2', 'xyz'].join('-')
+    for (const line of [
+        at('const dbPassword', word),
+        at('DB_PASSWORD', word),
+        at('  password', word, ': ') + ',',
+        at('"smtp_pass"', word, ': '),
+        at('const password: string', word),
+        at('config.secret', 'letmein'),
+        at('process.env.ADMIN_PASSWORD', word, ' ?? '),
+        at('const mapsKey', 'q8Zr71mKx0Lw93TbVn2'),
+        at('authToken', 'q8Zr71mKx0Lw93TbVn2', ': '),
+    ])
+        expect([line, held(line)]).toEqual([line, true])
+    expect(held(`  POSTGRES_PASSWORD: ${word}`, 'compose.yml')).toBe(true)
+
+    for (const line of [
+        'const password = form.get("password")',
+        'const password = process.env.DB_PASSWORD',
+        at('password', 'Your password', ': '),
+        at('password', 'Passwort', ': '),
+        at('  resetPassword', '/reset/2', ': '),
+        at('const passwordField', 'login-password-1'),
+        at('const secretName', 'STRIPE_KEY_2'),
+        at('type Token', 'number'),
+        at('key', 'maintain-theme-2026-v2', ': '),
+        at('const STORAGE_KEY', 'shop.cart.items.v2'),
+        at('const password', ''),
+        '<input type="password" name="password" placeholder="8 characters">',
+        '<li key="opening-hours-2026-winter">',
+        'if (password === "") return',
+        'monkey: "banana split 2026 deluxe"',
+        at('password', 'changeme-123', ': '),
+    ])
+        expect([line, held(line)]).toEqual([line, false])
+    expect(held('  POSTGRES_PASSWORD: ${DB_PASSWORD}', 'compose.yml')).toBe(
+        false,
+    )
+    expect(held('  id-token: write', '.github/workflows/a.yml')).toBe(false)
+    expect(held(at('password', 's3cr3t-1', ': '), 'tests/login.test.ts')).toBe(
+        false,
+    )
 })
 
 test('autoMerge entries match by detector, detector and class, or watcher and class', () => {

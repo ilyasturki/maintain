@@ -55,6 +55,8 @@ import {
     ASK_CHECKS,
     NO_SCANNER,
     noScanner,
+    NO_SECRET_SCANNER,
+    noSecretScanner,
     purposeWords,
     whatOf,
 } from './sentences.ts'
@@ -531,6 +533,7 @@ async function notesOf(
         ...(waiting ? [OWN_WAITING] : []),
         ...(recent && state.note ? [NOTED[state.note]] : []),
         ...(noScanner(env.db, app.id) ? [NO_SCANNER] : []),
+        ...(noSecretScanner(env.db, app.id) ? [NO_SECRET_SCANNER] : []),
     ]
 }
 
