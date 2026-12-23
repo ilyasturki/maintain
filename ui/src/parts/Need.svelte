@@ -54,13 +54,7 @@
             {stop(need.question?.text ?? need.what)}
         {:else if need.type === 'ready'}
             {stop(need.what)}
-            {need.failure ? stop(need.failure.sentence)
-            : everywhere > 1 && named ?
-                need.checked ?
-                    'Checked on each, ready for your yes.'
-                :   'Ready for your yes.'
-            : need.checked ? 'Checked, ready for your yes.'
-            : 'Ready for your yes.'}
+            {need.failure ? stop(need.failure.sentence) : 'Ready for your yes.'}
         {:else if need.type === 'idea'}
             {stop(need.what)}
             {need.noticed ?

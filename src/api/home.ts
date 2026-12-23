@@ -18,7 +18,6 @@ import type { Next } from '../fix/eligibility.ts'
 import { nextCandidates } from '../fix/queue.ts'
 import {
     costShareOf,
-    isChecked,
     failureFor,
     isIdea,
     shownState,
@@ -186,7 +185,6 @@ function askedOf(env: QueryEnv, outlook: Outlook): Asked[] {
                     question: type === 'question' ? toQuestion(question) : null,
                     failure,
                     noticed: isNoticed(finding),
-                    checked: type === 'ready' && isChecked(env.db, finding.id),
                     costShare: costShareOf(env.db, finding.id),
                     same: [],
                     extra:
@@ -216,7 +214,6 @@ const needOf = (
         :   []
     return {
         ...need,
-        checked: need.checked && others.every(({ checked }) => checked),
         same: others.map(({ projectId, changeId }) => ({
             projectId,
             changeId,
@@ -335,13 +332,16 @@ function nextOf(
         return {
             at: held.until,
             projectId: app.id,
-            sentence: `Try to reach ${app.name} again`,
+            sentence: `It tries to reach ${app.name} again`,
         }
     const queue = queueOf(env, outlook, app)
     const named = (change: Queued, at: string | null): NextItem => ({
         at,
         projectId: app.id,
-        sentence: `Next for ${app.name}: ${change.what}`,
+        sentence:
+            at ?
+                `It goes on with ${app.name}`
+            :   `Next for ${app.name}: ${change.what}`,
     })
     const first = runs(queue)
     if (first) return named(first, null)
@@ -350,7 +350,7 @@ function nextOf(
         return {
             at: hold.until,
             projectId: app.id,
-            sentence: `${app.name} used its part of the week, ${goesOn(env, hold.until)}`,
+            sentence: `It goes on with ${app.name}`,
         }
     const waiting = queue.find(({ next }) => next === hold)
     if (waiting && hold?.until) return named(waiting, hold.until)
@@ -359,7 +359,7 @@ function nextOf(
             {
                 at,
                 projectId: app.id,
-                sentence: `Look over ${app.name} again`,
+                sentence: `It looks for problems in ${app.name}`,
             }
         :   null
 }
@@ -465,9 +465,10 @@ function saysOf(
     const trouble = notStarted(env, app) ?? broken(env, app)
     if (trouble) return ended(trouble)
     const line = restingLine(env, outlook, app)
-    return look && RUNS_DRY.has(line) ?
-            `Resting. It looks for problems again ${whenIn(env).at(look, time)}.`
-        :   ended(line)
+    if (!look || !RUNS_DRY.has(line)) return ended(line)
+    return Date.parse(look) - time < MINUTE ?
+            'Resting, about to look for problems again.'
+        :   `Resting. It looks for problems again ${whenIn(env).at(look, time)}.`
 }
 
 function lostLine(env: QueryEnv, outlook: Outlook, app: App): string | null {
@@ -763,9 +764,6 @@ function statusOf(
                         dailyWords(env, outlook, stop.daily)
                     :   null,
                 next,
-                nextApp:
-                    apps.find((app) => app.id === next?.projectId)?.name
-                    ?? null,
                 ai: outlook.ai,
                 engine: outlook.engine,
                 spare: outlook.spare,

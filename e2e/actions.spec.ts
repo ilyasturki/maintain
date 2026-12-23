@@ -244,7 +244,9 @@ test('the web address of an app is corrected or removed', async ({
     await field.fill('')
     await field.press('Enter')
     await expect(
-        page.getByRole('button', { name: 'Its settings Add its web address' }),
+        page.getByRole('button', {
+            name: 'Its settings Web address not given',
+        }),
     ).toBeVisible()
     expect(await url()).toBeNull()
 })
@@ -832,7 +834,7 @@ test('the chosen job stands out, and a panel covers the page without moving it',
     ).toBe('auto')
 })
 
-test('a window at rest says nothing more than its name', async ({
+test('a window at rest says so, since dim alone reads as broken', async ({
     page,
     start,
 }) => {
@@ -841,6 +843,6 @@ test('a window at rest says nothing more than its name', async ({
     )
     await page.goto(served.url)
     await expect(page.locator('[data-app=lunchbox] .cap')).toHaveText(
-        'Lunchbox',
+        /^\s*Lunchbox\s+Resting\s*$/,
     )
 })

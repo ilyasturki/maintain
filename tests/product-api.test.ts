@@ -24,6 +24,7 @@ import type { Detector } from '../src/core/detector.ts'
 import { type RawFinding, getFinding } from '../src/core/finding.ts'
 import { getMeta } from '../src/core/meta.ts'
 import { acquireLock } from '../src/fix/lock.ts'
+import { daemonLockPath } from '../src/daemon/lock.ts'
 import { listApps, requireApp } from '../src/core/registry.ts'
 import type { Focus, Freedom } from '../src/core/types.ts'
 import { holdDaemon, makeHome, makeRepo } from './kit.ts'
@@ -1083,4 +1084,15 @@ test('what a change used is told in dollars only with a key', async () => {
             { purpose: 'Repairing', told: false },
         ])
     }
+})
+
+test('an app about to be looked over again says so', async () => {
+    const s = setup([])
+    const lock = acquireLock(daemonLockPath(s.state), NOW)
+    cleanups.push(() => lock?.release())
+    s.db.run(
+        "INSERT INTO runs (app_id, watcher, detector, started_at, finished_at, ok, found) VALUES ('lunchbox', 'deps', 'deps/seed', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 1, 0)",
+    )
+    const { says } = await s.get<Project>('/projects/lunchbox')
+    expect(says).toBe('Resting, about to look for problems again.')
 })

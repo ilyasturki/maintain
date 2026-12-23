@@ -292,10 +292,6 @@ for (const [name, text, ok] of [
         expect((await changeOf(api(w), id)).why).toBe(
             'The checks of your app already failed without it, and nothing more fails with it.',
         )
-        const need = (await homeOf(api(w))).needsYou.find(
-            (one) => one.changeId === id,
-        )
-        expect(need?.checked).toBe(false)
     })
 
 const release = (w: World, version: string): void =>

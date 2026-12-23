@@ -1,5 +1,5 @@
 import { type AgentRunRow, agentRunsOf } from '../agent/record.ts'
-import { type Proof, listAttempts } from '../core/attempts.ts'
+import { listAttempts } from '../core/attempts.ts'
 import {
     type ChangeRow,
     type QuestionRow,
@@ -19,7 +19,6 @@ import { type RunEvent, runEventsOf } from '../core/live.ts'
 import { requireApp } from '../core/registry.ts'
 import type { ChangeState, Json } from '../core/types.ts'
 import { ENDINGS } from '../fix/endings.ts'
-import { isStillRed } from '../fix/verdict.ts'
 import type { WaitFor } from '../fix/eligibility.ts'
 import { isLocked } from '../fix/lock.ts'
 import { nextCandidates } from '../fix/queue.ts'
@@ -231,12 +230,6 @@ export function summaryOf(
         next: nextFor(env, outlook, finding, change, state),
     }
 }
-
-const isProven = (proofs: Proof[]): boolean =>
-    !isStillRed(proofs) && proofOf(proofs, false) !== null
-
-export const isChecked = (db: Db, id: string): boolean =>
-    isProven(listAttempts(db, id).at(-1)?.proofs ?? [])
 
 const sum = (values: (number | null)[]): number | null => {
     const known = values.filter((value) => value !== null)

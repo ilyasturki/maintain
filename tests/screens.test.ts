@@ -42,7 +42,6 @@ test('the headline never says running when it is not', () => {
                 reason: null,
                 sentence: 'Running, nothing to do right now',
                 next: null,
-                nextApp: null,
                 until: null,
                 held: null,
                 engine: 'Claude',
@@ -136,11 +135,10 @@ test('the headline never says running when it is not', () => {
             next: {
                 at: from(1),
                 projectId: 'shop',
-                sentence: 'Look over Shop',
+                sentence: 'It looks for problems in Shop',
             },
-            nextApp: 'Shop',
         }).line,
-    ).toMatch(/^Shop is next, tomorrow at 12:00/)
+    ).toMatch(/^It looks for problems in Shop tomorrow at 12:00/)
 })
 
 test('an outage says what the page shows and never that it runs', () => {

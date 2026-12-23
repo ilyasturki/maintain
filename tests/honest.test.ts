@@ -484,9 +484,7 @@ test('an app that used its part of the week says so, and when it goes on', async
         'Lunchbox used its part of the week, goes on ',
     )
     const project = await w.get<Project>('/projects/lunchbox')
-    expect(project.next?.sentence).toStartWith(
-        'Lunchbox used its part of the week, goes on ',
-    )
+    expect(project.next?.sentence).toBe('It goes on with Lunchbox')
     expect(await w.takes(NOW)).toBe(false)
 })
 

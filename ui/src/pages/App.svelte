@@ -418,7 +418,7 @@
                                         'suggestion',
                                         'suggestions',
                                     )
-                                :   coming.length || 'Nothing'}
+                                :   coming.length || 'No changes'}
                             </span>
                         </button>
                         <button onclick={() => openSheet('rules')}>
@@ -435,7 +435,7 @@
                     {/if}
                     <button onclick={() => openSheet('settings')}>
                         <span>Its settings</span><span>
-                            {card.url ? '' : 'Add its web address'}
+                            {card.url ? '' : 'Web address not given'}
                         </span>
                     </button>
                 </div>
@@ -461,7 +461,7 @@
                     <p class="small q">
                         {idea.noticed ? stop(idea.why)
                         : idea.type === 'idea' ? 'An idea, waiting for your yes'
-                        : 'Made and checked, if you want it'}
+                        : 'Made, if you want it'}
                     </p>
                     <Need need={idea} name={card.name} named={false} bare />
                 </div>
@@ -481,10 +481,10 @@
                     </li>
                 {/each}
             </ul>
-            {#if project.says && !works && !store.lost}
+            {#if project.says && coming.length + ideas.length > 0 && !works && !store.lost}
                 <p class="item q">{project.says}</p>
             {:else if coming.length + ideas.length === 0}
-                <p class="q">Nothing planned.</p>
+                <p class="q">No changes planned.</p>
             {/if}
         </Sheet>
     {:else if project && open?.startsWith('same-')}

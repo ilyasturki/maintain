@@ -12,7 +12,6 @@ export type Told = {
     // What holds some work while other work goes on: a limit of the day, a folder that is gone.
     held: string | null
     next: NextItem | null
-    nextApp: string | null
     ai: Ai
     engine: string
     spare: string | null
@@ -88,9 +87,8 @@ export function headlineOf(told: Told, when: When, now: number): Headline {
                 'Running.',
                 told.held ? ended(told.held)
                 : !next ? null
-                : next.at && told.nextApp ?
-                    `${told.nextApp} is next, ${when.at(next.at, now)}.`
-                :   ended(next.sentence),
+                : next.at ? `${next.sentence} ${when.at(next.at, now)}.`
+                : ended(next.sentence),
             )
     }
 }

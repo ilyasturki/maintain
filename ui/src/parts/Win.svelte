@@ -12,7 +12,8 @@
     let calls = $derived(needs.length > 0)
     let line = $derived(
         works || app.state !== 'working' ?
-            app.quiet || (app.state === 'calling' && calls) ? null
+            app.state === 'calling' && calls ? null
+            : app.quiet ? 'Resting'
             : works ? `Now: ${app.line}`
             : app.line
         :   null,
