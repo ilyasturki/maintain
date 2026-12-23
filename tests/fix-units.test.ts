@@ -212,6 +212,19 @@ test('a rule blocks only the change it forbids', async () => {
     expect(
         await touched('Keep it short, no jargon when you edit src/'),
     ).toBeNull()
+    expect(await touched('Never touch the src folder')).not.toBeNull()
+})
+
+test('a rule that says more than a plain ban on a file is left to the reading', async () => {
+    for (const rule of [
+        'Never change the opening hours in src/app.ts',
+        'You can edit src/app.ts but never touch server.js',
+        'Never touch src/app.ts. You may for a security problem.',
+        'Never touch src/app.ts unless I ask',
+        'Never move files to src/',
+        'Never rename src/app.ts',
+    ])
+        expect(await touched(rule)).toBeNull()
 })
 
 const said = (code: number) =>

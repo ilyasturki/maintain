@@ -383,6 +383,9 @@ test('the code says a rule is broken only when it names what moved', () => {
     expect(namedBy("Don't update react or express", NAMES)).toEqual([])
     expect(namedBy('Never touch marked unless I say so', NAMES)).toEqual([])
     expect(namedBy('Never remove marked', NAMES)).toEqual([])
+    expect(
+        namedBy('Never touch marked. You may for a security problem.', NAMES),
+    ).toEqual([])
 })
 
 test('a package named loosely is kept, whatever the code made of the rule', async () => {

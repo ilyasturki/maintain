@@ -11,7 +11,6 @@ import type { FixEnv } from './env.ts'
 import type { Diff } from './gates.ts'
 import { git } from './git.ts'
 
-const FORBIDS = /\b(?:never|do not|don['’]t|must not|mustn['’]t|no|without)\b/i
 const TOUCH = 'touch|change|edit|modify|alter|update|rewrite|rename|move'
 const REMOVE = 'remove|delete|drop'
 const VERB = `(?:${TOUCH}|${REMOVE})\\b`
@@ -20,29 +19,9 @@ const FORBIDDEN = new RegExp(
     `\\b(?:never|do not|don['’]t|must not|mustn['’]t|no(?:\\s?(?:one|body)\\s+\\w+)?)[\\s,]+(?:(?:ever|\\w+ly)[\\s,]+)*(${VERB}(?:(?:\\s*,\\s*|\\s+(?:or|and|nor)\\s+(?:ever\\s+)?)${VERB})*)`,
     'gi',
 )
-const NEW_PACKAGE =
-    /\b(?:new|add(?:ing)?|install(?:ing)?|more|extra)\b[^.]*\b(?:dependenc(?:y|ies)|packages?|librar(?:y|ies)|modules?)\b/i
 const PATH =
-    /[\w@.*-]*(?:\/[\w@.*[\]-]+)+\/?|\b[\w-]+\/|(?<![\w.])\.?[\w-]+(?:\.[\w-]+)*\.[a-z]{2,6}\b/gi
-const FOLDER =
-    /\b(?:the\s+)?["'`]?([\w.-]+)["'`]?\s+(?:folder|directory|file)\b/gi
-
-type Rule = { said: string; paths: string[]; removes: boolean }
-
-function pathsIn(rule: string): string[] {
-    return [
-        ...(rule.match(PATH) ?? []),
-        ...[...rule.matchAll(FOLDER)].map((found) => found[1] as string),
-    ].filter((path) => !/^(?:the|this|that|any|a|e\.g|i\.e)$/i.test(path))
-}
-
-function readRule(said: string): Rule | null {
-    const verbs = [...said.matchAll(FORBIDDEN)].map((found) => found[1]).join()
-    if (!verbs) return null
-    const touch = new RegExp(`\\b(?:${TOUCH})\\b`, 'i').test(verbs)
-    const paths = pathsIn(said)
-    return paths.length > 0 ? { said, paths, removes: !touch } : null
-}
+    /^(?:[\w@.*-]*(?:\/[\w@.*[\]-]+)+\/?|[\w-]+\/|\.?[\w-]+(?:\.[\w-]+)*\.[a-z]{2,6})$/i
+const PLACE = /\b(?:folder|directory|file)\b/i
 
 function covers(rule: string, path: string): boolean {
     const wanted = rule.replace(/^\.\//, '').replace(/\/+$/, '').toLowerCase()
@@ -103,9 +82,7 @@ async function newPackages(
 }
 
 const ASIDE =
-    /^(?:never|ever|do|not|don['’]t|must|mustn['’]t|no|one|body|nobody|please|the|a|an|any|anything|all|of|in|inside|under|to|or|and|nor|is|are|be|my|our|your|app|files?|folders?|director(?:y|ies)|touch(?:ed)?|changed?|edit|modify|alter|updated?|rewrite|rename|moved?|removed?|deleted?|drop)$/i
-const sentencesOf = (rule: string): string[] =>
-    rule.split(/(?<=[.;!?])\s+|\n+/).filter((part) => /\w/.test(part))
+    /^(?:never|ever|do|not|don['’]t|must|mustn['’]t|no|one|body|nobody|should|may|please|the|a|an|any|anything|all|of|in|inside|under|to|or|and|nor|is|are|be|my|our|your|app|files?|folders?|director(?:y|ies)|touch(?:ed)?|changed?|edit|modify|alter|updated?|rewrite|rename|moved?|removed?|deleted?|drop)$/i
 
 const wordsOf = (sentence: string): string[] =>
     sentence
@@ -113,30 +90,57 @@ const wordsOf = (sentence: string): string[] =>
         .map((word) => word.replace(/^["'`(]+|["'`).!?]+$/g, ''))
         .filter(Boolean)
 
-const TOUCHES = new RegExp(`\\b(?:${TOUCH})\\b`, 'i')
+// What a rule bans when it is one plain ban and nothing else: any other wording is for a reading.
+function plainBan(rule: string): { verbs: string; on: string[] } | null {
+    const said = rule
+        .split(/(?<=[.;!?])\s+|\n+/)
+        .filter((part) => /\w/.test(part))
+    const verbs = [...rule.matchAll(FORBIDDEN)].map((found) => found[1]).join()
+    if (said.length !== 1 || !verbs) return null
+    return { verbs, on: wordsOf(rule).filter((word) => !ASIDE.test(word)) }
+}
 
-const forbidsTouching = (sentence: string): boolean =>
-    [...sentence.matchAll(FORBIDDEN)].some((found) =>
-        TOUCHES.test(found[1] as string),
-    )
+const TOUCHES = new RegExp(`\\b(?:${TOUCH})\\b`, 'i')
+const EDITS = /\b(?:touch|change|edit|modify|alter|update|rewrite)\b/i
 
 // The building blocks a rule forbids to move in so many words.
 export function namedBy(rule: string, names: readonly string[]): string[] {
-    return sentencesOf(rule).flatMap((sentence) => {
-        if (!forbidsTouching(sentence)) return []
-        const words = wordsOf(sentence).filter((word) => !ASIDE.test(word))
-        const named = names.filter((name) =>
-            words.some((word) => word.toLowerCase() === name.toLowerCase()),
-        )
-        const others = words.filter(
-            (word) =>
-                !/^(?:packages?|librar(?:y|ies)|versions?)$/i.test(word)
-                && !names.some(
-                    (name) => name.toLowerCase() === word.toLowerCase(),
-                ),
-        )
-        return others.length === 0 ? named : []
-    })
+    const ban = plainBan(rule)
+    if (!ban || !TOUCHES.test(ban.verbs)) return []
+    const words = new Set(
+        ban.on
+            .filter(
+                (word) =>
+                    !/^(?:packages?|librar(?:y|ies)|versions?)$/i.test(word),
+            )
+            .map((word) => word.toLowerCase()),
+    )
+    const named = names.filter((name) => words.has(name.toLowerCase()))
+    const known = new Set(named.map((name) => name.toLowerCase()))
+    return known.size === words.size ? named : []
+}
+
+function fileBan(rule: string): { path: string; edits: boolean } | null {
+    const ban = plainBan(rule)
+    const [path, ...others] = ban?.on ?? []
+    if (!ban || !path || others.length > 0) return null
+    return PATH.test(path) || PLACE.test(rule) ?
+            { path, edits: EDITS.test(ban.verbs) }
+        :   null
+}
+
+const NEW = /^(?:new|add(?:ing)?|install(?:ing)?|more|extra)$/i
+const PACKAGE = /^(?:dependenc(?:y|ies)|packages?|librar(?:y|ies)|modules?)$/i
+
+function bansNew(rule: string): boolean {
+    if (!/^\W*(?:please\s+)?(?:never|do not|don['’]t|no)\b/i.test(rule))
+        return false
+    const words = wordsOf(rule).filter((word) => !ASIDE.test(word))
+    return (
+        words.some((word) => NEW.test(word))
+        && words.some((word) => PACKAGE.test(word))
+        && words.every((word) => NEW.test(word) || PACKAGE.test(word))
+    )
 }
 
 export async function movedPackages(
@@ -199,9 +203,6 @@ export const RULE_GATE = 'gate:rules'
 // A rule a change breaks, what breaks it in words the page can show, and the building blocks that do.
 export type Broken = { rule: string; how: string; parts: string[] }
 
-// Said otherwise than in so many words, only a reading can tell.
-const EXCEPT = /\b(?:unless|except)\b/i
-
 // The first rule the change breaks in so many words. Finding none says nothing: only a reading can tell a rule is kept.
 export async function gateRules(
     env: FixEnv,
@@ -217,14 +218,12 @@ export async function gateRules(
     for (const said of rules) {
         const parts = namedBy(said, moved)
         if (parts.length > 0) return movedBy(said, parts)
-        if (EXCEPT.test(said)) continue
-        const rule = readRule(said)
+        const ban = fileBan(said)
         const hit =
-            rule
+            ban
             && diff.changes.find(
-                (change) =>
-                    (!rule.removes || change.status === 'D')
-                    && rule.paths.some((path) => covers(path, change.path)),
+                ({ path, status }) =>
+                    (ban.edits || status === 'D') && covers(ban.path, path),
             )
         if (hit)
             return {
@@ -232,7 +231,7 @@ export async function gateRules(
                 how: `It changes ${hit.path.split('/').pop()}.`,
                 parts: [],
             }
-        if (!FORBIDS.test(said) || !NEW_PACKAGE.test(said)) continue
+        if (!bansNew(said)) continue
         const added = await newPackages(env, dir, base, diff)
         if (added.length > 0)
             return {
