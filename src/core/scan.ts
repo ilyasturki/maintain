@@ -11,7 +11,13 @@ import {
 } from './finding.ts'
 import { safeGit } from './git.ts'
 import { keepInside } from './inside.ts'
-import { adopt, refreshApp, savedOnly, repairsBehind } from './online.ts'
+import {
+    type Need,
+    adopt,
+    refreshApp,
+    savedOnly,
+    repairsBehind,
+} from './online.ts'
 import { type App, listApps, ownFolder } from './registry.ts'
 import { FIXES, SEVERITIES, type Watcher } from './types.ts'
 
@@ -23,6 +29,7 @@ export type ScanOptions = {
     home?: string
     // The caller has just brought the copy up to date.
     refreshed?: boolean
+    need?: Need
 }
 
 export type RunSummary = {
@@ -93,7 +100,7 @@ function withTimeout<T>(
 async function seenApp(
     db: Db,
     ctx: Ctx,
-    { home, refreshed }: ScanOptions,
+    { home, refreshed, need }: ScanOptions,
     app: App,
 ): Promise<App | null> {
     if (!home) return app
@@ -101,7 +108,7 @@ async function seenApp(
     if (!adopted) return null
     if (isCopy(home, adopted.path)) {
         if (refreshed) return adopted
-        await refreshApp(db, ctx, adopted)
+        await refreshApp(db, ctx, adopted, need)
         return listApps(db).find((a) => a.id === adopted.id) ?? adopted
     }
     try {

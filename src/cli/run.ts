@@ -551,6 +551,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                             parsed.args.map((name) => requireApp(db, name))
                         :   await scannableApps(db, io.ctx, configDirectory)
                     const runs = await scan(db, io.ctx, apps, {
+                        need: 'now',
                         detectors: DETECTORS,
                         watchers: watcher ? [watcher as Watcher] : undefined,
                         home: homeDir(io.env),
