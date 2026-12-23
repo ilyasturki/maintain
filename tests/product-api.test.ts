@@ -1096,3 +1096,15 @@ test('an app about to be looked over again says so', async () => {
     const { says } = await s.get<Project>('/projects/lunchbox')
     expect(says).toBe('Resting, about to look for problems again.')
 })
+
+test('a fault of the program is told in plain words', async () => {
+    const s = setup([])
+    s.db.close()
+    for (const path of ['/healthz', '/api/home']) {
+        const failed = await fetch(s.base + path)
+        expect(failed.status).toBe(500)
+        expect(await failed.json()).toEqual({
+            error: 'Something went wrong. Try again in a moment',
+        })
+    }
+})

@@ -392,7 +392,12 @@ export function startServer(options: ServerOptions): Bun.Server<undefined> {
             if (error instanceof URIError)
                 return json({ error: 'There is nothing here' }, 404)
             options.env.ctx.log('error', String(error))
-            return json({ error: 'internal error' }, 500)
+            return json(
+                {
+                    error: 'Something went wrong. Try again in a moment',
+                },
+                500,
+            )
         }
     }
 
