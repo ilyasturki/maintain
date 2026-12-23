@@ -5,7 +5,7 @@ import type { Finding } from '../core/finding.ts'
 import { type Lane, laneOf } from '../core/focus.ts'
 import type { ChangeState, Outcome } from '../core/types.ts'
 import { REDO } from '../fix/stuck.ts'
-import { ALREADY_RED, BIG_JUMP } from '../fix/verdict.ts'
+import { ALREADY_RED, BIG_JUMP, STILL_RED } from '../fix/verdict.ts'
 import type { Delivery, Failure } from './product.ts'
 
 const TECHNICAL =
@@ -98,7 +98,7 @@ export function whyOf(
     if (
         !redo
         && change.why
-        && ((change.why !== BIG_JUMP && change.why !== ALREADY_RED)
+        && (![BIG_JUMP, ALREADY_RED, STILL_RED].includes(change.why ?? '')
             || state === 'ready')
     )
         return change.why
@@ -207,7 +207,14 @@ const BUILD_ONLY = /^(npm|bun|pnpm|yarn) run build passes/
 export function proofOf(proofs: Proof[], same: boolean): string | null {
     const passed = new Map(
         proofs
-            .filter((proof) => proof.ok && proof.level !== 'not-run')
+            .filter(
+                (proof) =>
+                    proof.ok
+                    && proof.level !== 'not-run'
+                    && !(
+                        proof.name === 'gate:proof' && proof.level === 'amber'
+                    ),
+            )
             .map((proof) => [proof.name, proof.detail]),
     )
     const proof = passed.get('gate:proof')

@@ -9,6 +9,7 @@ import { type App, listApps } from '../core/registry.ts'
 import { note } from './attempt.ts'
 import { followDeliveries } from './deliver.ts'
 import { pictureApps } from './pictures.ts'
+import { lookAtChecks } from './checks.ts'
 import { checkStarts } from './starts.ts'
 import { syncClone, targetApp } from './clone.ts'
 import { isPaused } from './eligibility.ts'
@@ -268,6 +269,7 @@ export async function watchMerged(
     const deploys = await watchDeploys(env, only)
     await followDeliveries(env, only)
     await checkStarts(env, only)
+    await lookAtChecks(env, only)
     await pictureApps(env, only)
     for (const deploy of deploys)
         if (deploy.outcome !== 'skipped')

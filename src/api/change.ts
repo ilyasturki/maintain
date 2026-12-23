@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import { agentRunsOf } from '../agent/record.ts'
-import { listAttempts } from '../core/attempts.ts'
+import { type Proof, listAttempts } from '../core/attempts.ts'
 import {
     type ChangeRow,
     type QuestionRow,
@@ -18,6 +18,8 @@ import { isGloballyPaused } from '../core/meta.ts'
 import { requireApp } from '../core/registry.ts'
 import type { ChangeState } from '../core/types.ts'
 import { ENDINGS } from '../fix/endings.ts'
+import { isStillRed } from '../fix/verdict.ts'
+import type { WaitFor } from '../fix/eligibility.ts'
 import { isLocked } from '../fix/lock.ts'
 import { nextCandidates } from '../fix/queue.ts'
 import { ended } from './headline.ts'
@@ -138,6 +140,7 @@ function onItsOwn(
     const waiting = {
         paused: 'It waits while this is paused.',
         'sign-in': `Once you ${outlook.signIn}, it goes on by itself.`,
+        checks: "It goes on by itself once the app's own checks pass again.",
         sandbox: `It waits until ${outlook.separation?.waits}.`,
     }
     return { next: waiting[next.waitFor], retryAt: null }
@@ -180,9 +183,10 @@ function nextFor(
     if (next.will === 'wait')
         return {
             answer: 'It waits for your answer.',
+            checks: "It starts by itself once the app's own checks pass again.",
             'sign-in': `In line. It starts once you ${outlook.signIn}.`,
             sandbox: `In line. It starts once ${outlook.separation?.waits}.`,
-        }[next.waitFor as 'answer' | 'sign-in' | 'sandbox']
+        }[next.waitFor as Exclude<WaitFor, 'paused'>]
     if (next.will === 'later') return ended(holdWords(env, outlook, next))
     const [first] = nextCandidates(env.db, { app: finding.appId, orders: true })
     return (
@@ -216,8 +220,11 @@ export function summaryOf(
     }
 }
 
+const isProven = (proofs: Proof[]): boolean =>
+    !isStillRed(proofs) && proofOf(proofs, false) !== null
+
 export const isChecked = (db: Db, id: string): boolean =>
-    proofOf(listAttempts(db, id).at(-1)?.proofs ?? [], false) !== null
+    isProven(listAttempts(db, id).at(-1)?.proofs ?? [])
 
 const sum = (values: (number | null)[]): number | null => {
     const known = values.filter((value) => value !== null)

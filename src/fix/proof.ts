@@ -1,4 +1,3 @@
-import { REQUEST_DETECTOR } from '../core/changes.ts'
 import { join } from 'node:path'
 import type { Ctx } from '../core/ctx.ts'
 import { CI_ENV } from './env.ts'
@@ -16,15 +15,6 @@ export const proofFocus = (finding: {
     ) ?
         'nix'
     :   undefined
-
-export const failsBefore = (detector: string): boolean =>
-    detector === 'ci/red'
-    || detector === 'ci/update-branch-red'
-    || detector === 'deps/nix-hash-stale'
-    || detector === 'prod/start'
-
-export const mayFailBefore = (detector: string): boolean =>
-    failsBefore(detector) || detector === REQUEST_DETECTOR
 
 export type Strength = 'strong' | 'weak' | 'none'
 
@@ -276,6 +266,51 @@ export function parseCounts(output: string): number | null {
         ?? sum(/^\s*Tests\s+(?:\d+ failed \| )?(\d+) passed/gm)
         ?? sum(/=+ (?:\d+ failed, )?(\d+) passed/g)
     )
+}
+
+const FAILED_COUNTS = [
+    /^\s*(\d+) fail\s*$/gm,
+    /test result: \w+\. \d+ passed; (\d+) failed/g,
+    /^Tests:\s+(\d+) failed/gm,
+    /^\s*Tests\s+(\d+) failed/gm,
+    /=+ (\d+) failed/g,
+    /^# fail (\d+)/gm,
+]
+
+const FAILED_LINE =
+    /^\s*(?:\(fail\)|✗|✖|✕|×|not ok|FAIL(?:ED)?\b|--- FAIL|●|test .+ \.\.\. FAILED$|.*\berror\b)/i
+
+const failedLines = (output: string): Set<string> =>
+    new Set(
+        output
+            .split('\n')
+            .filter((line) => FAILED_LINE.test(line))
+            .map((line) => line.replace(/\d+(\.\d+)?/g, 'N').trim()),
+    )
+
+function failedCount(output: string): number | null {
+    for (const pattern of FAILED_COUNTS) {
+        const found = [...output.matchAll(pattern)]
+        if (found.length > 0)
+            return found.reduce((n, match) => n + Number(match[1]), 0)
+    }
+    return null
+}
+
+// What fails after a change that did not fail before it, null when nothing does.
+export function worsened(before: ProofRun, after: ProofRun): string | null {
+    if (after.ok) return null
+    if (after.timedOut && !before.timedOut) return 'it no longer ends'
+    if (before.passed !== null && (after.passed ?? 0) < before.passed)
+        return `fewer tests pass than before (${after.passed ?? 0} against ${before.passed})`
+    const [was, is] = [failedCount(before.output), failedCount(after.output)]
+    if (was !== null && is !== null && is > was)
+        return `more tests fail than before (${is} against ${was})`
+    const known = failedLines(before.output)
+    const fresh = [...failedLines(after.output)].find(
+        (line) => !known.has(line),
+    )
+    return fresh ? `new: ${fresh}` : null
 }
 
 export function countWarnings(output: string): number {

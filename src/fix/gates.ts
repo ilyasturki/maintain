@@ -1,3 +1,4 @@
+import { CHECKS_DETECTOR } from '../core/checks.ts'
 import { closedNames } from '../detectors/security/vuln.ts'
 import { isRepoPath } from '../core/inside.ts'
 import type { Json } from '../core/types.ts'
@@ -178,6 +179,53 @@ function failingTestNamed(finding: Finding, path: string): boolean {
     return text.includes(path) || text.includes(path.split('/').pop() ?? path)
 }
 
+const CHECK_SCRIPT = /^(pre|post)?(test|check|lint|type-?check|verify|ci)\b/
+
+const checkScripts = (text: string): string => {
+    try {
+        const scripts = JSON.parse(text).scripts ?? {}
+        return JSON.stringify(
+            Object.entries(scripts)
+                .filter(([name]) => CHECK_SCRIPT.test(name))
+                .toSorted(([a], [b]) => a.localeCompare(b)),
+        )
+    } catch {
+        return ''
+    }
+}
+
+const assertions = (text: string): string[] =>
+    text
+        .split('\n')
+        .flatMap((line) => (line.search(ASSERTION) < 0 ? [] : [line.trim()]))
+
+// A repair of the checks has them as its judge: what they say and how they are run stay as they were.
+async function softened(
+    env: FixEnv,
+    dir: string,
+    base: string,
+    diff: Diff,
+): Promise<string[]> {
+    const said: string[] = []
+    for (const { path, status } of diff.changes) {
+        const isManifest = /(^|\/)package\.json$/.test(path)
+        if (status === 'A' || !(isManifest || isTestFile(path))) continue
+        const read = (ref: string): Promise<string> =>
+            gitOut(env, dir, ['show', `${ref}:${path}`])
+        const before = await read(base)
+        const after = status === 'D' ? '' : await read(diff.tree)
+        if (isManifest) {
+            if (checkScripts(before) !== checkScripts(after))
+                said.push(`changed how the checks are run in ${path}`)
+            continue
+        }
+        const kept = new Set(assertions(after))
+        if (assertions(before).some((line) => !kept.has(line)))
+            said.push(`changed what ${path} expects`)
+    }
+    return said
+}
+
 export async function gateTestIntegrity(
     env: FixEnv,
     dir: string,
@@ -189,6 +237,16 @@ export async function gateTestIntegrity(
         (c) =>
             c.status !== 'A' && (isTestFile(c.path) || SNAPSHOT.test(c.path)),
     )
+    const red =
+        finding.detector === CHECKS_DETECTOR ?
+            await softened(env, dir, base, diff)
+        :   []
+    if (touched.length === 0 && red.length > 0)
+        return proof(
+            'gate:test-integrity',
+            false,
+            `the agent ${red.join('; ')}`,
+        )
     if (touched.length === 0) {
         const added = diff.changes.filter(
             (c) => c.status === 'A' && isTestFile(c.path),
@@ -201,7 +259,6 @@ export async function gateTestIntegrity(
             :   'the agent changed no test file and no snapshot',
         )
     }
-    const red: string[] = []
     const amber: string[] = []
     const snapshots = touched.filter((c) => SNAPSHOT.test(c.path))
     const tests = touched.filter((c) => !SNAPSHOT.test(c.path))

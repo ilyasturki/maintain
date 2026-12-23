@@ -19,7 +19,7 @@ export const ENDINGS = {
     ),
     alreadyFailing: say(
         'The checks of your app were already failing before this change, so nothing was changed.',
-        'Ask for those checks to be repaired first, then ask it to try again.',
+        'It goes on by itself once those checks are repaired.',
     ),
     install: say(
         'Your app could not be installed on this computer to check the change, so nothing was changed.',

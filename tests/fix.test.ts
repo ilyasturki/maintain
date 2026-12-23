@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { listAttempts } from '../src/core/attempts.ts'
 import { isPlain } from '../src/api/sentences.ts'
 import { changeState, getChange, patchChange } from '../src/core/changes.ts'
+import { checksRepair } from '../src/core/checks.ts'
 import { getFinding, setIntent } from '../src/core/finding.ts'
 import { setGlobalPause, setMeta } from '../src/core/meta.ts'
 import type { Detector } from '../src/core/detector.ts'
@@ -218,15 +219,16 @@ test('a kind outside autoMerge is proposed even with a strong proof', async () =
     expect(result.reason).toContain('autoMerge')
 })
 
-test('a red baseline stops the attempt and asks the owner', async () => {
+test('a red baseline makes the fix wait behind the repair of the checks', async () => {
     const w = await setup({
         files: { 'tests/passing.txt': '3\n', 'test.sh': 'exit 1\n' },
     })
     const id = w.findingId()
     const result = await attemptFix(w.env, id)
-    expect(result.status).toBe('needs_you')
-    expect(getFinding(w.db, id)?.state).toBe('needs_you')
+    expect(result.status).toBe('skipped')
+    expect(getFinding(w.db, id)).toMatchObject({ state: 'open', attempts: 0 })
     expect(result.reason).toContain('already failing')
+    expect(checksRepair(w.db, w.app.id)?.state).toBe('open')
     expect(branches(join(w.home.path, 'state/work', w.app.id))).toEqual([])
 })
 

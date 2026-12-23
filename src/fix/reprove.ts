@@ -1,4 +1,5 @@
 import type { Attempt, Proof } from '../core/attempts.ts'
+import { failsBefore } from '../core/checks.ts'
 import type { Finding } from '../core/finding.ts'
 import { loadConfigs, resolveFixLimits } from '../core/policy.ts'
 import type { App } from '../core/registry.ts'
@@ -11,7 +12,6 @@ import { gitOut, stillOf } from './git.ts'
 import {
     type ProofRun,
     detectProof,
-    mayFailBefore,
     proofFocus,
     displayCommand,
     runProof,
@@ -84,7 +84,13 @@ export async function reprove(
         let baseline: ProofRun | null = null
         if (command.strength !== 'none') {
             baseline = await runProof(proofCtx, command, dir, timeout)
-            if (!baseline.ok && !mayFailBefore(finding.detector))
+            if (
+                !baseline.ok
+                && !failsBefore(finding.detector)
+                && attempt.proofs.some(
+                    ({ name, ok }) => name === 'baseline' && ok,
+                )
+            )
                 return {
                     ok: false,
                     reason: 'the app already fails its own checks on the proven base',

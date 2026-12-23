@@ -48,7 +48,7 @@ function waitingFor(db: Db): string {
     const n =
         db
             .query<{ n: number }, []>(
-                "SELECT COUNT(*) AS n FROM findings WHERE state IN ('proposed', 'needs_you')",
+                "SELECT COUNT(*) AS n FROM findings WHERE state IN ('proposed', 'needs_you', 'gave_up')",
             )
             .get()?.n ?? 0
     if (n === 0) return 'Nothing needs you.'

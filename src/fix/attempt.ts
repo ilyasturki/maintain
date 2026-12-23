@@ -17,7 +17,6 @@ import {
     updateAttempt,
 } from '../core/attempts.ts'
 import {
-    REQUEST_DETECTOR,
     askQuestion,
     getChange,
     isStopping,
@@ -77,7 +76,14 @@ import { waitsToRetry } from '../core/online.ts'
 import { CI_ENV, FixError, type FixEnv } from './env.ts'
 import { cloneCtx, sandboxActive, sandboxRefusal } from './sandbox.ts'
 import { discard } from '../core/discard.ts'
-import { ALREADY_RED, BESIDE, BIG_JUMP, decide } from './verdict.ts'
+import {
+    ALREADY_RED,
+    BESIDE,
+    BIG_JUMP,
+    STILL_RED,
+    decide,
+    isStillRed,
+} from './verdict.ts'
 import {
     type Stuck,
     settleStuck,
@@ -120,7 +126,7 @@ import {
     type ProofRun,
     buildCommand,
     detectProof,
-    failsBefore,
+    missingIn,
     proofFocus,
     displayCommand,
     runProof,
@@ -141,7 +147,9 @@ import {
 } from './publish.ts'
 import { type Place, deliver, recordDelivery } from './deliver.ts'
 import { keepPictures } from './pictures.ts'
-import { START_DETECTOR } from './starts.ts'
+import { NETWORK, START_DETECTOR } from './starts.ts'
+import { checksFail, checksPass } from './checks.ts'
+import { CHECKS_DETECTOR, checksId, failsBefore } from '../core/checks.ts'
 import { runMergePr } from './merge-pr.ts'
 import { type LockfileCheck, refreshAfterAgent } from './reinstall.ts'
 import { tryRepairs } from './repairs.ts'
@@ -205,6 +213,9 @@ const MENDABLE = new Set([
     'gate:detector-clean',
     'gate:no-new-findings',
 ])
+
+const isRefused = (db: Db, id: string): boolean =>
+    getFinding(db, id)?.state === 'dismissed'
 
 const DAY = 24 * 60 * 60 * 1000
 
@@ -382,6 +393,7 @@ async function runLocked(
     const { repo } = await loadConfigs(ctx, app, env.configDir)
     const how = initial.fix === 'agent' || !initial.recipe ? 'agent' : 'recipe'
     const intent = initial.intent
+    const ordered = intent === 'fix' || isRefused(db, checksId(app.id))
     const finding = moveToFixing(env, initial)
     const enter = (name: Parameters<typeof setStep>[2]): void =>
         setStep(db, finding, name, ctx.now())
@@ -506,7 +518,7 @@ async function runLocked(
                 finding.id,
                 heldBack(
                     finding,
-                    onlineRed,
+                    onlineRed || isStillRed(proofs),
                     agentTouched && !policy.agentAutoMerge,
                 ),
             )
@@ -525,6 +537,18 @@ async function runLocked(
             reason: detail.reason ?? detail.error ?? null,
             attempt: n,
         }
+    }
+
+    // Nothing is left to do, so it leaves the line without being shown as done.
+    const over = async (reason: string): Promise<AttemptResult> => {
+        const ended = await conclude('parked', 'open', { reason })
+        transition(db, finding.id, 'resolved', {
+            actor: 'runner',
+            now: ctx.now(),
+            action: 'already_gone',
+            detail: { reason },
+        })
+        return { ...ended, status: 'skipped' }
     }
 
     try {
@@ -605,23 +629,54 @@ async function runLocked(
                 && command.strength === 'strong'
             )
                 command.strength = 'weak'
-            if (
-                !baseline.ok
-                && !failsBefore(finding.detector)
-                && (finding.detector !== REQUEST_DETECTOR
-                    || install?.ok === false)
-            )
-                return await conclude('failed_gate', 'needs_you', {
-                    reason: 'the app is already failing its own checks',
-                    ending: baselineEnding(baseline, install),
-                })
+            const isRepair = finding.detector === CHECKS_DETECTOR
+            if (baseline.ok) {
+                if (isRepair)
+                    return await over('the checks pass without a change')
+                checksPass(db, app.id, ctx.now())
+            } else if (!failsBefore(finding.detector) || isRepair) {
+                const ending = baselineEnding(baseline, install)
+                const own = isRepair || finding.fix === 'feature' || ordered
+                const missing = install?.missing ?? missingIn(baseline.output)
+                if (
+                    own ?
+                        missing || (install?.ok === false && !isRepair)
+                    :   install?.ok === false && NETWORK.test(install.output)
+                )
+                    return await conclude(
+                        own ? 'failed_gate' : 'error',
+                        own ? 'needs_you' : 'open',
+                        {
+                            reason: 'the app is already failing its own checks',
+                            ending,
+                        },
+                    )
+                if (!own) {
+                    const waiting = await conclude('parked', 'open', {
+                        reason: 'the app is already failing its own checks',
+                    })
+                    checksFail(db, app.id, ctx.now(), {
+                        command: verifyText,
+                        output:
+                            install?.ok === false ?
+                                install.output
+                            :   baseline.output,
+                        ending: missing ? ending : null,
+                    })
+                    return { ...waiting, status: 'skipped' }
+                }
+            }
         }
         let mergeBlocked: string | null = null
         const github = await onGithub(env, app)
         if (github) {
             const ci = await defaultBranchCiRed(env, app)
             if (!ci.known) mergeBlocked = ci.detail
-            else if (ci.red && !finding.detector.startsWith('ci/'))
+            else if (
+                ci.red
+                && !finding.detector.startsWith('ci/')
+                && finding.detector !== CHECKS_DETECTOR
+            )
                 mergeBlocked = CI_RED
             add({
                 name: 'baseline:ci',
@@ -653,8 +708,9 @@ async function runLocked(
             finding.watcher === 'review' ?
                 (finding.evidence as { check?: Check } | null)?.check
             :   undefined
-        const bugSeen =
-            bug !== undefined && (await runCheck(env, dir, bug)) === 'seen'
+        const bugNow = bug && (await runCheck(env, dir, bug))
+        const bugSeen = bugNow === 'seen'
+        if (bugNow === 'absent') return await over('the bug is already gone')
         let bugProven = false
         const proves = command.strength !== 'none'
         // Read from the still copy, so a change that brings its own build is seen.
@@ -711,7 +767,11 @@ async function runLocked(
             const refused = await previousReason(env, finding.id)
             const failing =
                 baseline && !baseline.ok ?
-                    `the checks already fail before any change, and must pass after yours:\n${tail(baseline.output, 40)}`
+                    `the checks already fail before any change, and ${
+                        failsBefore(finding.detector) ?
+                            'must pass after yours'
+                        :   'your change must not make them any worse, repairing them is not your work'
+                    }:\n${tail(baseline.output, 40)}`
                 :   null
             if (!agentTouched) {
                 agentTouched = true
@@ -1421,7 +1481,13 @@ async function runLocked(
 
         if (mergeBlocked === CI_RED)
             patchChange(db, finding.id, { why: ALREADY_RED })
-        else if (getChange(db, finding.id).why === ALREADY_RED)
+        else if (isStillRed(proofs))
+            patchChange(db, finding.id, { why: STILL_RED })
+        else if (
+            [ALREADY_RED, STILL_RED].includes(
+                getChange(db, finding.id).why ?? '',
+            )
+        )
             patchChange(db, finding.id, { why: null })
         if (reasons.includes(BIG_JUMP))
             patchChange(db, finding.id, { why: BIG_JUMP })
@@ -1536,7 +1602,7 @@ function heldBack(
     const why =
         finding.fix !== 'feature' && waitsForOwner(finding) ?
             'what a review of your app found always waits for you'
-        : onlineRed ? 'the checks that run online have not passed'
+        : onlineRed ? 'its checks have not passed'
         : heldBySettings ?
             'your settings keep what the AI wrote waiting for you'
         :   'it could not be proven safe enough for that'

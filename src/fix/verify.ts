@@ -1,6 +1,7 @@
 import type { Proof } from '../core/attempts.ts'
 import type { Ctx } from '../core/ctx.ts'
 import { git } from './git.ts'
+import { failsBefore } from '../core/checks.ts'
 import { type Finding, fingerprint } from '../core/finding.ts'
 import type { FixLimits } from '../core/policy.ts'
 import type { App } from '../core/registry.ts'
@@ -19,7 +20,7 @@ import {
     gateTests,
     pathPolicyFor,
 } from './gates.ts'
-import { type ProofCommand, type ProofRun, tail } from './proof.ts'
+import { type ProofCommand, type ProofRun, tail, worsened } from './proof.ts'
 import { gateRules } from './rules.ts'
 import type { LockfileCheck } from './reinstall.ts'
 
@@ -181,11 +182,17 @@ export async function runGates(input: GateInput): Promise<boolean> {
     let proofOk = true
     let proofDetail = 'not run: there is no proof command for this app'
     let notRun = true
+    let stillRed = false
     if (after && baseline) {
         notRun = false
-        proofOk = after.ok
+        const lenient = !baseline.ok && !failsBefore(finding.detector)
+        const worse = lenient ? worsened(baseline, after) : null
+        proofOk = after.ok || (lenient && worse === null)
+        stillRed = lenient && !after.ok && proofOk
         proofDetail =
             after.ok ? `${verifyText} passes`
+            : stillRed ? `${verifyText} fails as it did before the change`
+            : worse ? `${verifyText} is worse than before the change, ${worse}`
             : after.timedOut ? `${verifyText} timed out`
             : `${verifyText} fails:\n${tail(after.output, 12)}`
         if (after.ok && baseline.passed !== null && after.passed !== null) {
@@ -208,6 +215,7 @@ export async function runGates(input: GateInput): Promise<boolean> {
         detail: proofDetail,
         durationMs: after?.durationMs ?? 0,
         ...(notRun ? { level: 'not-run' as const } : {}),
+        ...(stillRed ? { level: 'amber' as const } : {}),
     })
     const opened = proofOk ? await input.opens?.() : null
     if (opened) record({ name: START_GATE, ...opened })

@@ -138,7 +138,7 @@ function needsYouOf(
     const focusOf = new Map(listApps(env.db).map((a) => [a.id, a.focus]))
     return findingsWhere(
         env,
-        "f.state IN ('proposed', 'needs_you') OR (f.state = 'open' AND f.fix = 'feature')",
+        "f.state IN ('proposed', 'needs_you', 'gave_up') OR (f.state = 'open' AND f.fix = 'feature')",
         app?.id ?? null,
     )
         .flatMap((finding): NeedsYou[] => {
@@ -147,7 +147,7 @@ function needsYouOf(
             const question = openQuestion(env.db, finding.id)
             const type: NeedsYou['type'] | null =
                 finding.state === 'proposed' ? 'ready'
-                : finding.state === 'needs_you' ?
+                : finding.state !== 'open' ?
                     question ? 'question'
                     :   'failure'
                 : (
@@ -198,7 +198,7 @@ function doneSince(
     return findingsWhere(
         env,
         `(f.state IN ('merged', 'resolved') AND f.merged_sha IS NOT NULL)
-         OR f.state IN ('reverted', 'gave_up')
+         OR f.state = 'reverted'
          OR (f.state IN ('open', 'dismissed') AND f.intent IS NULL AND (f.attempts > 0
              OR EXISTS (SELECT 1 FROM changes c WHERE c.id = f.id
                  AND (c.undone_at IS NOT NULL OR c.refused_at IS NOT NULL))))`,

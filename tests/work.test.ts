@@ -1,5 +1,6 @@
 import { jobPrompt } from '../src/jobs/agent.ts'
 import { reviewPrompt } from '../src/review/prompts.ts'
+import { checksId } from '../src/core/checks.ts'
 import { afterEach, expect, test } from 'bun:test'
 import { git } from './kit.ts'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
@@ -217,7 +218,7 @@ test("the owner's rules are in the trusted part, and a change that breaks one is
     )
 })
 
-test('an app whose checks already fail is not changed by an update, and it says why', async () => {
+test('an app whose checks already fail has them repaired before an update', async () => {
     const { staleVersion } = await import('./fixkit.ts')
     const w = (world = await makeWorld({
         detectors: [staleVersion()],
@@ -225,8 +226,9 @@ test('an app whose checks already fail is not changed by an update, and it says 
     }))
     await w.scanAll()
     await processQueue(w.ctx, w.env)
-    expect(getChange(w.db, w.findingId()).failure).toBe(
-        'The checks of your app were already failing before this change, so nothing was changed.',
+    expect(getChange(w.db, w.findingId()).failure).toBeNull()
+    expect(getChange(w.db, checksId(w.app.id)).what).toBe(
+        'Get its own checks to pass again',
     )
 })
 

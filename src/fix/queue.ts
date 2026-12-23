@@ -1,4 +1,5 @@
 import type { Ctx } from '../core/ctx.ts'
+import { CHECKS_DETECTOR } from '../core/checks.ts'
 import type { Db } from '../core/db.ts'
 import { type Finding, getFinding } from '../core/finding.ts'
 import { laneRank } from '../core/focus.ts'
@@ -41,7 +42,8 @@ type Candidate = Pick<Finding, 'watcher' | 'detector' | 'kind' | 'fix'> & {
 
 const ASKED = 0
 const UNBLOCKED = 1
-const JOB = 2
+const CHECKS = 2
+const JOB = 3
 
 function turn(row: Candidate): number | null {
     if (!row.focus) return null
@@ -52,6 +54,7 @@ function turn(row: Candidate): number | null {
     )
         return ASKED
     if (row.unblockedAt) return UNBLOCKED
+    if (row.detector === CHECKS_DETECTOR) return CHECKS
     const lane = laneRank(row.focus, row)
     return lane === null ? null : JOB + lane
 }

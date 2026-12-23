@@ -1,3 +1,4 @@
+import type { Proof } from '../core/attempts.ts'
 import { type Finding, waitsForOwner } from '../core/finding.ts'
 import { freedomOfMode } from '../core/focus.ts'
 import type { Mode, Policy } from '../core/types.ts'
@@ -27,6 +28,12 @@ export const BESIDE =
 
 export const ALREADY_RED =
     'The checks that run online already fail on your app, so they cannot tell whether this change is fine.'
+
+export const STILL_RED =
+    'The checks of your app already failed without it, and nothing more fails with it.'
+
+export const isStillRed = (proofs: Proof[]): boolean =>
+    proofs.some(({ name, level }) => name === 'gate:proof' && level === 'amber')
 
 export function isBigJump(
     finding: Pick<Finding, 'kind' | 'evidence'>,

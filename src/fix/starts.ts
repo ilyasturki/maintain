@@ -22,7 +22,8 @@ export const START_DETECTOR = 'prod/start'
 
 const AGAIN_MS = 60 * 60_000
 const INSTALL_MS = 10 * 60_000
-const NETWORK = /ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|ECONNREFUSED|network/i
+export const NETWORK =
+    /ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|ECONNREFUSED|network/i
 
 export type StartState = {
     at: string

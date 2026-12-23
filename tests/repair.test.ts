@@ -2,11 +2,19 @@ import { afterEach, expect, test } from 'bun:test'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { listAttempts } from '../src/core/attempts.ts'
-import { getChange } from '../src/core/changes.ts'
+import { changeOf } from '../src/api/change.ts'
+import { homeOf } from '../src/api/home.ts'
+import { createRequest, getChange, patchChange } from '../src/core/changes.ts'
+import { checksId } from '../src/core/checks.ts'
+import { daemonLockPath } from '../src/daemon/lock.ts'
+import { acquireLock } from '../src/fix/lock.ts'
 import { getFinding } from '../src/core/finding.ts'
 import { setMeta } from '../src/core/meta.ts'
 import type { Recipe } from '../src/core/recipe.ts'
-import { attemptFix } from '../src/fix/index.ts'
+import { setFocus, setFreedom } from '../src/core/registry.ts'
+import { ENDINGS } from '../src/fix/endings.ts'
+import { attemptFix, processQueue, watchMerged } from '../src/fix/index.ts'
+import { git } from './kit.ts'
 import {
     type World,
     makeWorld,
@@ -159,3 +167,129 @@ test('an update given up is tried again once a newer version changes its plan', 
     expect(getFinding(w.db, id)).toMatchObject({ state: 'open', attempts: 0 })
     expect(getChange(w.db, id).failure).toBeNull()
 })
+
+const BROKEN = {
+    'add.js': 'export const add = (a, b) => a - b\n',
+    'add.test.js':
+        "import { expect, test } from 'bun:test'\nimport { add } from './add.js'\ntest('adds', () => { expect(add(1, 2)).toBe(3) })\n",
+    'package.json': '{"name":"shop","scripts":{"test":"bun test"}}',
+    'test.sh':
+        '#!/bin/sh\ngrep -q "a + b" add.js || { echo "(fail) adds"; echo " 2 pass"; echo " 1 fail"; exit 1; }\necho " 3 pass"\n',
+}
+const mend: Turn = ({ cwd }) => {
+    write(cwd, 'add.js', 'export const add = (a, b) => a + b\n')
+    return {}
+}
+
+async function broken(...turns: Turn[]) {
+    const made = await updating(UPDATE, [], turns, BROKEN)
+    made.w.app = setFocus(made.w.db, made.w.ctx, made.w.app, 'maintain')
+    made.w.app = setFreedom(made.w.db, made.w.ctx, made.w.app, 'everything')
+    return made
+}
+const api = (w: World) =>
+    ({ ...w.env, version: '1' }) as unknown as Parameters<typeof homeOf>[0]
+// Someone else sends their work online, from a copy of their own.
+function byHand(w: World, name: string, text: string): void {
+    const copy = join(w.home.path, `by-hand-${name}`)
+    git(w.home.path, 'clone', '-q', w.repo.remotePath as string, copy)
+    write(copy, name, text)
+    git(copy, 'commit', '-qam', `change ${name}`)
+    git(copy, 'push', '-q', 'origin', 'main')
+}
+const turn = (w: World) =>
+    processQueue(w.ctx, { ...w.env, app: w.app.id, max: 1 })
+
+test('failing checks are repaired first, then the rest goes on by itself', async () => {
+    const { w, id } = await broken(mend)
+    await turn(w)
+    const repair = checksId(w.app.id)
+    expect(getFinding(w.db, id)).toMatchObject({ state: 'open', attempts: 0 })
+    acquireLock(daemonLockPath(w.env.home), w.ctx.now())
+    expect((await changeOf(api(w), id)).next).toBe(
+        "It starts by itself once the app's own checks pass again.",
+    )
+    await turn(w)
+    expect(getFinding(w.db, repair)?.state).toBe('merged')
+    await turn(w)
+    expect(getFinding(w.db, id)?.state).toBe('merged')
+})
+
+test('a repair of the checks that cannot be done is the one thing that needs the user', async () => {
+    const { w } = await broken(() => ({}))
+    for (const _ of [1, 2, 3, 4]) await turn(w)
+    const { needsYou } = await homeOf(api(w))
+    expect(needsYou.map((need) => need.changeId)).toEqual([checksId(w.app.id)])
+})
+
+for (const [how, file, text] of [
+    [
+        'what a test expects',
+        'add.test.js',
+        BROKEN['add.test.js'].replace('toBe(3)', 'toBe(-1)'),
+    ],
+    [
+        'how they are run',
+        'package.json',
+        '{"name":"shop","scripts":{"test":"true"}}',
+    ],
+] as const)
+    test(`a repair of the checks may not change ${how}`, async () => {
+        const { w } = await broken(({ cwd }) => {
+            write(cwd, file, text)
+            return mend({ cwd } as never, async () => '')
+        })
+        await turn(w)
+        await turn(w)
+        const proofs = proofNames(w.db, checksId(w.app.id))
+        expect(proofs.find((p) => p.name === 'gate:test-integrity')?.ok).toBe(
+            false,
+        )
+        expect(getFinding(w.db, checksId(w.app.id))?.state).toBe('gave_up')
+    })
+
+test('checks someone repaired let the rest go on', async () => {
+    const { w, id } = await broken(() => ({}))
+    for (const _ of [1, 2]) await turn(w)
+    byHand(w, 'add.js', 'export const add = (a, b) => a + b\n')
+    await watchMerged(w.env)
+    expect(getFinding(w.db, checksId(w.app.id))?.state).toBe('resolved')
+    await turn(w)
+    expect(getFinding(w.db, id)?.state).toBe('merged')
+})
+
+test('what an earlier version stopped for failing checks goes back in line', async () => {
+    const { w, id } = await broken(mend)
+    w.db.query("UPDATE findings SET state = 'needs_you', attempts = 1").run()
+    patchChange(w.db, id, ENDINGS.alreadyFailing)
+    await watchMerged(w.env)
+    expect(getFinding(w.db, id)).toMatchObject({ state: 'open', attempts: 0 })
+})
+
+for (const [name, text, ok] of [
+    ['goes through when nothing got worse', 'hello', true],
+    ['is refused when more fails than before', 'worse', false],
+] as const)
+    test(`a request on an app whose checks fail ${name}`, async () => {
+        const { w } = await broken(({ cwd }) => {
+            write(cwd, 'page.txt', text)
+            return {}
+        })
+        byHand(
+            w,
+            'test.sh',
+            '#!/bin/sh\necho "(fail) adds"\ngrep -qs worse page.txt && echo "(fail) page"\nexit 1\n',
+        )
+        const id = createRequest(w.db, w.app.id, 'Say hello', w.ctx.now())
+        await turn(w)
+        const attempt = listAttempts(w.db, id).at(-1)?.outcome
+        expect(attempt).toBe(ok ? 'proposed' : 'failed_gate')
+        if (!ok) return
+        expect((await changeOf(api(w), id)).why).toBe(
+            'The checks of your app already failed without it, and nothing more fails with it.',
+        )
+        const need = (await homeOf(api(w))).needsYou.find(
+            (one) => one.changeId === id,
+        )
+        expect(need?.checked).toBe(false)
+    })

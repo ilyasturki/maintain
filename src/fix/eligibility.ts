@@ -1,4 +1,5 @@
 import { aiStop, shareBackAt } from '../core/allowance.ts'
+import { waitsForChecks } from '../core/checks.ts'
 import type { Db } from '../core/db.ts'
 import { getChange, openQuestion } from '../core/changes.ts'
 import type { Finding } from '../core/finding.ts'
@@ -22,7 +23,7 @@ export type Hold =
     | 'part'
     | 'unreachable'
     | 'copying'
-export type WaitFor = 'paused' | 'answer' | 'sandbox' | 'sign-in'
+export type WaitFor = 'paused' | 'answer' | 'sandbox' | 'sign-in' | 'checks'
 
 // What the queue will really do next with a change; the sentences read the same answer.
 export type Next =
@@ -188,6 +189,8 @@ export function nextStep(
     }
     const paused = isPaused(db, app.id)
     if (paused) return waits('paused', paused)
+    if (!force && waitsForChecks(db, finding))
+        return waits('checks', "the app's own checks must pass first")
 
     const holds: {
         hold: Hold
