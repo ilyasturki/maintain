@@ -2,13 +2,15 @@ import { aiStop, shareBackAt } from '../core/allowance.ts'
 import { waitsForChecks } from '../core/checks.ts'
 import type { Db } from '../core/db.ts'
 import { getChange, openQuestion } from '../core/changes.ts'
-import type { Finding } from '../core/finding.ts'
+import { type Finding, getFinding } from '../core/finding.ts'
+import { folderGone } from '../core/folder.ts'
+import { onlineState } from '../core/online.ts'
 import { laneRank } from '../core/focus.ts'
 import { isGloballyPaused } from '../core/meta.ts'
 import type { FixLimits } from '../core/policy.ts'
-import type { App } from '../core/registry.ts'
+import { type App, listApps } from '../core/registry.ts'
 import type { ReviewSettings } from '../core/settings.ts'
-import type { Policy } from '../core/types.ts'
+import type { Focus, Policy } from '../core/types.ts'
 import { ANY_OWN_CHANGE, tierDefaults } from '../core/policy-defaults.ts'
 import { allowedBy } from '../detectors/ci/bot-pr-gates.ts'
 
@@ -17,18 +19,27 @@ export { tierDefaults }
 export type Hold =
     | 'backoff'
     | 'tries'
+    | 'turn'
+    | 'changes'
     | 'money'
     | 'limit'
     | 'share'
     | 'part'
     | 'unreachable'
     | 'copying'
+    | 'gone'
 export type WaitFor = 'paused' | 'answer' | 'sandbox' | 'sign-in' | 'checks'
 
 // What the queue will really do next with a change; the sentences read the same answer.
 export type Next =
     | { will: 'run'; budgetUsd: number }
-    | { will: 'later'; hold: Hold; until: string | null; reason: string }
+    | {
+          will: 'later'
+          hold: Hold
+          until: string | null
+          reason: string
+          most?: number
+      }
     | { will: 'wait'; waitFor: WaitFor; reason: string }
     | { will: 'never'; reason: string }
 
@@ -85,6 +96,50 @@ function ownTries(
         )
         .all(since, ...params)
         .map((row) => row.at)
+}
+
+const COUNTED = "(a.outcome IS NULL OR a.outcome != 'parked')"
+
+// One try of the shared day for each other app that had fewer and has work it could start, or was just added and not looked at.
+function keptForOthers(db: Db, now: Date, appId: string): number {
+    const triesOf = (id: string): number =>
+        ownTries(db, now, `f.app_id = ? AND ${COUNTED}`, id).length
+    const mine = triesOf(appId)
+    if (mine === 0) return 0
+    const lately = new Date(now.getTime() - DAY_MS).toISOString()
+    const ready = (app: App): boolean =>
+        db
+            .query<{ id: string }, [string]>(
+                `SELECT id FROM findings WHERE app_id = ? AND state = 'open' AND hold = 0
+                   AND intent IS NULL AND fix IN ('deterministic', 'agent', 'merge-pr', 'feature')`,
+            )
+            .all(app.id)
+            .some(({ id }) => {
+                const finding = getFinding(db, id) as Finding
+                const change = getChange(db, id)
+                return (
+                    change.asked === null
+                    && (change.acceptedAt !== null
+                        || laneRank(app.focus as Focus, finding) !== null)
+                    && !openQuestion(db, id)
+                    && !waitsForChecks(db, finding)
+                )
+            })
+    const unseen = (app: App): boolean =>
+        (app.startedAt ?? '') > lately
+        && !db
+            .query('SELECT 1 FROM runs WHERE app_id = ? AND ok = 1 LIMIT 1')
+            .get(app.id)
+    return listApps(db).filter(
+        (app) =>
+            app.id !== appId
+            && app.focus
+            && !app.paused
+            && !onlineState(db, app.id)?.problem
+            && !folderGone(db, app.id)?.stops
+            && triesOf(app.id) < mine
+            && (ready(app) || unseen(app)),
+    ).length
 }
 
 function moneyBackAt(
@@ -196,6 +251,7 @@ export function nextStep(
         hold: Hold
         until: string | null
         reason: string
+        most?: number
     }[] = []
     if (!force) {
         const last = db
@@ -222,28 +278,30 @@ export function nextStep(
             if (!accepted && fixes.length >= most) {
                 if (most <= 0) return never('no fixes are allowed in a day')
                 holds.push({
-                    hold: 'tries',
+                    hold: 'changes',
+                    most,
                     until: leavesTheDay(fixes[fixes.length - most] as string),
                     reason: `${fixes.length} fixes in 24 hours, the limit is ${most}`,
                 })
             }
-            const tries = ownTries(
-                db,
-                now,
-                "(a.outcome IS NULL OR a.outcome != 'parked')",
-            )
+            const tries = ownTries(db, now, COUNTED)
             const allowed = limits.dailyAttempts
-            if (tries.length >= allowed) {
-                if (allowed <= 0)
-                    return never('no attempts are allowed in a day')
+            if (allowed <= 0) return never('no attempts are allowed in a day')
+            const kept =
+                tries.length < allowed ?
+                    Math.min(keptForOthers(db, now, app.id), allowed - 1)
+                :   0
+            const mine = allowed - kept
+            if (tries.length >= mine)
                 holds.push({
-                    hold: 'tries',
-                    until: leavesTheDay(
-                        tries[tries.length - allowed] as string,
-                    ),
-                    reason: `${tries.length} attempts in 24 hours, the limit is ${allowed}`,
+                    hold: kept > 0 ? 'turn' : 'tries',
+                    most: allowed,
+                    until: leavesTheDay(tries[tries.length - mine] as string),
+                    reason:
+                        kept > 0 ?
+                            `the last ${kept} attempts of the day are for apps that had fewer`
+                        :   `${tries.length} attempts in 24 hours, the limit is ${allowed}`,
                 })
-            }
         }
     }
     const left = limits.dailyBudgetUsd - spentToday(db, now) - promisedUsd

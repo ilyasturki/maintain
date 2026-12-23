@@ -36,6 +36,8 @@ test('the headline never says running when it is not', () => {
                 sentence: 'Running, nothing to do right now',
                 next: null,
                 nextApp: null,
+                until: null,
+                held: null,
                 engine: 'Claude',
                 spare: null,
                 separation: null,
@@ -69,8 +71,8 @@ test('the headline never says running when it is not', () => {
     })
     expect(
         said(
-            { reason: 'limit' },
-            { dailyUsd: 5, spentTodayUsd: 5.2, resetsAt: from(1, -12) },
+            { reason: 'limit', until: from(1, -12) },
+            { dailyUsd: 5, spentTodayUsd: 5.2 },
         ),
     ).toMatchObject({
         head: 'Claude is stopped until tomorrow.',
@@ -101,13 +103,25 @@ test('the headline never says running when it is not', () => {
         head: 'Claude is not connected.',
         command: 'claude auth login',
     })
-    const next = { at: from(2), projectId: null, sentence: 'Claude goes on' }
-    expect(said({ reason: 'limit', next }, { usedPercent: 60 })).toMatchObject({
-        head: 'Claude is stopped until Friday.',
-        line: 'It used the 60% of your week you allow. Your apps stay online.',
+    const until = from(2)
+    const wrong = { at: from(1), projectId: 'x', sentence: 'Next for X: y' }
+    expect(
+        said({ reason: 'limit', next: wrong }, { resetsAt: from(4) }),
+    ).toMatchObject({
+        head: 'Claude is stopped.',
+        line: 'It reached the limit of your account and goes on as soon as it can. Your apps stay online.',
     })
     expect(
-        said({ reason: 'limit', next }, { usedPercent: 40 }).line,
+        said({ held: "Today's 20 tries are used up, goes on at 3" }).line,
+    ).toBe("Today's 20 tries are used up, goes on at 3.")
+    expect(said({ reason: 'limit', until }, { usedPercent: 60 })).toMatchObject(
+        {
+            head: 'Claude is stopped until Friday.',
+            line: 'It used the 60% of your week you allow. Your apps stay online.',
+        },
+    )
+    expect(
+        said({ reason: 'limit', until }, { usedPercent: 40 }).line,
     ).toStartWith('It reached the limit of your account.')
     expect(
         said({

@@ -1,6 +1,7 @@
 import { IDLE_REFRESH_MS, tryRefresh } from '../agent/allowance.ts'
 import { loadGlobalSettings } from './global.ts'
 import { isGloballyPaused, setMeta } from '../core/meta.ts'
+import { folderGone } from '../core/folder.ts'
 import { onlineState } from '../core/online.ts'
 import { type App, listApps } from '../core/registry.ts'
 import { isPaused } from '../fix/eligibility.ts'
@@ -126,7 +127,12 @@ export function startRunner(options: RunnerOptions): Runner {
         const worked = queue.attempts.some((a) =>
             ['merged', 'proposed', 'needs_you'].includes(a.status),
         )
-        if (!worked && app.focus && !isPaused(db, app.id))
+        if (
+            !worked
+            && app.focus
+            && !isPaused(db, app.id)
+            && !folderGone(db, app.id)?.stops
+        )
             for (const phase of [reviewPhase, jobsPhase]) {
                 if (stop.aborted) break
                 lines.push(...(await phase.run(tick)).did)

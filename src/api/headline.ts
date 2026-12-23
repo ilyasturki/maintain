@@ -8,6 +8,10 @@ export type Told = {
     paused: boolean
     reason: StoppedBecause | null
     sentence: string
+    // When the AI goes on, null when nobody knows.
+    until: string | null
+    // What holds some work while other work goes on: a limit of the day, a folder that is gone.
+    held: string | null
     next: NextItem | null
     nextApp: string | null
     ai: Ai
@@ -16,7 +20,7 @@ export type Told = {
     separation: Separation | null
 }
 
-const capital = (text: string): string =>
+export const capital = (text: string): string =>
     text.charAt(0).toUpperCase() + text.slice(1)
 
 export const ended = (text: string): string =>
@@ -65,14 +69,15 @@ export function headlineOf(told: Told, when: When, now: number): Headline {
         case 'limit': {
             const own =
                 ai.usedPercent !== null && ai.usedPercent >= ai.stopAtPercent
-            const back = next?.at ?? ai.resetsAt
+            const back = told.until
+            const soon = back ? '' : ' and goes on as soon as it can'
             return say(
                 `${engine} is stopped${back ? ` ${when.until(back, now)}` : ''}.`,
                 ai.dailyUsd !== null ?
-                    `It reached today’s ${dollars(ai.dailyUsd)} limit for your key. ${ONLINE}`
+                    `It reached today’s ${dollars(ai.dailyUsd)} limit for your key${soon}. ${ONLINE}`
                 : own ?
-                    `It used the ${ai.stopAtPercent}% of your week you allow. ${ONLINE}`
-                :   `It reached the limit of your account. ${ONLINE}`,
+                    `It used the ${ai.stopAtPercent}% of your week you allow${soon}. ${ONLINE}`
+                :   `It reached the limit of your account${soon}. ${ONLINE}`,
             )
         }
         case 'spent':
@@ -81,7 +86,8 @@ export function headlineOf(told: Told, when: When, now: number): Headline {
         default:
             return say(
                 'Running.',
-                !next ? null
+                told.held ? ended(told.held)
+                : !next ? null
                 : next.at && told.nextApp ?
                     `Next, ${told.nextApp} ${when.at(next.at, now)}.`
                 :   ended(next.sentence),

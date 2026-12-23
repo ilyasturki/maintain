@@ -134,10 +134,20 @@ function world(state: string, condition: Condition) {
     holdDaemon(dir)
     const db = openDb(':memory:')
     cleanups.push(() => db.close())
+    const folder = (name: string): string => {
+        const path = join(dir, 'theirs', name)
+        mkdirSync(path, { recursive: true })
+        return path
+    }
     const [id] = seedDb(db, {
         apps: [
-            { id: 'lunchbox', name: 'Lunchbox', mode: 'propose' },
-            { id: 'fern', name: 'Fern' },
+            {
+                id: 'lunchbox',
+                name: 'Lunchbox',
+                mode: 'propose',
+                path: folder('lunchbox'),
+            },
+            { id: 'fern', name: 'Fern', path: folder('fern') },
         ],
         findings: [{ ...change, ...STATES[state] }, ...usedDay(condition)],
         runs: [{ app: 'lunchbox', watcher: 'ci', finishedAt: at(-1) }],

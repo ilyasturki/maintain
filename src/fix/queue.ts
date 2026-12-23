@@ -2,6 +2,7 @@ import type { Ctx } from '../core/ctx.ts'
 import { CHECKS_DETECTOR } from '../core/checks.ts'
 import type { Db } from '../core/db.ts'
 import { type Finding, getFinding } from '../core/finding.ts'
+import { folderGone, watchFolder } from '../core/folder.ts'
 import { laneRank } from '../core/focus.ts'
 import { isGloballyPaused } from '../core/meta.ts'
 import { waitsToRetry } from '../core/online.ts'
@@ -102,6 +103,9 @@ export async function processQueue(
         parkedUntil: null,
         unchosen: [],
     }
+    for (const app of listApps(env.db))
+        if (!opts.app || app.id === opts.app)
+            watchFolder(env.db, env.home, app, ctx.now())
     // While paused, only what the owner ordered is carried out.
     const paused = isGloballyPaused(env.db)
     if (!paused) result.watched = await watchMerged(env, opts.app)
@@ -123,6 +127,9 @@ export async function processQueue(
     const unchosen = listApps(env.db)
         .filter((app) => !app.focus && (!opts.app || app.id === opts.app))
         .map((app) => app.id)
+    const stuck = listApps(env.db)
+        .map((app) => app.id)
+        .filter((id) => folderGone(env.db, id)?.stops)
     result.unchosen = unchosen.filter((id) =>
         env.db
             .query(
@@ -132,7 +139,7 @@ export async function processQueue(
     )
     let started = 0
     for (const id of nextCandidates(env.db, {
-        skipApps: unchosen,
+        skipApps: [...unchosen, ...stuck],
         app: opts.app,
     })) {
         if (opts.max !== undefined && started >= opts.max) break

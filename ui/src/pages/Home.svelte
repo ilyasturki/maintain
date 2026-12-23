@@ -52,7 +52,9 @@
     let calls = $derived(
         !store.lost
             && (needs.length > 0
-                || (!said.command && home.status.stoppedBecause !== 'blocked')),
+                || (!said.command
+                    && !home.status.folderGone
+                    && home.status.stoppedBecause !== 'blocked')),
     )
 </script>
 

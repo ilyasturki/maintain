@@ -1,4 +1,5 @@
 import { isNoticed } from '../core/noticed.ts'
+import { folderGone } from '../core/folder.ts'
 import { runningAgents } from '../agent/record.ts'
 import { shareBackAt } from '../core/allowance.ts'
 import { foundNothing, kindsFor } from '../review/schedule.ts'
@@ -33,7 +34,7 @@ import {
     loadOutlook,
     whenIn,
 } from './outlook.ts'
-import { ended, headlineOf } from './headline.ts'
+import { capital, ended, headlineOf } from './headline.ts'
 import type {
     AppState,
     ChangeSummary,
@@ -194,6 +195,8 @@ function doneSince(
     outlook: Outlook,
     since: string,
     appId: string | null = null,
+    // Said where they wait, so not here too.
+    waiting: Set<string> = new Set(),
 ): ChangeSummary[] {
     const listed = new Set(['online', 'undoing', 'undone', 'tried', 'failed'])
     // Set aside is news of nothing, but its app is where it is looked for.
@@ -207,6 +210,7 @@ function doneSince(
                  AND (c.undone_at IS NOT NULL OR c.refused_at IS NOT NULL))))`,
         appId,
     )
+        .filter((finding) => !waiting.has(finding.id))
         .map((finding) => summaryOf(env, finding, outlook))
         .filter((change) => listed.has(change.state) && change.at >= since)
         .toSorted((a, b) => b.at.localeCompare(a.at))
@@ -236,8 +240,13 @@ const soonest = (holds: Later[]): Later | null =>
 const holdsOf = (queue: Queued[]): Later[] =>
     queue.flatMap(({ next }) => (next.will === 'later' ? [next] : []))
 
-const isDaily = (held: Later): boolean =>
-    held.hold === 'tries' || held.hold === 'money'
+const OF_THE_DAY = new Set(['tries', 'turn', 'changes', 'money'])
+
+const isDaily = (held: Later): boolean => OF_THE_DAY.has(held.hold)
+
+// Of one app, not of all of them.
+const isItsOwn = (held: Later): boolean =>
+    held.hold === 'turn' || held.hold === 'changes'
 
 const waitsFor = (queue: Queued[], what: 'sign-in' | 'sandbox'): boolean =>
     queue.some(({ next }) => next.will === 'wait' && next.waitFor === what)
@@ -277,7 +286,7 @@ function nextOf(
 ): NextItem | null {
     if (!app.focus || isPausedNow(env, app) || !outlook.running) return null
     const held = outlook.reach(app.id)
-    if (held?.hold === 'copying') return null
+    if (held?.hold === 'copying' || held?.hold === 'gone') return null
     if (held)
         return {
             at: held.until,
@@ -409,6 +418,7 @@ function saysOf(
 
 function lostLine(env: QueryEnv, outlook: Outlook, app: App): string | null {
     const lost = outlook.reach(app.id)
+    if (lost?.hold === 'gone') return lost.reason
     if (lost?.hold !== 'unreachable') return null
     const again =
         outlook.running && lost.until ?
@@ -435,10 +445,23 @@ async function notesOf(env: QueryEnv, app: App): Promise<string[]> {
     // Out of reach, what is online cannot be compared with the folder.
     const waiting =
         !state?.problem && (await ownWorkWaiting(env.db, env.ctx, app))
+    const gone = folderGone(env.db, app.id)
     return [
+        ...(gone && !gone.stops ?
+            [
+                'Its folder is no longer on this computer. The work goes on from what is online: put the folder back, or remove the app if you are done with it.',
+            ]
+        :   []),
         ...(waiting ? [OWN_WAITING] : []),
         ...(recent && state.note ? [NOTED[state.note]] : []),
     ]
+}
+
+function goneLine(env: QueryEnv, app: App): string | null {
+    const gone = folderGone(env.db, app.id)
+    return gone && env.ctx.now().getTime() - Date.parse(gone.since) < 3 * DAY ?
+            'Its folder is no longer on this computer. Put it back, or remove the app'
+        :   null
 }
 
 function cardOf(
@@ -479,6 +502,7 @@ function cardOf(
         : state === 'calling' ? calling()
         : (notStarted(env, app)
             ?? broken(env, app)
+            ?? goneLine(env, app)
             ?? restingLine(env, outlook, app))
     return {
         id: app.id,
@@ -495,12 +519,43 @@ function cardOf(
 type Stop = {
     reason: StoppedBecause | null
     // A daily number or amount holds some change, whether or not others can go on.
-    daily: Later | null
+    daily: { app: App; held: Later } | null
     part: { app: App; held: Later } | null
     runnable: boolean
     signIn: boolean
     unlooked: boolean
     away: { app: App; held: Later } | null
+    gone: App | null
+}
+
+function dailyOf(env: QueryEnv, outlook: Outlook, apps: App[]): Stop['daily'] {
+    const held = apps.flatMap((app) => {
+        const first = soonest(
+            holdsOf(queueOf(env, outlook, app)).filter(isDaily),
+        )
+        return first ? [{ app, held: first }] : []
+    })
+    const first = soonest(
+        (held.some((one) => !isItsOwn(one.held)) ?
+            held.filter((one) => !isItsOwn(one.held))
+        :   held
+        ).map((one) => one.held),
+    )
+    return held.find((one) => one.held === first) ?? null
+}
+
+function dailyWords(
+    env: QueryEnv,
+    outlook: Outlook,
+    { app, held }: NonNullable<Stop['daily']>,
+): string {
+    const words = holdWords(env, outlook, held)
+    return (
+        held.hold === 'changes' ? words.replace(/^It /, `${app.name} `)
+        : held.hold === 'turn' ?
+            `${app.name} waits for its turn, ${goesOn(env, held.until)}`
+        :   words
+    )
 }
 
 function stopOf(
@@ -524,9 +579,10 @@ function stopOf(
     })
     const found = {
         part: parts[0] ?? null,
-        daily: soonest(holdsOf(queue).filter(isDaily)),
+        daily: dailyOf(env, outlook, awake),
         runnable: runs(queue) !== undefined,
         signIn: waitsFor(queue, 'sign-in'),
+        gone: awake.find((app) => folderGone(env.db, app.id)?.stops) ?? null,
         unlooked: awake.some((app) => !looked(env, app.id)),
         away:
             awake.flatMap((app) => {
@@ -553,6 +609,9 @@ function stopOf(
     return { reason, ...found }
 }
 
+const folderWords = (app: App): string =>
+    `the folder of ${app.name} is no longer on this computer`
+
 function statusSentence(
     env: QueryEnv,
     outlook: Outlook,
@@ -573,9 +632,9 @@ function statusSentence(
         const apps = new Set(now.map((item) => item.projectId)).size
         const working = `Working on ${count(apps, 'app', 'apps')}`
         if (stop.signIn) return `${working}; ${outlook.signIn} for the rest`
-        if (stop.daily?.hold === 'tries')
+        if (stop.daily?.held.hold === 'tries')
             return `${working}; today's tries are used up for the rest`
-        if (stop.daily)
+        if (stop.daily?.held.hold === 'money')
             return `${working}; today's amount for ${engine} is spent for the rest`
         return working
     }
@@ -587,8 +646,9 @@ function statusSentence(
         return `${how[0]?.toUpperCase()}${how.slice(1)}: until then only what needs no AI is done`
     }
     if (stop.reason === 'limit' || stop.reason === 'spent') {
-        const held = aiHold(env) ?? stop.daily
+        const held = aiHold(env)
         if (held) return holdWords(env, outlook, held)
+        if (stop.daily) return dailyWords(env, outlook, stop.daily)
         if (stop.part)
             return `${stop.part.app.name} used its part of the week, ${goesOn(env, stop.part.held.until)}`
     }
@@ -596,6 +656,7 @@ function statusSentence(
         return stop.unlooked ?
                 'This computer is busy, so the first look waits a little'
             :   'This computer is busy, so the next look waits a little'
+    if (stop.gone) return `Running, ${folderWords(stop.gone)}`
     if (stop.runnable) return 'Running, the next change starts shortly'
     if (stop.away)
         return stop.away.held.hold === 'copying' ?
@@ -639,6 +700,12 @@ function statusOf(
                 paused,
                 reason: stop.reason,
                 sentence,
+                until: limit?.until ?? null,
+                held:
+                    stop.gone ? capital(folderWords(stop.gone))
+                    : stop.daily && !isItsOwn(stop.daily.held) ?
+                        dailyWords(env, outlook, stop.daily)
+                    :   null,
                 next,
                 nextApp:
                     apps.find((app) => app.id === next?.projectId)?.name
@@ -657,6 +724,7 @@ function statusOf(
         now,
         next,
         stoppedBecause: stop.reason,
+        folderGone: stop.gone !== null,
     }
 }
 
@@ -698,11 +766,21 @@ export async function workAhead(
 
 const iso = (at: number): string => new Date(at).toISOString()
 
+const installedAt = (env: QueryEnv): number | null => {
+    const at = env.db
+        .query<{ at: string | null }, []>(
+            'SELECT min(at) AS at FROM (SELECT min(added_at) AS at FROM apps UNION ALL SELECT min(ts) FROM events)',
+        )
+        .get()?.at
+    return at ? Date.parse(at) : null
+}
+
 function visit(env: QueryEnv): string {
     const now = env.ctx.now().getTime()
     const seen = Date.parse(getMeta(env.db, 'visit_seen') ?? '')
     let since = getMeta(env.db, 'visit_since')
-    if (Number.isNaN(seen) || !since) since = iso(now - FIRST_VISIT)
+    if (Number.isNaN(seen) || !since)
+        since = iso(Math.max(now - FIRST_VISIT, installedAt(env) ?? now))
     else if (now - seen > VISIT_GAP) since = iso(seen)
     else if (now - seen < MINUTE) return since
     setMeta(env.db, 'visit_since', since)
@@ -733,7 +811,17 @@ export async function homeOf(env: QueryEnv): Promise<Home> {
                 needsYou.filter((item) => item.projectId === app.id),
             ),
         ),
-        done: doneSince(env, outlook, since),
+        done: doneSince(
+            env,
+            outlook,
+            since,
+            null,
+            new Set(
+                apps.flatMap((app) =>
+                    queueOf(env, outlook, app).map(({ id }) => id),
+                ),
+            ),
+        ),
         doneSince: since,
     }
 }
@@ -746,6 +834,7 @@ export async function projectOf(env: QueryEnv, id: string): Promise<Project> {
     ])
     const [now = null] = nowItems(env, app.id)
     const needsYou = needsYouOf(env, outlook, app)
+    const coming = queueOf(env, outlook, app).slice(0, COMING)
     return {
         ...cardOf(env, outlook, app, now, needsYou),
         says: saysOf(env, outlook, app, now, looks.get(app.id)),
@@ -754,15 +843,9 @@ export async function projectOf(env: QueryEnv, id: string): Promise<Project> {
         startedAt: app.startedAt ?? null,
         needsYou,
         now,
-        coming: queueOf(env, outlook, app)
-            .slice(0, COMING)
-            .map((queued) =>
-                summaryOf(
-                    env,
-                    getFinding(env.db, queued.id) as Finding,
-                    outlook,
-                ),
-            ),
+        coming: coming.map((queued) =>
+            summaryOf(env, getFinding(env.db, queued.id) as Finding, outlook),
+        ),
         needsSetting: startState(env.db, app.id)?.trouble?.setting ?? null,
         notes: await notesOf(env, app),
         trouble:
@@ -771,7 +854,13 @@ export async function projectOf(env: QueryEnv, id: string): Promise<Project> {
                 null
             :   (notStarted(env, app) ?? broken(env, app))),
         settings: Object.keys(settingsOf(env.home, app.id)),
-        done: doneSince(env, outlook, '', app.id),
+        done: doneSince(
+            env,
+            outlook,
+            '',
+            app.id,
+            new Set(coming.map((queued) => queued.id)),
+        ),
         next: nextOf(env, outlook, app, looks),
     }
 }

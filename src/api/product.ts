@@ -46,6 +46,8 @@ export type Status = Headline & {
     now: NowItem[]
     next: NextItem | null
     stoppedBecause: StoppedBecause | null
+    // An app can go no further until its folder is back.
+    folderGone: boolean
 }
 
 export type Ai = {

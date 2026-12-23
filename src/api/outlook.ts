@@ -8,6 +8,7 @@ import {
     resolveFixLimits,
     resolvePolicy,
 } from '../core/policy.ts'
+import { folderGone } from '../core/folder.ts'
 import { type App, listApps } from '../core/registry.ts'
 import type { Freedom, Policy } from '../core/types.ts'
 import { loadGlobalSettings } from '../daemon/global.ts'
@@ -42,6 +43,8 @@ export type Outlook = {
 }
 
 function reachOf(env: QueryEnv, appId: string): Later | null {
+    if (folderGone(env.db, appId)?.stops)
+        return { will: 'later', hold: 'gone', until: null, reason: FOLDER_GONE }
     const online = onlineState(env.db, appId)
     if (online?.problem)
         return {
@@ -136,6 +139,9 @@ const LOST: Record<Lost, string> = {
     empty: 'Nothing of your app is online yet.',
 }
 
+const FOLDER_GONE =
+    'Its folder is no longer on this computer, so nothing is done. Put it back where it was, or remove this app.'
+
 export const whenIn = (env: QueryEnv): When =>
     whenOf(env.clock ?? { twelve: false })
 
@@ -157,7 +163,11 @@ export function holdWords(
     const resumes = goesOn(env, held.until)
     switch (held.hold) {
         case 'tries':
-            return `Today's tries are used up, ${resumes}`
+            return `Today's ${held.most === 1 ? 'only try is' : `${held.most} tries are`} used up, ${resumes}`
+        case 'turn':
+            return `The tries left today are for your other apps, ${resumes}`
+        case 'changes':
+            return `It made its ${held.most === 1 ? 'one change' : `${held.most} changes`} of the day, ${resumes}`
         case 'money':
             return `Today's amount for ${engine} is spent, ${resumes}`
         case 'share':
@@ -170,6 +180,8 @@ export function holdWords(
             return when ? `It tries again ${when}` : 'It tries again soon'
         case 'unreachable':
             return `${held.reason} It tries again ${when}`
+        case 'gone':
+            return held.reason
         case 'copying':
             return 'Your app is being copied, the first look comes after'
     }

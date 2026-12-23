@@ -74,6 +74,8 @@ export function listApps(db: Db): App[] {
         .map(toApp)
 }
 
+export const goneKey = (appId: string): string => `folder_gone:${appId}`
+
 export const folderKey = (appId: string): string => `folder:${appId}`
 
 // The folder someone works in, for an app that is looked at in a copy of what is online.
@@ -270,6 +272,7 @@ export function removeApp(db: Db, ctx: Ctx, app: App): void {
         })
         db.query('DELETE FROM apps WHERE id = ?').run(app.id)
         setMeta(db, folderKey(app.id), null)
+        setMeta(db, goneKey(app.id), null)
         setMeta(db, `online:${app.id}`, null)
         setMeta(db, typedKey(app.id), null)
     })()
