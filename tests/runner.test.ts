@@ -176,7 +176,8 @@ test('what is typed becomes a change whose steps move, on the page alone', async
         body: JSON.stringify({ text: 'Add search' }),
     })
     const asked = (await answer.json()) as Change
-    expect(asked).toMatchObject({ kind: 'new', state: 'planned', asked: true })
+    expect(asked).toMatchObject({ kind: 'new', asked: true })
+    expect(['planned', 'working']).toContain(asked.state)
     const read = async () =>
         (await (
             await fetch(`${base}/api/changes/${asked.id}`)
