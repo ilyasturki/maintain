@@ -58,9 +58,18 @@ const NO_CHECKS =
 const firstSentence = (text: string): string =>
     /^.*?[.!?](?=\s|$)/s.exec(text.trim())?.[0].replace(/\s+/g, ' ') ?? ''
 
+const isRedo = (change: ChangeRow): boolean =>
+    change.why !== null && Object.values<string>(REDO).includes(change.why)
+
 export function whatOf(finding: Finding, change: ChangeRow): string {
+    const shownBefore =
+        change.undoneAt !== null || change.refusedAt !== null || isRedo(change)
     // A title does not change under the eyes of who follows the work.
-    if (change.asked && ['open', 'queued', 'fixing'].includes(finding.state))
+    if (
+        change.asked
+        && !(shownBefore && change.what)
+        && ['open', 'queued', 'fixing'].includes(finding.state)
+    )
         return finding.title
     if (change.what) return change.what
     if (change.asked) return finding.title
@@ -71,10 +80,9 @@ export function whatOf(finding: Finding, change: ChangeRow): string {
 
 function redone(cause: string, state: ChangeState): string {
     const again =
-        state === 'ready' || state === 'online' ? 'it was done again'
-        : ['failed', 'tried', 'refused', 'undone'].includes(state) ?
-            'it was tried again'
-        :   'it is being done again'
+        state === 'ready' || state === 'going-online' ? 'it was done again'
+        : state === 'failed' || state === 'tried' ? 'it was tried again'
+        : 'it is being done again'
     return `${cause}, so ${again}.`
 }
 
@@ -83,10 +91,10 @@ export function whyOf(
     change: ChangeRow,
     state: ChangeState,
 ): string {
-    const redo =
-        change.why !== null && Object.values<string>(REDO).includes(change.why)
-    // Once online, why it was made matters again, not how it got there.
-    if (redo && state !== 'online') return redone(change.why as string, state)
+    const redo = isRedo(change)
+    // Once it is settled, why it was made matters again, not how it got there.
+    if (redo && !['online', 'undoing', 'undone', 'refused'].includes(state))
+        return redone(change.why as string, state)
     if (
         !redo
         && change.why

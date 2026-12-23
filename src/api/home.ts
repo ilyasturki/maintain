@@ -192,21 +192,20 @@ function doneSince(
     since: string,
     appId: string | null = null,
 ): ChangeSummary[] {
+    const listed = new Set(['online', 'undoing', 'undone', 'tried', 'failed'])
+    // Set aside is news of nothing, but its app is where it is looked for.
+    if (appId !== null) listed.add('refused')
     return findingsWhere(
         env,
         `(f.state IN ('merged', 'resolved') AND f.merged_sha IS NOT NULL)
          OR f.state IN ('reverted', 'gave_up')
-         OR (f.state = 'open' AND f.intent IS NULL AND (f.attempts > 0
-             OR EXISTS (SELECT 1 FROM changes c WHERE c.id = f.id AND c.undone_at IS NOT NULL)))`,
+         OR (f.state IN ('open', 'dismissed') AND f.intent IS NULL AND (f.attempts > 0
+             OR EXISTS (SELECT 1 FROM changes c WHERE c.id = f.id
+                 AND (c.undone_at IS NOT NULL OR c.refused_at IS NOT NULL))))`,
         appId,
     )
         .map((finding) => summaryOf(env, finding, outlook))
-        .filter(
-            (change) =>
-                ['online', 'undoing', 'undone', 'tried', 'failed'].includes(
-                    change.state,
-                ) && change.at >= since,
-        )
+        .filter((change) => listed.has(change.state) && change.at >= since)
         .toSorted((a, b) => b.at.localeCompare(a.at))
         .slice(0, DONE)
 }

@@ -129,6 +129,7 @@ export const callLine = (needs: NeedsYou[]): string =>
 export const ENDED: Partial<Record<ChangeState, string>> = {
     undone: 'Undone',
     undoing: 'Being undone',
+    refused: 'Set aside',
     tried: 'It did not work',
     failed: 'It did not work',
 }

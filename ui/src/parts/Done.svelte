@@ -16,6 +16,14 @@
             )
             await reload()
         })
+    const retry = () =>
+        act.run(async () => {
+            await post<'/api/changes/:id/retry'>(
+                `/api/changes/${on(change.id)}/retry`,
+                null,
+            )
+            await reload()
+        })
     let when = $derived(capital(moment(change.at, store.now)))
 </script>
 
@@ -36,6 +44,10 @@
     {/if}
     {#if change.canUndo && change.state !== 'undoing'}
         <button class="lnk" disabled={act.busy} onclick={undo}>Undo</button>
+    {:else if change.state === 'refused'}
+        <button class="lnk" disabled={act.busy} onclick={retry}>
+            Bring it back
+        </button>
     {/if}
     {#if act.error}<p class="wrong" role="alert">{stop(act.error)}</p>{/if}
 </li>

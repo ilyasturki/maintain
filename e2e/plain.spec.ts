@@ -1,4 +1,4 @@
-import { FINDINGS, expect, house, noSideways, test } from './support.ts'
+import { FINDINGS, ago, expect, house, noSideways, test } from './support.ts'
 
 const failure =
     'The place your app is kept did not answer, so nothing was changed.'
@@ -73,4 +73,34 @@ test('a change below the first screen opens on it, and tapped shows the whole pa
     const full = page.getByRole('dialog').getByRole('img').last()
     const box = await full.boundingBox()
     expect((box?.height ?? 0) / (box?.width ?? 1)).toBeCloseTo(1900 / 1280, 1)
+})
+
+test('a change set aside is found on its app, and brought back from there', async ({
+    page,
+    start,
+}) => {
+    const at = ago(5)
+    const { ready } = FINDINGS
+    const served = await start(
+        house({
+            findings: {
+                aside: {
+                    ...ready,
+                    state: 'dismissed',
+                    branch: null,
+                    change: { ...ready.change, refusedAt: at },
+                    events: [{ ts: at, action: 'dismissed' }],
+                },
+            },
+            working: [],
+        }),
+    )
+    await page.goto(`${served.url}/#/apps/lunchbox`)
+    await page.getByRole('button', { name: /^What was done/ }).click()
+    const sheet = page.getByRole('dialog')
+    await expect(sheet).toContainText('Sign in with Google')
+    await expect(sheet).toContainText('Set aside.')
+    await noSideways(page)
+    await sheet.getByRole('button', { name: 'Bring it back' }).click()
+    await expect(sheet).not.toContainText('Sign in with Google')
 })

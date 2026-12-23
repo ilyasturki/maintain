@@ -2,22 +2,23 @@ import { afterEach, expect, test } from 'bun:test'
 import { renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { changeOf } from '../src/api/change.ts'
-import { projectOf } from '../src/api/home.ts'
+import { homeOf, projectOf } from '../src/api/home.ts'
 import type { QueryEnv } from '../src/api/queries.ts'
-import { createRequest } from '../src/core/changes.ts'
+import { createRequest, patchChange, settleStop } from '../src/core/changes.ts'
 import { addCopy } from '../src/core/copies.ts'
-import { setIntent } from '../src/core/finding.ts'
+import { getFinding, setIntent } from '../src/core/finding.ts'
 import { onlineState } from '../src/core/online.ts'
-import { setFocus } from '../src/core/registry.ts'
-import type { Intent } from '../src/core/types.ts'
+import { setFocus, setFreedom } from '../src/core/registry.ts'
+import { FREEDOMS, type Intent } from '../src/core/types.ts'
 import { daemonLockPath } from '../src/daemon/lock.ts'
 import { followDeliveries } from '../src/fix/deliver.ts'
 import { ENDINGS } from '../src/fix/endings.ts'
 import { attemptFix, processIntent, processQueue } from '../src/fix/index.ts'
 import { giveUpIntent } from '../src/fix/intents.ts'
 import { acquireLock } from '../src/fix/lock.ts'
+import { REDO } from '../src/fix/stuck.ts'
 import { type World, makeWorld } from './fixkit.ts'
-import { makeRepo } from './kit.ts'
+import { git, makeRepo } from './kit.ts'
 import { type Turn, scriptedEngine } from './scripted-engine.ts'
 
 const cleanups: (() => unknown)[] = []
@@ -134,4 +135,67 @@ test('an app that cannot be reached promises nothing, and gives one time everywh
     expect(trouble).toMatch(time)
     expect(next).toContain(`tries again at ${trouble?.match(time)?.[0]}`)
     expect(next).not.toContain('in a moment')
+})
+
+test('what someone added to a waiting change is checked, said and asked about, at every level', async () => {
+    for (const freedom of FREEDOMS) {
+        const w = await makeWorld({ detectors: [], remote: false })
+        cleanups.push(() => w.cleanup())
+        w.app = setFocus(w.db, w.ctx, w.app, 'build')
+        w.app = setFreedom(w.db, w.ctx, w.app, 'ask')
+        const id = await build(w, 'Add a page', write('page.html', 'new\n'))
+        w.app = setFreedom(w.db, w.ctx, w.app, freedom)
+        const branch = getFinding(w.db, id)?.branch as string
+        const dir = w.kept()
+        git(dir, 'checkout', '-q', branch)
+        writeFileSync(join(dir, 'cakes.html'), 'cakes\n')
+        git(dir, 'add', '-A')
+        git(dir, 'commit', '-q', '-m', 'feat: cakes')
+        git(dir, 'checkout', '-q', 'main')
+
+        await processQueue(w.ctx, w.env)
+        expect((await decide(w, id, 'approve')).status).toBe('skipped')
+        const asked = await changeOf(query(w), id)
+        expect(asked).toMatchObject({
+            state: 'ready',
+            failure: { sentence: ENDINGS.othersAdded.failure },
+        })
+        expect(
+            asked.technical.files.map(({ path }) => path).toSorted(),
+        ).toEqual(['cakes.html', 'page.html'])
+        await processQueue(w.ctx, w.env)
+        expect((await changeOf(query(w), id)).state).toBe('ready')
+        expect((await decide(w, id, 'approve')).status).toBe('done')
+        expect((await changeOf(query(w), id)).failure).toBeNull()
+    }
+})
+
+test('a change redone, then undone, keeps its title and why it was made', async () => {
+    const w = await world()
+    const id = await build(w, 'add a page plz', write('page.html', 'new\n'))
+    patchChange(w.db, id, { what: 'A new page', why: REDO.moved })
+    const shown = () => changeOf(query(w), id)
+    expect((await shown()).why).toContain('it was done again')
+    expect((await decide(w, id, 'approve')).status).toBe('done')
+    const settled = { what: 'A new page', why: 'You asked for it.' }
+    expect(await shown()).toMatchObject({ state: 'online', ...settled })
+    expect((await decide(w, id, 'undo')).status).toBe('done')
+    expect(await shown()).toMatchObject({ state: 'undone', ...settled })
+})
+
+test('a change set aside is listed on its app, and not as news on Home', async () => {
+    const w = await world()
+    const said = await build(w, 'Add a page', write('page.html', 'new\n'))
+    expect((await decide(w, said, 'reject')).status).toBe('done')
+    const stopped = createRequest(w.db, w.app.id, 'Add a map', w.clock.at)
+    patchChange(w.db, stopped, { refusedAt: w.clock.at.toISOString() })
+    settleStop(w.db, stopped, w.clock.at)
+    const { done } = await projectOf(query(w), w.app.id)
+    expect(done.map(({ id, state }) => [id, state]).toSorted()).toEqual(
+        [
+            [said, 'refused'],
+            [stopped, 'refused'],
+        ].toSorted(),
+    )
+    expect((await homeOf(query(w))).done).toEqual([])
 })
