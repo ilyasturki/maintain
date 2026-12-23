@@ -4,7 +4,7 @@ import { type Box, changedIn } from './png.ts'
 import type { Change } from './product.ts'
 import { isWhole } from '../fix/look.ts'
 
-type Seen = Pick<Change, 'before' | 'after' | 'spot'> & { same: boolean }
+type Seen = Pick<Change, 'before' | 'after' | 'spot'> & { told: string | null }
 
 const MARGIN = 32
 // About what a phone shows of a page at its real size.
@@ -54,6 +54,11 @@ function screenOf(
     return { x: 0, y: y / width, width: 1, ratio: SCREEN }
 }
 
+const SAME = 'Nothing you can see has changed.'
+const UNSEEN =
+    'The pictures show no change: the page holds more than they can show.'
+const MORE = 'The page may hold more than the pictures show.'
+
 // A kept picture never changes under its name, so neither does what two of them show.
 const known = new Map<string, Seen>()
 
@@ -63,14 +68,12 @@ export function seenOf(
     afterName: string | null | undefined,
 ): Seen {
     const [before, after] = [pictureUrl(beforeName), pictureUrl(afterName)]
-    const plain: Seen = { before, after, spot: null, same: false }
+    const plain: Seen = { before, after, spot: null, told: null }
     if (!beforeName || !afterName) return plain
-    const none: Seen = { before: null, after: null, spot: null, same: true }
+    const whole = isWhole(beforeName) && isWhole(afterName)
+    const none: Seen = { before: null, after: null, spot: null, told: SAME }
     // Past what the pictures hold, something may have changed: the pair would say otherwise.
-    const alike =
-        isWhole(beforeName) && isWhole(afterName) ?
-            none
-        :   { ...plain, before: null }
+    const alike = whole ? none : { ...plain, before: null, told: UNSEEN }
     if (beforeName === afterName) return alike
     const key = `${beforeName} ${afterName}`
     const old = known.get(key)
@@ -82,7 +85,11 @@ export function seenOf(
         const changed = changedIn(read(beforeName), read(afterName))
         if (changed === 'same') seen = alike
         else if (changed)
-            seen = { ...plain, spot: spotOf(changed.box, changed) }
+            seen = {
+                ...plain,
+                spot: spotOf(changed.box, changed),
+                told: whole ? null : MORE,
+            }
     } catch {
         return plain
     }

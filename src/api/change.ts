@@ -323,7 +323,7 @@ export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
         step: moving ? change.step : null,
         stepStartedAt: moving ? change.stepStartedAt : null,
         stopping: summary.state === 'working' && isStopping(db, id),
-        proof: proven && last ? proofOf(last.proofs, seen.same) : null,
+        proof: proven && last ? proofOf(last.proofs, seen.told) : null,
         notOpened:
             (proven
                 && last?.proofs.find((proof) => proof.name === 'start:unopened')

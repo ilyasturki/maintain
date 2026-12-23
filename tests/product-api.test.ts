@@ -913,23 +913,31 @@ test('the proof of a change says first what matters to its user', () => {
     const opens = proof('gate:start')
     const checks = proof('gate:proof', 'exit 0, 12 tests pass (baseline 12)')
     const rules = proof('gate:rules')
-    expect(proofOf([rules, checks, opens], false)).toBe(
+    expect(proofOf([rules, checks, opens], null)).toBe(
         'The app opens and its 12 checks pass.',
     )
-    expect(proofOf([proof('gate:bug'), checks, opens], true)).toBe(
+    expect(
+        proofOf(
+            [proof('gate:bug'), checks, opens],
+            'Nothing you can see has changed.',
+        ),
+    ).toBe(
         'The bug no longer happens, the app opens and its 12 checks pass. Nothing you can see has changed.',
     )
     const build = proof('gate:proof', 'bun run build passes')
-    expect(proofOf([build], false)).toBe('The app builds.')
-    expect(proofOf([build, opens], false)).toBe('The app opens.')
-    expect(proofOf([proof('gate:proof', '1 tests pass')], false)).toBe(
+    expect(proofOf([build], null)).toBe('The app builds.')
+    expect(proofOf([build, opens], null)).toBe('The app opens.')
+    expect(proofOf([proof('gate:proof', '1 tests pass')], null)).toBe(
         "The app's one check passes.",
     )
-    expect(proofOf([proof('gate:proof', 'exit 0')], false)).toBe(
+    expect(proofOf([proof('gate:proof', 'exit 0')], null)).toBe(
         "The app's own checks pass.",
     )
     expect(
-        proofOf([proof('gate:proof', '', 'not-run'), rules], true),
+        proofOf(
+            [proof('gate:proof', '', 'not-run'), rules],
+            'Nothing you can see has changed.',
+        ),
     ).toBeNull()
 })
 
@@ -1056,7 +1064,7 @@ test('the details name what was checked in plain words, and never what was not',
                     detail: 'a CI detector reads the remote runs: x',
                 }),
             ],
-            false,
+            null,
         ),
     ).toBeNull()
 })

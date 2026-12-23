@@ -242,7 +242,10 @@ export function checksOf(proofs: Proof[]): Technical['checks'] {
 
 const BUILD_ONLY = /^(npm|bun|pnpm|yarn) run build passes/
 
-export function proofOf(proofs: Proof[], same: boolean): string | null {
+export function proofOf(
+    proofs: Proof[],
+    pictures: string | null,
+): string | null {
     const passed = new Map(
         proofs
             .filter(
@@ -279,7 +282,7 @@ export function proofOf(proofs: Proof[], same: boolean): string | null {
         .join(app?.includes(' and ') ? ', ' : ' and ')
     if (!told) return null
     const sentence = `${told.charAt(0).toUpperCase()}${told.slice(1)}.`
-    return same ? `${sentence} Nothing you can see has changed.` : sentence
+    return pictures ? `${sentence} ${pictures}` : sentence
 }
 
 const PURPOSE: Record<string, string> = {

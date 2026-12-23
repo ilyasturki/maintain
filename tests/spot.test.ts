@@ -40,12 +40,12 @@ test('the box that changed is found, whatever filter the picture uses', () => {
 })
 
 test('a small change opens on its part, at its real size on a phone', () => {
-    const { before, after, spot, same } = seen(
+    const { before, after, spot, told } = seen(
         page(button),
         page({ ...button, color: [30, 120, 30] }),
     )
     expect([before, after].every(Boolean)).toBe(true)
-    expect(same).toBe(false)
+    expect(told).toBeNull()
     expect((spot?.width ?? 0) * 1280).toBe(360)
     const right = ((spot?.x ?? 0) + (spot?.width ?? 0)) * 1280
     expect((spot?.x ?? 1) * 1280).toBeLessThan(900)
@@ -65,7 +65,7 @@ test('a change at the edge keeps the part inside the page', () => {
 
 test('a change across the page is shown whole', () => {
     const wide = { ...button, x: 0, width: 1280 }
-    expect(seen(page(), page(wide))).toMatchObject({ spot: null, same: false })
+    expect(seen(page(), page(wide))).toMatchObject({ spot: null, told: null })
 })
 
 test('two pictures nobody can tell apart are not shown', () => {
@@ -74,19 +74,26 @@ test('two pictures nobody can tell apart are not shown', () => {
         before: null,
         after: null,
         spot: null,
-        same: true,
+        told: 'Nothing you can see has changed.',
     })
     const one = 'one-whole.png'
-    expect(seenOf('/nowhere', one, one).same).toBe(true)
+    expect(seenOf('/nowhere', one, one).told).toContain('Nothing you can see')
 })
 
 test('pictures cut short never say that nothing changed', () => {
-    const alone = { before: null, spot: null, same: false }
+    const alone = {
+        before: null,
+        spot: null,
+        told: 'The pictures show no change: the page holds more than they can show.',
+    }
     expect(seen(page(), page(), '')).toMatchObject(alone)
     expect(seenOf('/nowhere', 'one.png', 'one.png')).toEqual({
         ...alone,
         after: '/api/pictures/one.png',
     })
+    expect(seen(page(), page(button), '').told).toBe(
+        'The page may hold more than the pictures show.',
+    )
 })
 
 const tall = (height: number, ...shapes: Shape[]) => drawn(shapes, 1280, height)
@@ -106,8 +113,8 @@ test('a small change far down the page opens on its part', () => {
 
 test('something added at the end is seen, and opens on the screen it starts on', () => {
     const line = { ...button, x: 0, width: 1280, y: 1500 }
-    const { spot, same } = seen(tall(1500), tall(1560, line))
-    expect(same).toBe(false)
+    const { spot, told } = seen(tall(1500), tall(1560, line))
+    expect(told).toBeNull()
     expect(spot).toMatchObject({ x: 0, width: 1 })
     const top = (spot?.y ?? 0) * 1280
     expect(top).toBeCloseTo(1560 - 800)
@@ -115,10 +122,10 @@ test('something added at the end is seen, and opens on the screen it starts on',
 
 test('pictures that cannot be read or compared are shown whole', () => {
     const odd = Buffer.from('not a picture')
-    expect(seen(odd, page())).toMatchObject({ spot: null, same: false })
-    expect(seen(drawn([]), page())).toMatchObject({ spot: null, same: false })
+    expect(seen(odd, page())).toMatchObject({ spot: null, told: null })
+    expect(seen(drawn([]), page())).toMatchObject({ spot: null, told: null })
     const cut = page(button).subarray(0, 200)
-    expect(seen(cut, page())).toMatchObject({ spot: null, same: false })
+    expect(seen(cut, page())).toMatchObject({ spot: null, told: null })
     expect(seenOf('/nowhere', 'a.png', 'b.png').before).not.toBeNull()
 })
 
