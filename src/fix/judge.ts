@@ -184,7 +184,6 @@ export const isUpdate = (finding: Pick<Finding, 'kind' | 'fix'>): boolean =>
 const closes = (finding: Finding): boolean =>
     (finding.evidence as { action?: string } | null)?.action === 'close'
 
-// Whether the AI will have to read the rules before this change can go on.
 export const needsReading = (db: Db, app: App, finding: Finding): boolean =>
     standingRules(db, app).length > 0 && !closes(finding)
 
@@ -329,9 +328,16 @@ const READ_NONE: Reading = { broken: [], costUsd: 0, proof: null }
 const PIECE = 60_000
 
 const inPieces = (patch: string): string[] =>
-    patch.length === 0 ?
-        ['']
-    :   (patch.match(new RegExp(`[\\s\\S]{1,${PIECE}}`, 'g')) as string[])
+    Array.from(
+        { length: Math.max(1, Math.ceil(patch.length / PIECE)) },
+        (_, index) => {
+            const at = index * PIECE
+            const piece = patch.slice(at, at + PIECE)
+            if (at === 0 || piece.startsWith('diff --git ')) return piece
+            const file = patch.lastIndexOf('\ndiff --git ', at - 1) + 1
+            return `${/.*/.exec(patch.slice(file))![0]}\n${piece}`
+        },
+    )
 
 // The rules against the change as it is about to be offered or sent, whoever made it. The same content is read once.
 async function reading(
@@ -468,7 +474,10 @@ export async function readPull(
         moved: packages,
         patch: files
             .filter(({ path }) => !isLockfile(path))
-            .map(({ path, patch }) => `${path}\n${patch ?? '(not shown)'}`)
+            .map(
+                ({ path, patch }) =>
+                    `diff --git a/${path} b/${path}\n${patch ?? '(not shown)'}`,
+            )
             .join('\n'),
     })
 }
@@ -488,7 +497,12 @@ export async function stoppedByRules(
         const [first] = broken
         if (!first) return null
         const reason = `the owner's rule "${first.rule}" is broken`
-        if (!parts || !leaveOut(env.db, app, finding, broken, proofs))
+        const mendedByAi = proofs.some(({ name }) => name === 'agent')
+        if (
+            !parts
+            || mendedByAi
+            || !leaveOut(env.db, app, finding, broken, proofs)
+        )
             return { kind: 'stop', ending: brokenEnding(first), reason }
         return isKept(env.db, app, finding) ?
                 { kind: 'kept', reason }

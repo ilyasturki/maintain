@@ -9,10 +9,15 @@ import { whysOf } from '../src/core/whys.ts'
 import type { Detector } from '../src/core/detector.ts'
 import { getFinding, setIntent } from '../src/core/finding.ts'
 import type { Freedom } from '../src/core/types.ts'
-import { setFocus, setFreedom, setRules } from '../src/core/registry.ts'
+import {
+    requireApp,
+    setFocus,
+    setFreedom,
+    setRules,
+} from '../src/core/registry.ts'
 import { attemptFix, processIntent } from '../src/fix/index.ts'
 import { ENDINGS } from '../src/fix/endings.ts'
-import { keptOf } from '../src/fix/judge.ts'
+import { heldOf, keptOf, stoppedByRules } from '../src/fix/judge.ts'
 import { namedBy } from '../src/fix/rules.ts'
 import { without } from '../src/fix/narrow.ts'
 import { type World, makeWorld } from './fixkit.ts'
@@ -175,6 +180,26 @@ test('what a rule keeps is neither tried again nor given to the AI again', async
     expect(getFinding(w.db, id)?.state).toBe('open')
     expect((await attemptFix(w.env, id)).status).toBe('skipped')
     expect(engine.runs).toHaveLength(2)
+})
+
+test('a rule broken by what the AI mended keeps no package back', async () => {
+    const { w, id } = await updates([WORDY])
+    const app = requireApp(w.db, w.app.id)
+    const finding = getFinding(w.db, id)!
+    const mended = [{ name: 'agent', ok: true, detail: '', durationMs: 0 }]
+    const stuck = await stoppedByRules(
+        w.env,
+        app,
+        finding,
+        mended,
+        async () => ({
+            broken: [{ rule: WORDY, how: '', parts: [] }],
+            costUsd: 0,
+            proof: null,
+        }),
+    )
+    expect(stuck?.kind).toBe('stop')
+    expect(heldOf(w.db, app, finding)).toEqual([])
 })
 
 test('an app with no rule costs no AI', async () => {
