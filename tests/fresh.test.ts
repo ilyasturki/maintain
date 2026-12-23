@@ -187,6 +187,7 @@ test('out of reach: the last copy is looked at, nothing is sent, the line says w
     expect((await project(w)).notes).toEqual([OWN_WAITING])
     renameSync(remote, `${remote}.away`)
 
+    w.clock.at = new Date(w.clock.at.getTime() + 60_000)
     expect(await refreshApp(w.db, w.ctx, app(w))).toBe('unreachable')
     expect((await project(w)).notes).toEqual([])
     expect((await project(w)).trouble).toBe(
@@ -194,7 +195,11 @@ test('out of reach: the last copy is looked at, nothing is sent, the line says w
     )
     const first = onlineState(w.db, app(w).id)?.retryAt as string
     expect(Date.parse(first) - w.clock.at.getTime()).toBe(10 * 60_000)
-    await refreshApp(w.db, w.ctx, app(w))
+    for (const need of ['recent', 'now', 'pressed'] as const)
+        expect(await refreshApp(w.db, w.ctx, app(w), need)).toBe('unreachable')
+    expect(onlineState(w.db, app(w).id)?.retryAt).toBe(first)
+    w.clock.at = new Date(first)
+    expect(await refreshApp(w.db, w.ctx, app(w))).toBe('unreachable')
     expect(Date.parse(onlineState(w.db, app(w).id)?.retryAt as string)).toBe(
         w.clock.at.getTime() + 30 * 60_000,
     )
@@ -202,11 +207,12 @@ test('out of reach: the last copy is looked at, nothing is sent, the line says w
     await look(w)
     expect(getFinding(w.db, id)?.state).toBe('open')
     const result = await attemptFix(w.env, id)
-    expect(result).toMatchObject({ status: 'error' })
+    expect(result).toMatchObject({ status: 'parked' })
+    expect(getFinding(w.db, id)?.attempts).toBe(0)
     expect((await project(w)).trouble).toContain('could not be reached')
 
     renameSync(`${remote}.away`, remote)
-    expect(await refreshApp(w.db, w.ctx, app(w))).toBeNull()
+    expect(await refreshApp(w.db, w.ctx, app(w), 'pressed')).toBeNull()
     expect((await project(w)).trouble).not.toBe(ENDINGS.unreachable.failure)
     expect(onlineState(w.db, app(w).id)?.problem).toBeNull()
 })
@@ -239,7 +245,7 @@ test('a renamed, then deleted, default branch is followed, then said once', asyn
     await look(w)
     bare(w, 'branch', '-m', 'main', 'trunk')
     bare(w, 'symbolic-ref', 'HEAD', 'refs/heads/trunk')
-    expect(await refreshApp(w.db, w.ctx, app(w))).toBeNull()
+    expect(await refreshApp(w.db, w.ctx, app(w), 'now')).toBeNull()
     expect(app(w).defaultBranch).toBe('trunk')
     expect((await project(w)).notes).toContain(
         'The main version of your app got a new name online; the agent follows it.',
@@ -248,7 +254,7 @@ test('a renamed, then deleted, default branch is followed, then said once', asyn
     bare(w, 'branch', 'side', 'trunk')
     bare(w, 'symbolic-ref', 'HEAD', 'refs/heads/nowhere')
     bare(w, 'update-ref', '-d', 'refs/heads/trunk')
-    expect(await refreshApp(w.db, w.ctx, app(w))).toBe('gone')
+    expect(await refreshApp(w.db, w.ctx, app(w), 'now')).toBe('gone')
     expect((await project(w)).trouble).toContain(
         'is no longer where it is kept online',
     )

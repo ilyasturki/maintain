@@ -3,6 +3,7 @@ import type { Db } from '../core/db.ts'
 import { type Finding, getFinding } from '../core/finding.ts'
 import { laneRank } from '../core/focus.ts'
 import { isGloballyPaused } from '../core/meta.ts'
+import { waitsToRetry } from '../core/online.ts'
 import { listApps } from '../core/registry.ts'
 import { type Focus, SEVERITIES } from '../core/types.ts'
 import { type AttemptResult, attemptFix, parkedUntil } from './attempt.ts'
@@ -102,23 +103,19 @@ export async function processQueue(
     const paused = isGloballyPaused(env.db)
     if (!paused) result.watched = await watchMerged(env, opts.app)
     const pending = env.db
-        .query<{ id: string }, [string | null, string | null]>(
-            `SELECT id FROM findings WHERE intent IS NOT NULL ${paused ? "AND intent != 'fix'" : ''}
+        .query<
+            { id: string; appId: string; builds: number },
+            [string | null, string | null]
+        >(
+            `SELECT id, app_id AS appId,
+                intent = 'fix' OR (intent = 'approve' AND fix = 'feature' AND state != 'proposed') AS builds
+             FROM findings WHERE intent IS NOT NULL ${paused ? "AND intent != 'fix'" : ''}
              AND (? IS NULL OR app_id = ?) ORDER BY first_seen, id`,
         )
         .all(opts.app ?? null, opts.app ?? null)
-    for (const row of pending) {
-        try {
-            result.intents.push(await processIntent(env, row.id))
-        } catch (error) {
-            result.intents.push({
-                findingId: row.id,
-                intent: 'unknown',
-                status: 'skipped',
-                reason: error instanceof Error ? error.message : String(error),
-            })
-        }
-    }
+    for (const { id, appId, builds } of pending)
+        if (!builds || !waitsToRetry(env.db, ctx, appId))
+            result.intents.push(await processIntent(env, id))
     if (paused) return result
     const unchosen = listApps(env.db)
         .filter((app) => !app.focus && (!opts.app || app.id === opts.app))

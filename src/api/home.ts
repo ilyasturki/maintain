@@ -7,7 +7,7 @@ import { getChange, openQuestion } from '../core/changes.ts'
 import { UserError } from '../core/errors.ts'
 import { type Finding, getFinding } from '../core/finding.ts'
 import { getMeta, isGloballyPaused, setMeta } from '../core/meta.ts'
-import { type Lost, onlineState, ownWorkWaiting } from '../core/online.ts'
+import { onlineState, ownWorkWaiting } from '../core/online.ts'
 import { type App, listApps, addressOf } from '../core/registry.ts'
 import { SCANS_WAITING_KEY } from '../daemon/runner.ts'
 import { dueRows } from '../daemon/scan-phase.ts'
@@ -274,10 +274,11 @@ function nextOf(
     looks: Map<string, string>,
 ): NextItem | null {
     if (!app.focus || isPausedNow(env, app) || !outlook.running) return null
-    const lost = onlineState(env.db, app.id)
-    if (lost?.problem)
+    const held = outlook.reach(app.id)
+    if (held?.hold === 'copying') return null
+    if (held)
         return {
-            at: lost.retryAt,
+            at: held.until,
             projectId: app.id,
             sentence: `Try to reach ${app.name} again`,
         }
@@ -289,15 +290,15 @@ function nextOf(
     })
     const first = runs(queue)
     if (first) return named(first, null)
-    const held = soonest(holdsOf(queue)) ?? partHold(env, app)
-    if (held?.hold === 'part')
+    const hold = soonest(holdsOf(queue)) ?? partHold(env, app)
+    if (hold?.hold === 'part')
         return {
-            at: held.until,
+            at: hold.until,
             projectId: app.id,
-            sentence: `${app.name} used its part of the week, ${goesOn(env, held.until)}`,
+            sentence: `${app.name} used its part of the week, ${goesOn(env, hold.until)}`,
         }
-    const waiting = queue.find(({ next }) => next === held)
-    if (waiting && held?.until) return named(waiting, held.until)
+    const waiting = queue.find(({ next }) => next === hold)
+    if (waiting && hold?.until) return named(waiting, hold.until)
     const at = looks.get(app.id)
     return at ?
             {
@@ -344,6 +345,8 @@ const partHold = (env: QueryEnv, app: App): Later | null => {
 function restingLine(env: QueryEnv, outlook: Outlook, app: App): string {
     if (!outlook.running)
         return `Nobody looks after it while ${BRAND} is stopped`
+    const away = outlook.reach(app.id)
+    if (away) return holdWords(env, outlook, away)
     const queue = queueOf(env, outlook, app)
     const first = runs(queue)
     if (first) return `Next: ${first.what}`
@@ -402,23 +405,14 @@ function saysOf(
         :   ended(line)
 }
 
-const LOST: Record<Lost, string> = {
-    unreachable: 'Your app online could not be reached.',
-    slow: 'Your app is very large and was not copied in the time it has.',
-    gone: 'The main version of your app is no longer where it is kept online.',
-    empty: 'Nothing of your app is online yet.',
-}
-
 function lostLine(env: QueryEnv, outlook: Outlook, app: App): string | null {
-    const state = onlineState(env.db, app.id)
-    if (!state?.problem) return null
-    const { retryAt } = state
+    const lost = outlook.reach(app.id)
+    if (lost?.hold !== 'unreachable') return null
     const again =
-        !outlook.running ? `once ${BRAND} is running`
-        : retryAt && retryAt > env.ctx.now().toISOString() ?
-            whenIn(env).at(retryAt, env.ctx.now().getTime())
-        :   'shortly'
-    return `${LOST[state.problem]} Nothing is sent; it tries again ${again}.`
+        outlook.running && lost.until ?
+            whenIn(env).at(lost.until, env.ctx.now().getTime())
+        :   `once ${BRAND} is running`
+    return `${lost.reason} Nothing is sent; it tries again ${again}.`
 }
 
 const NOTED = {
@@ -501,6 +495,7 @@ type Stop = {
     runnable: boolean
     signIn: boolean
     unlooked: boolean
+    away: { app: App; held: Later } | null
 }
 
 function stopOf(
@@ -528,6 +523,11 @@ function stopOf(
         runnable: runs(queue) !== undefined,
         signIn: waitsFor(queue, 'sign-in'),
         unlooked: awake.some((app) => !looked(env, app.id)),
+        away:
+            awake.flatMap((app) => {
+                const held = outlook.reach(app.id)
+                return held ? [{ app, held }] : []
+            })[0] ?? null,
     }
     const time = env.ctx.now().toISOString()
     const idle = now.length === 0 && !found.runnable
@@ -592,6 +592,10 @@ function statusSentence(
                 'This computer is busy, so the first look waits a little'
             :   'This computer is busy, so the next look waits a little'
     if (stop.runnable) return 'Running, the next change starts shortly'
+    if (stop.away)
+        return stop.away.held.hold === 'copying' ?
+                `Running, ${stop.away.app.name} is being copied for its first look`
+            :   `Running, ${stop.away.app.name} could not be reached online`
     if (stop.unlooked) return 'Running, the first look is coming'
     return 'Running, nothing to do right now'
 }

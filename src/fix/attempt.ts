@@ -73,6 +73,7 @@ import { installDependencies } from './install.ts'
 import { type Opening, openingOf, pageOf } from './look.ts'
 import { forgetWork, rescueWork, restoreWork, saveWork } from './work.ts'
 import { isPaused, nextStep, tierDefaults, usesAi } from './eligibility.ts'
+import { waitsToRetry } from '../core/online.ts'
 import { CI_ENV, FixError, type FixEnv } from './env.ts'
 import { cloneCtx, sandboxActive, sandboxRefusal } from './sandbox.ts'
 import { discard } from '../core/discard.ts'
@@ -1472,7 +1473,12 @@ async function runLocked(
         })
     } catch (error) {
         if (error instanceof Concluded) throw error
-        if (error instanceof Parked) {
+        // The place online did not answer: it is waited for, and that is no try.
+        const lost =
+            error instanceof FixError
+            && error.ending === ENDINGS.unreachable
+            && waitsToRetry(db, ctx, app.id)
+        if (error instanceof Parked || lost) {
             const parked = await conclude('parked', 'open', {
                 reason: error.message,
             })

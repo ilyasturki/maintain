@@ -15,7 +15,6 @@ import {
     adopt,
     refreshApp,
     savedOnly,
-    waitsToRetry,
     repairsBehind,
 } from './online.ts'
 import { type App, listApps, ownFolder } from './registry.ts'
@@ -106,7 +105,7 @@ async function seenApp(
     const adopted = await adopt(db, ctx, home, app)
     if (!adopted) return null
     if (isCopy(home, adopted.path)) {
-        if (refreshed || waitsToRetry(db, ctx, adopted.id)) return adopted
+        if (refreshed) return adopted
         await refreshApp(db, ctx, adopted)
         return listApps(db).find((a) => a.id === adopted.id) ?? adopted
     }

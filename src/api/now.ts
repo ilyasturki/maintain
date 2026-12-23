@@ -42,33 +42,19 @@ async function step(
     id: string,
     intent: Intent,
 ): Promise<ActionOutcome> {
-    let outcome: ActionOutcome
-    try {
-        const result = await processIntent(fixEnv(env), id)
-        const failed =
-            result.attempt !== undefined
-            && !['merged', 'proposed', 'parked', 'needs_you'].includes(
-                result.attempt,
-            )
-        outcome = {
-            ran: true,
-            status: failed ? 'skipped' : result.status,
-            reason: result.reason,
-        }
-    } catch (error) {
-        outcome = {
-            ran: true,
-            status: 'skipped',
-            reason: error instanceof Error ? error.message : String(error),
-        }
+    const result = await processIntent(fixEnv(env), id)
+    const failed =
+        result.attempt !== undefined
+        && !['merged', 'proposed', 'parked', 'needs_you'].includes(
+            result.attempt,
+        )
+    const outcome: ActionOutcome = {
+        ran: true,
+        status: failed ? 'skipped' : result.status,
+        reason: result.reason,
     }
     if (outcome.status === 'skipped')
-        giveUpIntent(fixEnv(env), {
-            findingId: id,
-            intent,
-            status: 'skipped',
-            reason: outcome.reason,
-        })
+        giveUpIntent(fixEnv(env), { ...result, intent, status: 'skipped' })
     return outcome
 }
 

@@ -153,7 +153,12 @@ const FETCH = [
 ]
 
 // The app is moved, in place, to the copy of what is online: every later read of `app.path` goes there.
-async function lookOnline(env: FixEnv, app: App, look: boolean): Promise<void> {
+async function lookOnline(
+    env: FixEnv,
+    app: App,
+    look: boolean,
+    recent: boolean,
+): Promise<void> {
     const stored = () => listApps(env.db).find((a) => a.id === app.id)
     const before = stored()
     const adopted = await adopt(env.db, env.ctx, env.home, app)
@@ -163,9 +168,18 @@ async function lookOnline(env: FixEnv, app: App, look: boolean): Promise<void> {
             ENDINGS.unreachable,
         )
     if (!isCopy(env.home, adopted.path)) return
-    const problem = await refreshApp(env.db, env.ctx, adopted)
-    if (!look && (problem === 'gone' || problem === 'empty'))
-        throw new FixError(`the app online is ${problem}`, ENDINGS.gone)
+    const need =
+        look || recent ? 'recent'
+        : env.pressed ? 'pressed'
+        : 'now'
+    const problem = await refreshApp(env.db, env.ctx, adopted, need)
+    if (!look && problem)
+        throw new FixError(
+            `the app online is ${problem}`,
+            problem === 'gone' || problem === 'empty' ?
+                ENDINGS.gone
+            :   ENDINGS.unreachable,
+        )
     const now = stored()
     if (!now || !before) return
     // A finding may aim at another branch than the app's own: that one is kept.
@@ -178,9 +192,9 @@ export async function syncClone(
     env: FixEnv,
     app: App,
     dir = workDir(env, app),
-    { look = false }: { look?: boolean } = {},
+    { look = false, recent = false }: { look?: boolean; recent?: boolean } = {},
 ): Promise<{ dir: string; baseRef: string }> {
-    await lookOnline(env, app, look)
+    await lookOnline(env, app, look, recent)
     await openVault(env, app, dir)
     await gitOut(env, dir, [
         ...FETCH,
@@ -189,11 +203,16 @@ export async function syncClone(
     ])
     const url = await remoteUrl(env, app)
     if (url) {
-        const fetched = await git(env, dir, [
-            ...FETCH,
-            url,
-            '+refs/heads/*:refs/remotes/upstream/*',
-        ])
+        // The copy holds what is online as it was just read.
+        const from =
+            isCopy(env.home, app.path) ?
+                [
+                    app.path,
+                    '+refs/remotes/origin/*:refs/remotes/upstream/*',
+                    '^refs/remotes/origin/HEAD',
+                ]
+            :   [url, '+refs/heads/*:refs/remotes/upstream/*']
+        const fetched = await git(env, dir, [...FETCH, ...from])
         if (fetched.code !== 0 && !look)
             throw new FixError(
                 `git fetch upstream failed: ${fetched.stderr.trim().slice(0, 400)}`,

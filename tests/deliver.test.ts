@@ -298,8 +298,8 @@ test('a remote that does not answer or refuses is a plain failure', async () => 
     rmSync(hook)
     w.repo.git('remote', 'set-url', 'origin', join(w.home.path, 'gone.git'))
     const next = createRequest(w.db, w.app.id, 'Another', w.clock.at)
-    await attemptFix(w.env, next)
-    expect(getChange(w.db, next).failure).toBe(ENDINGS.unreachable.failure)
+    expect((await attemptFix(w.env, next)).status).toBe('parked')
+    expect(getChange(w.db, next).failure).toBeNull()
 })
 
 test('with no remote, changes are saved beside the checkout and build on each other', async () => {

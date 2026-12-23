@@ -83,14 +83,20 @@ async function watchOne(
     app: App,
 ): Promise<WatchResult | null> {
     const sha = finding.mergedSha as string
-    const { dir, baseRef } = await syncClone(env, app)
+    const laterThan = async (recent: boolean): Promise<string[]> => {
+        const { dir, baseRef } = await syncClone(env, app, undefined, {
+            recent,
+        })
+        const listed = await git(env, dir, [
+            'rev-list',
+            '--reverse',
+            `${sha}..${baseRef}`,
+        ])
+        return listed.stdout.split('\n').filter(Boolean)
+    }
+    const later = await laterThan(true)
     const runs = await runsFor(env, app)
     if (!runs) return null
-    const later = (
-        await git(env, dir, ['rev-list', '--reverse', `${sha}..${baseRef}`])
-    ).stdout
-        .split('\n')
-        .filter(Boolean)
     const family = new Set([sha, ...later])
     const completed = runs.filter(
         (r) => family.has(r.headSha) && r.status === 'completed',
@@ -142,7 +148,8 @@ async function watchOne(
         }
     }
     const known = mergedShas(env)
-    const human = later.filter((c) => !known.has(c))
+    // About to take it back: what someone sent this very minute counts.
+    const human = (await laterThan(false)).filter((c) => !known.has(c))
     const links = failed.map((r) => r.url)
     if (human.length > 0 || since > WATCH_MS) {
         patchFinding(

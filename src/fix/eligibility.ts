@@ -13,7 +13,15 @@ import { allowedBy } from '../detectors/ci/bot-pr-gates.ts'
 
 export { tierDefaults }
 
-export type Hold = 'backoff' | 'tries' | 'money' | 'limit' | 'share' | 'part'
+export type Hold =
+    | 'backoff'
+    | 'tries'
+    | 'money'
+    | 'limit'
+    | 'share'
+    | 'part'
+    | 'unreachable'
+    | 'copying'
 export type WaitFor = 'paused' | 'answer' | 'sandbox' | 'sign-in'
 
 // What the queue will really do next with a change; the sentences read the same answer.

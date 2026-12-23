@@ -33,10 +33,17 @@ export type Online = {
     tries: number
     note: 'renamed' | 'rewritten' | null
     notedAt: string | null
+    readAt?: string | null
+    copyingSince?: string | null
 }
+
+// How much the asker needs it: a version read a moment ago will do, only the one of this instant will, or someone just pressed a button and waits for the answer.
+export type Need = 'recent' | 'now' | 'pressed'
 
 const FETCH_MS = 10 * 60_000
 const MINUTE = 60_000
+const RECENT_MS = 45_000
+const COPY_MS = 20 * MINUTE
 const WAITS = [10, 30, 60, 180, 360]
 const SLOW_WAITS = [60, 360, 1440]
 
@@ -64,7 +71,19 @@ function save(db: Db, appId: string, next: Partial<Online>): void {
 }
 
 function lose(db: Db, ctx: Ctx, app: App, problem: Lost, detail: string): void {
-    const tries = (onlineState(db, app.id)?.tries ?? 0) + 1
+    ctx.log(
+        'warn',
+        `${app.id}: online copy ${problem}: ${detail.slice(0, 300)}`,
+    )
+    const was = onlineState(db, app.id)
+    // Pressed before the next try was due: the same failure, counted already.
+    if (was && waitsToRetry(db, ctx, app.id))
+        return save(db, app.id, {
+            problem,
+            tries: was.tries,
+            retryAt: was.retryAt,
+        })
+    const tries = (was?.tries ?? 0) + 1
     const waits = problem === 'slow' ? SLOW_WAITS : WAITS
     const wait = waits[Math.min(tries, waits.length) - 1] as number
     save(db, app.id, {
@@ -72,10 +91,6 @@ function lose(db: Db, ctx: Ctx, app: App, problem: Lost, detail: string): void {
         tries,
         retryAt: new Date(ctx.now().getTime() + wait * MINUTE).toISOString(),
     })
-    ctx.log(
-        'warn',
-        `${app.id}: online copy ${problem}: ${detail.slice(0, 300)}`,
-    )
 }
 
 function noted(
@@ -98,6 +113,19 @@ function noted(
 export const waitsToRetry = (db: Db, ctx: Ctx, appId: string): boolean => {
     const retryAt = onlineState(db, appId)?.retryAt
     return Boolean(retryAt && retryAt > ctx.now().toISOString())
+}
+
+const justRead = (db: Db, ctx: Ctx, appId: string): boolean => {
+    const readAt = onlineState(db, appId)?.readAt
+    const age = readAt ? ctx.now().getTime() - Date.parse(readAt) : -1
+    return age >= 0 && age < RECENT_MS
+}
+
+export const isBeingCopied = (db: Db, ctx: Ctx, appId: string): boolean => {
+    const since = onlineState(db, appId)?.copyingSince
+    return Boolean(
+        since && ctx.now().getTime() - Date.parse(since) < COPY_MS,
+    )
 }
 
 async function addressOf(ctx: Ctx, folder: string): Promise<string | null> {
@@ -197,15 +225,24 @@ async function fetchCopy(db: Db, ctx: Ctx, app: App): Promise<Lost | null> {
         return problem
     }
     if (rewritten) noted(db, ctx, app, 'rewritten')
-    save(db, app.id, {})
+    save(db, app.id, { readAt: ctx.now().toISOString() })
     return null
 }
 
-// The copy is brought up to what is online; on failure the last one stays.
-export function refreshApp(db: Db, ctx: Ctx, app: App): Promise<Lost | null> {
-    return inTurn(app.path, () => {
+// The one place that reads what is online. On failure the last copy stays, and nobody asks again before the retry is due.
+export function refreshApp(
+    db: Db,
+    ctx: Ctx,
+    app: App,
+    need: Need = 'recent',
+): Promise<Lost | null> {
+    return inTurn(app.path, async () => {
+        const known = onlineState(db, app.id)?.problem
+        if (known && need !== 'pressed' && waitsToRetry(db, ctx, app.id))
+            return known
+        if (need === 'recent' && justRead(db, ctx, app.id)) return null
         const stored = listApps(db).find((a) => a.id === app.id) ?? app
-        return fetchCopy(db, ctx, stored)
+        return await fetchCopy(db, ctx, stored)
     })
 }
 
@@ -230,6 +267,11 @@ export function adopt(
             target = join(root, `${stored.id}-${n}`)
         if ((await originOf(ctx, target).catch(() => null)) !== url) {
             await rm(target, { recursive: true, force: true })
+            const was = onlineState(db, app.id)
+            save(db, app.id, {
+                ...was,
+                copyingSince: ctx.now().toISOString(),
+            })
             const failed = await makeCopy(ctx, url, target)
             if (failed) {
                 const problem =

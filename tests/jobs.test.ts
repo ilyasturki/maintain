@@ -412,7 +412,7 @@ test('a job from a repo is refused until trusted, and again after its file chang
             'kind = "check"\nevery = "2h"\nrun = ["sh", "{dir}/proposed.sh"]\n',
     })
     w.repo.git('push', '-q', 'origin', 'HEAD:main')
-    await refreshApp(w.db, w.ctx, w.app)
+    await refreshApp(w.db, w.ctx, w.app, 'now')
     entry = await loaded(w, 'proposed')
     expect(entry.trust).toBe('changed')
     expect((await runJob(w.env, entry, w.app, { manual: true })).status).toBe(
@@ -426,6 +426,7 @@ test('a job from a repo is refused until trusted, and again after its file chang
             'kind = "check"\nevery = "3h"\nrun = ["sh", "{dir}/proposed.sh"]\n',
     })
     w.repo.git('push', '-q', 'origin', 'HEAD:main')
+    w.clock.at = new Date(w.clock.at.getTime() + 60_000)
     const mismatch = await runJob(w.env, read, w.app, { manual: true })
     expect(mismatch.status).toBe('refused')
     expect(mismatch.reason).toContain('not the one you trusted')

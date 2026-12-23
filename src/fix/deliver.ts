@@ -190,10 +190,8 @@ async function ownCopyNote(
     undone: string | null,
 ): Promise<string | null> {
     let folder = ownFolder(env.db, app.id)
-    if (isCopy(env.home, app.path)) {
-        await refreshApp(env.db, env.ctx, app)
-        if (!folder || !existsSync(folder)) return null
-    } else folder = app.path
+    if (!isCopy(env.home, app.path)) folder = app.path
+    else if (!folder || !existsSync(folder)) return null
     const has = async (commit: string): Promise<boolean> =>
         (
             await readOwner(env, folder, [
@@ -221,6 +219,8 @@ export async function recordDelivery(
     sha: string,
     undone: string | null = null,
 ): Promise<void> {
+    if (isCopy(env.home, app.path))
+        await refreshApp(env.db, env.ctx, app, 'now')
     patchChange(env.db, id, {
         delivery: place,
         deliveryAt: env.ctx.now().toISOString(),

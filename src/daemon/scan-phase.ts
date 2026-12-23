@@ -178,10 +178,7 @@ export const scanPhase: Phase = {
             // Switched before its settings are read: those are read as online too.
             const app = await adopt(db, ctx, home, listed)
             if (!app) continue
-            const lost = onlineState(db, app.id)
-            const tryAgain =
-                lost?.problem && (lost.retryAt ?? '') <= ctx.now().toISOString()
-            if (tryAgain) await refreshApp(db, ctx, app)
+            if (onlineState(db, app.id)?.problem) await refreshApp(db, ctx, app)
             const plan = await planApp(ctx, app, configDir, global, detectors)
             await recordConfigState(db, ctx, app, plan.due.configError)
             await recordOverreach(db, ctx, app, plan.overreach)
@@ -194,8 +191,7 @@ export const scanPhase: Phase = {
                 runs: recentRuns(db, app.id),
                 now: ctx.now(),
             }).filter((row) => row.due || (lookNow && row.nextRun !== null))
-            // A copy that cannot be brought up to date waits for its retry; the last one is looked at.
-            if (dueNow.length > 0 && !lost?.problem && isCopy(home, app.path))
+            if (dueNow.length > 0 && isCopy(home, app.path))
                 await refreshApp(db, ctx, app)
             for (const row of dueNow) {
                 if (stop()) break

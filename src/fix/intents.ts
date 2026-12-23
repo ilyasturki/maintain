@@ -9,7 +9,7 @@ import type { Intent } from '../core/types.ts'
 import { getChange, patchChange, recordState } from '../core/changes.ts'
 import type { App } from '../core/registry.ts'
 import { type AttemptResult, appById, attemptFix, note } from './attempt.ts'
-import type { FixEnv } from './env.ts'
+import { FixError, type FixEnv } from './env.ts'
 import { carry, commitTree } from './folder.ts'
 import { gitOut } from './git.ts'
 import { acquireLock } from './lock.ts'
@@ -573,7 +573,17 @@ export async function processIntent(
     env: FixEnv,
     findingId: string,
 ): Promise<IntentResult> {
-    const result = await runIntent(env, findingId)
+    const result = await runIntent(env, findingId).catch(
+        (error: unknown): IntentResult => ({
+            findingId,
+            intent: getFinding(env.db, findingId)?.intent ?? 'none',
+            status: 'skipped',
+            reason: error instanceof Error ? error.message : String(error),
+            ...(error instanceof FixError && error.ending ?
+                { ending: error.ending }
+            :   {}),
+        }),
+    )
     if (result.status !== 'skipped') {
         const now = env.ctx.now()
         const at = now.toISOString()
@@ -604,17 +614,18 @@ async function runIntent(
             reason: 'no intent',
         }
     const app = targetApp(appById(env, finding.appId), finding)
+    const pressed = { ...env, pressed: true }
     switch (finding.intent) {
         case 'approve':
             if (finding.fix === 'feature' && finding.state !== 'proposed')
                 return buildIdea(env, finding)
-            return approve(env, finding, app)
+            return await approve(pressed, finding, app)
         case 'reject':
             return finding.fix === 'feature' ?
-                    rejectIdea(env, finding, app)
-                :   reject(env, finding, app)
+                    await rejectIdea(pressed, finding, app)
+                :   await reject(pressed, finding, app)
         case 'undo':
-            return undo(env, finding, app)
+            return await undo(pressed, finding, app)
         case 'fix': {
             const result = await attemptFix(env, finding.id, { force: true })
             return {

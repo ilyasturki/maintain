@@ -2,6 +2,7 @@ import type { Separation } from '../fix/separation.ts'
 import { aiStop, stopPercent } from '../core/allowance.ts'
 import { ConfigError } from '../core/errors.ts'
 import type { Finding } from '../core/finding.ts'
+import { type Lost, isBeingCopied, onlineState } from '../core/online.ts'
 import {
     type FixLimits,
     resolveFixLimits,
@@ -34,8 +35,24 @@ export type Outlook = {
     // Another AI that is signed in, while the one in use is not.
     spare: string | null
     look(finding: Finding): Next
+    // Why no app of this id can be worked on now, whatever the change; null when it can.
+    reach(appId: string): Later | null
     // What a config file lowered it to, when one did.
     freedomOf(app: App): Freedom
+}
+
+function reachOf(env: QueryEnv, appId: string): Later | null {
+    const online = onlineState(env.db, appId)
+    if (online?.problem)
+        return {
+            will: 'later',
+            hold: 'unreachable',
+            until: online.retryAt,
+            reason: LOST[online.problem],
+        }
+    return isBeingCopied(env.db, env.ctx, appId) ?
+            { will: 'later', hold: 'copying', until: null, reason: '' }
+        :   null
 }
 
 type Terms = { app: App; policy: Policy; limits: FixLimits }
@@ -84,11 +101,12 @@ export async function loadOutlook(env: QueryEnv): Promise<Outlook> {
             app.focus ?
                 (terms.get(app.id)?.policy.freedom ?? app.freedom ?? 'ask')
             :   (app.freedom ?? 'ask'),
+        reach: (appId) => reachOf(env, appId),
         look(finding) {
             const known = terms.get(finding.appId)
             if (!known)
                 return { will: 'never', reason: 'the app has no settings' }
-            return nextStep(
+            const next = nextStep(
                 env.db,
                 env.ctx.now(),
                 known.app,
@@ -104,8 +122,18 @@ export async function loadOutlook(env: QueryEnv): Promise<Outlook> {
                     sandboxed: separation === null,
                 },
             )
+            return next.will === 'run' || next.will === 'later' ?
+                    (reachOf(env, finding.appId) ?? next)
+                :   next
         },
     }
+}
+
+const LOST: Record<Lost, string> = {
+    unreachable: 'Your app online could not be reached.',
+    slow: 'Your app is very large and was not copied in the time it has.',
+    gone: 'The main version of your app is no longer where it is kept online.',
+    empty: 'Nothing of your app is online yet.',
 }
 
 export const whenIn = (env: QueryEnv): When =>
@@ -140,6 +168,10 @@ export function holdWords(
             return `It used its part of the week, ${resumes}`
         case 'backoff':
             return when ? `It tries again ${when}` : 'It tries again soon'
+        case 'unreachable':
+            return `${held.reason} It tries again ${when}`
+        case 'copying':
+            return 'Your app is being copied, the first look comes after'
     }
 }
 

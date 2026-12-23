@@ -20,6 +20,8 @@ export type FixEnv = {
     signal?: AbortSignal
     engine?: Engine
     browser?: string | null
+    // Someone pressed a button and waits: a place that did not answer is asked again at once.
+    pressed?: boolean
 }
 
 export class FixError extends Error {

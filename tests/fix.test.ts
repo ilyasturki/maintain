@@ -577,6 +577,7 @@ test('a human commit after the merge keeps a red merge in place', async () => {
     const human = w.repo.commit('feat: something else', { 'other.txt': 'x\n' })
     w.repo.git('push', '-q', 'origin', 'main')
     void bare
+    w.clock.at = new Date(w.clock.at.getTime() + 60_000)
     fakeGithub(w, {
         ci: JSON.stringify([
             {
