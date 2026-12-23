@@ -52,11 +52,15 @@ export async function keepPictures(
                 page: opening.page,
             }))
     }
-    const afterPicture = keepPicture(env.home, after)
-    // One name on both sides says that nothing visible changed.
+    const afterPicture = keepPicture(env.home, after, opening.after?.whole)
+    // One name on both sides says that the two are the same.
     const beforePicture =
-        before?.picture?.equals(after) ? afterPicture
-        : before?.picture ? keepPicture(env.home, before.picture)
+        (
+            before?.picture?.equals(after)
+            && before.whole === opening.after?.whole
+        ) ?
+            afterPicture
+        : before?.picture ? keepPicture(env.home, before.picture, before.whole)
         : null
     patchChange(env.db, change.id, { beforePicture, afterPicture })
 }
@@ -110,6 +114,7 @@ export async function pictureApps(env: FixEnv, only?: string): Promise<void> {
                     dir,
                     start: null,
                     page: url,
+                    screen: true,
                     ...(isTyped(env.db, app) ? { site: url } : {}),
                 })
             ).picture

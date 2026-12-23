@@ -38,21 +38,25 @@
     style:view-transition-name={pane}
 >
     <span class="hole">
-        <span class="pane" style:aspect-ratio={spot?.ratio ?? shape}>
+        <span
+            class="pane"
+            class:part={spot}
+            style:aspect-ratio={spot?.ratio ?? shape}
+        >
             {#if pictured}
                 <img
                     src={picture}
                     {alt}
                     class:close={spot}
                     style:width={spot && `${100 / spot.width}%`}
-                    style:height={spot && `${100 / spot.height}%`}
                     style:left={spot && `${(-100 * spot.x) / spot.width}%`}
-                    style:top={spot && `${(-100 * spot.y) / spot.height}%`}
+                    style:top={spot
+                        && `${(-100 * spot.y * spot.ratio) / spot.width}%`}
                     draggable="false"
                     onload={(event) => {
                         const img = event.currentTarget as HTMLImageElement
                         const ratio = img.naturalWidth / img.naturalHeight
-                        shape = Math.min(1.6, Math.max(0.8, ratio))
+                        shape = ratio < 0.8 ? 1.6 : Math.min(1.6, ratio)
                     }}
                     onerror={() => (broken = picture)}
                 />
@@ -93,6 +97,9 @@
         background: var(--frame);
         transition: box-shadow 0.15s;
     }
+    .part {
+        background: var(--reveal);
+    }
     .pane::after {
         content: '';
         position: absolute;
@@ -111,7 +118,7 @@
     }
     img.close {
         inset: auto;
-        object-fit: fill;
+        height: auto;
     }
     .veil {
         position: absolute;

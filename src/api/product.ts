@@ -200,14 +200,8 @@ export type Change = ChangeSummary & {
     warning: string | null
     before: string | null
     after: string | null
-    // The small part of the page the change touched, as shares of the picture; null when it is not small.
-    spot: {
-        x: number
-        y: number
-        width: number
-        height: number
-        ratio: number
-    } | null
+    // The part of the page to open on, as shares of the pictures' width since their heights may differ; null for the top.
+    spot: { x: number; y: number; width: number; ratio: number } | null
     // An estimate, in percent of the week's allowance; null when it cannot be told.
     costShare: number | null
     costUsd: number | null

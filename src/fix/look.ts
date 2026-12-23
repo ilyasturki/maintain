@@ -29,13 +29,17 @@ export type Look = {
     crashed: boolean
     status: number | null
     picture: Buffer | null
+    // Whether the picture holds all there is to see of the page.
+    whole: boolean
     // Empty when the run carried a setting: what it printed may hold the value in any shape.
     output: string
     asked: string[]
 }
 
 const LOOK_SECONDS = 120
-const PICTURE_LIMIT = 8_000_000
+const PICTURE_LIMIT = 16_000_000
+// Ten screens: past it the picture says it is cut.
+const TALLEST = 8000
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47])
 
 const STATIC = ['', 'public', 'dist', 'docs', 'site']
@@ -153,6 +157,7 @@ export async function look(
         of?: string
         // The address the user typed, which may be private or on another port.
         site?: string
+        screen?: boolean
     },
 ): Promise<Look> {
     const { start, page, settings = {} } = options
@@ -201,6 +206,8 @@ export async function look(
                     chrome: browser,
                     proxyPort: INSIDE_PORT,
                     seconds: LOOK_SECONDS,
+                    tallest: options.screen ? 0 : TALLEST,
+                    heaviest: PICTURE_LIMIT,
                 }),
             ],
             {
@@ -216,7 +223,12 @@ export async function look(
         })
     const bytes = takePicture(picture)
     discard(closed ? scratch : picture)
-    type Said = { status: number | null; crashed: boolean; output: string }
+    type Said = {
+        status: number | null
+        crashed: boolean
+        whole?: boolean
+        output: string
+    }
     let said: Said = { status: null, crashed: false, output: result.stderr }
     try {
         said = JSON.parse(result.stdout.trim().split('\n').pop() ?? '') as Said
@@ -230,13 +242,21 @@ export async function look(
         crashed: said.crashed,
         status: said.status,
         picture: opens ? bytes : null,
+        whole: said.whole === true,
         output: carried ? '' : said.output,
         asked: namesAsked(said.output).filter((name) => !(name in settings)),
     }
 }
 
-export function keepPicture(home: string, bytes: Buffer): string {
-    const name = `${randomUUID()}.png`
+// Said by the name, which is all that is kept of a picture beside its bytes.
+export const isWhole = (name: string): boolean => name.endsWith('-whole.png')
+
+export function keepPicture(
+    home: string,
+    bytes: Buffer,
+    whole = false,
+): string {
+    const name = `${randomUUID()}${whole ? '-whole' : ''}.png`
     const dir = join(home, 'pictures')
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     writeFileSync(join(dir, name), bytes, { mode: 0o600 })

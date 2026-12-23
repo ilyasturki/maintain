@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type Box, changedIn } from './png.ts'
 import type { Change } from './product.ts'
+import { isWhole } from '../fix/look.ts'
 
 type Seen = Pick<Change, 'before' | 'after' | 'spot'> & { same: boolean }
 
@@ -11,6 +12,7 @@ const NARROWEST = 360
 const WIDEST = 0.5
 const FLATTEST = 2
 const TALLEST = 4 / 3
+const SCREEN = 1.6
 
 export const pictureUrl = (name: string | null | undefined): string | null =>
     name ? `/api/pictures/${encodeURIComponent(name)}` : null
@@ -29,17 +31,27 @@ export function spotOf(
     const wide = Math.round(
         Math.max(NARROWEST, box.width + 2 * MARGIN, needed * TALLEST),
     )
-    if (wide > whole.width * WIDEST) return null
+    if (wide > whole.width * WIDEST) return screenOf(box, whole)
     const [x, width] = around(box.x, box.width, wide, whole.width)
     const high = Math.max(needed, Math.round(width / FLATTEST))
     const [y, height] = around(box.y, box.height, high, whole.height)
     return {
         x: x / whole.width,
-        y: y / whole.height,
+        y: y / whole.width,
         width: width / whole.width,
-        height: height / whole.height,
         ratio: width / height,
     }
+}
+
+// Too large to come close to: the screen it starts on, unless that is the first one.
+function screenOf(
+    box: Box,
+    { width, height }: { width: number; height: number },
+): Change['spot'] {
+    const screen = width / SCREEN
+    if (box.y + box.height <= screen || box.y < screen / 2) return null
+    const y = Math.min(box.y - screen / 3, height - screen)
+    return { x: 0, y: y / width, width: 1, ratio: SCREEN }
 }
 
 // A kept picture never changes under its name, so neither does what two of them show.
@@ -54,7 +66,12 @@ export function seenOf(
     const plain: Seen = { before, after, spot: null, same: false }
     if (!beforeName || !afterName) return plain
     const none: Seen = { before: null, after: null, spot: null, same: true }
-    if (beforeName === afterName) return none
+    // Past what the pictures hold, something may have changed: the pair would say otherwise.
+    const alike =
+        isWhole(beforeName) && isWhole(afterName) ?
+            none
+        :   { ...plain, before: null }
+    if (beforeName === afterName) return alike
     const key = `${beforeName} ${afterName}`
     const old = known.get(key)
     if (old) return old
@@ -63,7 +80,7 @@ export function seenOf(
         const read = (name: string): Buffer =>
             readFileSync(join(home, 'pictures', name))
         const changed = changedIn(read(beforeName), read(afterName))
-        if (changed === 'same') seen = none
+        if (changed === 'same') seen = alike
         else if (changed)
             seen = { ...plain, spot: spotOf(changed.box, changed) }
     } catch {

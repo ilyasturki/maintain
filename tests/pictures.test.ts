@@ -5,7 +5,9 @@ import { changeOf } from '../src/api/change.ts'
 import { createRequest, getChange } from '../src/core/changes.ts'
 import { realCtx } from '../src/core/ctx.ts'
 import { listApps, setUrl, typeUrl } from '../src/core/registry.ts'
+import type { FixEnv } from '../src/fix/env.ts'
 import { attemptFix } from '../src/fix/index.ts'
+import { findBrowser } from '../src/fix/look.ts'
 import { sandboxAvailable } from '../src/fix/sandbox.ts'
 import { pictureApps } from '../src/fix/pictures.ts'
 import { type World, makeWorld } from './fixkit.ts'
@@ -41,7 +43,7 @@ Bun.serve({ port: Number(process.env.PORT ?? 3000), fetch: async (r) => {
 } })
 `
 
-async function shop(): Promise<World> {
+async function shop(html = '<h1>Shop</h1>\n'): Promise<World> {
     const w = await makeWorld({
         detectors: [],
         config: '',
@@ -49,7 +51,7 @@ async function shop(): Promise<World> {
             'package.json':
                 '{"name":"shop","scripts":{"start":"bun server.js"}}',
             'server.js': SERVER,
-            'page.html': '<h1>Shop</h1>\n',
+            'page.html': html,
             'about.html': '<h1>About</h1>\n',
         },
     })
@@ -128,8 +130,9 @@ sandboxed(
             { ...w.env, version: '', configDir: w.env.configDir },
             unseen,
         )
-        expect([shown.before, shown.after]).toEqual([null, null])
-        expect(shown.proof).toEndWith('Nothing you can see has changed.')
+        // This browser gives the first screen only, which proves nothing of the rest.
+        expect(shown.before).toBeNull()
+        expect(shown.proof).not.toContain('Nothing you can see')
 
         w.env.browser = null
         const blind = await build(w, edit('page.html', '<h1>Blind</h1>\n'))
@@ -137,6 +140,40 @@ sandboxed(
             afterPicture: null,
             failure: null,
         })
+    },
+    120_000,
+)
+
+const LONG = (end: string) =>
+    `<!doctype html><h1>Shop</h1><p style="margin-top:1500px">Below</p>${end}\n`
+
+sandboxed.skipIf(!findBrowser({} as FixEnv))(
+    'the pictures of a real browser hold the whole page, or never say it is the same',
+    async () => {
+        const after = async (html: string, ...change: [string, string]) => {
+            const w = await shop(html)
+            return changeOf(
+                { ...w.env, version: '', configDir: w.env.configDir },
+                await build(w, edit(...change)),
+            )
+        }
+        const added = LONG('<button>Order</button>')
+        const below = await after(LONG(''), 'page.html', added)
+        expect(below.proof).not.toContain('Nothing you can see')
+        expect(below.spot?.y).toBeGreaterThan(0.5)
+
+        const unseen = ['notes.txt', 'nothing to see\n'] as const
+        const same = await after(added, ...unseen)
+        expect(same.proof).toEndWith('Nothing you can see has changed.')
+
+        const panel =
+            '<!doctype html><div style="height:300px;overflow:auto"><p style="height:900px">Long</p></div>\n'
+        const inside = await after(panel, ...unseen)
+        expect(inside.proof).not.toContain('Nothing you can see')
+
+        const endless = LONG('<p style="margin-top:9000px">End</p>')
+        const cut = await after(endless, ...unseen)
+        expect(cut.proof).not.toContain('Nothing you can see')
     },
     120_000,
 )

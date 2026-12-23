@@ -37,3 +37,40 @@ test('a press that failed says so beside its button, whatever the change is', as
         page.getByRole('button', { name: 'Put it online' }),
     ).toBeInViewport()
 })
+
+test('a change below the first screen opens on it, and tapped shows the whole page', async ({
+    page,
+    start,
+}) => {
+    const served = await start(
+        house({
+            findings: {
+                low: {
+                    ...FINDINGS.ready,
+                    change: {
+                        ...FINDINGS.ready.change,
+                        beforePicture: 'long-before-whole.png',
+                        afterPicture: 'long-after-whole.png',
+                    },
+                },
+            },
+        }),
+    )
+    await page.goto(`${served.url}/#/changes/${served.ids.low}`)
+    await expect(page.getByText('Nothing you can see')).toHaveCount(0)
+    const pane = page.getByRole('button', { name: /this change After$/ })
+    const picture = pane.getByRole('img')
+    await expect
+        .poll(async () => (await picture.boundingBox())?.height ?? 0)
+        .toBeGreaterThan(200)
+    const shown = await pane.boundingBox()
+    const whole = await picture.boundingBox()
+    const added = (whole?.y ?? 0) + ((whole?.height ?? 0) * 1770) / 1900
+    expect(added).toBeGreaterThan(shown?.y ?? 0)
+    expect(added).toBeLessThan((shown?.y ?? 0) + (shown?.height ?? 0))
+    await noSideways(page)
+    await pane.click()
+    const full = page.getByRole('dialog').getByRole('img').last()
+    const box = await full.boundingBox()
+    expect((box?.height ?? 0) / (box?.width ?? 1)).toBeCloseTo(1900 / 1280, 1)
+})

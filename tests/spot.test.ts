@@ -21,12 +21,12 @@ const button: Shape = {
 }
 const page = (...shapes: Shape[]) => drawn(shapes, 1280, 800)
 
-function seen(before: Buffer, after: Buffer) {
+function seen(before: Buffer, after: Buffer, whole = '-whole') {
     const home = mkdtempSync(join(tmpdir(), 'spot-'))
     homes.push(home)
     mkdirSync(join(home, 'pictures'))
     const id = home.replace(/\W/g, '')
-    const names = [`${id}-a.png`, `${id}-b.png`] as const
+    const names = [`${id}-a${whole}.png`, `${id}-b${whole}.png`] as const
     writeFileSync(join(home, 'pictures', names[0]), before)
     writeFileSync(join(home, 'pictures', names[1]), after)
     return seenOf(home, ...names)
@@ -60,7 +60,7 @@ test('a change at the edge keeps the part inside the page', () => {
         page({ ...button, x: 1260, y: 790, width: 20, height: 10 }),
     )
     expect((spot?.x ?? 0) + (spot?.width ?? 0)).toBeCloseTo(1)
-    expect((spot?.y ?? 0) + (spot?.height ?? 0)).toBeCloseTo(1)
+    expect(((spot?.y ?? 0) + 1 / 3.55 / 2) * 1280).toBeCloseTo(800, -1)
 })
 
 test('a change across the page is shown whole', () => {
@@ -76,7 +76,41 @@ test('two pictures nobody can tell apart are not shown', () => {
         spot: null,
         same: true,
     })
-    expect(seenOf('/nowhere', 'one.png', 'one.png').same).toBe(true)
+    const one = 'one-whole.png'
+    expect(seenOf('/nowhere', one, one).same).toBe(true)
+})
+
+test('pictures cut short never say that nothing changed', () => {
+    const alone = { before: null, spot: null, same: false }
+    expect(seen(page(), page(), '')).toMatchObject(alone)
+    expect(seenOf('/nowhere', 'one.png', 'one.png')).toEqual({
+        ...alone,
+        after: '/api/pictures/one.png',
+    })
+})
+
+const tall = (height: number, ...shapes: Shape[]) => drawn(shapes, 1280, height)
+
+test('a small change far down the page opens on its part', () => {
+    const low = { ...button, y: 2400 }
+    const { spot } = seen(
+        tall(3000, low),
+        tall(3000, { ...low, color: [30, 120, 30] }),
+    )
+    const top = (spot?.y ?? 0) * 1280
+    expect(top).toBeLessThan(2400)
+    expect(
+        top + ((spot?.width ?? 0) * 1280) / (spot?.ratio ?? 1),
+    ).toBeGreaterThan(2440)
+})
+
+test('something added at the end is seen, and opens on the screen it starts on', () => {
+    const line = { ...button, x: 0, width: 1280, y: 1500 }
+    const { spot, same } = seen(tall(1500), tall(1560, line))
+    expect(same).toBe(false)
+    expect(spot).toMatchObject({ x: 0, width: 1 })
+    const top = (spot?.y ?? 0) * 1280
+    expect(top).toBeCloseTo(1560 - 800)
 })
 
 test('pictures that cannot be read or compared are shown whole', () => {

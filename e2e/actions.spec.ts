@@ -387,8 +387,8 @@ test('a small change opens on its part, the whole page one tap away', async ({
 }) => {
     const change = {
         ...FINDINGS.ready.change,
-        beforePicture: 'small-before.png',
-        afterPicture: 'small-after.png',
+        beforePicture: 'small-before-whole.png',
+        afterPicture: 'small-after-whole.png',
     }
     const served = await start(
         house({
@@ -397,7 +397,10 @@ test('a small change opens on its part, the whole page one tap away', async ({
                 same: {
                     ...FINDINGS.ready,
                     title: 'Tidy the code',
-                    change: { ...change, afterPicture: 'small-before.png' },
+                    change: {
+                        ...change,
+                        afterPicture: 'small-before-whole.png',
+                    },
                 },
             },
         }),

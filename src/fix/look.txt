@@ -1,12 +1,21 @@
 // Runs inside the sandbox, by the tool's own executable: starts the app, opens a page, takes its picture.
 import { spawn } from 'node:child_process'
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { extname, join, normalize } from 'node:path'
 
-const { ways, folder, page, picture, chrome, proxyPort, seconds } = JSON.parse(
-    process.argv[2],
-)
+// `tallest` is 0 when only the first screen is wanted.
+const {
+    ways,
+    folder,
+    page,
+    picture,
+    chrome,
+    proxyPort,
+    seconds,
+    tallest,
+    heaviest,
+} = JSON.parse(process.argv[2])
 const env = { ...process.env, PORT: '4173', BROWSER: 'none' }
 delete env.BUN_BE_BUN
 const remote = /^https?:/.test(page)
@@ -117,32 +126,181 @@ const run = (command, args, options) =>
         })
     })
 
-async function shoot(url) {
+const flags = [
+    '--headless=new',
+    '--no-sandbox',
+    '--disable-gpu',
+    '--disable-dev-shm-usage',
+    '--no-first-run',
+    '--hide-scrollbars',
+    '--force-color-profile=srgb',
+    '--window-size=1280,800',
+    '--user-data-dir=/tmp/browser',
+    ...(proxyPort ?
+        [
+            `--proxy-server=${through}`,
+            `--proxy-bypass-list=${remote ? '<-loopback>' : '127.0.0.1;[::1];localhost'}`,
+        ]
+    :   []),
+]
+const inBrowser = { ...env, HOME: '/tmp' }
+
+function drive() {
+    const child = spawn(chrome, [...flags, '--remote-debugging-pipe'], {
+        env: inBrowser,
+        stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'],
+    })
+    const waiting = new Map()
+    const heard = new Map()
+    let last = 0
+    let rest = ''
+    let gone = false
+    const fail = () => {
+        gone = true
+        for (const { reject } of waiting.values()) reject(new Error('gone'))
+        waiting.clear()
+        for (const resolve of heard.values()) resolve()
+        heard.clear()
+    }
+    child.on('error', fail)
+    child.on('exit', fail)
+    child.stdio[3].on('error', fail)
+    const words = new TextDecoder()
+    child.stdio[4].on('data', (chunk) => {
+        const parts = (rest + words.decode(chunk, { stream: true })).split('\0')
+        rest = parts.pop()
+        for (const part of parts) {
+            const { id, method, result, error } = JSON.parse(part)
+            if (!id) {
+                heard.get(method)?.()
+                continue
+            }
+            const asked = waiting.get(id)
+            waiting.delete(id)
+            if (error) asked?.reject(new Error(error.message))
+            else asked?.resolve(result)
+        }
+    })
+    return {
+        child,
+        send(method, params = {}, sessionId = undefined) {
+            const id = ++last
+            return new Promise((resolve, reject) => {
+                if (gone) return reject(new Error('gone'))
+                waiting.set(id, { resolve, reject })
+                child.stdio[3].write(
+                    `${JSON.stringify({ id, method, params, sessionId })}\0`,
+                )
+            })
+        },
+        once: (method) =>
+            new Promise((resolve) => {
+                heard.set(method, resolve)
+            }),
+    }
+}
+
+// Screen by screen first, for what a page draws only once it is scrolled to.
+// Answers whether something scrolls inside the page, which no picture of it can hold.
+const SCROLL = `(async () => {
+    const still = document.createElement('style')
+    still.textContent = '*, *::before, *::after { transition: none !important; animation-duration: 1ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important }'
+    document.head?.append(still)
+    const page = document.scrollingElement ?? document.documentElement
+    for (let y = 0; y < Math.min(page.scrollHeight, ${tallest}); y += 600) {
+        window.scrollTo({ top: y, behavior: 'instant' })
+        await new Promise((next) => requestAnimationFrame(() => setTimeout(next, 60)))
+    }
+    window.scrollTo({ top: 0, behavior: 'instant' })
+    return [...document.querySelectorAll('body *')].some((part) => {
+        const { overflowX, overflowY } = getComputedStyle(part)
+        const scrolls = /auto|scroll/
+        return (
+            (scrolls.test(overflowY) && part.scrollHeight > part.clientHeight + 1) ||
+            (scrolls.test(overflowX) && part.scrollWidth > part.clientWidth + 1)
+        )
+    })
+})()`
+
+async function shootWhole(url) {
+    const { child, send, once } = drive()
+    const timer = setTimeout(() => child.kill('SIGKILL'), 45_000)
+    try {
+        const { targetId } = await send('Target.createTarget', {
+            url: 'about:blank',
+        })
+        const { sessionId } = await send('Target.attachToTarget', {
+            targetId,
+            flatten: true,
+        })
+        const page = (method, params) => send(method, params, sessionId)
+        const pass = async (budget) => {
+            const passed = once('Emulation.virtualTimeBudgetExpired')
+            await page('Emulation.setVirtualTimePolicy', {
+                policy: 'pauseIfNetworkFetchesPending',
+                budget,
+            })
+            await passed
+        }
+        await page('Page.enable')
+        await page('Emulation.setDeviceMetricsOverride', {
+            width: 1280,
+            height: 800,
+            deviceScaleFactor: 1,
+            mobile: false,
+        })
+        await page('Emulation.setVirtualTimePolicy', { policy: 'pause' })
+        await page('Page.navigate', { url })
+        await pass(6000)
+        await page('Emulation.setVirtualTimePolicy', { policy: 'advance' })
+        const { result } = await page('Runtime.evaluate', {
+            expression: SCROLL,
+            awaitPromise: true,
+            returnByValue: true,
+        })
+        await pass(1000)
+        const { cssContentSize } = await page('Page.getLayoutMetrics')
+        const full = Math.max(800, Math.ceil(cssContentSize.height))
+        let height = Math.min(full, tallest)
+        let bytes
+        do {
+            const { data } = await page('Page.captureScreenshot', {
+                format: 'png',
+                captureBeyondViewport: true,
+                clip: { x: 0, y: 0, width: 1280, height, scale: 1 },
+            })
+            bytes = Buffer.from(data, 'base64')
+            if (bytes.length <= heaviest) break
+            height = Math.floor(height / 2)
+        } while (height >= 800)
+        writeFileSync(picture, bytes)
+        return {
+            drawn: true,
+            whole:
+                result.value === false
+                && height === full
+                && cssContentSize.width <= 1280,
+        }
+    } catch {
+        return null
+    } finally {
+        clearTimeout(timer)
+        child.kill('SIGKILL')
+    }
+}
+
+async function shootScreen(url) {
     await run(
         chrome,
         [
-            '--headless=new',
-            '--no-sandbox',
-            '--disable-gpu',
-            '--disable-dev-shm-usage',
-            '--no-first-run',
-            '--hide-scrollbars',
-            '--force-color-profile=srgb',
-            '--window-size=1280,800',
+            ...flags,
             '--virtual-time-budget=6000',
-            '--user-data-dir=/tmp/browser',
-            ...(proxyPort ?
-                [
-                    `--proxy-server=${through}`,
-                    `--proxy-bypass-list=${remote ? '<-loopback>' : '127.0.0.1;[::1];localhost'}`,
-                ]
-            :   []),
             `--screenshot=${picture}`,
             url,
         ],
-        { env: { ...env, HOME: '/tmp' }, stdio: 'ignore' },
+        { env: inBrowser, stdio: 'ignore' },
     )
-    return existsSync(picture)
+    return { drawn: existsSync(picture), whole: false }
 }
 
 let found = null
@@ -181,16 +339,16 @@ if (remote) {
         if (Date.now() >= end) break
     }
 
-const drawn =
-    found !== null
-    && Boolean(chrome)
-    && found.status < 400
-    && (await shoot(found.base + page))
+const url = found && found.base + page
+const seen =
+    found && chrome && found.status < 400 ?
+        ((tallest > 0 ? await shootWhole(url) : null) ?? (await shootScreen(url)))
+    :   { drawn: false, whole: false }
 process.stdout.write(
     `\n${JSON.stringify({
         status: found?.status ?? null,
         crashed,
-        drawn,
+        ...seen,
         output,
     })}\n`,
 )

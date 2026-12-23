@@ -76,7 +76,7 @@ export type Box = { x: number; y: number; width: number; height: number }
 
 const VISIBLE = 8
 
-// The box holding every pixel that changed, `same` when none did, null when the two cannot be compared.
+// The box holding every pixel that changed, what one page has below the other included; `same` when none did, null when the two cannot be compared.
 export function changedIn(
     before: Buffer,
     after: Buffer,
@@ -84,11 +84,15 @@ export function changedIn(
     if (before.equals(after)) return 'same'
     const [a, b] = [decode(before), decode(after)]
     if (!a || !b) return null
-    if (a.width !== b.width || a.height !== b.height || a.size !== b.size)
-        return null
-    const { width, height, size } = a
-    let [left, top, right, bottom] = [width, height, -1, -1]
-    for (let i = 0; i < a.data.length; i++) {
+    if (a.width !== b.width || a.size !== b.size) return null
+    const { width, size } = a
+    const height = Math.max(a.height, b.height)
+    const shared = Math.min(a.height, b.height)
+    let [left, top, right, bottom] =
+        shared < height ?
+            [0, shared, width - 1, height - 1]
+        :   [width, height, -1, -1]
+    for (let i = 0; i < shared * width * size; i++) {
         const gap = (a.data[i] as number) - (b.data[i] as number)
         if (gap <= VISIBLE && gap >= -VISIBLE) continue
         const pixel = Math.floor(i / size)

@@ -18,7 +18,7 @@ import {
     makeRepo,
     seed,
 } from '../tests/kit.ts'
-import { type Color, drawn } from '../tests/drawn.ts'
+import { type Color, type Shape, drawn } from '../tests/drawn.ts'
 import type { SeedApp, SeedFinding, SeedMove, SeedSpec } from '../tests/seed.ts'
 
 const root = resolve(import.meta.dirname, '..')
@@ -225,11 +225,33 @@ const shopPage = (label: Color, width: number) =>
         800,
     )
 
+const longPage = (height: number, ...shapes: Shape[]) =>
+    drawn(
+        [
+            { x: 0, y: 0, width: 1280, height: 56, color: [32, 82, 122] },
+            ...[300, 700, 1100, 1500].map((y) => ({
+                ...TEXT,
+                y,
+                color: [190, 195, 202] as Color,
+            })),
+            ...shapes,
+        ],
+        1280,
+        height,
+    )
+
 const DRAWN: Record<string, Buffer> = {
     'before.png': band([32, 82, 122]),
     'after.png': band([40, 122, 82]),
-    'small-before.png': shopPage([205, 210, 216], 120),
-    'small-after.png': shopPage([40, 122, 82], 170),
+    'small-before-whole.png': shopPage([205, 210, 216], 120),
+    'small-after-whole.png': shopPage([40, 122, 82], 170),
+    'long-before-whole.png': longPage(1700),
+    'long-after-whole.png': longPage(1900, {
+        ...TEXT,
+        y: 1750,
+        height: 40,
+        color: [40, 122, 82],
+    }),
 }
 
 export type World = Omit<SeedSpec, 'findings'> & {
