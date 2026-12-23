@@ -3,6 +3,7 @@
     import type {
         ChangeSummary,
         Focus,
+        NeedsYou,
         Project,
     } from '../../../src/api/product.ts'
     import { Refused, on, post } from '../lib/api.ts'
@@ -27,6 +28,7 @@
         day,
         lasting,
         stop,
+        waitsAs,
     } from '../lib/words.ts'
     import Back from '../parts/Back.svelte'
     import Done from '../parts/Done.svelte'
@@ -36,17 +38,16 @@
     import Together from '../parts/Together.svelte'
 
     const REMOVE_SECONDS = 40
+    const NEAR = 3
 
     let { id }: { id: string } = $props()
 
     let card = $derived(store.card(id))
     let project = $derived(store.project?.id === id ? store.project : null)
     let needs = $derived(project?.needsYou ?? store.needs(id))
-    let urgent = $derived(needs.find((need) => need.type !== 'idea') ?? null)
-    let ideas = $derived([
-        ...needs.filter((need) => need.type === 'idea'),
-        ...(project?.ideas ?? []),
-    ])
+    let first = $derived(needs[0] ?? null)
+    let behind = $derived(needs.slice(1))
+    let ideas = $derived(project?.ideas ?? [])
     let coming = $derived(project?.coming ?? [])
     let works = $derived(card?.state === 'working' && store.alive)
     let everything = $derived(store.home?.status.paused === true)
@@ -235,6 +236,15 @@
     let open = $derived(router.route.open)
 </script>
 
+{#snippet waiting(need: NeedsYou)}
+    <li>
+        <a href="#/changes/{on(need.changeId)}">
+            <span>{need.what}</span>
+            <span class="small q">{waitsAs(need)}</span>
+        </a>
+    </li>
+{/snippet}
+
 {#if store.missing}
     <main class="page">
         <Back href="#/" label="All apps" />
@@ -266,7 +276,7 @@
                     look={card.state === 'paused' ? 'closed'
                     : works ? 'bright'
                     : 'dimmed'}
-                    calls={needs.length > 0}
+                    calls={first !== null && !store.lost}
                     pane={router.pane === id ? 'pane' : undefined}
                 />
                 <p class="now">
@@ -336,17 +346,37 @@
                         {/if}
                     </form>
                 {/if}
-                {#if urgent && !store.lost}
-                    <div class="note">
-                        {#key urgent.changeId}
+                {#if first && !store.lost}
+                    <section class="note" aria-label="Needs you">
+                        {#if behind.length > 0}
+                            <h2 class="small q">
+                                {needs.length} things need you
+                            </h2>
+                        {/if}
+                        {#key first.changeId}
                             <Need
-                                need={urgent}
+                                need={first}
                                 name={card.name}
                                 named={false}
                                 wide
                             />
                         {/key}
-                    </div>
+                        {#if behind.length > 0}
+                            <ul class="behind">
+                                {#each behind.slice(0, behind.length > NEAR + 1 ? NEAR : undefined) as need (need.changeId)}
+                                    {@render waiting(need)}
+                                {/each}
+                            </ul>
+                            {#if behind.length > NEAR + 1}
+                                <button
+                                    class="lnk"
+                                    onclick={() => openSheet('waiting')}
+                                >
+                                    See all {needs.length}
+                                </button>
+                            {/if}
+                        {/if}
+                    </section>
                 {/if}
                 <div class="job">
                     <div class="seg" role="group" aria-label="Its job">
@@ -411,14 +441,19 @@
                         </button>
                         <button onclick={() => openSheet('next')}>
                             <span>Coming up</span><span>
-                                {!project ? ''
-                                : ideas.length > 0 ?
-                                    count(
-                                        ideas.length,
-                                        'suggestion',
-                                        'suggestions',
-                                    )
-                                :   coming.length || 'Nothing planned'}
+                                {project ?
+                                    [
+                                        coming.length > 0
+                                            && `${coming.length} in line`,
+                                        ideas.length > 0
+                                            && count(
+                                                ideas.length,
+                                                'suggestion',
+                                            ),
+                                    ]
+                                        .filter(Boolean)
+                                        .join(', ') || 'Nothing planned'
+                                :   ''}
                             </span>
                         </button>
                         <button onclick={() => openSheet('rules')}>
@@ -454,14 +489,22 @@
                 <p class="q">Nothing yet.</p>
             {/if}
         </Sheet>
+    {:else if open === 'waiting'}
+        <Sheet title="{needs.length} things need you">
+            <ul class="behind">
+                {#each needs as need (need.changeId)}
+                    {@render waiting(need)}
+                {/each}
+            </ul>
+        </Sheet>
     {:else if project && open === 'next'}
         <Sheet title="Coming up">
             {#each ideas as idea (idea.changeId)}
                 <div class="item">
                     <p class="small q">
-                        {idea.noticed ? stop(idea.why)
-                        : idea.type === 'idea' ? 'An idea, waiting for your yes'
-                        : 'Made, if you want it'}
+                        {idea.type === 'idea' ?
+                            'An idea, waiting for your yes'
+                        :   'Made, if you want it'}
                     </p>
                     <Need need={idea} name={card.name} named={false} bare />
                 </div>
@@ -761,6 +804,23 @@
         background: var(--raised);
         padding: 18px;
         box-shadow: 0 0 0 1px var(--line);
+    }
+    h2 {
+        margin-bottom: 8px;
+        font-weight: 400;
+    }
+    .behind {
+        margin-top: 16px;
+    }
+    .behind li {
+        border-top: 1px solid var(--line);
+    }
+    .behind a {
+        display: grid;
+        align-content: center;
+        min-height: 52px;
+        padding: 8px 0;
+        overflow-wrap: anywhere;
     }
     .now {
         padding-top: 14px;

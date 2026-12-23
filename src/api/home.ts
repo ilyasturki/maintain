@@ -59,7 +59,6 @@ const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
 const VISIT_GAP = 30 * MINUTE
 const FIRST_VISIT = 7 * DAY
-const COMING = 20
 const DONE = 50
 
 export function requireProject(env: QueryEnv, id: string): App {
@@ -131,7 +130,7 @@ function nowItems(env: QueryEnv, appId: string | null = null): NowItem[] {
     return items
 }
 
-const NEEDS_ORDER: NeedsYou['type'][] = ['question', 'ready', 'failure', 'idea']
+const NEEDS_ORDER: NeedsYou['type'][] = ['ready', 'question', 'failure', 'idea']
 
 // What makes an app nicer to look after, and breaks nothing when nobody answers.
 const EXTRAS = new Set(['ci/missing', 'deps/lockfile-missing'])
@@ -422,7 +421,13 @@ function restingLine(env: QueryEnv, outlook: Outlook, app: App): string {
     if (waitsFor(queue, 'sandbox'))
         return `Waits until ${outlook.separation?.waits}`
     const held = soonest(holdsOf(queue)) ?? partHold(env, app)
-    if (held) return holdWords(env, outlook, held)
+    if (held)
+        return holdWords(
+            env,
+            outlook,
+            held,
+            queue.find(({ next }) => next === held)?.what,
+        )
     if (kindsFor(app.focus).length > 0) {
         if (!outlook.ai.connected) return `Waits until you ${outlook.signIn}`
         const stopped = aiHold(env)
@@ -528,6 +533,7 @@ function cardOf(
     app: App,
     now: NowItem | null,
     needs: Pick<NeedsYou, 'type' | 'noticed'>[],
+    suggestions: number,
 ): ProjectCard {
     const [first] = needs
     const state: AppState =
@@ -571,6 +577,7 @@ function cardOf(
         freedom: outlook.freedomOf(app),
         state,
         line,
+        suggestions,
         quiet: state === 'resting' && !wrong,
     }
 }
@@ -852,7 +859,8 @@ export async function homeOf(env: QueryEnv): Promise<Home> {
     ])
     const apps = listApps(env.db)
     const status = statusOf(env, outlook, apps, looks)
-    const asked = askedOf(env, outlook).filter((each) => !each.extra)
+    const everything = askedOf(env, outlook)
+    const asked = everything.filter((each) => !each.extra)
     const since = visit(env)
     return {
         now: env.ctx.now().toISOString(),
@@ -866,6 +874,9 @@ export async function homeOf(env: QueryEnv): Promise<Home> {
                 app,
                 status.now.find((item) => item.projectId === app.id) ?? null,
                 asked.filter((item) => item.projectId === app.id),
+                everything.filter(
+                    (item) => item.extra && item.projectId === app.id,
+                ).length,
             ),
         ),
         done: doneSince(
@@ -918,11 +929,11 @@ export async function projectOf(env: QueryEnv, id: string): Promise<Project> {
             .filter((each) => each.extra === extra)
             .map((each) => needOf(each, everywhere)),
     ) as [NeedsYou[], NeedsYou[]]
-    const coming = queueOf(env, outlook, app)
-        .filter(({ id: each }) => !ideas.some((i) => i.changeId === each))
-        .slice(0, COMING)
+    const coming = queueOf(env, outlook, app).filter(
+        ({ id: each }) => !ideas.some((i) => i.changeId === each),
+    )
     return {
-        ...cardOf(env, outlook, app, now, needsYou),
+        ...cardOf(env, outlook, app, now, needsYou, ideas.length),
         says: saysOf(env, outlook, app, now, looks.get(app.id)),
         rules: app.rules ?? [],
         ruleKeeps: keepsOf(env, app),

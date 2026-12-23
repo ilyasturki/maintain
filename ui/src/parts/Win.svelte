@@ -2,18 +2,23 @@
     import type { NeedsYou, ProjectCard } from '../../../src/api/product.ts'
     import { router } from '../lib/router.svelte.ts'
     import { store } from '../lib/store.svelte.ts'
-    import { callLine } from '../lib/words.ts'
+    import { callLine, count } from '../lib/words.ts'
     import Glass from './Glass.svelte'
 
     type Props = { app: ProjectCard; needs: NeedsYou[]; many?: boolean }
     let { app, needs, many = false }: Props = $props()
 
     let works = $derived(app.state === 'working' && store.alive)
-    let calls = $derived(needs.length > 0)
+    let calls = $derived(needs.length > 0 && !store.lost)
+    let offers = $derived(
+        app.suggestions > 0 && !store.lost ?
+            count(app.suggestions, 'suggestion')
+        :   null,
+    )
     let line = $derived(
         works || app.state !== 'working' ?
             app.state === 'calling' && calls ? null
-            : app.quiet ? 'Resting'
+            : app.quiet ? (offers ?? 'Resting')
             : works ? `Now: ${app.line}`
             : app.line
         :   null,
@@ -22,6 +27,7 @@
         works ? 'Working'
         : app.state === 'paused' ? 'Paused'
         : app.state === 'new' ? 'No job yet'
+        : app.quiet ? offers
         : null,
     )
 </script>

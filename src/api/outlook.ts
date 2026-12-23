@@ -157,6 +157,7 @@ export function holdWords(
     env: QueryEnv,
     outlook: Outlook,
     held: Later,
+    what?: string,
 ): string {
     const { engine } = outlook
     const when = held.until && whenWords(env, held.until)
@@ -177,7 +178,7 @@ export function holdWords(
         case 'part':
             return `It used its part of the week, ${resumes}`
         case 'backoff':
-            return when ? `It tries again ${when}` : 'It tries again soon'
+            return `It tries ${what ? `“${what}” ` : ''}again ${when || 'soon'}`
         case 'unreachable':
             return `${held.reason} It tries again ${when}`
         case 'gone':

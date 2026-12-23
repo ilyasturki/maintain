@@ -201,7 +201,7 @@ function nextFor(
     if (state !== 'planned') return null
     if (isIdea(finding, change))
         return isNoticed(finding) ?
-                'Seen on the way, waiting for your yes.'
+                'Seen while doing something else, so it waits for your yes.'
             :   'An idea, waiting for your yes.'
     if (!requireApp(env.db, finding.appId).focus)
         return 'It waits until you choose a job for the app.'

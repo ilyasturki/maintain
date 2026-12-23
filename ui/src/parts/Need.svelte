@@ -59,7 +59,7 @@
             {stop(need.what)}
             {need.noticed ?
                 bare ? ''
-                :   'Seen on the way, waiting for your yes.'
+                :   'Seen while doing something else, so it waits for your yes.'
             :   stop(need.why)}
         {:else}
             {stop(need.what)}
@@ -79,7 +79,7 @@
             {/each}
         {:else if need.type === 'idea'}
             <button
-                class="btn solid"
+                class="btn {need.noticed && !bare ? 'call' : 'solid'}"
                 disabled={act.busy}
                 onclick={() => idea('accept')}
             >

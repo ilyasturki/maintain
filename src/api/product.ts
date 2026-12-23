@@ -116,6 +116,8 @@ export type ProjectCard = {
     freedom: Freedom
     state: AppState
     line: string
+    // Nice to have, waiting for a yes nobody has to give.
+    suggestions: number
     // `line` tells only its usual rest, nothing its owner needs under every window.
     quiet: boolean
 }

@@ -172,11 +172,11 @@ test('home: what is happening, who needs you, each app and what was done', async
         stopAtPercent: 60,
         problem: null,
     })
-    expect(home.needsYou.map((n) => n.type)).toEqual(['question', 'ready'])
+    expect(home.needsYou.map((n) => n.type)).toEqual(['ready', 'question'])
     const lunchbox = await s.get<Project>('/projects/lunchbox')
     expect(lunchbox.ideas).toMatchObject([{ type: 'idea' }])
     expect(lunchbox.needsYou).toHaveLength(2)
-    expect(home.needsYou[0]?.question).toMatchObject({
+    expect(home.needsYou[1]?.question).toMatchObject({
         text: 'Which colour?',
         options: ['Red', 'Blue'],
         answer: null,

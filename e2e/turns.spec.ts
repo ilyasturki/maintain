@@ -5,7 +5,6 @@ import { ago, allowance, api, expect, noSideways, test } from './support.ts'
 
 const BUTTON = 'The button to write to us leads to a missing page'
 const head = (page: Page) => page.getByRole('heading', { level: 1 })
-const sheet = (page: Page) => page.getByRole('dialog')
 
 const app = (id: string, name: string) => ({
     id,
@@ -49,14 +48,13 @@ test('what was seen broken on the way is repaired on a yes', async ({
     await page.goto(served.url)
     await expect(head(page)).toContainText('One thing needs you.')
     await expect(page.getByRole('region', { name: 'Needs you' })).toContainText(
-        'Seen on the way, waiting for your yes.',
+        'Seen while doing something else, so it waits for your yes.',
     )
     await page.goto(`${served.url}/#/apps/shop`)
-    await page.getByRole('button', { name: /^Coming up/ }).click()
-    await expect(sheet(page)).toContainText('Seen while doing')
-    await expect(sheet(page)).toContainText(BUTTON)
+    const need = page.getByRole('region', { name: 'Needs you' })
+    await expect(need).toContainText(BUTTON)
     await noSideways(page)
-    await sheet(page).getByRole('button', { name: 'Repair it' }).click()
+    await need.getByRole('button', { name: 'Repair it' }).click()
     await expect
         .poll(
             async () =>
@@ -64,7 +62,7 @@ test('what was seen broken on the way is repaired on a yes', async ({
                     .next,
         )
         .not.toContain('waiting for your yes')
-    await expect(sheet(page).getByText('Seen while doing')).toHaveCount(0)
+    await expect(need).toHaveCount(0)
 })
 
 test('home and the app say the tries of the day are used up', async ({

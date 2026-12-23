@@ -26,9 +26,8 @@ test('home decides one thing at a time', async ({ page, start }) => {
         'Three things need you.',
     )
     await expect(page).toHaveTitle(/^\(3\)/)
-    await need.getByRole('button', { name: 'Next' }).click()
     await expect(need).toContainText('Sign in with Google')
-    await need.getByRole('button', { name: 'Previous' }).click()
+    await need.getByRole('button', { name: 'Next' }).click()
     await need.getByRole('button', { name: 'Waiting list' }).click()
     await expect(need).toContainText('Sign in with Google')
     expect((await change('question')).question?.answer).toBe('Waiting list')

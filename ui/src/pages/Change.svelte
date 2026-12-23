@@ -167,7 +167,8 @@
                         look={making || change.after ? 'bright'
                         : app?.state === 'paused' ? 'closed'
                         : 'dimmed'}
-                        calls={stage === 'ready' || stage === 'question'}
+                        calls={!store.lost
+                            && (stage === 'ready' || stage === 'question')}
                     />
                 </div>
             {/if}

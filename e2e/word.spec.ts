@@ -1,0 +1,142 @@
+import type { Page } from '@playwright/test'
+import {
+    APPS,
+    FINDINGS,
+    type World,
+    ago,
+    expect,
+    house,
+    noSideways,
+    passed,
+    test,
+} from './support.ts'
+
+const asked = (title: string, more: object) => ({
+    ...FINDINGS.working,
+    says: undefined,
+    app: 'clubcalendar',
+    title,
+    state: 'open' as const,
+    ...more,
+    change: { asked: title, what: title, why: 'You asked for it.' },
+})
+
+const waiting = (): World => {
+    const { question } = FINDINGS
+    return house({
+        working: [],
+        findings: {
+            question,
+            broke: {
+                ...asked('Send a reminder', { state: 'gave_up' }),
+                attempts: [{ how: 'agent', outcome: 'failed_gate' }],
+            },
+            done: {
+                ...asked('Show the evening price', {
+                    state: 'proposed',
+                    branch: 'b',
+                }),
+                attempts: [
+                    { how: 'agent', outcome: 'proposed', proofs: passed(4) },
+                ],
+            },
+        },
+    })
+}
+
+const note = (page: Page) => page.getByRole('region', { name: 'Needs you' })
+
+test('an app shows everything that waits, what is finished first', async ({
+    page,
+    start,
+}) => {
+    const served = await start(waiting())
+    await page.goto(`${served.url}/#/apps/clubcalendar`)
+    await expect(note(page)).toContainText('3 things need you')
+    await expect(note(page).locator('.box')).toContainText(
+        'Show the evening price. Ready for your yes.',
+    )
+    await expect(note(page).getByRole('listitem')).toContainText([
+        /Stop two people.*Has a question for you/,
+        /Send a reminder.*It did not work/,
+    ])
+    await noSideways(page)
+    for (const [name, key] of [
+        [/Stop two people/, 'question'],
+        [/Send a reminder/, 'broke'],
+        ['Look and decide', 'done'],
+    ] as const) {
+        await note(page).getByRole('link', { name }).click()
+        await expect(page).toHaveURL(new RegExp(served.ids[key] as string))
+        await page.goBack()
+    }
+})
+
+test('a long list of what waits is whole behind one tap', async ({
+    page,
+    start,
+}) => {
+    const served = await start(
+        house({
+            findings: Object.fromEntries(
+                Array.from({ length: 9 }, (_, i) => [
+                    `n${i}`,
+                    {
+                        ...asked(`Wish ${i}`, {
+                            state: 'proposed',
+                            branch: 'b',
+                        }),
+                        events: [{ ts: ago(60 - i), action: 'proposed' }],
+                    },
+                ]),
+            ),
+        }),
+    )
+    await page.goto(`${served.url}/#/apps/clubcalendar`)
+    await expect(note(page).getByRole('listitem')).toHaveCount(3)
+    await note(page).getByRole('button', { name: 'See all 9' }).click()
+    await expect(page.getByRole('dialog').getByRole('listitem')).toHaveCount(9)
+})
+
+test('a frame is orange only beside an orange button, and a suggestion is counted apart', async ({
+    page,
+    start,
+}) => {
+    const seen = {
+        app: 'clubcalendar',
+        watcher: 'review' as const,
+        detector: 'review/noticed',
+        kind: 'noticed',
+        title: 'Cancel removes the wrong booking',
+        detail: '',
+        fix: 'agent' as const,
+    }
+    const served = await start(
+        house({
+            working: [],
+            apps: APPS.map((app) => ({ ...app, focus: 'build' as const })),
+            findings: { idea: FINDINGS.idea, seen },
+        }),
+    )
+    await page.goto(served.url)
+    await expect(page.locator('[data-app=lunchbox]')).toContainText(
+        '1 suggestion',
+    )
+    for (const [path, orange] of [
+        ['', 1],
+        ['#/apps/lunchbox', 0],
+        ['#/apps/clubcalendar', 1],
+    ] as const) {
+        await page.goto('about:blank')
+        await page.goto(`${served.url}/${path}`)
+        await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+        await expect(page.locator('.btn.call')).toHaveCount(orange)
+        await expect(page.locator('.glass.calls')).toHaveCount(orange)
+    }
+    await expect(note(page)).toContainText(
+        'Seen while doing something else, so it waits for your yes.',
+    )
+    await expect(
+        note(page).getByRole('button', { name: 'Repair it' }),
+    ).toBeVisible()
+})

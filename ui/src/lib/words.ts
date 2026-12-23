@@ -121,6 +121,15 @@ export const limitLine = (ai: Ai): string =>
         :   `for the day at ${usd(ai.dailyUsd)}`
     }.`
 
+export const waitsAs = (need: NeedsYou): string =>
+    need.type === 'ready' ?
+        need.failure ?
+            'Made, but it could not go online'
+        :   'Ready for your yes'
+    : need.type === 'question' ? 'Has a question for you'
+    : need.noticed ? 'Broken, seen on the way'
+    : 'It did not work'
+
 export const callLine = (needs: NeedsYou[]): string =>
     needs.length > 1 ? `${needs.length} things need you`
     : needs[0]?.type === 'question' ? 'Has a question for you'
