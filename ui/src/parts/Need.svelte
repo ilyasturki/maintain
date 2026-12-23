@@ -29,6 +29,12 @@
             && options.length <= 2
             && options.join('').length <= 32,
     )
+    // The button opens the page that says it all.
+    let leads = $derived(
+        !(need.type === 'question' && short)
+            && need.type !== 'idea'
+            && !(everywhere > 1 && named),
+    )
     const answer = (text: string) =>
         act.run(async () => {
             await post<'/api/changes/:id/answer'>(
@@ -48,7 +54,7 @@
 </script>
 
 <div class="box" class:wide>
-    <p>
+    <p class:cut={!bare} class:leads>
         {#if named}<b>{everywhere > 1 ? `${everywhere} apps` : name}:</b>{/if}
         {#if need.type === 'question'}
             {stop(need.question?.text ?? need.what)}
@@ -135,11 +141,19 @@
     }
     p {
         text-wrap: pretty;
+    }
+    .cut {
         display: -webkit-box;
         -webkit-line-clamp: 5;
         line-clamp: 5;
         -webkit-box-orient: vertical;
         overflow: hidden;
+    }
+    @media (max-width: 999px) {
+        .cut.leads {
+            -webkit-line-clamp: 2;
+            line-clamp: 2;
+        }
     }
     .btn {
         min-height: 44px;

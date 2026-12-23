@@ -166,7 +166,7 @@ test('an app that made its changes of the day says so, and home names it', async
     })
     const home = await homeOf(env)
     expect(home.status.line).toMatch(
-        /^TEST shop made its 5 changes of the day, goes on tomorrow at /,
+        /^TEST shop made its 5 changes of the day, those waiting for your yes included, goes on tomorrow at /,
     )
     expect(home.apps[0]?.line).toMatch(/^It made its 5 changes of the day/)
 })

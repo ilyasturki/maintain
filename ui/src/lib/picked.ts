@@ -6,6 +6,7 @@ export type Picked = {
     name: string
     url: string
     focus: Focus | null
+    rule: string
 }
 
 const KEPT = 'start'
@@ -16,6 +17,7 @@ export const NOTHING: Picked = {
     name: '',
     url: '',
     focus: null,
+    rule: '',
 }
 
 export function kept(): Picked {

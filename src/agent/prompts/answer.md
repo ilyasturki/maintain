@@ -7,7 +7,7 @@ Ask only when the owner has to choose and a wrong guess would be costly: a produ
 Answer with the required JSON:
 
 - status: "fixed" when the change is made, "cannot_fix" when it is impossible or unsafe, "needs_human" for a question.
-- summary: what you did, for the technical details.
+- summary: what you did, for the technical details. With "cannot_fix", what stands in the way instead: one plain sentence for the owner, no file names, no technical words.
 - plan: the sentence above.
 - page: the path of the page where the change can be seen, such as "/settings". Empty when nothing visible changed.
 - question, answers: empty unless you ask.

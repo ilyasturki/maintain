@@ -45,7 +45,7 @@ test('running the checks is said only of a test, lint, type or build command', (
     ])
         expect([command, said(command)]).toEqual([
             command,
-            'Running the checks',
+            'Checking that the app still works',
         ])
     expect(said('npm run build')).toBe('Building the app')
     expect(said('npm ci')).toBe('Installing what the app needs')
@@ -56,7 +56,7 @@ test('running the checks is said only of a test, lint, type or build command', (
 })
 
 test('a chain is named by what it mainly does', () => {
-    expect(said('npm ci && npm test')).toBe('Running the checks')
+    expect(said('npm ci && npm test')).toBe('Checking that the app still works')
     expect(said('ls && cat src/cart.js')).toBe('Reading the cart part')
 })
 
@@ -88,7 +88,7 @@ test('what a heredoc writes is not what ran', () => {
         'Working on the app',
     )
     expect(said("cat <<'END' > notes\nnpm ci\nEND\nnpm test")).toBe(
-        'Running the checks',
+        'Checking that the app still works',
     )
     expect(said('grep x <<<"npm test"')).toBe('Looking around the app')
 })
@@ -102,6 +102,6 @@ test('a command in a group, a loop or a condition is seen', () => {
     ])
         expect([command, said(command)]).toEqual([
             command,
-            'Running the checks',
+            'Checking that the app still works',
         ])
 })

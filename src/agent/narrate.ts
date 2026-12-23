@@ -70,7 +70,7 @@ export function thingAt(path: string): string {
 }
 
 const RUNNING: Record<Doing, string> = {
-    check: 'Running the checks',
+    check: 'Checking that the app still works',
     install: 'Installing what the app needs',
     build: 'Building the app',
     tidy: 'Tidying the code',

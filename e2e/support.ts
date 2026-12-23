@@ -470,7 +470,7 @@ export const FINDINGS = {
             },
             {
                 ts: ago(37),
-                sentence: 'Running the checks',
+                sentence: 'Checking that the app still works',
                 detail: {
                     type: 'tool',
                     name: 'run',

@@ -54,9 +54,13 @@
         if (!text) return
         await send('why', { text, always })
         if (act.error) return
-        why = ''
+        if (why.trim() === text) why = ''
         ruled = always ? text : ''
     }
+    const show = (picture: HTMLElement): void =>
+        picture.parentElement
+            ?.querySelector('.mark')
+            ?.scrollIntoView({ block: 'center' })
     const answer = (text: string) =>
         send('answer', { questionId: change?.question?.id, answer: text })
 
@@ -461,7 +465,7 @@
                         {/if}
                         {#if change.state === 'ready' && trouble}
                             <p role="alert">{trouble}</p>
-                        {:else if change.state === 'ready' || (change.state === 'online' && !change.canUndo)}
+                        {:else if change.state === 'ready' || (change.state === 'online' && !change.canUndo && change.ifItGoesWrong)}
                             <p class="small q">{change.ifItGoesWrong}</p>
                         {/if}
                     </div>
@@ -475,11 +479,30 @@
             <div class="large">
                 {#each views as { label, picture } (label)}
                     <figure>
-                        <img
-                            src={picture}
-                            alt="{name}, {label.toLowerCase()} this change"
-                        />
-                        <figcaption class="small q">{label}</figcaption>
+                        <span class="shot">
+                            <img
+                                src={picture}
+                                alt="{name}, {label.toLowerCase()} this change"
+                                onload={(event) =>
+                                    label === 'Before'
+                                    && show(event.currentTarget as HTMLElement)}
+                            />
+                            {#if change.spot}
+                                {@const { x, y, width, ratio } = change.spot}
+                                <span
+                                    class="mark"
+                                    style:left="{x * 100}%"
+                                    style:width="{width * 100}%"
+                                    style:top="{y * 100}cqw"
+                                    style:height="{(width / ratio) * 100}cqw"
+                                ></span>
+                            {/if}
+                        </span>
+                        <figcaption class="small q">
+                            {label}{change.spot ?
+                                ', with what changed framed'
+                            :   ''}
+                        </figcaption>
                     </figure>
                 {/each}
             </div>
@@ -536,6 +559,17 @@
     .large {
         display: grid;
         gap: 20px;
+    }
+    .shot {
+        display: block;
+        position: relative;
+        overflow: hidden;
+        container-type: inline-size;
+    }
+    .mark {
+        position: absolute;
+        border-radius: 2px;
+        box-shadow: 0 0 0 3px var(--ink);
     }
     .large img {
         display: block;

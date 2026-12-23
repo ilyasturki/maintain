@@ -578,7 +578,7 @@ test('setup finds the apps of this machine and plans without starting anything',
     query.set('path', app.path)
     query.set('focus', 'build')
     const { plan } = await s.get<Setup>(`/setup?${query}`)
-    expect(plan?.focus).toBe('build')
+    expect(plan).toMatchObject({ focus: 'build', mostADay: 5 })
     expect(plan?.sentences.length).toBeGreaterThan(1)
     expect(sentences(plan?.sentences).every(isPlain)).toBe(true)
     expect(s.db.query('SELECT count(*) AS n FROM apps').get()).toEqual({ n: 2 })
@@ -588,12 +588,14 @@ test('setup finds the apps of this machine and plans without starting anything',
         focus: 'build',
         freedom: 'small',
         url: 'https://menu.example.org',
+        rule: 'Never change the prices',
     })
     expect(started).toMatchObject({
         name: 'TEST-menu',
         focus: 'build',
         freedom: 'small',
         url: 'https://menu.example.org/',
+        rules: ['Never change the prices'],
     })
     expect(requireApp(s.db, started.id).path).toBe(realpathSync(app.path))
     expect((await s.get<Setup>(`/setup?dir=${root}`)).needed).toBe(false)
@@ -699,7 +701,7 @@ test('the plan does not clear an app it could not check', async () => {
     })
     const query = new URLSearchParams({ path: app.path, dir: app.path })
     const { plan } = await s.get<Setup>(`/setup?${query}`)
-    expect(said(plan!)[0]).toContain('could not be done')
+    expect(said(plan!)[1]).toContain('could not be done')
 
     const page = makeRepo({
         parent: s.home.path,
@@ -739,7 +741,7 @@ test('a missing scanner is one quiet line on the app, never its status nor a ste
         .run(id, NOW.toISOString())
     const project = await s.get<Project>(`/projects/${id}`)
     expect(project.notes).toContain(
-        'To look for known security holes too, install the free program osv-scanner on this computer.',
+        'Known security holes are not looked for: that takes osv-scanner, a free program to install on this computer.',
     )
     expect(`${project.line} ${project.says}`).not.toContain('osv-scanner')
     const card = (await s.get<Home>('/home')).apps.find((a) => a.id === id)

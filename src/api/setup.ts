@@ -17,6 +17,8 @@ import {
     isChosen,
     isCopy,
 } from '../core/copies.ts'
+import { resolvePolicy } from '../core/policy.ts'
+import { tierDefaults } from '../core/policy-defaults.ts'
 import { adopt, lookDir, refreshApp } from '../core/online.ts'
 import { safeGitOut } from '../core/git.ts'
 import { isGloballyPaused } from '../core/meta.ts'
@@ -29,6 +31,7 @@ import {
     setFocus,
     setFreedom,
     setPaused,
+    setRules,
     typeUrl,
     webAddress,
 } from '../core/registry.ts'
@@ -271,6 +274,7 @@ function sentencesFor(
                 ),
             ]
     return [
+        ...(needsYou.length && hasBlocks ? [] : [asked]),
         ...watched,
         ...repairs,
         ...(updates.length === 1 ? [say('update', updates[0] as string)]
@@ -279,7 +283,6 @@ function sentencesFor(
         : hasBlocks ? [say('update', 'Keep its building blocks up to date')]
         : []),
         ...needsYou,
-        ...(needsYou.length && hasBlocks ? [] : [asked]),
     ]
 }
 
@@ -298,6 +301,12 @@ export async function planOf(
         loadOutlook(env),
     ])
     const stopped = aiHold(env)
+    const { policy } = await resolvePolicy(
+        env.ctx,
+        app ?? ({ path: real, tier: 'other', policy: {} } as unknown as App),
+        env.configDir,
+        tierDefaults,
+    )
     return {
         projectId: app?.id ?? null,
         path: real,
@@ -306,6 +315,7 @@ export async function planOf(
             0,
             5,
         ),
+        mostADay: policy.maxFixesPerDay,
         waits:
             isGloballyPaused(env.db) ?
                 'Everything is paused. It starts once you resume.'
@@ -362,6 +372,9 @@ export async function addProject(env: QueryEnv, body: Body): Promise<Project> {
     const focus = body.focus === undefined ? null : focusOf(body)
     const freedom = body.freedom === undefined ? null : freedomOf(body)
     const url = urlOf(body)
+    const rule = typeof body.rule === 'string' ? body.rule.trim() : ''
+    if (rule.length > 300)
+        throw new UsageError('Keep the rule under 300 characters')
     let app: App
     if (isAddress(address)) app = (await addCopy(db, ctx, home, address)).app
     else {
@@ -375,6 +388,8 @@ export async function addProject(env: QueryEnv, body: Body): Promise<Project> {
         app = await guessAddress(db, ctx, added.app)
     }
     if (url) app = typeUrl(db, app, url)
+    if (rule && !app.rules?.includes(rule))
+        app = setRules(db, ctx, app, [...(app.rules ?? []), rule])
     if (focus) app = setFocus(db, ctx, app, focus)
     if (freedom) app = setFreedom(db, ctx, app, freedom)
     if (focus && app.paused) setPaused(db, ctx, app, false)

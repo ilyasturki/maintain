@@ -5,8 +5,13 @@
     import { callLine, count } from '../lib/words.ts'
     import Glass from './Glass.svelte'
 
-    type Props = { app: ProjectCard; needs: NeedsYou[]; many?: boolean }
-    let { app, needs, many = false }: Props = $props()
+    type Props = {
+        app: ProjectCard
+        needs: NeedsYou[]
+        many?: boolean
+        alone?: boolean
+    }
+    let { app, needs, many = false, alone = false }: Props = $props()
 
     let works = $derived(app.state === 'working' && store.alive)
     let calls = $derived(needs.length > 0 && !store.lost)
@@ -47,6 +52,7 @@
         : works ? 'bright'
         : 'dimmed'}
         {calls}
+        even={!alone}
         pane={router.pane === app.id ? 'pane' : undefined}
     />
     <span class="cap" class:many>
@@ -83,9 +89,7 @@
         display: block;
         font-size: 1rem;
         line-height: 1.45;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
+        overflow-wrap: anywhere;
     }
     .cap span {
         display: -webkit-box;
@@ -109,11 +113,6 @@
     .many b {
         font-size: 0.8125rem;
         line-height: 1.3;
-        white-space: normal;
-        display: -webkit-box;
-        -webkit-line-clamp: 2;
-        line-clamp: 2;
-        -webkit-box-orient: vertical;
     }
     @media (max-width: 999px) {
         .aside {

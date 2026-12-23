@@ -102,14 +102,20 @@ test('an accepted request reaches the remote, and undo takes it back', async () 
     expect(await change(w, id)).toMatchObject({
         state: 'online',
         canUndo: true,
-        delivery: { state: 'sent', sentence: 'Sent to your app.' },
+        delivery: {
+            state: 'sent',
+            sentence: 'It is in the version of your app kept online.',
+        },
     })
     expect((await decide(w, id, 'undo')).status).toBe('done')
     expect(() => w.online('page.html')).toThrow()
     expect(w.owner()).toBe(before)
     expect(await change(w, id)).toMatchObject({
         state: 'undone',
-        delivery: { sentence: 'Undone, and sent to your app.', note: null },
+        delivery: {
+            sentence: 'Undone in the version kept online.',
+            note: null,
+        },
     })
 })
 
@@ -333,6 +339,24 @@ test('with no remote, changes are saved beside the checkout and build on each ot
     expect((await change(w, second)).delivery?.note).toBeNull()
 })
 
+test('what the AI could not do says what stood in the way, only in plain words', async () => {
+    const w = await world()
+    const refuse = async (summary: string) => {
+        w.env.engine = scriptedEngine(
+            () => ({ status: 'cannot_fix', summary }) as never,
+        )
+        const id = createRequest(w.db, w.app.id, summary, w.clock.at)
+        await attemptFix(w.env, id)
+        return (await change(w, id)).failure?.sentence
+    }
+    expect(await refuse('The app has no list of prices to change')).toBe(
+        'The AI looked and did not do it. It says: “The app has no list of prices to change.” Nothing was changed.',
+    )
+    expect(await refuse('src/lib/prices.ts is missing')).toBe(
+        ENDINGS.impossible.failure,
+    )
+})
+
 test('undo works after later changes, or says why not', async () => {
     const w = await world()
     const first = await build(w, 'One', write('one.html', '1\n'))
@@ -346,7 +370,11 @@ test('undo works after later changes, or says why not', async () => {
     expect(w.online('two.html')).toBe('3')
     await decide(w, second, 'undo')
     expect(getChange(w.db, second).failure).toBe(ENDINGS.undoClash.failure)
-    expect(changeState(w.db, getFinding(w.db, second)!)).toBe('online')
+    expect(await change(w, second)).toMatchObject({
+        state: 'online',
+        canUndo: false,
+        ifItGoesWrong: '',
+    })
     elsewhere(w, {
         'test.sh': `grep -q 3 two.html || exit 1\n${w.online('test.sh')}\n`,
     })
@@ -404,7 +432,7 @@ test('a sent change is followed until the site answers, or fails plainly', async
     expect(await later(1)).toBe('live')
     expect(await change(w, id)).toMatchObject({
         failure: null,
-        delivery: { sentence: 'Sent, and your site answers.' },
+        delivery: { sentence: 'It is online, and your site answers.' },
     })
 })
 

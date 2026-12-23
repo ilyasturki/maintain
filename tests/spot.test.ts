@@ -63,6 +63,22 @@ test('a change at the edge keeps the part inside the page', () => {
     expect(((spot?.y ?? 0) + 1 / 3.55 / 2) * 1280).toBeCloseTo(800, -1)
 })
 
+test('a change inside a line shows the words around it, not the next column', () => {
+    const word = (x: number, color: Shape['color'] = [0, 0, 0]): Shape[] => [
+        { x, y: 300, width: 40, height: 7, color },
+        { x: x + 4, y: 307, width: 30, height: 7, color },
+    ]
+    const line = [...word(200), ...word(250), ...word(300)]
+    const { spot } = seen(
+        page(...line, ...word(350), ...word(900)),
+        page(...line, ...word(350, [200, 30, 30]), ...word(900)),
+    )
+    const x = (spot?.x ?? 1) * 1280
+    expect(x).toBeLessThan(200)
+    expect(x + (spot?.width ?? 0) * 1280).toBeGreaterThan(390)
+    expect(x + (spot?.width ?? 0) * 1280).toBeLessThan(900)
+})
+
 test('a change across the page is shown whole', () => {
     const wide = { ...button, x: 0, width: 1280 }
     expect(seen(page(), page(wide))).toMatchObject({ spot: null, told: null })

@@ -85,7 +85,12 @@
     {/if}
     <section class="wall {size}" aria-label="Your apps">
         {#each home.apps as app (app.id)}
-            <Win {app} needs={store.needs(app.id)} many={size === 'many'} />
+            <Win
+                {app}
+                needs={store.needs(app.id)}
+                many={size === 'many'}
+                alone={size === 'one'}
+            />
         {/each}
         <div class="more">
             <a class="lnk" href="#/start/app">Add an app</a>

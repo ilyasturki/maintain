@@ -459,7 +459,7 @@ test('every tool is said in a few plain words from what it touches', () => {
         'Reading the sign-in page',
     )
     expect(saidOf('mcp__hands__run', 'bun test tests/cart.test.ts')).toBe(
-        'Running the checks',
+        'Checking that the app still works',
     )
     expect(saidOf('Read', 'test.sh')).toBe('Reading the checks')
     expect(saidOf('run', 'npm ci')).toBe('Installing what the app needs')

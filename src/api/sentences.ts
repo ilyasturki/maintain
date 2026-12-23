@@ -116,7 +116,7 @@ export function whyOf(
 }
 
 export const NO_SCANNER =
-    'To look for known security holes too, install the free program osv-scanner on this computer.'
+    'Known security holes are not looked for: that takes osv-scanner, a free program to install on this computer.'
 
 export const noScanner = (db: Db, appId: string): boolean =>
     db
@@ -145,19 +145,22 @@ export function deliveryOf(
     const undone = state === 'undone'
     if (!undone && state !== 'online' && state !== 'failed') return null
     const sentence = {
-        sent: undone ? 'Undone, and sent to your app.' : 'Sent to your app.',
+        sent:
+            undone ?
+                'Undone in the version kept online.'
+            :   'It is in the version of your app kept online.',
         live:
             undone ?
-                'Undone, sent, and your site answers.'
-            :   'Sent, and your site answers.',
+                'Undone, and your site answers.'
+            :   'It is online, and your site answers.',
         saved:
             undone ?
                 'Undone in the version saved on this computer.'
             :   'Saved on this computer.',
         failed:
             undone ?
-                'Undone and sent, but your site does not work as it should.'
-            :   'Sent, but your site does not work as it should.',
+                'Undone, but your site does not work as it should.'
+            :   'It is online, but your site does not work as it should.',
     }[delivery]
     return { state: delivery, sentence, note: deliveryNote, at: deliveryAt }
 }

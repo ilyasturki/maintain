@@ -12,6 +12,8 @@
         look: Look
         calls?: boolean
         shape?: number | undefined
+        // In a wall, every pane is as high as its neighbours.
+        even?: boolean
         alt?: string
         pane?: string | undefined
         spot?: Change['spot']
@@ -22,6 +24,7 @@
         look,
         calls = false,
         shape = $bindable(),
+        even = false,
         alt = '',
         pane,
         spot = null,
@@ -41,7 +44,7 @@
         <span
             class="pane"
             class:part={spot}
-            style:aspect-ratio={spot?.ratio ?? shape}
+            style:aspect-ratio={spot?.ratio ?? (even ? undefined : shape)}
         >
             {#if pictured}
                 <img

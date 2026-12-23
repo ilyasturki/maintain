@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { type Box, changedIn } from './png.ts'
+import { type Box, LINE, changedIn } from './png.ts'
 import type { Change } from './product.ts'
 import { isWhole } from '../fix/look.ts'
 
@@ -10,6 +10,7 @@ const MARGIN = 32
 // About what a phone shows of a page at its real size.
 const NARROWEST = 360
 const WIDEST = 0.5
+const LINE_WIDEST = 0.85
 const FLATTEST = 2
 const TALLEST = 4 / 3
 const SCREEN = 1.6
@@ -31,7 +32,8 @@ export function spotOf(
     const wide = Math.round(
         Math.max(NARROWEST, box.width + 2 * MARGIN, needed * TALLEST),
     )
-    if (wide > whole.width * WIDEST) return screenOf(box, whole)
+    if (wide > whole.width * (box.height > LINE ? WIDEST : LINE_WIDEST))
+        return screenOf(box, whole)
     const [x, width] = around(box.x, box.width, wide, whole.width)
     const high = Math.max(needed, Math.round(width / FLATTEST))
     const [y, height] = around(box.y, box.height, high, whole.height)

@@ -168,7 +168,7 @@ export function holdWords(
         case 'turn':
             return `The tries left today are for your other apps, ${resumes}`
         case 'changes':
-            return `It made its ${held.most === 1 ? 'one change' : `${held.most} changes`} of the day, ${resumes}`
+            return `It made its ${held.most === 1 ? 'one change' : `${held.most} changes`} of the day, those waiting for your yes included, ${resumes}`
         case 'money':
             return `Today's amount for ${engine} is spent, ${resumes}`
         case 'share':

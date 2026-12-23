@@ -156,7 +156,9 @@ test('a change says where it was sent, and what the site answers', async ({
     ).toBeVisible()
     await expect(page.getByText(/^Online since/)).toHaveCount(0)
     sent({ delivery: 'live', deliveryNote: null })
-    await expect(page.getByText('Sent, and your site answers.')).toBeVisible()
+    await expect(
+        page.getByText('It is online, and your site answers.'),
+    ).toBeVisible()
     sent({
         delivery: 'failed',
         failure: 'It was sent, but your site does not answer.',

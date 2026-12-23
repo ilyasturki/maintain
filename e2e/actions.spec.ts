@@ -339,7 +339,7 @@ test('an app changes job, rules and what goes online alone', async ({
 
     await page.getByRole('button', { name: /^Before going online/ }).click()
     await expect(sheet(page)).toContainText(
-        'New features go online too, without asking you',
+        'New features go online too. An app with no checks of its own only has to install, start and open its page as before.',
     )
     await page.getByRole('radio', { name: /^Everything alone/ }).check()
     await expect.poll(async () => (await project()).freedom).toBe('everything')
@@ -547,6 +547,8 @@ test('a small change opens on its part, the whole page one tap away', async ({
     await noSideways(page)
     await pane.click()
     await expect(sheet(page).getByRole('img')).toHaveCount(2)
+    await expect(sheet(page)).toContainText('Before, with what changed framed')
+    await expect(sheet(page).locator('.mark').first()).toBeInViewport()
 
     await page.goto(`${served.url}/#/changes/${served.ids.same}`)
     await expect(

@@ -194,6 +194,30 @@ test('an app without checks says that only its opening is proven, and offers to 
     )
 })
 
+test('names in a row line up, and what waits leaves most of a phone to the apps', async ({
+    page,
+    start,
+}) => {
+    const served = await start(house())
+    await page.goto(served.url)
+    await expect(page.locator('[data-app]').first()).toBeVisible()
+    const tops = await page.locator('[data-app] .cap b').evaluateAll((names) =>
+        names.map((name) => {
+            const { top, left } = name.getBoundingClientRect()
+            return { top: Math.round(top), left: Math.round(left) }
+        }),
+    )
+    const [first] = tops
+    expect(tops.filter(({ top }) => top === first?.top).length).toBeGreaterThan(
+        1,
+    )
+    const { width, height } = page.viewportSize()!
+    if (width < 1000) {
+        const dock = await page.locator('.dock').boundingBox()
+        expect(dock!.height).toBeLessThan(height / 4)
+    }
+})
+
 test('no to a change can say why, for the next try or always', async ({
     page,
     start,

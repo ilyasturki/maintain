@@ -269,6 +269,8 @@ export type Plan = {
     path: string
     focus: Focus
     sentences: PlanSentence[]
+    // How many changes it makes in a day without being asked.
+    mostADay: number
     // Why nothing would start right away, null when it would.
     waits: string | null
 }
@@ -334,9 +336,13 @@ export type GetRoutes = {
 export type PostRoutes = {
     '/api/ai/engine': { body: { engine: EngineChoice['engine'] }; answer: Ai }
     '/api/setup/start': {
-        body: { focus: Focus; freedom?: Freedom; url?: string } & (
-            { path: string } | { address: string }
-        )
+        body: {
+            focus: Focus
+            freedom?: Freedom
+            url?: string
+            // A first rule, kept before any work starts.
+            rule?: string
+        } & ({ path: string } | { address: string })
         answer: Project
     }
     // Looks at an app without looking after it: nothing is kept until it starts.

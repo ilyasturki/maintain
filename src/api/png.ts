@@ -75,6 +75,37 @@ function decode(bytes: Buffer): Image | null {
 export type Box = { x: number; y: number; width: number; height: number }
 
 const VISIBLE = 8
+export const LINE = 48
+
+// A change inside a line of text is read with the words around it.
+function wholeLine(box: Box, { data, width, height, size }: Image): Box {
+    if (box.height > LINE || box.y + box.height > height) return box
+    const isBlank = (x: number): boolean => {
+        for (let y = 1; y < box.height; y++)
+            for (let c = 0; c < size; c++) {
+                const top = data[(box.y * width + x) * size + c] as number
+                const here = data[
+                    ((box.y + y) * width + x) * size + c
+                ] as number
+                if (Math.abs(top - here) > VISIBLE) return false
+            }
+        return true
+    }
+    const gap = Math.max(12, box.height)
+    const reach = (from: number, by: 1 | -1): number => {
+        let last = from
+        for (
+            let x = from + by;
+            x >= 0 && x < width && Math.abs(x - last) <= gap;
+            x += by
+        )
+            if (!isBlank(x)) last = x
+        return last
+    }
+    const left = reach(box.x, -1)
+    const right = reach(box.x + box.width - 1, 1)
+    return { ...box, x: left, width: right - left + 1 }
+}
 
 // The box holding every pixel that changed, what one page has below the other included; `same` when none did, null when the two cannot be compared.
 export function changedIn(
@@ -110,5 +141,5 @@ export function changedIn(
         width: right - left + 1,
         height: bottom - top + 1,
     }
-    return { box, width, height }
+    return { box: wholeLine(box, b), width, height }
 }

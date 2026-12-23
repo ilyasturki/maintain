@@ -81,7 +81,7 @@ export function checksFail(
     )
     patchChange(db, id, {
         what: 'Get its own checks to pass again',
-        why: 'They fail as the app is now, so nothing else can be checked.',
+        why: "The app's own checks fail as it is now, so no change can be proven until they pass.",
     })
     if (known?.state === 'resolved') {
         db.query('UPDATE findings SET attempts = 0 WHERE id = ?').run(id)

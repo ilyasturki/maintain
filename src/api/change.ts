@@ -1,5 +1,5 @@
 import { type AgentRunRow, agentRunsOf } from '../agent/record.ts'
-import { listAttempts } from '../core/attempts.ts'
+import { listAttempts, type Attempt } from '../core/attempts.ts'
 import {
     type ChangeRow,
     type QuestionRow,
@@ -42,6 +42,7 @@ import {
     checksOf,
     deliveryOf,
     failureOf,
+    isPlain,
     proofOf,
     purposeWords,
     whatOf,
@@ -183,15 +184,22 @@ export function failureFor(
         && (online?.readAt ?? '') > lastEvent(env.db, finding)
     )
         return ANSWERS_AGAIN
+    const last = listAttempts(env.db, finding.id).at(-1) ?? null
     const failure = failureOf(
         state,
         change,
-        listAttempts(env.db, finding.id).at(-1) ?? null,
+        last,
         state === 'failed' ? onItsOwn(env, outlook, finding) : null,
     )
     const said = whysOf(env.db, finding.id).find(
         (why) => brokenEnding(why).failure === change.failure,
     )
+    const hindrance = hindranceOf(change, last)
+    if (failure && hindrance)
+        return {
+            ...failure,
+            sentence: `The AI looked and did not do it. It says: “${hindrance}” Nothing was changed.`,
+        }
     return failure && said ?
             {
                 sentence: `It went against what you said, “${said}”, so nothing was changed.`,
@@ -271,16 +279,36 @@ const sum = (values: (number | null)[]): number | null => {
 export const costShareOf = (db: Db, id: string): number | null =>
     sum(agentRunsOf(db, id).map((run) => run.weekShare))
 
+const glossed = ({ what, why }: ChangeSummary): string =>
+    /building block/i.test(what) ?
+        `${ended(why)} Building blocks are the ready-made parts your app is made with.`
+    :   why
+
+const MOST_SAID = 300
+
+// What the AI says stood in the way, when it said it in plain words.
+function hindranceOf(change: ChangeRow, last: Attempt | null): string | null {
+    if (change.failure !== ENDINGS.impossible.failure) return null
+    const said = /^the agent says \w+: ([\s\S]+)$/.exec(last?.error ?? '')?.[1]
+    const plain = said?.replace(/\s+/g, ' ').trim()
+    return plain && plain.length <= MOST_SAID && isPlain(plain) ?
+            ended(plain)
+        :   null
+}
+
 function ifItGoesWrong(
     state: ChangeState,
     undoable: boolean,
     ours: boolean,
+    refused: boolean,
 ): string {
     if (undoable) return 'Undo puts your app back as it was before this change.'
+    // Why not was just said, with what to do.
+    if (refused) return ''
     if (state === 'online' && !ours)
         return 'Your app had it already, so there is nothing to undo.'
     if (state === 'online')
-        return 'It has been online for a while. Ask for the opposite change to go back.'
+        return 'It has been online for more than a week, so it is no longer undone from here. Ask for the opposite change to go back.'
     if (state === 'undone' || state === 'refused')
         return 'Your app does not have this change.'
     return 'Once it is online, Undo on this page puts your app back as it was.'
@@ -350,6 +378,7 @@ export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
     const proven = ['merged', 'proposed'].includes(last?.outcome ?? '')
     return {
         ...summary,
+        why: glossed(summary),
         idea:
             isIdea(finding, change)
             && requireApp(db, finding.appId).focus === 'build',
@@ -389,6 +418,7 @@ export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
             summary.state,
             summary.canUndo,
             finding.state !== 'resolved' || finding.mergedSha !== null,
+            NO_UNDO.has(change.failure ?? ''),
         ),
         question: toQuestion(lastQuestion(db, id)),
         delivery: deliveryOf(change, summary.state),

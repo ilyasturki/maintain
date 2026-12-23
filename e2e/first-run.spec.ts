@@ -77,6 +77,12 @@ test('a newcomer goes from nothing to an undone change, first run by keyboard al
     )
     await noSideways(page)
     expect((await api<Home>(served, '/api/home')).apps).toEqual([])
+    await expect(page.locator('main')).toContainText(
+        'It makes 5 changes a day at most, besides what you ask for.',
+    )
+    await page
+        .getByLabel('Something it must never do? Only if you like')
+        .fill('Never remove a photo')
     await press(
         page,
         page.getByRole('button', { name: 'Start looking after garden-diary' }),

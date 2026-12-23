@@ -81,11 +81,11 @@
     const starting = new Action()
     const start = () =>
         starting.run(async () => {
-            const { path, address, focus, url } = picked
+            const { path, address, focus, url, rule } = picked
             if (!focus) return
             const { id } = await post<'/api/setup/start'>(
                 '/api/setup/start',
-                { address: address || path, focus, url },
+                { address: address || path, focus, url, rule },
                 COPY_SECONDS,
             )
             forget()
@@ -236,8 +236,22 @@
                     </ol>
                 </div>
                 {#if !planError}
+                    <label class="rule">
+                        <span>
+                            Something it must never do? Only if you like
+                        </span>
+                        <input
+                            class="input"
+                            autocomplete="off"
+                            maxlength="300"
+                            bind:value={picked.rule}
+                        />
+                    </label>
                     <p class="small q note">
                         Nothing goes online without your yes.
+                        {plan && plan.mostADay > 0 ?
+                            `It makes ${plan.mostADay} changes a day at most, besides what you ask for.`
+                        :   ''}
                         {plan?.waits ? plan.waits
                         : ai.connected ? limitLine(ai)
                         : `${engine} is not connected yet, so only what needs no AI is done.`}
@@ -315,6 +329,11 @@
         margin-top: 26px;
     }
     .note {
+        margin-bottom: 14px;
+    }
+    .rule {
+        display: grid;
+        gap: 8px;
         margin-bottom: 14px;
     }
     .plan {
