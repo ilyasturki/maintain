@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'bun:test'
 import { listAttempts } from '../src/core/attempts.ts'
+import { getChange } from '../src/core/changes.ts'
 import { getFinding, setIntent } from '../src/core/finding.ts'
 import { setRules } from '../src/core/registry.ts'
 import type { Detector } from '../src/core/detector.ts'
@@ -230,6 +231,37 @@ test('a robot pull request is read against a rule in loose words, and waits when
     expect(hub.merged).toEqual([])
     expect((await attemptFix(w.env, id)).status).toBe('skipped')
     expect(engine.runs).toHaveLength(1)
+})
+
+test('a robot pull request once refused for a rule waits for a yes when its next version is let through', async () => {
+    const { w, hub, ids } = await setup([PATCH])
+    const id = ids[1] as string
+    setRules(w.db, w.ctx, w.app, ['Leave the shop library alone'])
+    const answers = [
+        { broken: [{ rule: 1, moved: 1, how: 'It moves shop.' }] },
+        { broken: [] },
+    ]
+    w.env.engine = scriptedEngine((() => answers.shift()) as unknown as Turn)
+    await attemptFix(w.env, id)
+    expect(hub.merged).toEqual([])
+
+    hub.state.pulls = hub.state.pulls?.map((pull) => ({
+        ...(pull as object),
+        head: { sha: 'h1b', ref: 'bot/bump-1' },
+    }))
+    hub.state.checks = { ...hub.state.checks, h1b: hub.state.checks?.h1 ?? [] }
+    hub.state.contents = {
+        ...hub.state.contents,
+        'h1b:package-lock.json': lock({ shop: '1.0.2' }),
+    }
+    w.clock.at = new Date(w.clock.at.getTime() + 60 * 60_000)
+    await w.scanAll()
+    expect((await attemptFix(w.env, id)).status).toBe('proposed')
+    expect(answers).toEqual([])
+    expect(hub.merged).toEqual([])
+    expect(getChange(w.db, id).failure).toContain(
+        'went against your rule "Leave the shop library alone"',
+    )
 })
 
 test('in propose mode the pull request stays proposed, and approve merges the judged commit', async () => {
