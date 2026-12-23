@@ -392,7 +392,7 @@ test('a problem back after its repair is open again once what is online has move
     const back = getFinding(w.db, id)!
     expect([back.state, back.attempts, back.hold]).toEqual(['open', 0, false])
     expect(changeState(w.db, back)).toBe('planned')
-    expect(listAttempts(w.db, id)).toHaveLength(1)
+    expect(listAttempts(w.db, id)).toHaveLength(0)
 
     // Repaired again, then the history is rewritten without the repair.
     const before = bare(w, 'rev-parse', 'main').trim()

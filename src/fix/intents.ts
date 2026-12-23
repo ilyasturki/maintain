@@ -2,9 +2,11 @@ import { listAttempts, updateAttempt } from '../core/attempts.ts'
 import {
     type Finding,
     getFinding,
+    patchFinding,
     setIntent,
     transition,
 } from '../core/finding.ts'
+import { liveIdOf } from '../core/past.ts'
 import type { Intent } from '../core/types.ts'
 import { getChange, patchChange, recordState } from '../core/changes.ts'
 import type { App } from '../core/registry.ts'
@@ -423,6 +425,18 @@ export async function revertMerged(
 const undoRefusal = (error: string): Ending =>
     refusal(error) === ENDINGS.notSent ? ENDINGS.unreachable : ENDINGS.refused
 
+// Undoing an earlier repair must not have the same one made again at the next look.
+function holdTwin(env: FixEnv, finding: Finding): void {
+    const live = getFinding(env.db, liveIdOf(finding))
+    if (!live || live.id === finding.id || live.state !== 'open') return
+    patchFinding(
+        env.db,
+        live.id,
+        { hold: true },
+        { actor: 'user', now: env.ctx.now(), action: 'held' },
+    )
+}
+
 // What stopped an earlier undo may be gone once a later change is.
 function mayUndoAgain(env: FixEnv, appId: string): void {
     env.db
@@ -576,6 +590,7 @@ export async function undo(
                 detail: { reason },
                 patch: { hold: true, watch: 'none' },
             })
+            holdTwin(env, finding)
             mayUndoAgain(env, finding.appId)
             return done(finding, 'undo')
         },

@@ -105,7 +105,9 @@ export async function watchDeploys(
         const now = ctx.now()
         const age = now.getTime() - Date.parse(row.mergedAt)
         const records = await readDeploys(ctx, app.id)
-        let record: DeployRecord | undefined = records[row.id]
+        let record: DeployRecord | undefined = Object.values(records).find(
+            ({ sha }) => sha === row.sha,
+        )
         if (!record) {
             if (age > waitMs) continue
             const expect =

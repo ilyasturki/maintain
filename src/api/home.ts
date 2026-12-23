@@ -207,7 +207,7 @@ function doneSince(
         .map((finding) => summaryOf(env, finding, outlook))
         .filter((change) => listed.has(change.state) && change.at >= since)
         .toSorted((a, b) => b.at.localeCompare(a.at))
-        .slice(0, DONE)
+        .slice(0, appId === null ? DONE : undefined)
 }
 
 type Queued = { id: string; what: string; next: Next }

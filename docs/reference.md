@@ -545,7 +545,7 @@ needs_you -> queued       (the owner asked for a fix)
 proposed -> open          (the owner rejected the fix)
 non-final state -> dismissed -> open
 any state but dismissed -> resolved   (a successful run no longer reports it)
-resolved -> open          (it came back: same id, first_seen kept, event "reappeared")
+resolved -> open          (it came back: same id, first_seen kept, event "reappeared"; a repair that went online stays as a finding of its own)
 ```
 
 `transition()` in `src/core/finding.ts` is the only way to change `state`; it refuses anything else and writes the event in the same transaction. "Non-final" is every state except `merged`, `resolved` and `dismissed`.

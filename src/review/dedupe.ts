@@ -1,4 +1,5 @@
 import type { Db } from '../core/db.ts'
+import { IS_PAST } from '../core/past.ts'
 import { fingerprint } from '../core/finding.ts'
 import { OVERLAP_THRESHOLD, overlap, subjectOf } from './identity.ts'
 import {
@@ -67,7 +68,7 @@ export function dedupe(
     const rows = db
         .query<Existing, [string, string]>(
             `SELECT id, state, dismiss_until AS until, evidence, title FROM findings
-             WHERE app_id = ? AND detector LIKE ?`,
+             WHERE app_id = ? AND detector LIKE ? AND NOT ${IS_PAST}`,
         )
         .all(appId, kind === 'bugs' ? 'review/%' : detectorOf(kind))
     const byId = new Map(rows.map((row) => [row.id, row]))

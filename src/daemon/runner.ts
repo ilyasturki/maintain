@@ -7,6 +7,7 @@ import { isPaused } from '../fix/eligibility.ts'
 import { describeQueue } from '../fix/phase.ts'
 import { giveUpIntent } from '../fix/intents.ts'
 import { processQueue } from '../fix/queue.ts'
+import { restoreRepairs } from '../core/past.ts'
 import { recoverInterrupted } from '../fix/recover.ts'
 import { jobsPhase } from '../jobs/phase.ts'
 import { checkAgain } from '../fix/starts.ts'
@@ -267,6 +268,7 @@ export function startRunner(options: RunnerOptions): Runner {
         if (appId) scans.wake()
     }
 
+    restoreRepairs(db)
     const recovered = recoverInterrupted(
         fixEnvOf({ ...env, stop: () => false }),
     )

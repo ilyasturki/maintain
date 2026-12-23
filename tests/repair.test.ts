@@ -3,12 +3,14 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { listAttempts } from '../src/core/attempts.ts'
 import { changeOf } from '../src/api/change.ts'
-import { homeOf } from '../src/api/home.ts'
+import { homeOf, projectOf } from '../src/api/home.ts'
 import { createRequest, getChange, patchChange } from '../src/core/changes.ts'
 import { checksId } from '../src/core/checks.ts'
 import { daemonLockPath } from '../src/daemon/lock.ts'
 import { acquireLock } from '../src/fix/lock.ts'
-import { getFinding } from '../src/core/finding.ts'
+import { recordEvent } from '../src/core/events.ts'
+import { getFinding, setIntent } from '../src/core/finding.ts'
+import { restoreRepairs } from '../src/core/past.ts'
 import { setMeta } from '../src/core/meta.ts'
 import type { Recipe } from '../src/core/recipe.ts'
 import { setFocus, setFreedom } from '../src/core/registry.ts'
@@ -191,7 +193,7 @@ const api = (w: World) =>
     ({ ...w.env, version: '1' }) as unknown as Parameters<typeof homeOf>[0]
 // Someone else sends their work online, from a copy of their own.
 function byHand(w: World, name: string, text: string): void {
-    const copy = join(w.home.path, `by-hand-${name}`)
+    const copy = join(w.home.path, `by-hand-${crypto.randomUUID()}`)
     git(w.home.path, 'clone', '-q', w.repo.remotePath as string, copy)
     write(copy, name, text)
     git(copy, 'commit', '-qam', `change ${name}`)
@@ -293,3 +295,71 @@ for (const [name, text, ok] of [
         )
         expect(need?.checked).toBe(false)
     })
+
+const release = (w: World, version: string): void =>
+    byHand(w, 'latest.txt', `${version}\n`)
+
+async function updated(...versions: string[]) {
+    const made = await updating(UPDATE, [])
+    const { w } = made
+    w.app = setFocus(w.db, w.ctx, w.app, 'maintain')
+    w.app = setFreedom(w.db, w.ctx, w.app, 'everything')
+    await turn(w)
+    for (const version of versions) {
+        w.clock.at = new Date(w.clock.at.getTime() + 60 * 60_000)
+        release(w, version)
+        await w.scanAll()
+        await turn(w)
+    }
+    return made
+}
+const done = async (w: World) =>
+    (await projectOf(api(w), w.app.id)).done.filter(
+        (change) => change.state === 'online',
+    )
+
+test('each update that went online keeps its own line and its own undo', async () => {
+    const { w } = await updated('1.0.3', '1.0.4')
+    const list = await done(w)
+    expect(list).toHaveLength(3)
+    expect(list.every((line) => line.canUndo)).toBe(true)
+    expect(new Set(list.map((line) => line.at)).size).toBe(3)
+    const newest = list[0] as { id: string }
+    const older = list[1] as { id: string }
+    expect((await changeOf(api(w), older.id)).what).toBeTruthy()
+    setIntent(w.db, older.id, 'undo', { actor: 'user', now: w.ctx.now() })
+    await turn(w)
+    expect((await done(w)).map((line) => line.id)).toContain(newest.id)
+})
+
+test('forty updates of the same package give forty lines, old data included', async () => {
+    const { w, id } = await updated('1.0.3')
+    const merged = w.db.query<{ detail: string }, []>(
+        "SELECT detail FROM events WHERE action = 'merged' LIMIT 1",
+    )
+    expect(merged.get()).not.toBeNull()
+    for (let i = 0; i < 38; i++) {
+        const at = new Date(w.clock.at.getTime() - (i + 1) * 60 * 60_000)
+        const say = (action: string, detail: object, minutes: number) =>
+            recordEvent(w.db, {
+                ts: new Date(at.getTime() + minutes * 60_000).toISOString(),
+                appId: w.app.id,
+                findingId: id,
+                actor: 'runner',
+                action,
+                detail: detail as never,
+            })
+        say(
+            'merged_alone',
+            { attempt: i + 1, sha: `${i}`.padStart(40, 'a') },
+            0,
+        )
+        say('merged', { attempt: i + 1 }, 0)
+        say('reappeared', {}, 5)
+    }
+    expect(restoreRepairs(w.db)).toBe(38)
+    expect(restoreRepairs(w.db)).toBe(0)
+    expect(await done(w)).toHaveLength(40)
+    await w.scanAll()
+    expect(await done(w)).toHaveLength(40)
+})

@@ -654,8 +654,8 @@ test('the build diff cap is configurable', async () => {
     const w = await setup('[review]\nmaxBuildLines = 3\n')
     const id = await approved(w, `${FEATURE}; seq 1 20 > src/big.ts`)
     await processIntent(w.env, id)
-    const paths = proofNames(w.db, id).find((p) => p.name === 'gate:paths')
-    expect(paths?.ok).toBe(false)
+    const size = proofNames(w.db, id).find((p) => p.name === 'gate:size')
+    expect(size?.ok).toBe(false)
     expect(getFinding(w.db, id)?.state).not.toBe('proposed')
 })
 

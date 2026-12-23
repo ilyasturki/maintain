@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import type { Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { recordEvent } from './events.ts'
+import { IS_PAST, keepRepair } from './past.ts'
 import type { Recipe } from './recipe.ts'
 import {
     ACTIVE_STATES,
@@ -388,6 +389,15 @@ export function upsertDetected(
         })
         return { id, outcome: 'created' }
     }
+    const lapsed =
+        existing.state === 'dismissed'
+        && existing.dismissUntil !== null
+        && Date.parse(existing.dismissUntil) <= now.getTime()
+    const again = existing.state === 'merged' && behind?.has(id)
+    const returns = existing.state === 'resolved' || lapsed || again
+    // A repair that was made does not count as a try against the next one; an undone one stays held.
+    const repaired = returns && existing.mergedSha !== null && !existing.hold
+    if (repaired) keepRepair(db, id)
     db.query(
         `UPDATE findings SET severity = $severity, title = $title, detail = $detail,
             evidence = $evidence, fix = $fix, recipe = $recipe, last_seen = $ts WHERE id = $id`,
@@ -411,11 +421,6 @@ export function upsertDetected(
             action: 'members_changed',
             detail: change,
         })
-    const lapsed =
-        existing.state === 'dismissed'
-        && existing.dismissUntil !== null
-        && Date.parse(existing.dismissUntil) <= now.getTime()
-    const again = existing.state === 'merged' && behind?.has(id)
     const replanned =
         existing.state === 'gave_up'
         && (watcher === 'deps' || watcher === 'security')
@@ -435,13 +440,7 @@ export function upsertDetected(
         })
         return { id, outcome: 'touched' }
     }
-    if (existing.state === 'resolved' || lapsed || again) {
-        // A repair that was made does not count as a try against the next one; an undone one stays held.
-        const repaired = existing.mergedSha !== null && !existing.hold
-        if (repaired)
-            db.query(
-                'UPDATE changes SET delivery = NULL, delivery_at = NULL, delivery_note = NULL WHERE id = ?',
-            ).run(id)
+    if (returns) {
         transition(db, id, 'open', {
             actor: 'watcher',
             now,
@@ -531,6 +530,7 @@ export function resolveMissing(
         .query<{ id: string }, [string, string, string]>(
             `SELECT id FROM findings
              WHERE app_id = ? AND detector = ? AND state NOT IN ('dismissed', 'resolved', 'fixing') AND intent IS NULL
+               AND NOT (${IS_PAST} AND state != 'merged')
                AND NOT (state = 'merged' AND (watch = 'open' OR merged_at >= ?))
              ORDER BY id`,
         )
