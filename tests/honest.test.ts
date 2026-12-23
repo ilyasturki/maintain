@@ -98,7 +98,7 @@ type Condition = (typeof CONDITIONS)[number]
 function usedDay(condition: Condition): SeedFinding[] {
     const spent: SeedAttempt[] =
         condition === 'tries used up' ?
-            Array.from({ length: 20 }, (_, i) => ({
+            Array.from({ length: 60 }, (_, i) => ({
                 n: i + 1,
                 startedAt: at(-2),
                 finishedAt: at(-2),

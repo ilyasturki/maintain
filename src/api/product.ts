@@ -70,7 +70,7 @@ export type Ai = {
 export type EngineChoice = Pick<
     Ai,
     'engine' | 'connected' | 'account' | 'plan' | 'billing' | 'note' | 'problem'
-> & { chosen: boolean }
+> & { chosen: boolean; installed: boolean }
 
 // `retryAt` is set only while the program that will try again is running.
 export type Delivery = {
@@ -141,6 +141,7 @@ export type Home = {
     now: Iso
     status: Status
     ai: Ai
+    triesADay: number
     needsYou: NeedsYou[]
     apps: ProjectCard[]
     done: ChangeSummary[]
@@ -154,7 +155,7 @@ export type Project = ProjectCard & {
     rules: string[]
     // Set when it has no checks of its own; `opens` is false when it is not seen to open either.
     unproven: { opens: boolean; ask: string; asked: string | null } | null
-    // What each rule keeps as it is, in the same order; null when it holds nothing back now.
+    // What each rule holds back, in the same order; null when it holds nothing back now.
     ruleKeeps: (string | null)[]
     pausedAt: Iso | null
     startedAt: Iso | null

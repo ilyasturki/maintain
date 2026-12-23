@@ -31,7 +31,7 @@ export function fixEnv(env: QueryEnv): FixEnv {
         ctx: env.ctx,
         home: env.home,
         configDir: env.configDir,
-        detectors: DETECTORS,
+        detectors: env.detectors ?? DETECTORS,
         claudeBin: process.env.MAINTAIN_CLAUDE_BIN,
         engine: env.engine,
     }

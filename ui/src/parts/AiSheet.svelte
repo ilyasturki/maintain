@@ -142,7 +142,9 @@
             <p>
                 {other.connected ?
                     `${engineName(other)} is ready too, on ${planName(other)}.`
-                :   `${engineName(other)} can do the work instead.`}
+                : other.installed ?
+                    `${engineName(other)} can do the work instead.`
+                :   `${engineName(other)} can do the work instead, once it is installed on this computer.`}
             </p>
             {#if asked && !other.connected && other.problem}
                 <p class="q">

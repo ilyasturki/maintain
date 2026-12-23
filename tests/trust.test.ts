@@ -7,6 +7,8 @@ import { actOnChange } from '../src/api/actions.ts'
 import { changeOf } from '../src/api/change.ts'
 import { projectOf } from '../src/api/home.ts'
 import { listAttempts } from '../src/core/attempts.ts'
+import { getChange } from '../src/core/changes.ts'
+import { setFreedom } from '../src/core/registry.ts'
 import { getFinding, setIntent } from '../src/core/finding.ts'
 import { eventLabel, intentExit, intentText } from '../src/cli/words.ts'
 import { ciMissing, ciNotRunning } from '../src/detectors/ci/missing.ts'
@@ -203,6 +205,22 @@ test('an agent that removes assertions from a test file is refused in plain word
     expect(gate?.detail).toContain('src/a.test.ts has 1 assertion instead of 2')
     expect(result.reason).toContain('weakened the tests')
     expect(w.online('VERSION')).toBe('1.0.0')
+})
+
+test('a change that waits because the AI changed a check says so', async () => {
+    const w = await setup({
+        detectors: [staleVersion(VERSION_RECIPE, 'agent'), noLicense],
+        config: VERIFY,
+        globalConfig: '[policy]\nagentAutoMerge = true\n',
+        files: TESTED,
+    })
+    w.app = setFreedom(w.db, w.ctx, w.app, 'everything')
+    w.stub.mode('success', `${FIX}; echo "// kept" >> src/a.test.ts`)
+    const id = w.findingId()
+    await attemptFix(w.env, id)
+    expect(getChange(w.db, id).failure).toBe(
+        'It did not go online by itself: the AI also changed the checks of your app, so they alone cannot prove it.',
+    )
 })
 
 test('an agent that only adds to a test file is flagged amber and stays proposed even with agentAutoMerge on', async () => {

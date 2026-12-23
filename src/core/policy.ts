@@ -42,7 +42,7 @@ export const DEFAULT_FIX_LIMITS: FixLimits = {
     maxChangedLines: 400,
     maxFiles: 20,
     dailyBudgetUsd: 10,
-    dailyAttempts: 20,
+    dailyAttempts: 60,
     backoffMinutes: 60,
     proofTimeoutMinutes: 30,
 }

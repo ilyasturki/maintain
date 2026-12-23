@@ -15,7 +15,7 @@
         ],
         [
             'When it stops',
-            `${limitLine(home.ai)} You can also pause one app, or everything. Your apps stay online.`,
+            `${limitLine(home.ai)} By itself, it also makes ${home.triesADay} tries a day at most. You can also pause one app, or everything. Your apps stay online.`,
         ],
         [
             'How to undo',

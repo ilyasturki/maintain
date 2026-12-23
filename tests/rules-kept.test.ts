@@ -1,6 +1,8 @@
 import { afterEach, expect, test } from 'bun:test'
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { changeOf } from '../src/api/change.ts'
+import { projectOf } from '../src/api/home.ts'
 import { listAttempts } from '../src/core/attempts.ts'
 import { getChange } from '../src/core/changes.ts'
 import { whysOf } from '../src/core/whys.ts'
@@ -124,6 +126,13 @@ const week = (usedPercent: number) => ({
 const MARKED = 'Never touch marked.'
 const WORDY =
     'Never touch what turns my recipes into pages. They are written for the version I have.'
+
+const queryEnv = (w: World) => ({
+    ...w.env,
+    version: '',
+    configDir: w.env.configDir,
+})
+const pageOf = (w: World, id: string) => changeOf(queryEnv(w), id)
 
 test('a rule that names a package keeps it out of the group, and the rest goes once read', async () => {
     const { w, id, engine } = await updates([MARKED], [says([])])
@@ -444,4 +453,42 @@ test('a group with a kept part, added to by someone, is still checked and asked 
     })
     expect((await processIntent(w.env, id)).status).toBe('done')
     expect(online(w)).toMatchObject({ express: '1.0.1', marked: '1.0.0' })
+})
+
+test('someone who moves what a rule keeps is told the rule, not that it was kept', async () => {
+    const { w, id } = await updates([MARKED], [says([])], 'ask')
+    await attemptFix(w.env, id)
+    const { branch } = getFinding(w.db, id) as { branch: string }
+    const dir = w.kept()
+    git(dir, 'checkout', '-q', branch)
+    const lists = join(dir, LIST)
+    writeFileSync(
+        lists,
+        readFileSync(lists, 'utf8').replace('marked==1.0.0', 'marked==1.0.1'),
+    )
+    git(dir, 'commit', '-qam', 'more')
+    git(dir, 'checkout', '-q', 'main')
+    setIntent(w.db, id, 'approve', { actor: 'user', now: w.clock.at })
+    await processIntent(w.env, id)
+    const told = await pageOf(w, id)
+    expect(told.failure?.sentence).toBe(
+        `The change went against your rule "${MARKED}", so nothing was changed. It moves marked to another version.`,
+    )
+    expect(told.kept).toEqual([])
+    expect(online(w).marked).toBe('1.0.0')
+})
+
+test('an update whose parts are kept by two rules leaves the list and asks nothing', async () => {
+    const { w, id, engine } = await updates([
+        MARKED,
+        'Never update express or nanoid.',
+    ])
+    expect((await attemptFix(w.env, id)).status).toBe('skipped')
+    expect(engine.runs).toHaveLength(0)
+    const app = await projectOf(queryEnv(w), w.app.id)
+    expect([app.needsYou, app.coming]).toEqual([[], []])
+    expect(app.ruleKeeps).toEqual([
+        'Holds back marked 1.0.1.',
+        'Holds back express 1.0.1 and nanoid 1.0.1.',
+    ])
 })

@@ -58,6 +58,7 @@ export const engineName = (id: EngineId): string => NAMES[id]
 
 const describe = (status: EngineStatus) => ({
     engine: status.engine,
+    installed: status.installed,
     connected: connected(status),
     account: status.account,
     plan: status.plan,

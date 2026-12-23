@@ -387,11 +387,16 @@ export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
         stepStartedAt: moving ? change.stepStartedAt : null,
         stopping: summary.state === 'working' && isStopping(db, id),
         proof: proven && last ? proofOf(last.proofs, seen.told) : null,
-        kept: keptOf(last?.proofs ?? []).map(({ names, rule }) =>
-            whys.includes(rule) ?
-                `You said “${rule}”, so ${names} stayed out of it.`
-            :   `Your rule “${rule}” kept ${names} out of it.`,
-        ),
+        kept: keptOf(last?.proofs ?? [])
+            .filter(
+                ({ rule }) =>
+                    !change.failure?.startsWith(brokenEnding({ rule }).failure),
+            )
+            .map(({ names, rule }) =>
+                whys.includes(rule) ?
+                    `You said “${rule}”, so ${names} stayed out of it.`
+                :   `Your rule “${rule}” kept ${names} out of it.`,
+            ),
         whys,
         seen:
             (proven

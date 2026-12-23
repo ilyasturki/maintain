@@ -101,9 +101,9 @@ function bench(spec: SeedSpec): Bench {
 test('the limit of tries is said on home and on the app, with when it goes on', async () => {
     const { env } = bench({
         apps: [app('busy'), app('club')],
-        findings: [tried('busy', 20), waiting('club')],
+        findings: [tried('busy', 60), waiting('club')],
     })
-    const words = /^Today's 20 tries are used up, goes on tomorrow at /
+    const words = /^Today's 60 tries are used up, goes on tomorrow at /
     const home = await homeOf(env)
     expect(home.status.head).toBe('Running.')
     expect(home.status.line).toMatch(words)
@@ -115,7 +115,7 @@ test('home says the limit while an order of the user goes on', async () => {
     const { env } = bench({
         apps: [app('busy'), app('club')],
         findings: [
-            tried('busy', 20),
+            tried('busy', 60),
             waiting('club'),
             waiting('busy', {
                 change: { asked: 'Add a search', what: 'Add a search' },
@@ -123,13 +123,13 @@ test('home says the limit while an order of the user goes on', async () => {
         ],
     })
     const { status } = await homeOf(env)
-    expect(status.line).toMatch(/^Today's 20 tries are used up/)
+    expect(status.line).toMatch(/^Today's 60 tries are used up/)
 })
 
 test('the last tries of the day are kept for the apps that had fewer', async () => {
     const { env } = bench({
         apps: ['a', 'b', 'c', 'd'].map(app),
-        findings: [tried('a', 18), ...['a', 'b', 'c'].map((id) => waiting(id))],
+        findings: [tried('a', 58), ...['a', 'b', 'c'].map((id) => waiting(id))],
     })
     const { apps } = await homeOf(env)
     const line = (id: string) => apps.find((one) => one.id === id)?.line
@@ -143,7 +143,7 @@ test('the last tries of the day are kept for the apps that had fewer', async () 
 test('an app nobody waits behind may use every try', async () => {
     const { env } = bench({
         apps: ['a', 'b'].map(app),
-        findings: [tried('a', 19), waiting('a')],
+        findings: [tried('a', 59), waiting('a')],
     })
     expect((await homeOf(env)).apps[0]?.line).toBe('Next: Update the calendar')
 })

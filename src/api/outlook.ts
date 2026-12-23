@@ -4,6 +4,7 @@ import { ConfigError } from '../core/errors.ts'
 import type { Finding } from '../core/finding.ts'
 import { type Lost, isBeingCopied, onlineState } from '../core/online.ts'
 import {
+    DEFAULT_FIX_LIMITS,
     type FixLimits,
     resolveFixLimits,
     resolvePolicy,
@@ -31,6 +32,8 @@ export type Outlook = {
     // Whether one more app could be worked on right now.
     free: boolean
     engine: string
+    // For all the apps together; what the user asks for is not counted.
+    triesADay: number
     // What to do while the AI is signed out, said after "Waits until you".
     signIn: string
     // Another AI that is signed in, while the one in use is not.
@@ -100,6 +103,11 @@ export async function loadOutlook(env: QueryEnv): Promise<Outlook> {
         running: daemonState(env).running,
         free: (env.runner?.working().length ?? 0) < settings.appsAtOnce,
         engine,
+        triesADay: Math.max(
+            ...(terms.size > 0 ?
+                [...terms.values()].map(({ limits }) => limits.dailyAttempts)
+            :   [DEFAULT_FIX_LIMITS.dailyAttempts]),
+        ),
         freedomOf: (app) =>
             app.focus ?
                 (terms.get(app.id)?.policy.freedom ?? app.freedom ?? 'ask')

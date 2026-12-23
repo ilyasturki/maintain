@@ -180,7 +180,7 @@
         top: 5px;
         height: 46px;
         background: radial-gradient(
-            60% 100% at 50% 0,
+            50% 100% at 50% 0,
             var(--spill),
             transparent
         );

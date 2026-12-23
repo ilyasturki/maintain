@@ -87,6 +87,7 @@ import {
     ALREADY_RED,
     BESIDE,
     BIG_JUMP,
+    isBigJump,
     DOUBTED,
     STILL_RED,
     decide,
@@ -502,6 +503,7 @@ async function runLocked(
 
     let onlineRed = false
     let doubt: string | null = null
+    let strength: string | null = null
     const conclude = async (
         outcome: Outcome,
         to: FindingState,
@@ -556,7 +558,13 @@ async function runLocked(
         if (['failed_gate', 'agent_failed', 'error'].includes(outcome))
             patchChange(db, finding.id, detail.ending ?? ENDINGS.stuck)
         if (outcome !== 'question') recordState(db, finding.id, ctx.now())
-        if (outcome === 'proposed' && policy.freedom === 'everything')
+        if (
+            outcome === 'proposed'
+            && (policy.freedom === 'everything'
+                || (policy.freedom === 'small'
+                    && finding.fix !== 'feature'
+                    && !isBigJump(finding)))
+        )
             patchChange(
                 db,
                 finding.id,
@@ -566,6 +574,8 @@ async function runLocked(
                     agentTouched && !policy.agentAutoMerge,
                     isDoubted(db, finding.id),
                     doubt !== null,
+                    proofs,
+                    strength,
                 ),
             )
         const status: AttemptResult['status'] =
@@ -1512,6 +1522,7 @@ async function runLocked(
             command.strength !== 'strong' && proofs.some(isOpen) ?
                 'started'
             :   command.strength
+        strength = proofStrength
         checkPause()
 
         const workflow = await hasWorkflow(env, dir, tree)
@@ -1754,6 +1765,8 @@ function heldBack(
     heldBySettings: boolean,
     doubted: boolean,
     unlike: boolean,
+    proofs: readonly Proof[],
+    strength: string | null,
 ): { failure: string; failureNext: string } {
     const why =
         finding.fix !== 'feature' && waitsForOwner(finding) ?
@@ -1764,7 +1777,18 @@ function heldBack(
         : unlike ? 'its page needs your eyes first'
         : heldBySettings ?
             'your settings keep what the AI wrote waiting for you'
-        :   'it could not be proven safe enough for that'
+        : (
+            proofs.some(
+                ({ name, level }) =>
+                    name === 'gate:test-integrity' && level === 'amber',
+            )
+        ) ?
+            'the AI also changed the checks of your app, so they alone cannot prove it'
+        : strength === 'started' ?
+            'your app has no checks of its own, only its opening was seen'
+        : strength !== null && strength !== 'strong' ?
+            'your app has no checks of its own, and it was not seen to open'
+        :   'your settings keep this kind of change waiting for you'
     return {
         failure: `It did not go online by itself: ${why}.`,
         failureNext: 'Put it online when you are ready, or say no to it.',

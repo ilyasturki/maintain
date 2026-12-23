@@ -883,6 +883,7 @@ export async function homeOf(env: QueryEnv): Promise<Home> {
         now: env.ctx.now().toISOString(),
         status,
         ai: outlook.ai,
+        triesADay: outlook.triesADay,
         needsYou: oncePerGroup(asked),
         apps: apps.map((app) =>
             cardOf(
@@ -923,12 +924,12 @@ function keepsOf(env: QueryEnv, app: App): (string | null)[] {
             ...new Set(
                 waiting
                     .filter((held) => held.rule === rule)
-                    .map(({ name }) => name),
+                    .map(({ name, to }) => (to ? `${name} ${to}` : name)),
             ),
         ]
         return names.length === 0 ?
                 null
-            :   `Keeps ${names.length < 3 ? names.join(' and ') : `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`} as ${names.length === 1 ? 'it is' : 'they are'}.`
+            :   `Holds back ${names.length < 3 ? names.join(' and ') : `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`}.`
     })
 }
 

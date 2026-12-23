@@ -30,8 +30,8 @@ import {
 } from './rules.ts'
 import type { Stuck } from './stuck.ts'
 
-export type Item = { name: string; said: string }
-export type Held = { name: string; rule: string }
+export type Item = { name: string; said: string; to?: string }
+export type Held = { name: string; rule: string; to?: string }
 
 export const KEPT = 'kept-by-rule'
 
@@ -94,6 +94,7 @@ export function itemsOf(
         items.set(part.name, {
             name: part.name,
             said: `update the package ${part.name}${from ? ` from ${from}` : ''}${to ? ` to ${to}` : ''}`,
+            ...(to ? { to } : {}),
         })
     }
     if (items.size === 0 && finding.fix === 'merge-pr')
@@ -200,7 +201,11 @@ export function heldOf(db: Db, app: App, finding: Finding): Held[] {
                 ({ name, said }) =>
                     named.includes(name) || verdicts[rule]?.[said],
             )
-            .map(({ name }): Held => ({ name, rule }))
+            .map(({ name, to }): Held => ({
+                name,
+                rule,
+                ...(to ? { to } : {}),
+            }))
     })
     return spare(db, app, finding, names, held)
 }

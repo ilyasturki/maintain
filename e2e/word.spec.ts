@@ -272,7 +272,7 @@ test('a rule says what it keeps, on the change and in the rules', async ({
     await noSideways(page)
     await page.goto(`${served.url}/#/apps/${app!.id}?open=rules`)
     await expect(page.getByRole('dialog')).toContainText(
-        'Keeps marked as it is.',
+        /Holds back marked [\d.]+\./,
     )
 })
 
@@ -300,6 +300,28 @@ test('no to a change can say why, for the next try or always', async ({
     await page.getByRole('button', { name: 'Bring it back' }).click()
     await expect(page.locator('main')).toContainText('It was guided by it.')
     await expect(why).toHaveCount(0)
+})
+
+test('on a phone, the buttons that send why are never under the bar', async ({
+    page,
+    start,
+}) => {
+    await page.setViewportSize({ width: 390, height: 500 })
+    const served = await start(house())
+    await page.goto(`${served.url}/#/changes/${served.ids.ready}`)
+    await page.getByRole('button', { name: 'Not this', exact: true }).click()
+    const always = page.getByRole('button', { name: 'Always', exact: true })
+    const bar = page.getByRole('link', { name: 'All apps' }).last()
+    await expect(always).toBeVisible()
+    await expect(bar).toBeVisible()
+    for (let top = 0; top <= 900; top += 60) {
+        await page.evaluate((y) => window.scrollTo(0, y), top)
+        const [button, below] = [
+            (await always.boundingBox())!,
+            (await bar.boundingBox())!,
+        ]
+        expect(button.y + button.height).toBeLessThanOrEqual(below.y)
+    }
 })
 
 test('what is online comes to the folder in one press, or the page says why not', async ({

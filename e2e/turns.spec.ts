@@ -76,7 +76,7 @@ test('home and the app say the tries of the day are used up', async ({
             tried: update('shop', {
                 subject: 'tried',
                 state: 'dismissed',
-                attempts: Array.from({ length: 20 }, () => ({
+                attempts: Array.from({ length: 60 }, () => ({
                     how: 'agent' as const,
                     outcome: 'agent_failed' as const,
                     startedAt: ago(60),
@@ -86,7 +86,7 @@ test('home and the app say the tries of the day are used up', async ({
             waits: update('club'),
         },
     })
-    const words = /Today's 20 tries are used up, goes on /
+    const words = /Today's 60 tries are used up, goes on /
     await page.goto(served.url)
     await expect(page.locator('.say')).toContainText(words)
     await noSideways(page)

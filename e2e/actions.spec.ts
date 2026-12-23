@@ -422,7 +422,7 @@ test('a change waiting for tomorrow’s tries is not told as a look', async ({
             ...FINDINGS,
             spent: {
                 ...FINDINGS.tried,
-                attempts: Array.from({ length: 20 }, () => ({
+                attempts: Array.from({ length: 60 }, () => ({
                     how: 'agent' as const,
                     outcome: 'failed_gate' as const,
                     startedAt: anHourAgo,

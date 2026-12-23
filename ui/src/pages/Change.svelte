@@ -568,8 +568,15 @@
     }
     .mark {
         position: absolute;
+    }
+    .mark::after {
+        content: '';
+        position: absolute;
+        inset: -5px;
         border-radius: 2px;
-        box-shadow: 0 0 0 3px var(--ink);
+        box-shadow:
+            0 0 0 2px oklch(0.2 0.02 260),
+            0 0 0 4px oklch(0.98 0 0);
     }
     .large img {
         display: block;
@@ -659,7 +666,8 @@
         box-shadow: 0 -1px 0 var(--line);
     }
     @media (max-width: 999px) {
-        .decide:has(.ask) {
+        .decide:has(.ask),
+        .whynot ~ .decide {
             position: static;
             background: none;
             box-shadow: none;

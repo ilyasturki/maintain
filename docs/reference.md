@@ -109,7 +109,7 @@ botPrs = "merge"                  # merge | propose | report: only lowers what t
 command = "bun run check"   # the proof command; detected by stack when absent
 
 [fix]
-maxChangedLines = 400       # lockfiles not counted; also maxFiles, dailyBudgetUsd, dailyAttempts, backoffMinutes, proofTimeoutMinutes
+maxChangedLines = 400       # lockfiles not counted; also maxFiles, dailyBudgetUsd, dailyAttempts (60, all apps together), backoffMinutes, proofTimeoutMinutes
 ```
 
 Two more keys under `[fix]` work in your own `config.toml` only: `allowUnsandboxed` runs fixes without `bubblewrap`, and `flakeApps` names the apps worked on with the tools of their `flake.nix`. Both are described in [The sandbox](#the-sandbox).
