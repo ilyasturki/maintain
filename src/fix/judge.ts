@@ -327,7 +327,7 @@ const READ_NONE: Reading = { broken: [], costUsd: 0, proof: null }
 
 const PIECE = 60_000
 
-const inPieces = (patch: string): string[] =>
+export const inPieces = (patch: string): string[] =>
     Array.from(
         { length: Math.max(1, Math.ceil(patch.length / PIECE)) },
         (_, index) => {

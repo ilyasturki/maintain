@@ -17,7 +17,7 @@ import {
 } from '../src/core/registry.ts'
 import { attemptFix, processIntent } from '../src/fix/index.ts'
 import { ENDINGS } from '../src/fix/endings.ts'
-import { heldOf, keptOf, stoppedByRules } from '../src/fix/judge.ts'
+import { heldOf, inPieces, keptOf, stoppedByRules } from '../src/fix/judge.ts'
 import { namedBy } from '../src/fix/rules.ts'
 import { without } from '../src/fix/narrow.ts'
 import { type World, makeWorld } from './fixkit.ts'
@@ -528,4 +528,16 @@ test('a building block kept in two updates is named once, with its newest versio
         .run()
     const { ruleKeeps } = await projectOf(queryEnv(w), w.app.id)
     expect(ruleKeeps).toEqual(['Holds back marked 10.0.0.'])
+})
+
+const head = (path: string) => `diff --git a/${path} b/${path}`
+
+test('a change too long for one reading names its file in every piece', () => {
+    const patch = `${head('a.txt')}\n+short\n${head('data/prices.json')}\n${'+1\n'.repeat(50_000)}`
+    const pieces = inPieces(patch)
+    expect(pieces).toHaveLength(3)
+    expect(pieces[0]).toBe(patch.slice(0, 60_000))
+    for (const piece of pieces.slice(1))
+        expect(piece.split('\n')[0]).toBe(head('data/prices.json'))
+    expect(inPieces('')).toEqual([''])
 })
