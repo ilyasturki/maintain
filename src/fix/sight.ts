@@ -89,6 +89,6 @@ export function newDoubt(
     again: readonly Proof[],
 ): string | null {
     const before = lookIn(agreed)
-    if (before && doubtIn([before], true) !== null) return null
-    return doubtIn(again, before !== undefined)
+    if (before && !before.ok) return null
+    return doubtIn(again, before !== undefined && before.level !== 'not-run')
 }

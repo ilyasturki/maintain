@@ -97,6 +97,8 @@ test('what was agreed to is asked again only when the page shows less since', ()
     expect(newDoubt(look(false), look(false))).toBeNull()
     expect(newDoubt(look(true), look(true, 'not-run'))).toBe('x')
     expect(newDoubt([], look(true, 'not-run'))).toBeNull()
+    expect(newDoubt(look(true, 'not-run'), look(false))).toBe('x')
+    expect(newDoubt(look(true, 'not-run'), look(true, 'not-run'))).toBeNull()
 })
 
 const html = (body: string): string =>
@@ -253,27 +255,50 @@ sandboxed(
     120_000,
 )
 
+const winter = (w: World): void => {
+    const other = makeRepo({ name: 'other' })
+    const remote = w.repo.remotePath as string
+    other.git('fetch', '-q', remote, 'main')
+    other.git('reset', '-q', '--hard', 'FETCH_HEAD')
+    other.commit('feat: winter', {
+        'page.html': html(`<h1>Winter hours</h1>${SHOP}`),
+    })
+    other.git('push', '-q', remote, 'HEAD:main')
+    other.cleanup()
+}
+const HIDES_WINTER = SERVER.replace(
+    'await file.text()',
+    "(await file.text()).replace(/<p>Closed[^]*/, '').replace(/<h1>Winter[^]*/, '')",
+)
+
+inBrowser(
+    'what the page shows once the app moved under the work is kept with the change',
+    async () => {
+        const w = await shop()
+        w.env.engine = scriptedEngine(async (_, hand) => {
+            await hand('write', { path: 'server.js', content: HIDES_WINTER })
+            winter(w)
+            return { page: '/' }
+        })
+        const id = createRequest(w.db, w.app.id, 'Change the page', w.clock.at)
+        expect((await attemptFix(w.env, id)).status).toBe('proposed')
+        const env = { ...w.env, version: '', configDir: w.env.configDir }
+        expect((await changeOf(env, id)).seen).toContain('blank')
+        setIntent(w.db, id, 'approve', { actor: 'user', now: w.clock.at })
+        giveUpIntent(w.env, await processIntent(w.env, id))
+        expect((await changeOf(env, id)).state).toBe('online')
+    },
+    120_000,
+)
+
 inBrowser(
     'a page that shows less once the app has moved is asked about again, once',
     async () => {
         const w = await shop()
         w.app = setFreedom(w.db, w.ctx, w.app, 'ask')
-        const { told } = await change(w, {
-            'server.js': SERVER.replace(
-                'await file.text()',
-                "(await file.text()).replace(/<p>Closed[^]*/, '').replace(/<h1>Winter[^]*/, '')",
-            ),
-        })
+        const { told } = await change(w, { 'server.js': HIDES_WINTER })
         expect(told.seen).toBeNull()
-        const other = makeRepo({ name: 'other' })
-        const remote = w.repo.remotePath as string
-        other.git('fetch', '-q', remote, 'main')
-        other.git('reset', '-q', '--hard', 'FETCH_HEAD')
-        other.commit('feat: winter', {
-            'page.html': html(`<h1>Winter hours</h1>${SHOP}`),
-        })
-        other.git('push', '-q', remote, 'HEAD:main')
-        other.cleanup()
+        winter(w)
 
         const yes = async () => {
             setIntent(w.db, told.id, 'approve', {

@@ -1709,6 +1709,12 @@ async function runLocked(
                 listAttempts(db, finding.id).at(-1) as Attempt,
             )
             if (!delivered.ok) {
+                // The delivery may have stored what the page shows now, which concluding would write over.
+                proofs.splice(
+                    0,
+                    proofs.length,
+                    ...listAttempts(db, finding.id).at(-1)!.proofs,
+                )
                 checkPause()
                 return await waits(stuckDelivery(delivered))
             }
