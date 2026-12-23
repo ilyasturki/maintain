@@ -5,6 +5,7 @@ import type { Db } from '../core/db.ts'
 import type { Finding } from '../core/finding.ts'
 import { type Lane, laneOf } from '../core/focus.ts'
 import type { ChangeState, Outcome } from '../core/types.ts'
+import { doubtIn } from '../fix/sight.ts'
 import { REDO } from '../fix/stuck.ts'
 import { ALREADY_RED, BIG_JUMP, STILL_RED, isStillRed } from '../fix/verdict.ts'
 import type { Delivery, Failure, Technical } from './product.ts'
@@ -201,6 +202,7 @@ const CHECK: Record<string, string> = {
     'gate:proof': "The app's own checks pass",
     'gate:bug': 'The bug no longer happens',
     'gate:start': 'The app installs, builds and starts, and its page opens',
+    'start:look': 'Its page shows as much as before',
     'gate:rules': 'Your rules are respected',
     'gate:no-secret': 'No password was left inside',
     'gate:detector-clean': 'The problem is gone',
@@ -283,7 +285,7 @@ export function proofOf(
         : count === 1 ? 'one check passes'
         : `${count} checks pass`
     const app =
-        passed.has('gate:start') ?
+        passed.has('gate:start') && doubtIn(proofs, false) === null ?
             `the app opens${checks ? ` and its ${checks}` : ''}`
         : checks ? `the app's ${checks}`
         : built ? 'the app builds'

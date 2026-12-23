@@ -810,7 +810,7 @@
                         {card.name} has no checks of its own{(
                             card.freedom === 'everything' && opens
                         ) ?
-                            ': only its opening is proven before a change goes online.'
+                            ': a change only has to open its page and show as much as before.'
                         : opens ? ', so its changes still wait for your yes.'
                         : ' and is not seen to open, so its changes still wait for your yes.'}
                     </p>

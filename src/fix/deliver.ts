@@ -1,5 +1,5 @@
 import { isPublic, publicFetch } from './outside.ts'
-import type { Attempt } from '../core/attempts.ts'
+import { type Attempt, updateAttempt } from '../core/attempts.ts'
 import { patchChange, recordState } from '../core/changes.ts'
 import { existsSync } from 'node:fs'
 import { isCopy } from '../core/copies.ts'
@@ -24,7 +24,9 @@ import { gitOut, readOwner } from './git.ts'
 import { readChange, stoppedByRules } from './judge.ts'
 import { checkedOutAt } from './publish.ts'
 import type { Diff } from './gates.ts'
+import { keepPictures } from './pictures.ts'
 import { reprove } from './reprove.ts'
+import { newDoubt } from './sight.ts'
 import type { Stuck } from './stuck.ts'
 
 export type Place = 'sent' | 'saved'
@@ -197,6 +199,29 @@ export async function deliver(
                     ending: ENDINGS.rulesUnread,
                     stuck,
                 }
+            const doubt = newDoubt(attempt.proofs, again.proofs)
+            if (doubt !== null) {
+                keepPictures(env, {
+                    id: finding.id,
+                    paths: again.diff?.changes.map(({ path }) => path) ?? [],
+                    opening: again.opening ?? null,
+                })
+                updateAttempt(env.db, finding.id, attempt.n, {
+                    proofs: [
+                        ...attempt.proofs.filter(
+                            ({ name }) => !name.startsWith('start:'),
+                        ),
+                        ...again.proofs.filter(({ name }) =>
+                            name.startsWith('start:'),
+                        ),
+                    ],
+                })
+                return {
+                    ok: false,
+                    reason: `${baseRef} moved: ${doubt}`,
+                    ending: ENDINGS.looksDifferent,
+                }
+            }
         }
         const sha = await gitOut(env, dir, ['rev-parse', branch])
         const pushed = await pushHome(env, app, dir, baseRef, sha)

@@ -15,8 +15,11 @@ import type { Proof } from '../core/attempts.ts'
 import type { App } from '../core/registry.ts'
 import { FixError, type FixEnv } from './env.ts'
 import { stillOf } from './git.ts'
+import { START_GATE } from './endings.ts'
 import { INSIDE_DIR, INSIDE_PORT, openOutside } from './outside.ts'
+import { layClean } from './clean.ts'
 import { appFolder, tail, usesBun } from './proof.ts'
+import { LOOK, type Sight, type Sighted, unlike } from './sight.ts'
 import { cloneCtx, openScratch, scratchDir } from './sandbox.ts'
 import { type Settings, settingsOf } from './settings.ts'
 import { namesAsked, notOpened, troubleOf } from './trouble.ts'
@@ -24,10 +27,8 @@ import { openMade } from './view.ts'
 
 export type Start = { ways: string[]; folder: string }
 
-export type Look = {
-    opens: boolean
+export type Look = Sighted & {
     crashed: boolean
-    status: number | null
     picture: Buffer | null
     // Whether the picture holds all there is to see of the page.
     whole: boolean
@@ -227,6 +228,8 @@ export async function look(
         status: number | null
         crashed: boolean
         whole?: boolean
+        served?: Sight
+        shown?: Sighted['shown']
         output: string
     }
     let said: Said = { status: null, crashed: false, output: result.stderr }
@@ -243,6 +246,8 @@ export async function look(
         status: said.status,
         picture: opens ? bytes : null,
         whole: said.whole === true,
+        served: said.served ?? { text: '', parts: 0 },
+        shown: said.shown ?? null,
         output: carried ? '' : said.output,
         asked: namesAsked(said.output).filter((name) => !(name in settings)),
     }
@@ -278,19 +283,24 @@ export function pageOf(said: string | undefined): string {
 
 export type Opening = {
     opens: boolean
+    // The page the change is seen on, or the first one when that is where something is wrong.
     before: Look | null
     after: Look | null
     page: string
-    check(
-        page: string,
-        at?: string,
-    ): Promise<(Omit<Proof, 'name'> & { name?: string }) | null>
+    check(page: string, at?: string): Promise<Proof[]>
 }
+
+const INSTALL_MS = 10 * 60_000
+
+const NO_BROWSER =
+    'What its page shows was not seen: that takes Chrome or Chromium on this computer.'
+const UNSEEN = 'What its page shows could not be seen.'
 
 export async function openingOf(
     env: FixEnv,
     app: Pick<App, 'id' | 'stacks'>,
     dir: string,
+    base: string,
     mustOpen = false,
 ): Promise<Opening> {
     const settings = settingsOf(env.home, app.id)
@@ -308,52 +318,116 @@ export async function openingOf(
             }))
         )
     }
-    const before = await see('/')
+    // The change is in `dir` by the time its page is known, so the app before it is laid beside.
+    const seeBefore = async (page: string): Promise<Look | null> => {
+        const at = `${dir}.before`
+        try {
+            await layClean(env, app, dir, base, INSTALL_MS, at)
+            return await see(page, at)
+        } finally {
+            discard(at)
+            discard(scratchDir(env.home, at))
+        }
+    }
+    const first = await see('/')
+    const compare = (
+        page: string,
+        before: Look | null,
+        after: Look,
+    ): Omit<Proof, 'durationMs'> => {
+        const seen = unlike(
+            before,
+            after,
+            page === '/' ? 'Its first page' : 'The page it changes',
+        )
+        const blind =
+            after.shown === null || (before?.opens && before.shown === null)
+        return (
+            seen !== null ? { name: LOOK, ok: false, detail: seen }
+            : blind ?
+                {
+                    name: LOOK,
+                    ok: true,
+                    level: 'not-run',
+                    detail: findBrowser(env) ? UNSEEN : NO_BROWSER,
+                }
+            :   {
+                    name: LOOK,
+                    ok: true,
+                    detail: 'its page shows as much as before, and no new error',
+                }
+        )
+    }
     const opening: Opening = {
-        opens: before?.opens ?? false,
-        before,
+        opens: first?.opens ?? false,
+        before: first,
         after: null,
         page: '/',
-        async check(page, at) {
+        async check(asked, at) {
             const started = env.ctx.now().getTime()
+            let page = asked
+            let before = first
             let after = await see(page, at)
-            if (after && !after.opens && page !== '/') {
-                page = '/'
-                after = await see(page, at)
-            }
-            Object.assign(opening, { after, page })
-            const durationMs = env.ctx.now().getTime() - started
-            if (after?.opens)
-                return {
-                    ok: true,
-                    detail: `the app installs, builds and starts, and ${page === '/' ? 'its first page' : `its page ${page}`} answers`,
-                    durationMs,
+            let sight: Omit<Proof, 'durationMs'> | null = null
+            if (page !== '/') {
+                const home = await see('/', at)
+                if (!after?.opens || (opening.opens && !home?.opens)) {
+                    page = '/'
+                    after = home
+                } else {
+                    before = await seeBefore(page)
+                    sight = compare(page, before, after)
+                    const there = home?.opens && compare('/', first, home)
+                    if (there && !there.ok && sight.ok) {
+                        sight = there
+                        before = first
+                        after = home
+                    }
                 }
+            }
+            if (after?.opens) sight ??= compare(page, before, after)
+            Object.assign(opening, { before, after, page })
+            const durationMs = env.ctx.now().getTime() - started
+            if (after?.opens && sight)
+                return [
+                    {
+                        name: START_GATE,
+                        ok: true,
+                        detail: `the app installs, builds and starts, and ${page === '/' ? 'its first page' : `its page ${page}`} answers`,
+                        durationMs,
+                    },
+                    { ...sight, durationMs: 0 },
+                ]
             if (!opening.opens && !mustOpen) {
                 const trouble = after && (await troubleOf(env, dir, after))
-                return (
-                    trouble && {
-                        name: 'start:unopened',
-                        ok: true,
-                        level: 'not-run',
-                        detail: notOpened(trouble.setting),
-                        durationMs,
-                    }
-                )
+                return trouble ?
+                        [
+                            {
+                                name: 'start:unopened',
+                                ok: true,
+                                level: 'not-run',
+                                detail: notOpened(trouble.setting),
+                                durationMs,
+                            },
+                        ]
+                    :   []
             }
             // With a setting, only the step is told: even the status is the app's to choose.
             const carried = Object.keys(settings).length > 0
             const printed = carried ? '' : `:\n${tail(after?.output ?? '', 30)}`
             const answered =
                 carried ? 'shows an error' : `answers ${after?.status}`
-            return {
-                ok: false,
-                detail:
-                    after?.status ?
-                        `the app starts but its first page ${answered}${printed}`
-                    :   `the app does not start any more${printed}`,
-                durationMs,
-            }
+            return [
+                {
+                    name: START_GATE,
+                    ok: false,
+                    detail:
+                        after?.status ?
+                            `the app starts but its first page ${answered}${printed}`
+                        :   `the app does not start any more${printed}`,
+                    durationMs,
+                },
+            ]
         },
     }
     return opening

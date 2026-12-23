@@ -1,3 +1,4 @@
+import { START_GATE } from './endings.ts'
 import type { Proof } from '../core/attempts.ts'
 import type { Ctx } from '../core/ctx.ts'
 import { git } from './git.ts'
@@ -41,8 +42,6 @@ export const GATE_WORDS: Record<string, string> = {
     'gate:lockfile': 'the lockfile and the manifest disagree after the change',
 }
 
-export const START_GATE = 'gate:start'
-
 export const gateWords = (name: string): string => GATE_WORDS[name] ?? name
 
 export type GateInput = {
@@ -65,7 +64,7 @@ export type GateInput = {
     add: (proof: Proof) => Proof
     lockfile?: LockfileCheck | null
     install?: Proof | null
-    opens?: () => Promise<(Omit<Proof, 'name'> & { name?: string }) | null>
+    opens?: () => Promise<Proof[]>
 }
 
 async function ciCheck(ctx: Ctx, input: GateInput): Promise<CiCheck | null> {
@@ -217,8 +216,10 @@ export async function runGates(input: GateInput): Promise<boolean> {
         ...(notRun ? { level: 'not-run' as const } : {}),
         ...(stillRed ? { level: 'amber' as const } : {}),
     })
-    const opened = proofOk ? await input.opens?.() : null
-    if (opened) record({ name: START_GATE, ...opened })
+    if (proofOk)
+        for (const proof of (await input.opens?.()) ?? [])
+            if (proof.name === START_GATE) record(proof)
+            else add(proof)
     const afterScan = await input.scanAfter()
     const fixedKey = fingerprint(
         app.id,

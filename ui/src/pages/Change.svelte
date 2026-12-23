@@ -307,8 +307,8 @@
                         <p class="proof">{line}</p>
                     {/each}
                 {/if}
-                {#if change.notOpened && change.state !== 'working'}
-                    <p class="proof q">{change.notOpened}</p>
+                {#if change.seen && change.state !== 'working'}
+                    <p class="proof">{change.seen}</p>
                 {/if}
                 {#if change.warning}
                     <p class="proof">{change.warning}</p>

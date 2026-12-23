@@ -66,6 +66,7 @@ import {
     runAgentStep,
 } from './agent-step.ts'
 import {
+    START_GATE,
     ENDINGS,
     brokenEnding,
     type Ending,
@@ -102,7 +103,7 @@ import { movedWords } from '../detectors/deps/outdated.ts'
 import { titles } from '../detectors/titles.ts'
 import { closedNames, vulnerableNames } from '../detectors/security/vuln.ts'
 import { detectorsFor } from '../jobs/detector.ts'
-import { START_GATE, gateWords, runGates } from './verify.ts'
+import { gateWords, runGates } from './verify.ts'
 import {
     type Diff,
     type ScanResult,
@@ -155,6 +156,7 @@ import {
 } from './publish.ts'
 import { type Place, deliver, recordDelivery } from './deliver.ts'
 import { keepPictures } from './pictures.ts'
+import { doubtIn } from './sight.ts'
 import { NETWORK, START_DETECTOR } from './starts.ts'
 import { checksFail, checksPass } from './checks.ts'
 import {
@@ -499,6 +501,7 @@ async function runLocked(
     }
 
     let onlineRed = false
+    let doubt: string | null = null
     const conclude = async (
         outcome: Outcome,
         to: FindingState,
@@ -562,6 +565,7 @@ async function runLocked(
                     onlineRed || isStillRed(proofs),
                     agentTouched && !policy.agentAutoMerge,
                     isDoubted(db, finding.id),
+                    doubt !== null,
                 ),
             )
         const status: AttemptResult['status'] =
@@ -732,11 +736,12 @@ async function runLocked(
         const settle = (): Promise<void> =>
             layTree(env, dir, tree, 'keep-ignored')
         const opening: Opening | null =
-            sandbox && (how === 'agent' || command.strength !== 'strong') ?
+            sandbox ?
                 await openingOf(
                     env,
                     app,
                     dir,
+                    base,
                     finding.detector === START_DETECTOR,
                 )
             :   null
@@ -1437,7 +1442,9 @@ async function runLocked(
                     (p) =>
                         p.ok
                         && p.name !== also
-                        && !/^(gate:|left-out$|reinstall$|agent$)/.test(p.name),
+                        && !/^(gate:|start:|left-out$|reinstall$|agent$)/.test(
+                            p.name,
+                        ),
                 ),
             )
         }
@@ -1510,6 +1517,7 @@ async function runLocked(
         const workflow = await hasWorkflow(env, dir, tree)
         const watch = github && workflow
         onlineRed = mergeBlocked !== null
+        doubt = doubtIn(proofs, command.strength !== 'strong')
         const reasons = decide({
             finding,
             policy,
@@ -1521,6 +1529,7 @@ async function runLocked(
             extraBlockers: [
                 ...(mergeBlocked ? [mergeBlocked] : []),
                 ...(isDoubted(db, finding.id) ? [DOUBTED] : []),
+                ...(doubt === null ? [] : [doubt]),
                 ...(proofs.some((p) => p.level === 'amber') ?
                     ['a check was flagged amber and needs a human look']
                 :   []),
@@ -1553,10 +1562,8 @@ async function runLocked(
         await gitOut(env, dir, ['update-ref', `refs/heads/${branch}`, headSha])
         note(env, finding, 'committed', { attempt: n, sha: headSha })
 
-        await keepPictures(env, app, {
+        keepPictures(env, {
             id: finding.id,
-            dir,
-            base,
             paths: diff.changes.map((change) => change.path),
             opening,
         })
@@ -1746,6 +1753,7 @@ function heldBack(
     onlineRed: boolean,
     heldBySettings: boolean,
     doubted: boolean,
+    unlike: boolean,
 ): { failure: string; failureNext: string } {
     const why =
         finding.fix !== 'feature' && waitsForOwner(finding) ?
@@ -1753,6 +1761,7 @@ function heldBack(
             :   'what a review of your app found always waits for you'
         : onlineRed ? 'its checks have not passed'
         : doubted ? 'you said no to it before, so it waits for your yes'
+        : unlike ? 'its page needs your eyes first'
         : heldBySettings ?
             'your settings keep what the AI wrote waiting for you'
         :   'it could not be proven safe enough for that'

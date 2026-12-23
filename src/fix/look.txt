@@ -70,6 +70,24 @@ function listening() {
     return [...ports].toSorted((a, b) => a - b)
 }
 
+const PARTS = 'img, svg, canvas, video, iframe, input, button, select, textarea'
+const LONGEST = 200_000
+
+function sightOf(text, html) {
+    if (!html) return { text: text.slice(0, LONGEST), parts: 0 }
+    const body = text
+        .replace(/<!--[\s\S]*?-->/g, ' ')
+        .replace(
+            /<(script|style|noscript|template|head)\b[\s\S]*?<\/\1\s*>/gi,
+            ' ',
+        )
+    const parts = new RegExp(`<(?:${PARTS.replaceAll(', ', '|')})\\b`, 'gi')
+    return {
+        text: body.replace(/<[^>]*>/g, ' ').slice(0, LONGEST),
+        parts: body.match(parts)?.length ?? 0,
+    }
+}
+
 async function ask(url) {
     try {
         const response = await fetch(url, {
@@ -78,12 +96,10 @@ async function ask(url) {
             ...(remote ? { proxy: through } : {}),
         })
         const text = await response.text()
-        return {
-            status: response.status,
-            html:
-                /html/.test(response.headers.get('content-type') ?? '')
-                || /^\s*<(!doctype|html)/i.test(text),
-        }
+        const html =
+            /html/.test(response.headers.get('content-type') ?? '')
+            || /^\s*<(!doctype|html)/i.test(text)
+        return { status: response.status, html, served: sightOf(text, html) }
     } catch {
         return null
     }
@@ -98,7 +114,8 @@ async function findPage(until, gone) {
                 const base = `http://${host}:${port}`
                 const answer = await ask(base + page)
                 if (!answer) continue
-                const found = { base, status: answer.status }
+                const { status, served } = answer
+                const found = { base, status, served }
                 if (answer.html && answer.status < 400) return found
                 other ??= found
             }
@@ -107,7 +124,12 @@ async function findPage(until, gone) {
             await sleep(3000)
             if (gone()) return null
             const again = await ask(other.base + page)
-            if (again) return { base: other.base, status: again.status }
+            if (again)
+                return {
+                    base: other.base,
+                    status: again.status,
+                    served: again.served,
+                }
         }
         if (stopped) return null
         await sleep(300)
@@ -152,6 +174,7 @@ function drive() {
     })
     const waiting = new Map()
     const heard = new Map()
+    const thrown = []
     let last = 0
     let rest = ''
     let gone = false
@@ -170,8 +193,10 @@ function drive() {
         const parts = (rest + words.decode(chunk, { stream: true })).split('\0')
         rest = parts.pop()
         for (const part of parts) {
-            const { id, method, result, error } = JSON.parse(part)
+            const { id, method, params, result, error } = JSON.parse(part)
             if (!id) {
+                if (method === 'Runtime.exceptionThrown')
+                    thrown.push(params.exceptionDetails)
                 heard.get(method)?.()
                 continue
             }
@@ -183,6 +208,7 @@ function drive() {
     })
     return {
         child,
+        thrown,
         send(method, params = {}, sessionId = undefined) {
             const id = ++last
             return new Promise((resolve, reject) => {
@@ -222,8 +248,24 @@ const SCROLL = `(async () => {
     })
 })()`
 
+const SIGHT = `(() => ({
+    text: (document.body?.innerText ?? '').slice(0, ${LONGEST}),
+    parts: [...document.querySelectorAll('${PARTS}')].filter((part) => {
+        const { width, height } = part.getBoundingClientRect()
+        return width * height > 0 && part.checkVisibility() && part.naturalWidth !== 0
+    }).length,
+}))()`
+
+// Numbers and addresses change from one start to the next.
+const errorOf = ({ exception, text }) =>
+    (exception?.description ?? String(exception?.value ?? text))
+        .split('\n')[0]
+        .replace(/https?:\S+/g, '')
+        .replace(/\d+/g, '0')
+        .slice(0, 300)
+
 async function shootWhole(url) {
-    const { child, send, once } = drive()
+    const { child, thrown, send, once } = drive()
     const timer = setTimeout(() => child.kill('SIGKILL'), 45_000)
     try {
         const { targetId } = await send('Target.createTarget', {
@@ -243,6 +285,7 @@ async function shootWhole(url) {
             await passed
         }
         await page('Page.enable')
+        await page('Runtime.enable')
         await page('Emulation.setDeviceMetricsOverride', {
             width: 1280,
             height: 800,
@@ -259,6 +302,10 @@ async function shootWhole(url) {
             returnByValue: true,
         })
         await pass(1000)
+        const { result: sight } = await page('Runtime.evaluate', {
+            expression: SIGHT,
+            returnByValue: true,
+        })
         const { cssContentSize } = await page('Page.getLayoutMetrics')
         const full = Math.max(800, Math.ceil(cssContentSize.height))
         let height = Math.min(full, tallest)
@@ -280,6 +327,10 @@ async function shootWhole(url) {
                 result.value === false
                 && height === full
                 && cssContentSize.width <= 1280,
+            shown: sight.value && {
+                ...sight.value,
+                errors: [...new Set(thrown.map(errorOf))],
+            },
         }
     } catch {
         return null
@@ -342,12 +393,14 @@ if (remote) {
 const url = found && found.base + page
 const seen =
     found && chrome && found.status < 400 ?
-        ((tallest > 0 ? await shootWhole(url) : null) ?? (await shootScreen(url)))
+        ((tallest > 0 ? await shootWhole(url) : null)
+        ?? (await shootScreen(url)))
     :   { drawn: false, whole: false }
 process.stdout.write(
     `\n${JSON.stringify({
         status: found?.status ?? null,
         crashed,
+        served: found?.served,
         ...seen,
         output,
     })}\n`,

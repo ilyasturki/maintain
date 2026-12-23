@@ -36,6 +36,7 @@ import type {
     RunStory,
     Told,
 } from './product.ts'
+import { doubtIn } from '../fix/sight.ts'
 import { seenOf } from './pictures.ts'
 import type { QueryEnv } from './queries.ts'
 import {
@@ -392,10 +393,11 @@ export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
             :   `Your rule “${rule}” kept ${names} out of it.`,
         ),
         whys,
-        notOpened:
+        seen:
             (proven
-                && last?.proofs.find((proof) => proof.name === 'start:unopened')
-                    ?.detail)
+                && (last?.proofs.find(({ name }) => name === 'start:unopened')
+                    ?.detail
+                    ?? doubtIn(last?.proofs ?? [], true)))
             || null,
         warning:
             (

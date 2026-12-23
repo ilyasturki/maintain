@@ -164,7 +164,7 @@ test('the picture is shaded at home only, and never where one decides', async ({
     }
 })
 
-test('an app without checks says that only its opening is proven, and offers to add some', async ({
+test('an app without checks says that only its page is looked at, and offers to add some', async ({
     page,
     start,
 }) => {
@@ -182,7 +182,7 @@ test('an app without checks says that only its opening is proven, and offers to 
     )
     await sheet.getByRole('radio', { name: /^Everything alone/ }).check()
     await expect(sheet).toContainText(
-        'has no checks of its own: only its opening is proven before a change goes online.',
+        'has no checks of its own: a change only has to open its page and show as much as before.',
     )
     await noSideways(page)
     await sheet.getByRole('button', { name: 'Add checks first' }).click()

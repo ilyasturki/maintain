@@ -3,56 +3,37 @@ import { join } from 'node:path'
 import { getChange, patchChange } from '../core/changes.ts'
 import { recordRunEvent } from '../core/live.ts'
 import { type App, listApps, addressOf, isTyped } from '../core/registry.ts'
-import { layClean } from './clean.ts'
 import { isPaused } from './eligibility.ts'
 import type { FixEnv } from './env.ts'
-import { stillOf } from './git.ts'
 import {
     type Opening,
     dropPicture,
     findBrowser,
     keepPicture,
     look,
-    startOf,
 } from './look.ts'
 import { isTestFile } from './proof.ts'
 import { sandboxActive } from './sandbox.ts'
 
 const DAY_MS = 24 * 60 * 60_000
 const UNSAVED_MS = 60 * 60_000
-const INSTALL_MS = 10 * 60_000
 
-export async function keepPictures(
+export function keepPictures(
     env: FixEnv,
-    app: App,
     change: {
         id: string
-        dir: string
-        base: string
         paths: readonly string[]
         opening: Opening | null
     },
-): Promise<void> {
+): void {
     const old = getChange(env.db, change.id)
     dropPicture(env.home, old.beforePicture)
     dropPicture(env.home, old.afterPicture)
     patchChange(env.db, change.id, { beforePicture: null, afterPicture: null })
-    const { opening, dir } = change
+    const { opening } = change
     const after = opening?.after?.picture
     if (!after || change.paths.every(isTestFile)) return
-    let before = opening.before
-    if (opening.page !== '/') {
-        const { at } = await layClean(env, app, dir, change.base, INSTALL_MS)
-        const start = await startOf(env.ctx, stillOf(dir), app.stacks)
-        before =
-            start
-            && (await look(env, {
-                dir: at,
-                of: dir,
-                start,
-                page: opening.page,
-            }))
-    }
+    const { before } = opening
     const afterPicture = keepPicture(env.home, after, opening.after?.whole)
     // One name on both sides says that the two are the same.
     const beforePicture =

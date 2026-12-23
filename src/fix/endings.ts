@@ -3,6 +3,8 @@ import type { Installed } from './install.ts'
 import { type ProofRun, missingIn } from './proof.ts'
 import type { Broken } from './rules.ts'
 
+export const START_GATE = 'gate:start'
+
 export type Ending = { failure: string; failureNext?: string }
 
 const say = (failure: string, failureNext?: string): Ending => ({
@@ -102,6 +104,10 @@ export const ENDINGS = {
     changedByOthers: say(
         'Someone else changed what was prepared, so it did not go online yet.',
         'Put it online again to check it with their work, or say no to it.',
+    ),
+    looksDifferent: say(
+        'Your app changed since this was made, and with it the page does not show what it did. It is not online yet.',
+        'Look at it again, then put it online or say no to it.',
     ),
     othersAdded: say(
         'Someone added to this since it was made, so it was checked again with their work and is not online yet.',

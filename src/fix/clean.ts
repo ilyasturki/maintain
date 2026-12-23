@@ -16,8 +16,8 @@ export async function layClean(
     dir: string,
     ref: string,
     timeoutMs: number,
+    at = cleanOf(dir),
 ): Promise<Clean> {
-    const at = cleanOf(dir)
     await layTree(env, dir, ref, 'all', at)
     const ctx = cloneCtx(env, {
         network: true,

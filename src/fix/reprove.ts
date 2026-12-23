@@ -45,7 +45,6 @@ export async function reprove(
     dir: string,
     branch: string,
     attempt: Attempt,
-    pictured = false,
 ): Promise<Reproof> {
     const proofs: Proof[] = []
     const { ctx } = env
@@ -97,10 +96,7 @@ export async function reprove(
                     proofs,
                 }
         }
-        const opening =
-            sandbox && (pictured || command.strength !== 'strong') ?
-                await openingOf(env, app, dir)
-            :   null
+        const opening = sandbox ? await openingOf(env, app, dir, base) : null
         const page = pageProven(attempt.proofs)
         const detectors = await detectorsFor(env, finding)
         const before = await scanClone(ctx, detectors, app, still)

@@ -193,7 +193,6 @@ export async function approve(
                     dir,
                     branch,
                     proven,
-                    true,
                 )
                 note(
                     env,
@@ -243,10 +242,8 @@ export async function approve(
                             :   ENDINGS.othersBroke,
                         reason: `the branch moved after it was proven (${proven.headSha.slice(0, 8)} to ${tip.slice(0, 8)}) and the checks fail on the new commit: ${again.reason}`,
                     })
-                await keepPictures(env, app, {
+                keepPictures(env, {
                     id: finding.id,
-                    dir,
-                    base: proven.baseSha as string,
                     paths: again.diff?.changes.map(({ path }) => path) ?? [],
                     opening: again.opening ?? null,
                 })
@@ -258,7 +255,7 @@ export async function approve(
                             ...proven.proofs.filter(
                                 ({ name }) =>
                                     !name.startsWith('gate:')
-                                    && name !== 'start:unopened',
+                                    && !name.startsWith('start:'),
                             ),
                             ...again.proofs,
                         ],

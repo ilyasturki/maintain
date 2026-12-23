@@ -12,7 +12,8 @@ import type { Freedom } from '../src/core/types.ts'
 import { lookAtChecks } from '../src/fix/checks.ts'
 import { attemptFix, processIntent } from '../src/fix/index.ts'
 import { setIntent } from '../src/core/finding.ts'
-import { startOf } from '../src/fix/look.ts'
+import { findBrowser, startOf } from '../src/fix/look.ts'
+import type { FixEnv } from '../src/fix/env.ts'
 import { sandboxAvailable } from '../src/fix/sandbox.ts'
 import { START_DETECTOR, checkStarts } from '../src/fix/starts.ts'
 import { type World, makeWorld } from './fixkit.ts'
@@ -131,7 +132,7 @@ sandboxed(
         })
         const id = createRequest(w.db, w.app.id, 'Add a page', w.clock.at)
         expect((await attemptFix(w.env, id)).status).toBe('proposed')
-        expect((await changeOf(api(w), id)).notOpened).toBe(
+        expect((await changeOf(api(w), id)).seen).toBe(
             "It could not be opened to be looked at until SHOP_API_KEY is set, which you can add on the app's page.",
         )
 
@@ -149,7 +150,7 @@ sandboxed(
         const second = createRequest(w.db, w.app.id, 'Another', w.clock.at)
         expect((await attemptFix(w.env, second)).status).toBe('proposed')
         const change = await changeOf(api(w), second)
-        expect(change.notOpened).toBeNull()
+        expect(change.seen).toBeNull()
         expect(JSON.stringify([prompts, change])).not.toContain(value)
         expect(
             readFileSync(
@@ -284,7 +285,7 @@ test('an app that declares no start is still run', async () => {
     expect(await started({ 'main.py': 'print("a script")' })).toBeUndefined()
 })
 
-sandboxed(
+sandboxed.skipIf(!findBrowser({} as FixEnv))(
     'an app with no checks of its own goes online alone only with every freedom, once it is seen to open',
     async () => {
         const w = await shop(SERVER, {

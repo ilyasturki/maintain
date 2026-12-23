@@ -230,8 +230,8 @@ export type Change = ChangeSummary & {
     kept: string[]
     // What you said when you turned it down, which guides its next try.
     whys: string[]
-    // One sentence when the app could not be opened with this change in it.
-    notOpened: string | null
+    // One sentence when its page could not be seen with this change in it, or shows less than before.
+    seen: string | null
     // One sentence when something in the app tried to give the AI orders.
     warning: string | null
     before: string | null

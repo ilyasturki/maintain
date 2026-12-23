@@ -56,13 +56,15 @@ How much goes online without asking you:
 
 - **Ask**: nothing. Every change waits for you.
 - **Small**: updates and repairs that are proven go alone; anything new waits.
-- **Everything**: new things go alone too. An app with no checks of its own goes online alone here, and only here: it has to install, start and open its page as before, and nothing more is proven. The app's page says so, and offers to add checks first.
+- **Everything**: new things go alone too. An app with no checks of its own goes online alone here, and only here: it has to install, start and open its page as before, and nothing more is proven. That takes Chrome or Chromium on the computer; without one, its changes wait. The app's page says so, and offers to add checks first.
 
 No freedom skips a proof. A bug the agent found goes alone only when a check shows the bug before the change and not after it.
 
 ## How a change is proven, and undone
 
 A change is made in the tool's own copy. The app's own checks run before and after it, the result is scanned for passwords, and it must bring no new problem. When the app's checks passed before the change and fail after it, the change is thrown away. An app with no checks of its own is installed, started and opened instead, and its changes wait for you unless you chose **Everything**.
+
+The page of an app is also opened in a browser before and after the change, checks or not. When it is now blank, lost most of its text, shows an error in place of what was there, or fails in a way it did not before, the change waits for you whatever the freedom, and its page says what was seen beside the two pictures. A page that says something else, because you asked for it, passes.
 
 An app can have rules, in your own words ("Never touch the prices"). The AI reads every finished change against them before it is shown to you or sent, whoever made it, and again when a rule or the change is new. What breaks one is left out. When the AI cannot read them, the change waits. An app without rules costs nothing for this.
 

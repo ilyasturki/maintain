@@ -952,7 +952,7 @@ function unprovenOf(env: QueryEnv, app: App): Project['unproven'] {
         app.id,
     )
     return {
-        opens: !start?.trouble && start?.unseen !== 'no-page',
+        opens: !start?.trouble && !start?.unseen,
         ask: ASK_CHECKS,
         asked: asked?.id ?? null,
     }
