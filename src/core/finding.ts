@@ -348,7 +348,6 @@ export function setIntent(
     })()
 }
 
-// The same finding as it is now, while it is being worked on.
 export function planAnew(db: Db, finding: Finding, raw: RawFinding): void {
     const { title, detail, evidence, recipe = null } = raw
     Object.assign(finding, { title, detail, evidence, recipe })
