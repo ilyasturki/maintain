@@ -6,7 +6,7 @@ import { listAttempts } from '../src/core/attempts.ts'
 import { isPlain } from '../src/api/sentences.ts'
 import { changeState, getChange, patchChange } from '../src/core/changes.ts'
 import { getFinding, setIntent } from '../src/core/finding.ts'
-import { setGlobalPause } from '../src/core/meta.ts'
+import { setGlobalPause, setMeta } from '../src/core/meta.ts'
 import type { Detector } from '../src/core/detector.ts'
 import type { Recipe } from '../src/core/recipe.ts'
 import {
@@ -111,7 +111,7 @@ for (const [name, bad, gate] of gateTable()) {
             (p) => !p.ok && p.name.startsWith('gate:'),
         )
         expect(red.map((p) => p.name)).toContain(gate)
-        expect(getFinding(w.db, id)?.state).toBe('open')
+        expect(getFinding(w.db, id)?.state).toBe('gave_up')
         expect(getFinding(w.db, id)?.attempts).toBe(1)
         expect(listAttempts(w.db, id)[0]?.outcome).toBe('failed_gate')
         expect(branches(join(w.home.path, 'state/work', w.app.id))).toEqual([])
@@ -141,6 +141,7 @@ test('a recipe fix on a side app is sent alone to the remote default branch', as
         'baseline',
         'apply',
         'gate:paths',
+        'gate:size',
         'gate:tests-kept',
         'gate:no-secret',
         'gate:proof',
@@ -342,11 +343,12 @@ test("the owner's checkout and unsaved work stay as they are, and the change say
 })
 
 test('the attempt cap, the backoff and the fix intent', async () => {
-    const bad = recipe('echo x > extra.txt')
+    const bad = recipe('find VERSION -delete')
     const w = await setup({
         detectors: [staleVersion(bad), noLicense],
         config: `${VERIFY}[policy]\nmaxAttempts = 2\n`,
     })
+    setMeta(w.db, 'fix_parked_until', '2026-07-01T00:00:00.000Z')
     const id = w.findingId()
     expect((await attemptFix(w.env, id)).status).toBe('failed_gate')
     expect((await attemptFix(w.env, id)).reason).toContain('minutes ago')

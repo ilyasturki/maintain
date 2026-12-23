@@ -416,6 +416,25 @@ export function upsertDetected(
         && existing.dismissUntil !== null
         && Date.parse(existing.dismissUntil) <= now.getTime()
     const again = existing.state === 'merged' && behind?.has(id)
+    const replanned =
+        existing.state === 'gave_up'
+        && (watcher === 'deps' || watcher === 'security')
+        && raw.recipe !== undefined
+        && raw.recipe !== null
+        && !Bun.deepEquals(raw.recipe, existing.recipe)
+    if (replanned) {
+        db.query(
+            'UPDATE changes SET failure = NULL, failure_next = NULL WHERE id = ?',
+        ).run(id)
+        transition(db, id, 'open', {
+            actor: 'watcher',
+            now,
+            action: 'replanned',
+            viaFix: true,
+            patch: { attempts: 0 },
+        })
+        return { id, outcome: 'touched' }
+    }
     if (existing.state === 'resolved' || lapsed || again) {
         // A repair that was made does not count as a try against the next one; an undone one stays held.
         const repaired = existing.mergedSha !== null && !existing.hold

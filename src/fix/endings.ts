@@ -30,6 +30,10 @@ export const ENDINGS = {
         'The change touched files it should leave alone, so nothing was changed.',
         'Ask for something smaller, or say no to it.',
     ),
+    size: say(
+        'The change was much larger than expected, so nothing was changed.',
+        'Ask for something smaller, or say no to it.',
+    ),
     tests: say(
         'The change weakened the checks that protect your app, so nothing was changed.',
     ),
@@ -156,6 +160,7 @@ export const missingProgram = (name: string): Ending =>
 
 const GATE_ENDINGS: Record<string, EndingName> = {
     'gate:paths': 'paths',
+    'gate:size': 'size',
     'gate:tests-kept': 'tests',
     'gate:test-integrity': 'tests',
     'gate:no-secret': 'secret',

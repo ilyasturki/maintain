@@ -182,6 +182,13 @@ type Problem = {
     broken: boolean
 }
 
+const stopped = (reason: string, output: string): Problem => ({
+    reason,
+    ending: ENDINGS.recipe,
+    output: `The update was not made, ${reason}:\n${output}`,
+    broken: true,
+})
+
 const isOpen = (proof: Proof): boolean => proof.name === START_GATE && proof.ok
 
 export { AGENT_MODEL } from './agent-step.ts'
@@ -189,6 +196,15 @@ export { AGENT_MODEL } from './agent-step.ts'
 const CI_RED = 'the default branch CI is red'
 const MAX_RETURNS = 3
 const LAST_CENTS = 0.02
+const MENDABLE = new Set([
+    'gate:install',
+    'gate:lockfile',
+    'gate:proof',
+    'gate:start',
+    'gate:bug',
+    'gate:detector-clean',
+    'gate:no-new-findings',
+])
 
 const DAY = 24 * 60 * 60 * 1000
 
@@ -707,7 +723,7 @@ async function runLocked(
                 finding,
                 dir,
                 shell: sandbox,
-                paths: pathPolicyFor(finding, how, extraPaths).allowed,
+                paths: pathPolicyFor(finding, 'agent', extraPaths).allowed,
                 check: verifyText,
                 failure,
                 previous:
@@ -757,10 +773,12 @@ async function runLocked(
                     detail: result.error ?? 'the agent failed',
                     durationMs: 0,
                 })
-                return await conclude('agent_failed', 'open', {
-                    reason: result.error ?? 'the agent failed',
-                    ending: agentEnding(result.error),
-                })
+                const ending = agentEnding(result.error)
+                return await conclude(
+                    'agent_failed',
+                    ending === ENDINGS.ai ? 'open' : 'gave_up',
+                    { reason: result.error ?? 'the agent failed', ending },
+                )
             }
             const verdict = result.structured as FixVerdict
             summary = verdict.summary
@@ -793,7 +811,7 @@ async function runLocked(
                 return asked
             }
             if (verdict.status !== 'fixed')
-                return await conclude('agent_failed', 'open', {
+                return await conclude('agent_failed', 'gave_up', {
                     reason: `the agent says ${verdict.status}: ${verdict.summary}`,
                     ending: ENDINGS.impossible,
                 })
@@ -825,8 +843,11 @@ async function runLocked(
             )
         }
 
-        const recipeRound = async (): Promise<AttemptResult | null> => {
+        const recipeRound = async (): Promise<
+            AttemptResult | Problem | null
+        > => {
             enter('changing')
+            const skipped: string[] = []
             await planAgain()
             for (const { path, content } of finding.recipe?.writes ?? []) {
                 if (!isRepoPath(path))
@@ -896,10 +917,10 @@ async function runLocked(
                             durationMs: 0,
                         })
                         if (step.ok) continue
-                        return await conclude('failed_gate', 'open', {
-                            reason: 'the nix hash could not be refreshed',
-                            ending: ENDINGS.recipe,
-                        })
+                        return stopped(
+                            'the nix hash could not be refreshed',
+                            step.detail,
+                        )
                     }
                     const run = await recipeCtx.exec(
                         argv[0] as string,
@@ -913,17 +934,21 @@ async function runLocked(
                     )
                     checkPause()
                     if (run.code !== 0) {
+                        const detail = `${argv.join(' ')} failed:\n${tail(`${run.stdout}\n${run.stderr}`, 12)}`
                         add({
                             name: 'apply',
                             ok: false,
-                            detail: `${argv.join(' ')} failed:\n${tail(`${run.stdout}\n${run.stderr}`, 12)}`,
+                            detail,
                             durationMs: 0,
                         })
-                        if (optional) return 'skipped' as const
-                        return await conclude('failed_gate', 'open', {
-                            reason: `the recipe command ${argv[0]} failed`,
-                            ending: ENDINGS.recipe,
-                        })
+                        if (optional) {
+                            skipped.push(detail)
+                            return 'skipped' as const
+                        }
+                        return stopped(
+                            `the recipe command ${argv[0]} failed`,
+                            detail,
+                        )
                     }
                 }
                 return null
@@ -951,10 +976,10 @@ async function runLocked(
                         else if (one !== 'skipped') return one
                     }
                     if (done === 0)
-                        return await conclude('failed_gate', 'open', {
-                            reason: 'no package could be updated',
-                            ending: ENDINGS.recipe,
-                        })
+                        return stopped(
+                            'no package could be updated',
+                            skipped.join('\n\n'),
+                        )
                     if (
                         finding.detector.startsWith('deps/outdated')
                         && done < recipe.each.length
@@ -1017,7 +1042,7 @@ async function runLocked(
                             detail: `no clean version of ${names}`,
                             durationMs: 0,
                         })
-                        return await conclude('failed_gate', 'open', {
+                        return await conclude('failed_gate', 'gave_up', {
                             reason: `no clean version of ${names} within this major`,
                             ending: ENDINGS.noVersion,
                         })
@@ -1216,15 +1241,15 @@ async function runLocked(
                     ...(failed ? [tail(failed.output, 60)] : []),
                 ].join('\n\n'),
                 broken:
-                    uninstalled !== null
-                    || (failed !== null && !failed.timedOut),
+                    red.length > 0
+                    && !after?.timedOut
+                    && red.every(({ name }) => MENDABLE.has(name)),
             }
         }
         const mayReturn = (problem: Problem): boolean =>
             (agentTouched || problem.broken)
             && budgetUsd - cost > LAST_CENTS
             && (!agentTouched || deadline - ctx.now().getTime() > 60_000)
-            && !parkedUntil(env)
 
         if (how === 'agent')
             continued =
@@ -1232,27 +1257,33 @@ async function runLocked(
                 || getChange(db, finding.id).resume !== null
         let diff: Diff
         let failure: string | undefined
+        let first: Ending | null = null
         for (let returns = 0; ; returns++) {
             const made =
                 how === 'recipe' && returns === 0 ?
                     await recipeRound()
                 :   await agentRound(failure)
-            if (made) return made
+            if (made && !('broken' in made)) return made
             checkPause()
-            const checked = await checkRound()
+            const checked = made ?? (await checkRound())
             if (!('reason' in checked)) {
                 diff = checked
                 break
             }
-            if (
-                returns >= MAX_RETURNS
-                || !mayReturn(checked)
-                || !(await engineReady(env))
-            )
+            const ending =
+                checked.ending === ENDINGS.nothing ?
+                    (first ?? checked.ending)
+                :   checked.ending
+            first ??= checked.ending
+            const aiAway =
+                parkedUntil(env) !== null || !(await engineReady(env))
+            if (returns >= MAX_RETURNS || aiAway || !mayReturn(checked))
                 return await conclude(
                     'failed_gate',
-                    agentTouched ? 'gave_up' : 'open',
-                    { reason: checked.reason, ending: checked.ending },
+                    !agentTouched && aiAway && checked.broken ?
+                        'open'
+                    :   'gave_up',
+                    { reason: checked.reason, ending },
                 )
             failure = checked.output
             await settle()
@@ -1540,6 +1571,21 @@ export async function previousReason(
             return detail?.reason ? `${row.action}: ${detail.reason}` : null
         })
         .filter(Boolean)
+    const last = listAttempts(env.db, findingId).findLast(
+        ({ outcome }) => outcome !== null,
+    )
+    if (
+        last?.outcome
+        && ['failed_gate', 'agent_failed', 'error'].includes(last.outcome)
+    )
+        reasons.push(
+            [
+                `the last try failed: ${last.error ?? last.outcome}`,
+                ...last.proofs
+                    .filter((proof) => !proof.ok && proof.level !== 'not-run')
+                    .map((proof) => tail(proof.detail, 12)),
+            ].join('\n'),
+        )
     return reasons.length ? reasons.join('\n') : null
 }
 

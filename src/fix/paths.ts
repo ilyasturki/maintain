@@ -2,17 +2,37 @@ import { isRepoPath } from '../core/inside.ts'
 import type { Finding } from '../core/finding.ts'
 
 const LOCKFILES = [
-    '**/bun.lock',
-    '**/bun.lockb',
-    '**/package-lock.json',
-    '**/pnpm-lock.yaml',
-    '**/yarn.lock',
-    '**/flake.lock',
-    '**/go.sum',
-    '**/Cargo.lock',
-    '**/uv.lock',
-    '**/poetry.lock',
-]
+    'bun.lock',
+    'bun.lockb',
+    'package-lock.json',
+    'npm-shrinkwrap.json',
+    'pnpm-lock.yaml',
+    'yarn.lock',
+    'deno.lock',
+    'flake.lock',
+    'go.sum',
+    'go.work.sum',
+    'Cargo.lock',
+    'uv.lock',
+    'poetry.lock',
+    'pdm.lock',
+    'Pipfile.lock',
+    'pixi.lock',
+    'composer.lock',
+    'Gemfile.lock',
+    'gems.locked',
+    'mix.lock',
+    'pubspec.lock',
+    'Podfile.lock',
+    'Package.resolved',
+    'packages.lock.json',
+    'gradle.lockfile',
+    'verification-metadata.xml',
+    'gomod2nix.toml',
+].map((name) => `**/${name}`)
+
+export const isLockfile = (path: string): boolean =>
+    LOCKFILES.some((pattern) => new Bun.Glob(pattern).match(path))
 
 const MANIFESTS = [
     ...LOCKFILES,

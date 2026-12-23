@@ -16,6 +16,7 @@ import { ENDINGS } from '../src/fix/endings.ts'
 import type { FixEnv } from '../src/fix/env.ts'
 import {
     gatePaths,
+    gateSize,
     gateSecrets,
     gateTests,
     type Diff,
@@ -403,7 +404,7 @@ const pathsOk = (
     f: Finding,
     how: 'recipe' | 'agent' = 'agent',
     extra: string[] = [],
-) => gatePaths(diffOf(paths), allowedFor(f, how, extra), DEFAULT_FIX_LIMITS)
+) => gatePaths(diffOf(paths), allowedFor(f, how, extra))
 
 test('the path gate names every offending file and honours the size caps', () => {
     const recipe = finding({
@@ -420,9 +421,7 @@ test('the path gate names every offending file and honours the size caps', () =>
     expect(bad.detail).toContain('secret file name')
     expect(bad.detail).toContain('never edits')
     const big = diffOf(Array.from({ length: 25 }, (_, i) => `f${i}.txt`))
-    expect(
-        gatePaths(big, allowedFor(finding()), DEFAULT_FIX_LIMITS).detail,
-    ).toContain('files, over')
+    expect(gateSize(big, DEFAULT_FIX_LIMITS).detail).toContain('files, over')
 })
 
 test('a feature build that names a dependency may touch its lockfile, no other review fix may', () => {

@@ -14,7 +14,7 @@ evidence: {{evidence}}
 
 {{previous}}{{answered}}{{continued}}{{failure}}Limits:
 
-- Make the smallest change that solves this. Change nothing else.
+- Make the smallest change that solves this. Change nothing else. When a newer version of a package needs the app's own code to change, change that code too.
 - You may only touch these paths: {{paths}}
 - Never edit, delete, skip or weaken a test to make it pass. Never touch secret files or anything under .git, nor a workflow file unless the paths above include workflows.
 

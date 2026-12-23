@@ -108,6 +108,12 @@ function lastMoved(db: Db, finding: Finding): string {
     )
 }
 
+const DIFFERS: Record<string, string> = {
+    failed_gate: ', this time with the help of the AI',
+    agent_failed: ', this time knowing what went wrong',
+    error: ', in case it was a passing problem',
+}
+
 // What the program will do with a failed change without being asked, null when nothing.
 function onItsOwn(
     env: QueryEnv,
@@ -116,13 +122,15 @@ function onItsOwn(
 ): Pick<Failure, 'next' | 'retryAt'> | null {
     if (finding.state !== 'open' || !outlook.running) return null
     const next = outlook.look(finding)
-    const again = 'It will try again by itself.'
+    const differs =
+        DIFFERS[listAttempts(env.db, finding.id).at(-1)?.outcome ?? ''] ?? ''
+    const again = `It will try again by itself${differs}.`
     if (next.will === 'run') return { next: again, retryAt: null }
     if (next.will === 'later')
         return {
             next:
                 next.until ?
-                    `It will try again by itself ${whenIn(env).at(next.until, env.ctx.now().getTime())}.`
+                    `It will try again by itself ${whenIn(env).at(next.until, env.ctx.now().getTime())}${differs}.`
                 :   again,
             retryAt: next.until,
         }

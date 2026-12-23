@@ -12,7 +12,7 @@ import type { App } from '../core/registry.ts'
 import { SEVERITIES, type Severity } from '../core/types.ts'
 import type { FixEnv } from './env.ts'
 import { gitOut } from './git.ts'
-import { NEVER, kindPaths } from './paths.ts'
+import { NEVER, isLockfile, kindPaths } from './paths.ts'
 import { isTestFile } from './proof.ts'
 
 export type Change = { path: string; status: string }
@@ -86,21 +86,19 @@ export function pathPolicyFor(
     how: 'recipe' | 'agent',
     extra: string[],
 ): PathPolicy {
-    if (how === 'recipe' && finding.recipe)
+    const updates = finding.watcher === 'deps' || finding.watcher === 'security'
+    if (finding.recipe && (how === 'recipe' || !updates))
         return { allowed: finding.recipe.allowedPaths, deny: [], extra }
     const row = kindPaths(finding)
-    return { allowed: row.allow, deny: row.deny, extra }
+    const planned = finding.recipe?.allowedPaths ?? []
+    return { allowed: [...row.allow, ...planned], deny: row.deny, extra }
 }
 
 function proof(name: string, ok: boolean, detail: string, ms = 0): Proof {
     return { name, ok, detail, durationMs: ms }
 }
 
-export function gatePaths(
-    diff: Diff,
-    policy: PathPolicy,
-    limits: FixLimits,
-): Proof {
+export function gatePaths(diff: Diff, policy: PathPolicy): Proof {
     const bad: string[] = []
     for (const { path } of diff.changes) {
         const reasons: string[] = []
@@ -113,18 +111,31 @@ export function gatePaths(
             reasons.push('outside the allowed paths')
         if (reasons.length) bad.push(`${path} (${reasons.join(', ')})`)
     }
-    const lines = diff.summary.total.added + diff.summary.total.removed
-    const files = diff.summary.files.length
-    if (lines > limits.maxChangedLines)
-        bad.push(`${lines} changed lines, over ${limits.maxChangedLines}`)
-    if (files > limits.maxFiles)
-        bad.push(`${files} files, over ${limits.maxFiles}`)
     return proof(
         'gate:paths',
         bad.length === 0,
         bad.length === 0 ?
-            `${files} files, ${lines} changed lines, all in the allowed paths`
+            `${diff.changes.length} files, all in the allowed paths`
         :   bad.join('; '),
+    )
+}
+
+export function gateSize(diff: Diff, limits: FixLimits): Proof {
+    const written = diff.summary.files.filter(({ path }) => !isLockfile(path))
+    const lines = written.reduce((n, f) => n + f.added + f.removed, 0)
+    const bad = [
+        ...(lines > limits.maxChangedLines ?
+            [`${lines} changed lines, over ${limits.maxChangedLines}`]
+        :   []),
+        ...(written.length > limits.maxFiles ?
+            [`${written.length} files, over ${limits.maxFiles}`]
+        :   []),
+    ]
+    return proof(
+        'gate:size',
+        bad.length === 0,
+        bad.join('; ')
+            || `${written.length} files, ${lines} changed lines, lockfiles aside`,
     )
 }
 

@@ -14,6 +14,7 @@ import {
     gateNoNew,
     gatePaths,
     gateSecrets,
+    gateSize,
     gateTestIntegrity,
     gateTests,
     pathPolicyFor,
@@ -24,6 +25,7 @@ import type { LockfileCheck } from './reinstall.ts'
 
 export const GATE_WORDS: Record<string, string> = {
     'gate:paths': 'it changed files it may not touch',
+    'gate:size': 'it changed much more than expected',
     'gate:install': 'the app no longer installs after the change',
     'gate:tests-kept': 'it removed or skipped tests',
     'gate:no-secret': 'it would have committed a secret',
@@ -136,10 +138,14 @@ export async function runGates(input: GateInput): Promise<boolean> {
         record(
             gatePaths(
                 diff,
-                pathPolicyFor(finding, input.how, input.extraPaths),
-                input.limits,
+                pathPolicyFor(
+                    finding,
+                    input.agentTouched ? 'agent' : input.how,
+                    input.extraPaths,
+                ),
             ),
         ),
+        record(gateSize(diff, input.limits)),
         record(gateTests(diff)),
         record(gateSecrets(diff)),
         ...(input.lockfile ?

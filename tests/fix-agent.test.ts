@@ -96,7 +96,7 @@ test('an agent that changes nothing is a failed attempt', async () => {
 })
 
 for (const [mode, status, state] of [
-    ['cannot_fix', 'agent_failed', 'open'],
+    ['cannot_fix', 'agent_failed', 'gave_up'],
     ['needs_human_denied', 'needs_you', 'needs_you'],
     ['invalid', 'agent_failed', 'open'],
 ] as const) {
@@ -143,7 +143,7 @@ test('an agent that hangs is killed at the timeout and the attempt fails', async
     expect(Date.now() - started).toBeLessThan(20_000)
     expect(result.status).toBe('agent_failed')
     expect(result.reason).toContain('did not finish')
-    expect(getFinding(w.db, id)?.state).toBe('open')
+    expect(getFinding(w.db, id)?.state).toBe('gave_up')
 })
 
 test('the daily agent budget stops an agent fix before a process starts', async () => {
