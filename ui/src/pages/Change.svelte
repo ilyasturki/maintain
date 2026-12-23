@@ -121,6 +121,12 @@
                 return ''
         }
     })
+    let trouble = $derived.by((): string => {
+        if (!change?.failure) return ''
+        const { sentence, next } = change.failure
+        const said = headline === stop(sentence) ? '' : stop(sentence)
+        return `${said} ${store.lost ? '' : stop(next)}`.trim()
+    })
 </script>
 
 {#if store.missing && !change}
@@ -223,16 +229,7 @@
                         <p role="status">{headline}</p>
                     {/if}
                     {#if change.failure}
-                        <p class="q">
-                            {(
-                                change.delivery
-                                && change.delivery.state !== 'failed'
-                                && change.state !== 'failed'
-                            ) ?
-                                stop(change.failure.sentence)
-                            :   ''}
-                            {store.lost ? '' : stop(change.failure.next)}
-                        </p>
+                        <p class="q">{trouble}</p>
                     {:else if change.delivery?.note}
                         <p class="q">{stop(change.delivery.note)}</p>
                     {/if}
@@ -392,7 +389,9 @@
                         {#if act.error}
                             <p class="wrong" role="alert">{stop(act.error)}</p>
                         {/if}
-                        {#if ['ready', 'online', 'planned'].includes(change.state)}
+                        {#if change.state === 'ready' && trouble}
+                            <p role="alert">{trouble}</p>
+                        {:else if ['ready', 'online', 'planned'].includes(change.state)}
                             <p class="small q">{change.ifItGoesWrong}</p>
                         {/if}
                     </div>
