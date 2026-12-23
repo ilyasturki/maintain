@@ -23,7 +23,7 @@ export const noGitignore: Detector = {
                 kind: 'no-gitignore',
                 subject: '.gitignore',
                 severity: 'low',
-                title: 'No .gitignore at the repository root',
+                title: 'No .gitignore at the top of the app',
                 detail: `${app.name} has no .gitignore, so build output and secrets can end up committed.`,
                 evidence: { template },
                 fix: 'deterministic',

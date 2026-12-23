@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { isPlain } from '../src/api/sentences.ts'
-import { plainReason } from '../src/notify/text.ts'
+import { plain, plainReason } from '../src/notify/text.ts'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -472,4 +472,13 @@ test('plainReason names a missing tool in plain words', () => {
             'gitleaks could not run (Executable not found in $PATH: "gitleaks"): install it',
         ),
     ).toBe('gitleaks is not installed')
+})
+
+test('a file name that starts with a dot keeps its space', () => {
+    expect(plain('No .gitignore at the top of the app')).toBe(
+        'No .gitignore at the top of the app',
+    )
+    expect(plain('Update left-pad (CVE-2026-1234) , then .env .')).toBe(
+        'Update left-pad, then .env.',
+    )
 })

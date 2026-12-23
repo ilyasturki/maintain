@@ -24,7 +24,7 @@ export function plain(text: string): string {
         .replace(ADVISORY_ID, '')
         .replace(/\(\s*[,;]?\s*\)|\[\s*\]/g, '')
         .replace(/\s{2,}/g, ' ')
-        .replace(/\s+([,.;:])/g, '$1')
+        .replace(/\s+([,.;:])(?=\s|$)/g, '$1')
         .replace(/^[\s:,\-–—]+|[\s:,\-–—]+$/g, '')
 }
 
