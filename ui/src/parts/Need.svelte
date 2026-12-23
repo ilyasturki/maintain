@@ -31,9 +31,10 @@
     )
     // The button opens the page that says it all.
     let leads = $derived(
-        !(need.type === 'question' && short)
+        named
+            && !(need.type === 'question' && short)
             && need.type !== 'idea'
-            && !(everywhere > 1 && named),
+            && everywhere === 1,
     )
     const answer = (text: string) =>
         act.run(async () => {
