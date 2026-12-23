@@ -492,3 +492,15 @@ test('an update whose parts are kept by two rules leaves the list and asks nothi
         'Holds back express 1.0.1 and nanoid 1.0.1.',
     ])
 })
+
+test('a building block kept in two updates is named once, with its newest version', async () => {
+    const { w } = await updates([MARKED])
+    w.db
+        .query(
+            `INSERT INTO findings (id, app_id, watcher, detector, kind, subject, severity, title, detail, evidence, fix, state, first_seen, last_seen)
+         SELECT 'far', app_id, watcher, detector, kind, 'marked', severity, title, detail, replace(evidence, '1.0.1', '10.0.0'), fix, state, first_seen, last_seen FROM findings LIMIT 1`,
+        )
+        .run()
+    const { ruleKeeps } = await projectOf(queryEnv(w), w.app.id)
+    expect(ruleKeeps).toEqual(['Holds back marked 10.0.0.'])
+})

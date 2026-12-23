@@ -8,6 +8,7 @@ import { BRAND } from '../core/brand.ts'
 import { getChange, openQuestion } from '../core/changes.ts'
 import { UserError } from '../core/errors.ts'
 import { type Finding, getFinding } from '../core/finding.ts'
+import { compareVersions } from '../core/semver.ts'
 import { getMeta, isGloballyPaused, setMeta } from '../core/meta.ts'
 import { onlineState, ownWorkWaiting } from '../core/online.ts'
 import { type App, listApps, addressOf } from '../core/registry.ts'
@@ -920,13 +921,11 @@ function keepsOf(env: QueryEnv, app: App): (string | null)[] {
         app.id,
     ).flatMap((finding) => heldOf(env.db, app, finding))
     return (app.rules ?? []).map((rule) => {
-        const names = [
-            ...new Set(
-                waiting
-                    .filter((held) => held.rule === rule)
-                    .map(({ name, to }) => (to ? `${name} ${to}` : name)),
-            ),
-        ]
+        const furthest = new Map<string, string>()
+        for (const { name, to = '' } of waiting.filter((h) => h.rule === rule))
+            if (compareVersions(to, furthest.get(name) ?? '') >= 0)
+                furthest.set(name, to)
+        const names = [...furthest].map((held) => held.join(' ').trim())
         return names.length === 0 ?
                 null
             :   `Holds back ${names.length < 3 ? names.join(' and ') : `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`}.`
