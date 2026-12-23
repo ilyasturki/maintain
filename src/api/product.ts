@@ -117,6 +117,8 @@ export type ProjectCard = {
     freedom: Freedom
     state: AppState
     line: string
+    // `line` tells only its usual rest, nothing its owner needs under every window.
+    quiet: boolean
 }
 
 export type ChangeSummary = {
@@ -142,6 +144,7 @@ export type Home = {
     apps: ProjectCard[]
     done: ChangeSummary[]
     doneSince: Iso
+    startWith: string
 }
 
 export type Project = ProjectCard & {
@@ -254,7 +257,6 @@ export type Plan = {
     path: string
     focus: Focus
     sentences: PlanSentence[]
-    share: number | null
     // Why nothing would start right away, null when it would.
     waits: string | null
 }

@@ -40,7 +40,7 @@ An app that does not start is said so, and repaired when its job allows it. One 
 
 The agent is Claude Code or Codex, installed and signed in by you (`claude auth login` or `codex login`), or given an API key. You pay them, on your plan or your key; this tool sells and resells nothing.
 
-On a plan, no new work starts once it has used the share of your week that you allow (60 % unless you change it). With a key, it stops at a daily amount in dollars (5 unless you change it). Keys and the choice of engine are in [The AI](docs/reference.md#the-ai-claude-codex-or-a-key).
+On a plan, no new work starts on any app once 60 % of your plan's week is used, your own use included; you can move that mark. With a key, it stops at a daily amount in dollars (5 unless you change it). Keys and the choice of engine are in [The AI](docs/reference.md#the-ai-claude-codex-or-a-key).
 
 ## Three jobs
 

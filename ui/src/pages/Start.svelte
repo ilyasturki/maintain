@@ -160,11 +160,11 @@
                         {picking.note ? stop(picking.note) : ''}
                         It works with the {picking.billing === 'key' ?
                             'key set'
-                        :   'account you are signed in to'} on this computer{(
+                        :   'account you are signed in to'} on this computer. {(
                             picking.engine === ai.engine
                         ) ?
-                            `, and ${limitLine(ai)}`
-                        :   ''}.
+                            limitLine(ai)
+                        :   ''}
                     </p>
                     <button
                         class="btn solid"
@@ -239,11 +239,8 @@
                     <p class="small q note">
                         Nothing goes online without your yes.
                         {plan?.waits ? plan.waits
-                        : ai.connected ?
-                            plan?.share && ai.dailyUsd === null ?
-                                `${engine} spends at most ${plan.share}% of your week on it.`
-                            :   `${engine} ${limitLine(ai)}.`
-                        :   `${engine} is not connected yet, so only what needs no AI is done.`}
+                        : ai.connected ? limitLine(ai)
+                        : `${engine} is not connected yet, so only what needs no AI is done.`}
                     </p>
                     <button
                         class="btn solid"

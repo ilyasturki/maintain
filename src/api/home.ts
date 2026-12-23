@@ -47,7 +47,7 @@ import type {
     Status,
     StoppedBecause,
 } from './product.ts'
-import type { QueryEnv } from './queries.ts'
+import { type QueryEnv, startWith } from './queries.ts'
 import { pictureUrl } from './pictures.ts'
 import { NO_SCANNER, noScanner, purposeWords, whatOf } from './sentences.ts'
 import { settingsOf } from '../fix/settings.ts'
@@ -430,7 +430,6 @@ function restingLine(env: QueryEnv, outlook: Outlook, app: App): string {
         return getMeta(env.db, SCANS_WAITING_KEY) ?
                 'Not looked at yet: this computer is busy'
             :   'Not looked at yet, the first look is coming'
-    if (noScanner(env.db, app.id)) return NO_SCANNER
     const found = env.db
         .query(
             "SELECT 1 FROM findings WHERE app_id = ? AND state = 'open' AND hold = 0 LIMIT 1",
@@ -509,6 +508,7 @@ async function notesOf(env: QueryEnv, app: App): Promise<string[]> {
         :   []),
         ...(waiting ? [OWN_WAITING] : []),
         ...(recent && state.note ? [NOTED[state.note]] : []),
+        ...(noScanner(env.db, app.id) ? [NO_SCANNER] : []),
     ]
 }
 
@@ -546,16 +546,19 @@ function cardOf(
                 `${asks}. ${holdWords(env, outlook, held)}`
             :   asks
     }
+    const wrong =
+        lostLine(env, outlook, app)
+        ?? (state === 'resting' ?
+            (notStarted(env, app) ?? broken(env, app) ?? goneLine(env, app))
+        :   null)
     const line =
         state === 'paused' ? 'Paused by you'
         : state === 'new' ? 'Choose what to do with this app'
         : state === 'working' ? (now?.what ?? '')
-        : lostLine(env, outlook, app) ? (lostLine(env, outlook, app) as string)
-        : state === 'calling' ? calling()
-        : (notStarted(env, app)
-            ?? broken(env, app)
-            ?? goneLine(env, app)
-            ?? restingLine(env, outlook, app))
+        : (wrong
+            ?? (state === 'calling' ? calling() : (
+                restingLine(env, outlook, app)
+            )))
     return {
         id: app.id,
         name: app.name,
@@ -565,6 +568,7 @@ function cardOf(
         freedom: outlook.freedomOf(app),
         state,
         line,
+        quiet: state === 'resting' && !wrong,
     }
 }
 
@@ -766,6 +770,7 @@ function statusOf(
                 engine: outlook.engine,
                 spare: outlook.spare,
                 separation: outlook.separation,
+                startWith: startWith(env),
             },
             whenIn(env),
             env.ctx.now().getTime(),
@@ -875,6 +880,7 @@ export async function homeOf(env: QueryEnv): Promise<Home> {
             ),
         ),
         doneSince: since,
+        startWith: startWith(env),
     }
 }
 

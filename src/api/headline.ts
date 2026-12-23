@@ -1,5 +1,4 @@
 import type { Separation } from '../fix/separation.ts'
-import { BRAND } from '../core/brand.ts'
 import type { Ai, Headline, NextItem, StoppedBecause } from './product.ts'
 import type { When } from './when.ts'
 
@@ -18,6 +17,7 @@ export type Told = {
     engine: string
     spare: string | null
     separation: Separation | null
+    startWith: string
 }
 
 export const capital = (text: string): string =>
@@ -43,7 +43,7 @@ export function headlineOf(told: Told, when: When, now: number): Headline {
         return say(
             'Stopped.',
             'Nothing is being done. Start it, and it goes on where it was.',
-            `${BRAND} start`,
+            told.startWith,
         )
     if (told.paused) return say('Paused by you.', ONLINE)
     switch (told.reason) {
@@ -76,7 +76,7 @@ export function headlineOf(told: Told, when: When, now: number): Headline {
                 ai.dailyUsd !== null ?
                     `It reached today’s ${dollars(ai.dailyUsd)} limit for your key${soon}. ${ONLINE}`
                 : own ?
-                    `It used the ${ai.stopAtPercent}% of your week you allow${soon}. ${ONLINE}`
+                    `${ai.stopAtPercent}% of your plan’s week is used, the most you allow${back ? '' : ': it goes on as soon as it can'}. ${ONLINE}`
                 :   `It reached the limit of your account${soon}. ${ONLINE}`,
             )
         }

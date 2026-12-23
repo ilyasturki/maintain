@@ -3,10 +3,9 @@ import { homedir } from 'node:os'
 import { basename, isAbsolute } from 'node:path'
 import { BRAND } from '../core/brand.ts'
 import { UsageError, UserError } from '../core/errors.ts'
-import { appShare } from '../core/allowance.ts'
 import { type Db, openDb } from '../core/db.ts'
 import { hasPackages } from '../detectors/security/vuln.ts'
-import { NO_SCANNER, noScanner } from './sentences.ts'
+import { noScanner } from './sentences.ts'
 import type { Finding } from '../core/finding.ts'
 import { type Lane, laneOf } from '../core/focus.ts'
 import {
@@ -221,7 +220,6 @@ function sentencesFor(
         !noChecks ? [fixing]
         : broken ? [fixing, checks]
         : [checks]
-    const toInstall = unscanned ? [say('look', NO_SCANNER)] : []
     const asked = say('new', 'Do what you ask for before anything else')
     const needsYou =
         yours ?
@@ -235,7 +233,6 @@ function sentencesFor(
     if (focus === 'fix')
         return [
             ...repairs,
-            ...toInstall,
             say(
                 'look',
                 'Read the app and look for up to 5 bugs, the ones its users would feel first',
@@ -258,7 +255,6 @@ function sentencesFor(
                 'look',
                 'Read the app and suggest up to 3 small ideas, starting none without your yes',
             ),
-            ...toInstall,
             ...(holes ? [close] : []),
             ...repairs,
             ...needsYou,
@@ -275,7 +271,6 @@ function sentencesFor(
                 ),
             ]
     return [
-        ...toInstall,
         ...watched,
         ...repairs,
         ...(updates.length === 1 ? [say('update', updates[0] as string)]
@@ -303,7 +298,6 @@ export async function planOf(
         loadOutlook(env),
     ])
     const stopped = aiHold(env)
-    const joining = app?.focus && !app.paused ? 0 : 1
     return {
         projectId: app?.id ?? null,
         path: real,
@@ -312,7 +306,6 @@ export async function planOf(
             0,
             5,
         ),
-        share: Math.round(appShare(env.db, joining)),
         waits:
             isGloballyPaused(env.db) ?
                 'Everything is paused. It starts once you resume.'

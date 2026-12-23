@@ -4,7 +4,14 @@ import type { Ai } from '../src/api/product.ts'
 import { whenOf } from '../src/api/when.ts'
 import { outage, visit } from '../ui/src/lib/headline.ts'
 import { posterOf } from '../ui/src/lib/poster.ts'
-import { at, day, lasting, needing, stop } from '../ui/src/lib/words.ts'
+import {
+    at,
+    day,
+    lasting,
+    limitLine,
+    needing,
+    stop,
+} from '../ui/src/lib/words.ts'
 
 const NOW = new Date(2026, 2, 11, 12, 0).getTime()
 const from = (days: number, hours = 0): string =>
@@ -41,6 +48,7 @@ test('the headline never says running when it is not', () => {
                 engine: 'Claude',
                 spare: null,
                 separation: null,
+                startWith: './dist/maintain start',
                 ...told,
                 ai: { ...ai, ...about },
             },
@@ -63,7 +71,7 @@ test('the headline never says running when it is not', () => {
     )
     expect(said({ running: false, paused: true })).toMatchObject({
         head: 'Stopped.',
-        command: 'maintain start',
+        command: './dist/maintain start',
     })
     expect(said({ paused: true })).toMatchObject({
         head: 'Paused by you.',
@@ -117,7 +125,7 @@ test('the headline never says running when it is not', () => {
     expect(said({ reason: 'limit', until }, { usedPercent: 60 })).toMatchObject(
         {
             head: 'Claude is stopped until Friday.',
-            line: 'It used the 60% of your week you allow. Your apps stay online.',
+            line: '60% of your plan’s week is used, the most you allow. Your apps stay online.',
         },
     )
     expect(
@@ -136,9 +144,9 @@ test('the headline never says running when it is not', () => {
 })
 
 test('an outage says what the page shows and never that it runs', () => {
-    expect(outage('service', NOW, NOW)).toMatchObject({
+    expect(outage('service', NOW, NOW, 'bun cli.ts start')).toMatchObject({
         head: 'Maintain no longer answers.',
-        command: 'maintain start',
+        command: 'bun cli.ts start',
     })
     expect(outage('network', null, NOW)).toMatchObject({
         head: 'No connection.',
@@ -178,4 +186,13 @@ test('an app without a picture keeps its own window, whatever its name', () => {
         return `${shape} ${ground}`
     })
     expect(new Set(looks).size).toBeGreaterThan(20)
+})
+
+test('the limit is one sentence that holds for one app and for fifteen', () => {
+    expect(limitLine(ai)).toBe(
+        'For all your apps together, Claude stops once 60% of your plan’s week is used.',
+    )
+    expect(limitLine({ ...ai, engine: 'codex', dailyUsd: 7.5 })).toBe(
+        'For all your apps together, Codex stops for the day at $7.50.',
+    )
 })

@@ -39,7 +39,12 @@
     )
     let notice = $derived(
         store.lost ?
-            outage(store.lost, home ? store.answeredAt : null, store.now)
+            outage(
+                store.lost,
+                home ? store.answeredAt : null,
+                store.now,
+                home?.startWith,
+            )
         : stopped && home ? home.status
         : null,
     )

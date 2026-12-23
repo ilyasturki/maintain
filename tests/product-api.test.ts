@@ -652,7 +652,6 @@ test('the plan names what the job will do with what a first look found', async (
         'Update 11 building blocks',
         'Show you what to do about 1 problem only you can solve',
     ])
-    expect(maintain.share).toBe(60)
     const fix = await planFor('fix')
     expect(said(fix).join()).toContain('Leave 2 security holes as found')
     expect(said(fix).join()).not.toContain('building blocks')
@@ -710,7 +709,7 @@ test('the plan does not clear an app it could not check', async () => {
     expect(said(bare.plan!).join(' ')).not.toContain('security')
 })
 
-test('with no scanner the plan and the app say what to install', async () => {
+test('a missing scanner is one quiet line on the app, never its status nor a step', async () => {
     const unscanned: Detector = {
         ...reports('security', []),
         id: 'security/vuln',
@@ -726,10 +725,23 @@ test('with no scanner the plan and the app say what to install', async () => {
     })
     const query = new URLSearchParams({ path: app.path, dir: app.path })
     const { plan } = await s.get<Setup>(`/setup?${query}`)
-    expect(said(plan!)[0]).toBe(
-        'Security holes cannot be checked: install osv-scanner on this computer',
+    expect(said(plan!).join()).not.toMatch(/osv-scanner|[Ss]ecurity/)
+    const { id } = await s.post<Project>('/setup/start', {
+        path: app.path,
+        focus: 'maintain',
+    })
+    s.db
+        .query(
+            "INSERT INTO runs (app_id, watcher, detector, started_at, ok, error) VALUES (?, 'security', 'security/vuln', ?, 0, 'osv-scanner is not installed')",
+        )
+        .run(id, NOW.toISOString())
+    const project = await s.get<Project>(`/projects/${id}`)
+    expect(project.notes).toContain(
+        'Security holes are not looked for until osv-scanner is installed on this computer.',
     )
-    expect(said(plan!).join()).not.toContain('could not be done')
+    expect(`${project.line} ${project.says}`).not.toContain('osv-scanner')
+    const card = (await s.get<Home>('/home')).apps.find((a) => a.id === id)
+    expect(card).toMatchObject({ state: 'resting', quiet: true })
 })
 
 async function readEvents(

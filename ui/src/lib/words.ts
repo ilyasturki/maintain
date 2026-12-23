@@ -115,9 +115,11 @@ export const usd = (amount: number): string =>
     `$${Number.isInteger(amount) ? amount : amount.toFixed(2)}`
 
 export const limitLine = (ai: Ai): string =>
-    ai.dailyUsd === null ?
-        `stops by itself at ${ai.stopAtPercent}% of your week`
-    :   `stops for the day at ${usd(ai.dailyUsd)}`
+    `For all your apps together, ${engineName(ai)} stops ${
+        ai.dailyUsd === null ?
+            `once ${ai.stopAtPercent}% of your plan’s week is used`
+        :   `for the day at ${usd(ai.dailyUsd)}`
+    }.`
 
 export const callLine = (needs: NeedsYou[]): string =>
     needs.length > 1 ? `${needs.length} things need you`

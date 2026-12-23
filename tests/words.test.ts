@@ -93,6 +93,6 @@ test('the reason under a change names no file and fits the change', () => {
         ),
     ).not.toContain('lock')
     expect(reason('ci', 'ci/missing', 'No workflow runs the tests.')).toContain(
-        'Without them',
+        'Today, a change that breaks the app',
     )
 })

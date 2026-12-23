@@ -1,6 +1,6 @@
 <script lang="ts">
     import type { Home } from '../../../src/api/product.ts'
-    import { engineName, limitLine } from '../lib/words.ts'
+    import { limitLine } from '../lib/words.ts'
 
     let { home }: { home: Home } = $props()
 
@@ -15,7 +15,7 @@
         ],
         [
             'When it stops',
-            `${engineName(home.ai)} ${limitLine(home.ai)}. You can also pause one app, or everything. Your apps stay online.`,
+            `${limitLine(home.ai)} You can also pause one app, or everything. Your apps stay online.`,
         ],
         [
             'How to undo',

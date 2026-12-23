@@ -54,7 +54,7 @@ const REPAIR: Record<string, string> = {
 }
 
 const NO_CHECKS =
-    'Without them, a change that breaks the app is only noticed by the people using it.'
+    'Today, a change that breaks the app is only noticed by the people using it.'
 
 const firstSentence = (text: string): string =>
     /^.*?[.!?](?=\s|$)/s.exec(text.trim())?.[0].replace(/\s+/g, ' ') ?? ''
@@ -116,7 +116,7 @@ export function whyOf(
 }
 
 export const NO_SCANNER =
-    'Security holes cannot be checked: install osv-scanner on this computer'
+    'Security holes are not looked for until osv-scanner is installed on this computer.'
 
 export const noScanner = (db: Db, appId: string): boolean =>
     db

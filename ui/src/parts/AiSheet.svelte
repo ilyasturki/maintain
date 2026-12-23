@@ -104,8 +104,8 @@
     {:else if ai.connected}
         <p>
             {ai.usedPercent === null ?
-                'It has not said yet how much of this week is used.'
-            :   `${Math.round(ai.usedPercent)}% of this week used.`}
+                'It has not said yet how much of your plan’s week is used.'
+            :   `${Math.round(ai.usedPercent)}% of your plan’s week is used.`}
         </p>
         <div class="gauge">
             <i style:width="{Math.min(100, ai.usedPercent ?? 0)}%"></i>
@@ -124,8 +124,8 @@
         </div>
         <p>
             {reached && picked === null ?
-                `It reached your limit of ${share}% and stopped.`
-            :   `It stops by itself at ${share}%.`}
+                `It stopped at the ${share}% you allow.`
+            :   `It stops once ${share}% is used, for all your apps together.`}
         </p>
         <p class="q small">Move the mark to change it.</p>
         {#if ai.resetsAt}
@@ -199,14 +199,14 @@
     }
     .gauge {
         position: relative;
-        height: 32px;
-        margin: 6px 0 4px;
+        height: 44px;
+        margin: 0 0 -2px;
     }
     .gauge::before,
     .gauge i {
         content: '';
         position: absolute;
-        top: 13px;
+        top: 19px;
         left: 0;
         height: 6px;
         border-radius: 3px;
@@ -222,7 +222,7 @@
         position: absolute;
         left: -9px;
         width: calc(100% + 18px);
-        height: 32px;
+        height: 44px;
         appearance: none;
         background: none;
         cursor: ew-resize;
