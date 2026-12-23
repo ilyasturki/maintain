@@ -99,6 +99,10 @@ export const ENDINGS = {
         'Someone else changed what was prepared, so it did not go online yet.',
         'Put it online again to check it with their work, or say no to it.',
     ),
+    othersAdded: say(
+        'Someone added to this since it was made, so it was checked again with their work and is not online yet.',
+        'Look at it again, then put it online or say no to it.',
+    ),
     othersBroke: say(
         'Someone else changed what was prepared and its checks now fail, so it did not go online.',
         'Ask it to try again, which is done apart and leaves their work where it is, or say no to it.',

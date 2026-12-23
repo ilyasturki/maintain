@@ -1,4 +1,4 @@
-import { listAttempts } from '../core/attempts.ts'
+import { listAttempts, updateAttempt } from '../core/attempts.ts'
 import {
     type Finding,
     getFinding,
@@ -12,6 +12,7 @@ import { type AttemptResult, appById, attemptFix, note } from './attempt.ts'
 import { FixError, type FixEnv } from './env.ts'
 import { carry, commitTree } from './folder.ts'
 import { gitOut } from './git.ts'
+import { keepPictures } from './pictures.ts'
 import { acquireLock } from './lock.ts'
 import {
     contains,
@@ -187,6 +188,7 @@ export async function approve(
                     dir,
                     branch,
                     proven,
+                    true,
                 )
                 note(
                     env,
@@ -208,6 +210,31 @@ export async function approve(
                         ending: ENDINGS.othersBroke,
                         reason: `the branch moved after it was proven (${proven.headSha.slice(0, 8)} to ${tip.slice(0, 8)}) and the checks fail on the new commit: ${again.reason}`,
                     })
+                await keepPictures(env, app, {
+                    id: finding.id,
+                    dir,
+                    base: proven.baseSha as string,
+                    paths: again.diff?.changes.map(({ path }) => path) ?? [],
+                    opening: again.opening ?? null,
+                })
+                if (!env.signal?.aborted)
+                    updateAttempt(env.db, finding.id, proven.n, {
+                        headSha: tip,
+                        diff: again.diff?.summary ?? proven.diff,
+                        proofs: [
+                            ...proven.proofs.filter(
+                                ({ name }) =>
+                                    !name.startsWith('gate:')
+                                    && name !== 'start:unopened',
+                            ),
+                            ...again.proofs,
+                        ],
+                    })
+                return stop({
+                    kind: 'wait',
+                    ending: ENDINGS.othersAdded,
+                    reason: `someone added to ${branch} after it was proven (${proven.headSha.slice(0, 8)} to ${tip.slice(0, 8)}): it asks again`,
+                })
             }
             let sha: string
             let place: Place = 'sent'

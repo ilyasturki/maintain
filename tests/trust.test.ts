@@ -12,6 +12,7 @@ import { eventLabel, intentExit, intentText } from '../src/cli/words.ts'
 import { ciMissing, ciNotRunning } from '../src/detectors/ci/missing.ts'
 import { DEFAULT_AUTO_MERGE } from '../src/core/policy-defaults.ts'
 import { realCtx } from '../src/core/ctx.ts'
+import { ENDINGS } from '../src/fix/endings.ts'
 import { attemptFix, processIntent, processQueue } from '../src/fix/index.ts'
 import { matchesAutoMerge } from '../src/fix/eligibility.ts'
 import { skippedOncePerReason } from '../src/fix/phase.ts'
@@ -249,13 +250,19 @@ echo " $n pass"
     expect(seen).toMatch(/HOME=\S*\.scratch\/home/)
 })
 
-test('approve reruns every gate when the branch has moved and merges if they pass', async () => {
+test('approve reruns every gate when the branch has moved, asks again, then merges', async () => {
     const w = await setup({ config: `${VERIFY}[policy]\nmode = "propose"\n` })
     const id = w.findingId()
     await attemptFix(w.env, id)
     const branch = getFinding(w.db, id)?.branch as string
     addedByAnother(w, branch, 'chore: same content again')
     setIntent(w.db, id, 'approve', { actor: 'user', now: w.ctx.now() })
+    const asked = await processIntent(w.env, id)
+    expect(asked).toMatchObject({
+        status: 'skipped',
+        ending: ENDINGS.othersAdded,
+    })
+    expect(w.online('VERSION')).not.toBe('1.0.1')
     expect((await processIntent(w.env, id)).status).toBe('done')
     expect(w.online('VERSION')).toBe('1.0.1')
     expect(eventActions(w.db, id)).toContain('approve_reproved')

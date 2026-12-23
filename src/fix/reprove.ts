@@ -4,7 +4,7 @@ import { loadConfigs, resolveFixLimits } from '../core/policy.ts'
 import type { App } from '../core/registry.ts'
 import { detachAt } from './clone.ts'
 import { FixError, type FixEnv } from './env.ts'
-import { computeDiff, scanClone } from './gates.ts'
+import { type Diff, computeDiff, scanClone } from './gates.ts'
 import { prepareFlake } from './flake.ts'
 import { checkTree, layTree } from './folder.ts'
 import { gitOut, stillOf } from './git.ts'
@@ -18,12 +18,25 @@ import {
     tail,
 } from './proof.ts'
 import { installDependencies } from './install.ts'
-import { openingOf } from './look.ts'
+import { type Opening, openingOf, pageOf } from './look.ts'
 import { cloneCtx, sandboxActive, sandboxRefusal } from './sandbox.ts'
 import { detectorsFor } from '../jobs/detector.ts'
 import { runGates } from './verify.ts'
 
-export type Reproof = { ok: boolean; reason: string; proofs: Proof[] }
+export type Reproof = {
+    ok: boolean
+    reason: string
+    proofs: Proof[]
+    diff?: Diff
+    opening?: Opening | null
+}
+
+const pageProven = (proofs: readonly Proof[]): string =>
+    pageOf(
+        proofs
+            .map(({ detail }) => / its page (\S+) answers$/.exec(detail)?.[1])
+            .find(Boolean),
+    )
 
 export async function reprove(
     env: FixEnv,
@@ -32,6 +45,7 @@ export async function reprove(
     dir: string,
     branch: string,
     attempt: Attempt,
+    pictured = false,
 ): Promise<Reproof> {
     const proofs: Proof[] = []
     const { ctx } = env
@@ -78,9 +92,10 @@ export async function reprove(
                 }
         }
         const opening =
-            sandbox && command.strength !== 'strong' ?
+            sandbox && (pictured || command.strength !== 'strong') ?
                 await openingOf(env, app, dir)
             :   null
+        const page = pageProven(attempt.proofs)
         const detectors = await detectorsFor(env, finding)
         const before = await scanClone(ctx, detectors, app, still)
         const tree = await gitOut(env, dir, ['rev-parse', `${branch}^{tree}`])
@@ -112,7 +127,7 @@ export async function reprove(
             after,
             before,
             scanAfter: () => scanClone(ctx, detectors, app, still),
-            ...(opening ? { opens: () => opening.check('/') } : {}),
+            ...(opening ? { opens: () => opening.check(page) } : {}),
             add: (proof) => {
                 proofs.push(proof)
                 return proof
@@ -128,6 +143,8 @@ export async function reprove(
                     'every check passes on the new commit'
                 :   red.map((p) => `${p.name}: ${p.detail}`).join('; '),
             proofs,
+            diff,
+            opening,
         }
     } catch (error) {
         if (!(error instanceof FixError)) throw error
