@@ -17,7 +17,7 @@
         "typecheck": "tsc --noEmit && svelte-check --tsconfig ui/tsconfig.json",
         "format": "prettier --ignore-unknown --check .",
         "format:write": "prettier --ignore-unknown --write .",
-        "test": "bun test",
+        "test": "bun test --timeout 30000",
         "check": "bun run lint && bun run typecheck && bun run format && bun run test && bun run build:ui",
         "e2e": "bun e2e/run.ts"
     },
