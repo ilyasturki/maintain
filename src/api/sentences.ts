@@ -136,7 +136,7 @@ export const noScanner = (db: Db, appId: string): boolean =>
     lacks(db, appId, 'security/vuln', /^osv-scanner is not installed$/)
 
 export const noSecretScanner = (db: Db, appId: string): boolean =>
-    lacks(db, appId, 'security/secret', /^gitleaks could not run/)
+    lacks(db, appId, 'security/secret', /^gitleaks is not installed$/)
 
 const OUTCOME: Record<Outcome, string | null> = {
     failed_gate: 'It did not work, so nothing was changed.',

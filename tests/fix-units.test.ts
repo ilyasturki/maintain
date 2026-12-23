@@ -554,6 +554,7 @@ test('a password or a key written in the code is caught whatever its name and sh
         'const password = process.env.DB_PASSWORD',
         at('password', 'Your password', ': '),
         at('password', 'Passwort', ': '),
+        at('"password"', 'Contraseña', ': '),
         at('  resetPassword', '/reset/2', ': '),
         at('const passwordField', 'login-password-1'),
         at('const secretName', 'STRIPE_KEY_2'),

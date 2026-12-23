@@ -53,7 +53,7 @@ function looksWritten(value: string, assigned: boolean, pass: boolean) {
             value.length >= 16 && mixed && !/^[a-z]+(?:[-_.:]\w+)+$/.test(value)
         )
     if (value.length < 6) return false
-    if (/\d/.test(value) || /[^\w.-]/.test(value)) return true
+    if (/\d/.test(value) || /[^\p{L}\p{N}_.-]/u.test(value)) return true
     return assigned && !A_NAME.test(value)
 }
 
