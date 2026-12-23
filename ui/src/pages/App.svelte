@@ -31,6 +31,7 @@
         waitsAs,
     } from '../lib/words.ts'
     import Back from '../parts/Back.svelte'
+    import Command from '../parts/Command.svelte'
     import Done from '../parts/Done.svelte'
     import Glass from '../parts/Glass.svelte'
     import Need from '../parts/Need.svelte'
@@ -38,6 +39,7 @@
     import Together from '../parts/Together.svelte'
 
     const REMOVE_SECONDS = 40
+    const BRING_SECONDS = 180
     const NEAR = 3
 
     let { id }: { id: string } = $props()
@@ -68,6 +70,8 @@
     const addressAct = new Action()
     const settingAct = new Action()
     const removeAct = new Action()
+    const folderAct = new Action()
+    let brought = $state(false)
     let given = $state('')
     let changing = $state<string | null>(null)
     let wish = $state('')
@@ -167,6 +171,17 @@
                 ),
             ),
         )
+    const bring = () =>
+        folderAct.run(async () => {
+            await put(
+                post<'/api/projects/:id/folder'>(
+                    `/api/projects/${on(id)}/folder`,
+                    null,
+                    BRING_SECONDS,
+                ),
+            )
+            brought = true
+        })
     const remove = () =>
         removeAct.run(async () => {
             await post<'/api/projects/:id/remove'>(
@@ -474,6 +489,36 @@
                         </span>
                     </button>
                 </div>
+                {#if !store.lost && (project?.folder || brought)}
+                    <section class="folder" aria-label="Your folder">
+                        {#if project?.folder}
+                            <p>{project.folder.sentence}</p>
+                            {#if project.folder.words}
+                                <p class="small q">
+                                    Give this to the AI you build with:
+                                </p>
+                                <Command command={project.folder.words} />
+                            {:else}
+                                <button
+                                    class="btn"
+                                    disabled={folderAct.busy}
+                                    onclick={bring}
+                                >
+                                    Bring them there
+                                </button>
+                            {/if}
+                        {/if}
+                        <p role="status" class="small">
+                            {#if folderAct.error}
+                                <span class="wrong">
+                                    {stop(folderAct.error)}
+                                </span>
+                            {:else if brought && !project?.folder}
+                                Your folder has the latest changes.
+                            {/if}
+                        </p>
+                    </section>
+                {/if}
             </div>
         </div>
     </main>
@@ -825,11 +870,21 @@
     .item > p {
         overflow-wrap: anywhere;
     }
-    .unproven {
+    .unproven,
+    .folder {
         display: grid;
         justify-items: start;
         gap: 10px;
+    }
+    .unproven {
         margin-top: 16px;
+    }
+    .folder {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .folder :global(code) {
+        font: inherit;
+        font-size: 0.8125rem;
     }
     form.note {
         display: grid;

@@ -337,7 +337,7 @@ test("the owner's checkout and unsaved work stay as they are, and the change say
     expect(getChange(w.db, id)).toMatchObject({
         delivery: 'sent',
         deliveryNote:
-            'Your own copy on this computer does not have it yet: get the latest version before you work on it.',
+            "The folder on this computer does not have it yet: bring it there from the app's page.",
     })
     w.repo.git('pull', '-q', '--ff-only', 'origin', 'main')
     await processQueue(w.ctx, w.env)

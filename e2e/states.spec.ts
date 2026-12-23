@@ -147,12 +147,12 @@ test('a change says where it was sent, and what the site answers', async ({
     sent({
         delivery: 'saved',
         deliveryNote:
-            'It is kept beside your own copy, which was left as it was.',
+            "It is kept beside the folder on this computer: bring it there from the app's page.",
     })
     await page.goto(`${served.url}/#/changes/${id}`)
     await expect(page.getByText('Saved on this computer.')).toBeVisible()
     await expect(
-        page.getByText('It is kept beside your own copy'),
+        page.getByText('It is kept beside the folder on this computer'),
     ).toBeVisible()
     await expect(page.getByText(/^Online since/)).toHaveCount(0)
     sent({ delivery: 'live', deliveryNote: null })

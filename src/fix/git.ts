@@ -63,7 +63,7 @@ export async function gitOut(
 }
 
 export function readOwner(
-    env: FixEnv,
+    env: Pick<FixEnv, 'ctx'>,
     appPath: string,
     args: string[],
 ): Promise<ExecResult> {

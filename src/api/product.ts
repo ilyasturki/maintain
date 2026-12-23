@@ -166,6 +166,8 @@ export type Project = ProjectCard & {
     drawn: string | null
     // What is true of where the app is kept, said beside it.
     notes: string[]
+    // The folder on this computer lacks what is online; `words` is for the AI the owner builds with, when no button can do it.
+    folder: { sentence: string; words: string | null } | null
     settings: string[]
     needsYou: NeedsYou[]
     // Nice to have, and waiting for a yes nobody has to give.
@@ -368,6 +370,8 @@ export type PostRoutes = {
     '/api/projects/:id/focus': { body: { focus: Focus }; answer: Project }
     '/api/projects/:id/freedom': { body: { freedom: Freedom }; answer: Project }
     '/api/projects/:id/rules': { body: { rules: string[] }; answer: Project }
+    // Adds what is online to the folder on this computer, only when nothing there is lost.
+    '/api/projects/:id/folder': { body: null; answer: Project }
     '/api/projects/:id/pause': { body: null; answer: Project }
     '/api/projects/:id/resume': { body: null; answer: Project }
     '/api/projects/:id/ask': { body: { text: string }; answer: Change }

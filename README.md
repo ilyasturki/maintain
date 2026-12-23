@@ -22,7 +22,7 @@ docker logs maintain    # the link is in there
 
 The container starts again with the machine and after a failure. Outside it, you need `git`, and `bubblewrap` to change anything. Pictures of your apps need Chromium or Google Chrome. `gh`, `gitleaks` and `osv-scanner` add GitHub, the password check and known security holes.
 
-On the page, choose an app: one of your GitHub repositories, the address of any git repository, or a folder of this computer. An address is copied under the tool's own data directory, and the work happens on that copy. A folder stays where it is, and your files in it are never touched. The app's web address is guessed from the repository and can be corrected.
+On the page, choose an app: one of your GitHub repositories, the address of any git repository, or a folder of this computer. An address is copied under the tool's own data directory, and the work happens on that copy. A folder stays where it is, and nothing in it changes by itself: once a change is online, a button on the app's page brings it there, only when nothing in the folder would be lost. Otherwise the page says why, with the words to give to the AI you build with. The app's web address is guessed from the repository and can be corrected.
 
 GitHub is reached through your own `gh` sign-in, and other git servers through your own git sign-in. To use short-lived tokens instead, name a file or a command that gives one, in `config.toml` (or `MAINTAIN_GIT_TOKEN_FILE`, `MAINTAIN_GIT_TOKEN_COMMAND`):
 

@@ -1,4 +1,7 @@
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Page } from '@playwright/test'
+import { makeRepo } from '../tests/kit.ts'
 import {
     APPS,
     FINDINGS,
@@ -187,4 +190,43 @@ test('an app without checks says that only its opening is proven, and offers to 
     await expect(page.getByRole('heading', { level: 1 })).toContainText(
         'Add checks',
     )
+})
+
+test('what is online comes to the folder in one press, or the page says why not', async ({
+    page,
+    start,
+}) => {
+    const repo = makeRepo({ files: { 'index.html': 'old\n' } })
+    try {
+        repo.git('checkout', '-q', '-b', 'maintain/saved')
+        repo.commit('feat: hours', { 'hours.html': 'new\n' })
+        repo.git('checkout', '-q', 'main')
+        repo.write('index.html', 'half written\n')
+        const served = await start(
+            house({
+                working: [],
+                apps: APPS.map((app) =>
+                    app.id === 'clubcalendar' ?
+                        { ...app, path: repo.path }
+                    :   app,
+                ),
+            }),
+        )
+        await page.goto(`${served.url}/#/apps/clubcalendar`)
+        const folder = page.getByRole('region', { name: 'Your folder' })
+        await expect(folder).toContainText('adding them could lose work')
+        await expect(folder).toContainText('Bring the branch maintain/saved')
+        await expect(folder.getByRole('button')).toHaveText(['Copy'])
+        await noSideways(page)
+
+        repo.git('checkout', '-q', '--', 'index.html')
+        await page.reload()
+        await folder.getByRole('button', { name: 'Bring them there' }).click()
+        await expect(folder).toHaveText('Your folder has the latest changes.')
+        expect(existsSync(join(repo.path, 'hours.html'))).toBe(true)
+        await page.reload()
+        await expect(folder).toHaveCount(0)
+    } finally {
+        repo.cleanup()
+    }
 })

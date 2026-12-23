@@ -183,7 +183,7 @@ export async function deliver(
 }
 
 async function ownCopyNote(
-    env: FixEnv,
+    env: Pick<FixEnv, 'db' | 'ctx' | 'home'>,
     app: App,
     place: Place,
     sha: string,
@@ -204,11 +204,11 @@ async function ownCopyNote(
     if (await has(sha)) return null
     if (undone !== null)
         return (await has(undone)) ?
-                'Your own copy on this computer still has it: get the latest version before you work on it.'
+                "The folder on this computer still has it: bring it up to date from the app's page."
             :   null
     return place === 'sent' ?
-            'Your own copy on this computer does not have it yet: get the latest version before you work on it.'
-        :   'It is kept beside your own copy, which was left as it was.'
+            "The folder on this computer does not have it yet: bring it there from the app's page."
+        :   "It is kept beside the folder on this computer: bring it there from the app's page."
 }
 
 export async function recordDelivery(
@@ -280,11 +280,10 @@ async function siteAnswers(
     return here ? false : null
 }
 
-export async function followDeliveries(
-    env: FixEnv,
+export async function followFolders(
+    env: Pick<FixEnv, 'db' | 'ctx' | 'home'>,
     only?: string,
 ): Promise<void> {
-    const now = env.ctx.now()
     const apps = new Map(listApps(env.db).map((app) => [app.id, app]))
     const lagging = env.db
         .query<
@@ -294,6 +293,7 @@ export async function followDeliveries(
                 merged: string
                 reverted: string | null
                 place: Place
+                note: string
             },
             [string | null, string | null]
         >(
@@ -303,7 +303,8 @@ export async function followDeliveries(
                     WHERE e.finding_id = f.id AND e.action IN ('reverted', 'reverted_by_watch')
                     ORDER BY e.id DESC LIMIT 1
                 ) END AS reverted,
-                CASE c.delivery WHEN 'saved' THEN 'saved' ELSE 'sent' END AS place
+                CASE c.delivery WHEN 'saved' THEN 'saved' ELSE 'sent' END AS place,
+                c.delivery_note AS note
              FROM changes c JOIN findings f ON f.id = c.id
              WHERE (f.state = 'merged' OR c.undone_at IS NOT NULL) AND f.merged_sha IS NOT NULL
                AND c.delivery_note IS NOT NULL AND (? IS NULL OR f.app_id = ?)`,
@@ -319,8 +320,18 @@ export async function followDeliveries(
             row.reverted ?? row.merged,
             row.reverted === null ? null : row.merged,
         )
-        if (!left) patchChange(env.db, row.id, { deliveryNote: null })
+        if (left !== row.note)
+            patchChange(env.db, row.id, { deliveryNote: left })
     }
+}
+
+export async function followDeliveries(
+    env: FixEnv,
+    only?: string,
+): Promise<void> {
+    const now = env.ctx.now()
+    const apps = new Map(listApps(env.db).map((app) => [app.id, app]))
+    await followFolders(env, only)
     const sent = env.db
         .query<Sent, [string, string | null, string | null]>(
             `SELECT f.id, f.app_id AS appId, f.merged_sha AS sha, c.delivery,

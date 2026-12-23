@@ -313,7 +313,7 @@ test('with no remote, changes are saved beside the checkout and build on each ot
         delivery: {
             state: 'saved',
             sentence: 'Saved on this computer.',
-            note: 'It is kept beside your own copy, which was left as it was.',
+            note: "It is kept beside the folder on this computer: bring it there from the app's page.",
         },
     })
     w.repo.commit('feat: mine', { 'mine.html': 'mine\n' })

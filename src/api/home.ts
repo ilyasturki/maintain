@@ -58,6 +58,7 @@ import {
     purposeWords,
     whatOf,
 } from './sentences.ts'
+import { HINDERED, type Lagging, laggingOf, wordsFor } from '../fix/bring.ts'
 import { settingsOf } from '../fix/settings.ts'
 import { startState } from '../fix/starts.ts'
 import { notStarting } from '../fix/trouble.ts'
@@ -506,14 +507,20 @@ const NOTED = {
 export const OWN_WAITING =
     'Your own copy has work that is not online yet; the agent works on what is online.'
 
-async function notesOf(env: QueryEnv, app: App): Promise<string[]> {
+async function notesOf(
+    env: QueryEnv,
+    app: App,
+    lagging: Lagging | null,
+): Promise<string[]> {
     const state = onlineState(env.db, app.id)
     const recent =
         state?.notedAt
         && env.ctx.now().getTime() - Date.parse(state.notedAt) < 3 * DAY
     // Out of reach, what is online cannot be compared with the folder.
     const waiting =
-        !state?.problem && (await ownWorkWaiting(env.db, env.ctx, app))
+        !state?.problem
+        && lagging?.hindrance !== 'own-work'
+        && (await ownWorkWaiting(env.db, env.ctx, app))
     const gone = folderGone(env.db, app.id)
     return [
         ...(gone && !gone.stops ?
@@ -922,6 +929,20 @@ function keepsOf(env: QueryEnv, app: App): (string | null)[] {
     })
 }
 
+function folderOf(
+    env: QueryEnv,
+    app: App,
+    { hindrance }: Lagging,
+): Project['folder'] {
+    const lacks = 'The folder on this computer does not have the latest changes'
+    return hindrance ?
+            {
+                sentence: `${lacks}. ${HINDERED[hindrance]}`,
+                words: wordsFor(app, env.home),
+            }
+        :   { sentence: `${lacks} yet.`, words: null }
+}
+
 function unprovenOf(env: QueryEnv, app: App): Project['unproven'] {
     if (hasOwnChecks(env.db, app.id) !== false) return null
     const start = startState(env.db, app.id)
@@ -954,6 +975,7 @@ export async function projectOf(env: QueryEnv, id: string): Promise<Project> {
     const coming = queueOf(env, outlook, app).filter(
         ({ id: each }) => !ideas.some((i) => i.changeId === each),
     )
+    const lagging = await laggingOf(env, app)
     return {
         ...cardOf(env, outlook, app, now, needsYou, ideas.length),
         says: saysOf(env, outlook, app, now, looks.get(app.id)),
@@ -970,12 +992,13 @@ export async function projectOf(env: QueryEnv, id: string): Promise<Project> {
         ),
         needsSetting: startState(env.db, app.id)?.trouble?.setting ?? null,
         drawn: drawnFor(env, app),
-        notes: await notesOf(env, app),
+        notes: await notesOf(env, app, lagging),
         trouble:
             lostLine(env, outlook, app)
             ?? (startState(env.db, app.id)?.trouble?.setting ?
                 null
             :   (notStarted(env, app) ?? broken(env, app))),
+        folder: lagging && folderOf(env, app, lagging),
         settings: Object.keys(settingsOf(env.home, app.id)),
         done: doneSince(
             env,

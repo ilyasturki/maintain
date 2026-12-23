@@ -45,6 +45,8 @@ import {
     shownState,
 } from './change.ts'
 import { setDailyUsd } from './ai.ts'
+import { bringHome } from '../fix/bring.ts'
+import { followFolders } from '../fix/deliver.ts'
 import { homeOf, projectOf, requireProject } from './home.ts'
 import { actNow } from './now.ts'
 import type { Change, Home, Project, Together } from './product.ts'
@@ -104,6 +106,10 @@ type ProjectAction = (
 ) => void | Promise<void>
 
 const PROJECT: Record<string, ProjectAction> = {
+    async folder(env, app) {
+        await bringHome(env, app)
+        await followFolders(env, app.id)
+    },
     start(env, app, body) {
         setFocus(env.db, env.ctx, app, focusOf(body))
         if (app.paused) setPaused(env.db, env.ctx, app, false)
