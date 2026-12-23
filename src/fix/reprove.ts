@@ -45,6 +45,8 @@ export async function reprove(
     dir: string,
     branch: string,
     attempt: Attempt,
+    // What someone else wrote on it: their files are theirs to change.
+    added: string[] = [],
 ): Promise<Reproof> {
     const proofs: Proof[] = []
     const { ctx } = env
@@ -121,7 +123,10 @@ export async function reprove(
             agentTouched:
                 how === 'agent'
                 || attempt.proofs.some((p) => p.name === 'agent'),
-            extraPaths: attempt.diff?.files.map((f) => f.path) ?? [],
+            extraPaths: [
+                ...(attempt.diff?.files.map((f) => f.path) ?? []),
+                ...added,
+            ],
             limits,
             verifyText: displayCommand(command.argv),
             command,

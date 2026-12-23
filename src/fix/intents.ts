@@ -33,7 +33,7 @@ import {
     recordDelivery,
     refusal,
 } from './deliver.ts'
-import { ENDINGS, type Ending } from './endings.ts'
+import { ENDINGS, type Ending, addedEnding } from './endings.ts'
 import { isUpdate, readChange, stoppedByRules } from './judge.ts'
 import { computeDiff } from './gates.ts'
 import { approveBotPr } from './merge-pr.ts'
@@ -193,6 +193,18 @@ export async function approve(
                     dir,
                     branch,
                     proven,
+                    (
+                        await gitOut(env, dir, [
+                            'diff',
+                            '--no-renames',
+                            '--name-only',
+                            '-z',
+                            proven.headSha,
+                            tip,
+                        ])
+                    )
+                        .split('\0')
+                        .filter(Boolean),
                 )
                 note(
                     env,
@@ -231,16 +243,8 @@ export async function approve(
                 if (!again.ok)
                     return stop({
                         kind: 'stop',
-                        ending:
-                            (
-                                again.proofs.some(
-                                    ({ name, ok }) =>
-                                        name === 'gate:older' && !ok,
-                                )
-                            ) ?
-                                ENDINGS.older
-                            :   ENDINGS.othersBroke,
-                        reason: `the branch moved after it was proven (${proven.headSha.slice(0, 8)} to ${tip.slice(0, 8)}) and the checks fail on the new commit: ${again.reason}`,
+                        ending: addedEnding(again.proofs),
+                        reason: `the branch moved after it was proven (${proven.headSha.slice(0, 8)} to ${tip.slice(0, 8)}) and it does not pass again: ${again.reason}`,
                     })
                 keepPictures(env, {
                     id: finding.id,

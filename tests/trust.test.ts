@@ -14,7 +14,7 @@ import { eventLabel, intentExit, intentText } from '../src/cli/words.ts'
 import { ciMissing, ciNotRunning } from '../src/detectors/ci/missing.ts'
 import { DEFAULT_AUTO_MERGE } from '../src/core/policy-defaults.ts'
 import { realCtx } from '../src/core/ctx.ts'
-import { ENDINGS } from '../src/fix/endings.ts'
+import { ENDINGS, addedEnding } from '../src/fix/endings.ts'
 import { attemptFix, processIntent, processQueue } from '../src/fix/index.ts'
 import { matchesAutoMerge } from '../src/fix/eligibility.ts'
 import { skippedOncePerReason } from '../src/fix/phase.ts'
@@ -286,19 +286,49 @@ test('approve reruns every gate when the branch has moved, asks again, then merg
     expect(eventActions(w.db, id)).toContain('approve_reproved')
 })
 
+test('a line someone adds in the README of a waiting update is proven with it, then asked again', async () => {
+    const w = await setup({ config: `${VERIFY}[policy]\nmode = "propose"\n` })
+    const id = w.findingId()
+    await attemptFix(w.env, id)
+    const branch = getFinding(w.db, id)?.branch as string
+    addedByAnother(w, branch, 'docs: say hello', { 'README.md': 'hello\n' })
+    setIntent(w.db, id, 'approve', { actor: 'user', now: w.ctx.now() })
+    expect(await processIntent(w.env, id)).toMatchObject({
+        status: 'skipped',
+        ending: ENDINGS.othersAdded,
+    })
+    expect(getFinding(w.db, id)?.state).toBe('proposed')
+    expect((await processIntent(w.env, id)).status).toBe('done')
+    expect(w.online('README.md')).toBe('hello')
+    expect(w.online('VERSION')).toBe('1.0.1')
+})
+
+const told = (...red: string[]) =>
+    addedEnding(
+        red.map((name) => ({ name, ok: false, detail: '', durationMs: 0 })),
+    )
+
+test('what someone added is told as what it is, not as checks that fail', () => {
+    expect(told('gate:no-secret')).toBe(ENDINGS.othersSecret)
+    expect(told('gate:size')).toBe(ENDINGS.othersMore)
+    expect(told('gate:proof')).toBe(ENDINGS.othersBroke)
+    expect(told()).toBe(ENDINGS.othersUnchecked)
+})
+
 test('approve refuses a moved branch that touches a file the fix may not', async () => {
     const w = await setup({ config: `${VERIFY}[policy]\nmode = "propose"\n` })
     const id = w.findingId()
     await attemptFix(w.env, id)
     const branch = getFinding(w.db, id)?.branch as string
     addedByAnother(w, branch, 'chore: a harmless follow-up', {
-        'notes.txt': 'hello\n',
+        '.maintain.toml': `${VERIFY}# hello\n`,
     })
     setIntent(w.db, id, 'approve', { actor: 'user', now: w.ctx.now() })
     const approved = await processIntent(w.env, id)
     expect(approved.status).toBe('skipped')
     expect(approved.reason).toContain('after it was proven')
-    expect(approved.reason).toContain('notes.txt')
+    expect(approved.reason).toContain('.maintain.toml')
+    expect(approved.ending).toBe(ENDINGS.othersMore)
     expect(w.online('VERSION')).toBe('1.0.0')
     expect(eventActions(w.db, id)).toContain('approve_blocked')
 })
@@ -308,11 +338,11 @@ test('approve refuses a moved branch whose new commit breaks the app', async () 
     const id = w.findingId()
     await attemptFix(w.env, id)
     const branch = getFinding(w.db, id)?.branch as string
-    addedByAnother(w, branch, 'chore: break it', { 'tests/passing.txt': '' })
+    addedByAnother(w, branch, 'chore: break it', { 'tests/passing.txt': '1\n' })
     setIntent(w.db, id, 'approve', { actor: 'user', now: w.ctx.now() })
     const approved = await processIntent(w.env, id)
     expect(approved.status).toBe('skipped')
-    expect(approved.reason).toContain('moved')
+    expect(approved.reason).toContain('after it was proven')
     expect(w.online('VERSION')).toBe('1.0.0')
     expect(getFinding(w.db, id)?.state).toBe('needs_you')
     const api = { ...w.env, version: '1' } as unknown as Parameters<

@@ -13,6 +13,16 @@ const say = (failure: string, failureNext?: string): Ending => ({
 })
 
 const AGAIN = 'Ask it to try again, or say no to it.'
+const APART =
+    'Ask it to try again, which is done apart and leaves their work where it is, or say no to it.'
+
+export const heldFor = (why: string) => ({
+    failure: `It did not go online by itself: ${why}.`,
+    failureNext: 'Put it online when you are ready, or say no to it.',
+})
+
+export const refusedBefore = (rule: string): string =>
+    `an earlier try went against your rule "${rule}", so it waits for your yes`
 
 export const ENDINGS = {
     checks: say('The checks failed after the change, so nothing was changed.'),
@@ -115,7 +125,19 @@ export const ENDINGS = {
     ),
     othersBroke: say(
         'Someone else changed what was prepared and its checks now fail, so it did not go online.',
-        'Ask it to try again, which is done apart and leaves their work where it is, or say no to it.',
+        APART,
+    ),
+    othersMore: say(
+        'Someone else added more to what was prepared than may go online with it, so it did not go online.',
+        APART,
+    ),
+    othersSecret: say(
+        'Someone else added what looks like a password to what was prepared, so it did not go online.',
+        APART,
+    ),
+    othersUnchecked: say(
+        'Someone else added to what was prepared, and it could not be checked again with their work, so it did not go online.',
+        APART,
     ),
     needsApproval: say(
         'The place your app is kept wants someone to approve it first, so it did not go online.',
@@ -200,6 +222,25 @@ export const brokenEnding = ({
         `The change went against your rule "${rule}", so nothing was changed.${how ? ` ${how}` : ''}`,
         'Change the rule, or say no to it.',
     )
+
+const ADDED_ENDINGS: Record<string, EndingName> = {
+    'gate:paths': 'othersMore',
+    'gate:size': 'othersMore',
+    'gate:tests-kept': 'othersMore',
+    'gate:no-secret': 'othersSecret',
+    'gate:older': 'older',
+}
+
+// Why what someone added to a prepared change keeps it from going online.
+export function addedEnding(proofs: readonly Proof[]): Ending {
+    const red = proofs.filter(
+        ({ name, ok, level }) =>
+            name.startsWith('gate:') && !ok && level !== 'not-run',
+    )
+    if (red.length === 0) return ENDINGS.othersUnchecked
+    const name = red.map((proof) => ADDED_ENDINGS[proof.name]).find(Boolean)
+    return ENDINGS[name ?? 'othersBroke']
+}
 
 export function endingOf(red: readonly Proof[]): Ending {
     const name = red.map((proof) => GATE_ENDINGS[proof.name]).find(Boolean)
