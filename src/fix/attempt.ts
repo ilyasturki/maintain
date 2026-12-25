@@ -1611,6 +1611,11 @@ async function runLocked(
             ],
         }).reasons
         const reasons = isCovered ? [] : unsaid
+        if (past && reasons.length === 0) {
+            yes = null
+            dropYes(db, finding.id)
+            checkPause()
+        }
         const mergeNote =
             isCovered ?
                 'Made again under the yes of the owner: it goes online when the checks of this pull request are green.'

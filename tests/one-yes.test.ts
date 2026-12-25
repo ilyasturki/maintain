@@ -7,7 +7,13 @@ import { changeOf } from '../src/api/change.ts'
 import { homeOf } from '../src/api/home.ts'
 import { realCtx } from '../src/core/ctx.ts'
 import { setIntent } from '../src/core/finding.ts'
-import { addApp, setMode, setPaused, setRules } from '../src/core/registry.ts'
+import {
+    addApp,
+    setFreedom,
+    setMode,
+    setPaused,
+    setRules,
+} from '../src/core/registry.ts'
 import { scan } from '../src/core/scan.ts'
 import type { Intent } from '../src/core/types.ts'
 import { startRunner } from '../src/daemon/runner.ts'
@@ -464,6 +470,28 @@ test('a paused app still finishes what was said yes to', async () => {
     yesToAll(app)
     await pass(app)
     expect(app.online()).toEqual(TWO[1])
+})
+
+test('a paused app puts nothing online that was not shown, even free to do everything', async () => {
+    const app = await ready('npm', ...TWO, {
+        config: '[verify]\ncommand = "sh test.sh"\n',
+        mode: 'propose',
+    })
+    const { w, registry } = app
+    const { alpha, beta } = app.ids as { alpha: string; beta: string }
+    press(w, alpha, 'approve')
+    await pass(app)
+    registry.brings = { beta: { extra: '3.0.0' } }
+    setPaused(w.db, w.ctx, setFreedom(w.db, w.ctx, w.app, 'everything'), true)
+    press(w, beta, 'approve')
+    await pass(app)
+    await pass(app)
+    expect(registry.ran).toHaveLength(1)
+    expect(app.online()).toEqual({ alpha: '1.2.0', beta: '1.0.0' })
+    expect((await page(w, beta)).state).toBe('planned')
+    setPaused(w.db, w.ctx, w.app, false)
+    await pass(app)
+    expect(app.online()).toMatchObject({ beta: '2.0.0', extra: '3.0.0' })
 })
 
 const start = ({ w }: App): (() => Promise<void>) => {
