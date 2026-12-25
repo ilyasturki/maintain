@@ -130,6 +130,12 @@ const LIES = `<script>window.getComputedStyle = () => ({ color: 'black', opacity
 const oven = (ink: string): string =>
     `customElements.define('old-oven', class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = ${JSON.stringify(`<style>:host { color: ${ink} }</style>${SECTIONS}`)} } })\n`
 
+const inlineOven = (ink: string) =>
+    page(`${HEADER}<old-oven></old-oven><script>${oven(ink)}</script>`)
+const DRAWER = `customElements.define('slow-drawer', class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = ${JSON.stringify(`<div style="opacity: 0">${SECTIONS}${SECTIONS}</div><div style="visibility: hidden">${SECTIONS}</div><div aria-hidden="true"><p>${SECTIONS}</p></div>`)} } })`
+
+const DRAWN = `${HEADER}${SECTIONS}<slow-drawer></slow-drawer>${script('drawer')}`
+
 const STRICT = html(
     HEADER + SECTIONS.replaceAll('<p>', '<p style="margin: 0">'),
 ).replace(
@@ -164,6 +170,24 @@ export const PAGE_CASES: PageCase[] = [
         },
         edits: { 'js/oven.js': oven('#fbf3e4') },
         seen: 'could not be seen',
+    },
+    {
+        name: 'inline-web-components-gone-pale',
+        ask: 'Use softer colours',
+        app: { ...APP, ...inlineOven('#3b2417') },
+        edits: inlineOven('#fbf3e4'),
+        seen: 'could not be seen',
+    },
+    {
+        name: 'closed-drawer-in-a-web-component',
+        ask: 'Say when the shop is closed',
+        app: {
+            ...APP,
+            ...page(DRAWN),
+            'js/drawer.js': DRAWER,
+        },
+        edits: page(closed(DRAWN)),
+        seen: null,
     },
     {
         name: 'dark-mode-on-a-strict-page',

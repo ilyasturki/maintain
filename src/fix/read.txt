@@ -19,22 +19,26 @@ function collect() {
         const letters = node.data.match(/[\p{L}\p{N}]/gu)?.length
         if (letters && node.parentElement && !node.parentElement.closest(skipped))
             found.push({ node, letters })
-        read += letters ?? 0
+        if (letters && !node.parentElement?.matches('script, style, noscript')) read += letters
     }
-    const inside = (root) =>
-        [...root.querySelectorAll('*')].reduce(
-            (sum, part) =>
-                sum
-                + (part.shadowRoot ? inside(part.shadowRoot) : 0)
-                + (root === document || part.matches(skipped) || !part.checkVisibility() ?
-                    0
-                :   [...part.childNodes].reduce(
-                        (own, { nodeType, data }) =>
-                            own + (nodeType === 3 ? (data.match(/[\p{L}\p{N}]/gu)?.length ?? 0) : 0),
-                        0,
-                    )),
-            0,
-        )
+    const shown = (part) => {
+        while (part && getComputedStyle(part).display === 'contents')
+            part = part.parentElement ?? part.getRootNode().host
+        return !part || part.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+    }
+    const inside = (root) => {
+        let sum = 0
+        for (const part of root.querySelectorAll('*'))
+            if (part.shadowRoot) sum += inside(part.shadowRoot)
+        if (root === document || !shown(root.host)) return sum
+        const words = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+        while (words.nextNode()) {
+            const { data, parentElement } = words.currentNode
+            if (parentElement && (parentElement.closest(skipped) || !shown(parentElement))) continue
+            sum += data.match(/[\p{L}\p{N}]/gu)?.length ?? 0
+        }
+        return sum
+    }
     if (inside(document) > read) throw new Error('most of its text is in web components')
     window.texts = found
     window.fixed = [...document.querySelectorAll('body *')].filter(
