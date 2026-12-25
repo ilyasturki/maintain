@@ -113,17 +113,12 @@ test('an update made again takes no package back to what it was planned at', asy
     await yes(major)
     expect(w.online(LIST)).toBe('dayjs==1.11.0\nnanoid==6.0.2')
     await yes(small)
+    expect(w.online(LIST)).toBe('dayjs==1.11.23\nnanoid==6.0.2')
     expect(getFinding(w.db, small)).toMatchObject({
-        state: 'open',
-        intent: 'fix',
-    })
-    await processIntent(w.env, small)
-    expect(getFinding(w.db, small)).toMatchObject({
-        state: 'proposed',
+        state: 'merged',
+        intent: null,
         title: 'Update dayjs',
     })
-    await yes(small)
-    expect(w.online(LIST)).toBe('dayjs==1.11.23\nnanoid==6.0.2')
 })
 
 test('an update with nothing left to do leaves the list', async () => {
