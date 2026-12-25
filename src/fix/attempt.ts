@@ -193,7 +193,7 @@ import {
     refusedBy,
 } from './judge.ts'
 import { without } from './narrow.ts'
-import { beyondYes, planWithin, rememberShown } from './standing.ts'
+import { beyondYes, planWithin, rememberShown, unshown } from './standing.ts'
 import {
     type Broken,
     RULE_GATE,
@@ -1066,8 +1066,12 @@ async function runLocked(
             keeps = heldOf(db, app, finding)
             const listed = itemsOf(finding).map(({ name }) => name)
             const kept = [...new Set(keeps.map(({ name }) => name))]
-            const narrow = (recipe: Recipe): Recipe | null =>
-                kept.length > 0 ? without(recipe, listed, kept) : recipe
+            const narrow = (
+                recipe: Recipe,
+                among = listed,
+                held = kept,
+            ): Recipe | null =>
+                held.length > 0 ? without(recipe, among, held) : recipe
             for (const rule of new Set(keeps.map((held) => held.rule)))
                 add({
                     name: KEPT,
@@ -1256,7 +1260,14 @@ async function runLocked(
                 const left = await remaining()
                 if (left) {
                     const names = vulnerableNames(left)
-                    const newer = left.recipe && narrow(left.recipe)
+                    const open = itemsOf(left).map(({ name }) => name)
+                    // A package that became vulnerable since is not part of the yes.
+                    const newer =
+                        left.recipe
+                        && narrow(left.recipe, open, [
+                            ...kept,
+                            ...(yes ? unshown(yes, open) : []),
+                        ])
                     if (newer) {
                         add({
                             name: 'retarget',

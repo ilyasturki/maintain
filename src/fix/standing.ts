@@ -82,6 +82,11 @@ function partsOf(shown: Shown, kind: string): Agreed[] {
     })
 }
 
+export const unshown = (yes: Shown, names: readonly string[]): string[] => {
+    const shown = new Set(yes.moved.map(({ name }) => plain(name)))
+    return names.filter((name) => !shown.has(plain(name)))
+}
+
 type Place = 'behind' | 'online' | 'gone'
 
 async function placeOf(

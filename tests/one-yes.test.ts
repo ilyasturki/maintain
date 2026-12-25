@@ -393,6 +393,77 @@ test('an update of several packages is not said to be online when one stayed beh
     })
 })
 
+test('a package that became vulnerable since the yes is left for a later change, and nothing is asked', async () => {
+    const fixed: Record<string, string> = { alpha: '1.2.0' }
+    const vulnerable: Detector = {
+        id: 'security/vuln',
+        watcher: 'security',
+        title: 'Locked packages have no known problems',
+        applies: () => true,
+        async run(app) {
+            const now = KINDS.npm.read({
+                'package.json': readFileSync(
+                    join(app.path, 'package.json'),
+                    'utf8',
+                ),
+            })
+            const packages = Object.entries(fixed)
+                .filter(([name, to]) => now[name] !== to)
+                .map(([name, fixedIn]) => ({
+                    name,
+                    installed: now[name] as string,
+                    fixedIn,
+                }))
+            if (packages.length === 0) return []
+            return [
+                {
+                    kind: 'vuln',
+                    subject: 'package-lock.json',
+                    severity: 'high',
+                    title: 'Vulnerable packages',
+                    detail: 'Some packages have known problems.',
+                    evidence: {
+                        members: packages.map(
+                            ({ name, installed }) => `${name} ${installed}`,
+                        ),
+                        packages,
+                    },
+                    fix: 'deterministic',
+                    recipe: {
+                        commands: [
+                            [
+                                'npm',
+                                'install',
+                                ...packages.map(
+                                    ({ name, fixedIn }) => `${name}@${fixedIn}`,
+                                ),
+                            ],
+                        ],
+                        network: true,
+                        allowedPaths: ['package.json', 'package-lock.json'],
+                    },
+                },
+            ]
+        },
+    }
+    const app = await ready('npm', ...THREE, { detectors: [vulnerable] })
+    const id = app.ids['package-lock.json'] as string
+    fixed.gamma = '1.1.0'
+    elsewhere(
+        app,
+        filesOf(KINDS.npm, { alpha: '1.0.0', beta: '2.0.0', gamma: '1.0.0' }),
+    )
+    press(app.w, id, 'approve')
+    await pass(app)
+    expect(app.registry.ran).toEqual(['npm install alpha@1.2.0'])
+    expect(app.online()).toEqual({
+        alpha: '1.2.0',
+        beta: '2.0.0',
+        gamma: '1.0.0',
+    })
+    expect(await page(app.w, id)).toMatchObject({ state: 'online' })
+})
+
 const asked = (news: string): string =>
     NOT_AS_SHOWN.replace(' Look at it again.', ` ${news} Look at it again.`)
 
