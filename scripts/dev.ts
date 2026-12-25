@@ -30,6 +30,7 @@ child = spawn(
         resolve(root, 'src/cli.ts'),
         'start',
         '--dry-run',
+        '--no-open',
         '--port',
         '0',
         ...process.argv.slice(2),

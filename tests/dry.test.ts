@@ -468,6 +468,8 @@ test('beside a live one, a dry run says that nothing is worked on', async () => 
     expect(await next(dryCtx(w.ctx))).toBe(
         'In line. Nothing is worked on in a dry run.',
     )
+})
+
 test('a dry run reads a signed commit without the program its repo names for signatures', async () => {
     const { w } = await ready(false)
     const { repo } = w
@@ -696,22 +698,41 @@ test('the command for working on it opens invented apps, dry, and leaves nothing
     cleanups.push(world.cleanup)
     const temp = join(world.path, 'temp')
     mkdirSync(temp)
-    const child = spawn(
-        process.execPath,
-        [resolve(import.meta.dirname, '../scripts/dev.ts')],
+    const [bin, opened] = [join(world.path, 'bin'), join(world.path, 'opened')]
+    mkdirSync(bin)
+    for (const name of ['xdg-open', 'open'])
+        writeFileSync(join(bin, name), `#!/bin/sh\ntouch ${opened}\n`, {
+            mode: 0o755,
+        })
+    let printed = ''
+    // Only in a terminal would it open a browser.
+    const child = Bun.spawn(
+        [process.execPath, resolve(import.meta.dirname, '../scripts/dev.ts')],
         {
-            env: { ...process.env, ...world.env, TMPDIR: temp },
-            stdio: ['ignore', 'pipe', 'inherit'],
+            env: {
+                ...process.env,
+                ...world.env,
+                TMPDIR: temp,
+                DISPLAY: ':9',
+                SSH_CONNECTION: '',
+                JOURNAL_STREAM: '',
+                PATH: `${bin}:${process.env.PATH}`,
+            },
+            terminal: {
+                data: (_, chunk) =>
+                    void (printed += new TextDecoder().decode(chunk)),
+            },
         },
     )
-    const ended = new Promise((done) => child.on('exit', done))
-    cleanups.push(() => child.kill('SIGKILL'))
-    let printed = ''
-    child.stdout.on('data', (chunk: Buffer) => (printed += chunk.toString()))
-    await until('it opened', () => /Open \S+\n/.test(printed))
+    cleanups.push(() => {
+        child.kill('SIGTERM')
+        return child.exited
+    })
+    await until('it opened', () => /Open \S+\r?\n/.test(printed))
     const link = /Open (\S+)/.exec(printed)?.[1] as string
     const signedIn = await fetch(link, { redirect: 'manual' })
     const cookie = signedIn.headers.get('set-cookie')?.split(';')[0] as string
+    expect(existsSync(opened)).toBe(false)
     expect(printed).toContain('running dry')
     expect(printed).not.toContain('--live')
     const home = await fetch(new URL('/api/home', link), {
@@ -724,7 +745,7 @@ test('the command for working on it opens invented apps, dry, and leaves nothing
 
     child.kill('SIGINT')
     child.kill('SIGINT')
-    expect(await ended).toBe(0)
+    expect(await child.exited).toBe(0)
     expect(readdirSync(temp).filter((n) => n.startsWith('maintain'))).toEqual(
         [],
     )
