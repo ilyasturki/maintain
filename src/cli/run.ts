@@ -97,7 +97,7 @@ import { evidenceRows } from '../core/evidence.ts'
 import { causesOf } from '../core/rank.ts'
 import { countsLine, rankedFindings, todayLines, todayText } from './today.ts'
 import { runInit } from './init.ts'
-import { PORT, removeUnit, writeUnit } from './unit.ts'
+import { HOST, INTERVAL_S, PORT, removeUnit, writeUnit } from './unit.ts'
 import { actorLabel, eventLabel, intentExit, intentText } from './words.ts'
 import { describeTick, runTick } from '../daemon/tick.ts'
 import { type TickEnv, fixEnvOf } from '../daemon/types.ts'
@@ -1824,14 +1824,16 @@ export async function runCli(argv: string[], given: CliIo): Promise<number> {
                     const port = Number(flag(parsed, 'port') ?? PORT)
                     if (!Number.isInteger(port) || port < 0 || port > 65535)
                         throw new UsageError('--port must be 0 to 65535')
-                    const interval = Number(flag(parsed, 'interval') ?? 60)
+                    const interval = Number(
+                        flag(parsed, 'interval') ?? INTERVAL_S,
+                    )
                     if (!Number.isFinite(interval) || interval <= 0)
                         throw new UsageError(
                             '--interval must be seconds, above 0',
                         )
                     return await startProgram(io, env, {
                         port,
-                        host: flag(parsed, 'host') ?? '127.0.0.1',
+                        host: flag(parsed, 'host') ?? HOST,
                         intervalMs: interval * 1000,
                         open: !parsed.flags.has('no-open'),
                         pageOnly: parsed.flags.has('page-only'),

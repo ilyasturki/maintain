@@ -23,7 +23,7 @@ import { type Level, type Runner, startRunner } from '../daemon/runner.ts'
 import { DETECTORS } from '../detectors/index.ts'
 import { alwaysDry, fromSource, isService } from './mode.ts'
 import type { CliIo } from './run.ts'
-import { startCommand } from './unit.ts'
+import { liveCommand, startCommand } from './unit.ts'
 
 export type StartOptions = {
     port: number
@@ -61,11 +61,10 @@ function openBrowser(io: CliIo, address: string): void {
 
 async function forReal(
     io: CliIo,
-    port: number,
+    options: StartOptions,
     configDir: string,
 ): Promise<string> {
-    if (!isService(io) && !io.env.MAINTAIN_DATA)
-        return startCommand(io, port, '--live')
+    if (!isService(io) && !io.env.MAINTAIN_DATA) return liveCommand(io, options)
     return (await alwaysDry(io, configDir)) ?
             `take dryRun = true out of ${join(configDir, 'config.toml')} and restart it`
         :   'take --dry-run out of its command and restart it'
@@ -74,12 +73,12 @@ async function forReal(
 // Beside invented apps, starting for real would open the real data instead.
 async function realLine(
     io: CliIo,
-    port: number,
+    options: StartOptions,
     configDir: string,
 ): Promise<string> {
     return io.env.MAINTAIN_SAMPLE ?
             ''
-        :   `To start it for real: ${await forReal(io, port, configDir)}\n`
+        :   `To start it for real: ${await forReal(io, options, configDir)}\n`
 }
 
 async function announce(
@@ -90,7 +89,7 @@ async function announce(
 ): Promise<void> {
     io.out(
         io.ctx.dry ?
-            `${BRAND} is running dry: nothing will change, whatever you press. Open ${address}\n${await realLine(io, options.port, configDir)}`
+            `${BRAND} is running dry: nothing will change, whatever you press. Open ${address}\n${await realLine(io, options, configDir)}`
         :   `${BRAND} is running. Open ${address}\n`,
     )
     if (options.open && hasBrowser(io)) openBrowser(io, address)

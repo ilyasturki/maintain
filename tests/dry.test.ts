@@ -286,6 +286,30 @@ test('started from its source, nothing pressed on any address changes anything',
     expect(world.started().length).toBeGreaterThan(0)
 })
 
+test('the line to start it for real does no more than the dry run showed', async () => {
+    const world = await ready(false)
+    const { said: printed } = await start(
+        world.env,
+        'start',
+        '--no-open',
+        '--page-only',
+        '--host',
+        'localhost',
+        '--interval',
+        '5',
+        '--port',
+        '0',
+    )
+    await until('it is all said', () => /for real: .*\n/.test(printed()))
+    const line = /for real: (.*)\n/.exec(printed())?.[1]
+    const { MAINTAIN_HOME, XDG_CONFIG_HOME } = world.env
+    expect(line).toContain(`MAINTAIN_HOME=${MAINTAIN_HOME} `)
+    expect(line).toContain(`XDG_CONFIG_HOME=${XDG_CONFIG_HOME} `)
+    expect(line).toEndWith(
+        'start --live --host localhost --interval 5 --page-only',
+    )
+})
+
 test('the same change goes online once started with --live', async () => {
     const { w, env, change } = await ready()
     const { url } = await start(

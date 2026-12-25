@@ -5,12 +5,15 @@ import { BRAND } from '../core/brand.ts'
 import { UNIT_NAME, installUnit } from '../daemon/systemd.ts'
 import { fromSource, isService } from './mode.ts'
 import type { CliIo } from './run.ts'
+import type { StartOptions } from './start.ts'
 
 export function defaultUnitDir(io: CliIo): string {
     return `${io.env.XDG_CONFIG_HOME || `${io.env.HOME ?? ''}/.config`}/systemd/user`
 }
 
 export const PORT = 4680
+export const HOST = '127.0.0.1'
+export const INTERVAL_S = 60
 
 const TOOLS = [
     'git',
@@ -72,6 +75,38 @@ export const stableExec = (io: CliIo, exec: string): string =>
 
 const quoted = (word: string): string =>
     /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`
+
+// The folders this one works in, when they are not the usual ones.
+function ownFolders(env: CliIo['env']): string[] {
+    const usual: Record<string, string> = {
+        XDG_STATE_HOME: `${env.HOME ?? ''}/.local/state`,
+        XDG_CONFIG_HOME: `${env.HOME ?? ''}/.config`,
+    }
+    return ['MAINTAIN_HOME', 'XDG_STATE_HOME', 'XDG_CONFIG_HOME'].flatMap(
+        (key) => {
+            const value = env[key]
+            return value && value !== usual[key] ?
+                    [`${key}=${quoted(value)}`]
+                :   []
+        },
+    )
+}
+
+// What a dry run was given, so that starting for real does no more than it showed.
+export function liveCommand(
+    io: CliIo,
+    { port, host, intervalMs, pageOnly }: StartOptions,
+): string {
+    return [
+        ...ownFolders(io.env),
+        startCommand(io, port, '--live'),
+        ...(host === HOST ? [] : ['--host', quoted(host)]),
+        ...(intervalMs === INTERVAL_S * 1000 ?
+            []
+        :   ['--interval', String(intervalMs / 1000)]),
+        ...(pageOnly ? ['--page-only'] : []),
+    ].join(' ')
+}
 
 export function startCommand(
     io: CliIo,
