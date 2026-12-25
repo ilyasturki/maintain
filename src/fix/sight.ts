@@ -48,8 +48,8 @@ function lostWords(before: Sight, after: Sight): boolean {
 const ENOUGH = 20
 
 // A build names the same file anew each time.
-const unhashed = (path: string): string =>
-    path.replace(/[-.](?=[\w-]*[\dA-Z])[\w-]{8,}(?=\.\w+$)/, '')
+const HASH = /[-.](?=[\w-]*[\dA-Z])[\w-]{8,}(?=\.\w+(?!\S*\/))/g
+const unhashed = (text: string): string => text.replace(HASH, '')
 
 function lostFile(was: Sighted | null, now: Sighted): string | null {
     const known = new Set(was?.shown?.missing.map(unhashed))
@@ -186,6 +186,9 @@ export function newDoubt(
     const before = lookIn(agreed)
     const wasSeen = before !== undefined && before.level !== 'not-run'
     if (wasSeen && !lookIn(again)) return UNSEEN
-    if (before && !before.ok) return null
-    return doubtIn(again, wasSeen)
+    const doubt = doubtIn(again, wasSeen)
+    const accepted = before && !before.ok && doubt !== null
+    return accepted && unhashed(doubt) === unhashed(before.detail) ?
+            null
+        :   doubt
 }

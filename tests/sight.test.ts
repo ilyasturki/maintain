@@ -193,6 +193,18 @@ test('a page that was seen and is not opened again is a doubt', () => {
     expect(newDoubt([], [])).toBeNull()
 })
 
+test('a yes despite one doubt does not cover another', () => {
+    const told = (now: Sighted) => [
+        { name: 'start:look', ok: false, detail: seen(now)!, durationMs: 0 },
+    ]
+    const pale = told(asking('/js/reveal-BX3fa91c.js'))
+    expect(newDoubt(pale, told(page('')))).toContain('blank')
+    expect(newDoubt(pale, look(true, 'not-run'))).toBe('x')
+    expect(newDoubt(pale, look(true))).toBeNull()
+    expect(newDoubt(pale, told(asking('/js/reveal-Dk20zzQ1.js')))).toBeNull()
+    expect(newDoubt(pale, told(asking('/js/menu.js')))).toContain('menu.js')
+})
+
 const html = (body: string): string =>
     `<!doctype html><html><head><title>TEST shop</title></head><body>${body}</body></html>\n`
 const SHOP = `<h1>The bakery</h1><p>Fresh bread every morning, baked in the old oven.</p><p>Open from seven to noon.</p>`
