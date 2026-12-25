@@ -108,7 +108,8 @@ token in config.toml, or one made on first start in the tool's data folder.
                 sent or changed, whatever is pressed
   --live        do the work for real. Needed when it is started from its source
                 code, or with dryRun = true under [daemon] in config.toml: both
-                make every start a dry run`,
+                make every start a dry run. A service that systemd starts from
+                the source code works for real without it`,
     serve: `maintain serve
 
 The same as \`maintain start\`, kept for old scripts. Same options.`,

@@ -209,7 +209,8 @@ Options:
   --help       show this help
   --version    show the version
   --live       do it for real when ${BRAND} is started from its source code, where
-               every command that changes something is a dry run
+               every command that changes something is a dry run (a service
+               that systemd starts is not)
   --dry-run    change nothing: start shows the pages on a copy of what it knows
 
 Exit codes: 0 fine, 1 error, 2 usage; 3 for a fix that was skipped or parked.
