@@ -471,6 +471,19 @@ test('the two options contradict each other, and a setting nobody can read start
     expect(both.code).toBe(2)
     expect(both.said).toContain('contradict')
 
+    for (const args of [
+        ['resume', '--live=false'],
+        ['resume', '--live', 'false'],
+        ['run', '--live='],
+        ['pause', '--dry-run=no'],
+        ['uninstall', '--data', '--yes=false', '--live'],
+    ]) {
+        const valued = run(args)
+        expect([args, valued.code]).toEqual([args, 2])
+        expect(valued.said).toContain('takes no value')
+    }
+    world.same()
+
     writeFileSync(
         join(world.w.home.path, 'config/maintain/config.toml'),
         '[daemon]\ndryRun = "yes"\n',

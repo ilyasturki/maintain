@@ -268,6 +268,8 @@ const BOOLEAN_FLAGS = new Set([
     'page-only',
 ])
 
+const SWITCH_VALUE = /^(true|false|yes|no|on|off)$/i
+
 export function evidenceLines(detector: string, evidence: Json): string[] {
     if (typeof evidence !== 'object' || evidence === null) return []
     if (Array.isArray(evidence)) return []
@@ -369,8 +371,14 @@ function parse(argv: string[]): Parsed {
                 string,
                 string | undefined,
             ]
-            if (BOOLEAN_FLAGS.has(name)) flags.set(name, true)
-            else if (VALUE_FLAGS.has(name)) {
+            if (BOOLEAN_FLAGS.has(name)) {
+                if (
+                    inline !== undefined
+                    || SWITCH_VALUE.test(argv[i + 1] ?? '')
+                )
+                    throw new UsageError(`--${name} takes no value`)
+                flags.set(name, true)
+            } else if (VALUE_FLAGS.has(name)) {
                 const value = inline ?? argv[++i]
                 if (value === undefined || value.startsWith('--'))
                     throw new UsageError(`--${name} needs a value`)
