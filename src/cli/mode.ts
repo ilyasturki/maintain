@@ -75,7 +75,7 @@ export async function modeOf(
     if (live) return 'live'
     const always = await alwaysDry(io, configDir)
     if (onlyReads(command, asked))
-        return always || fromSource(io) ? 'look' : 'live'
+        return dry || always || fromSource(io) ? 'look' : 'live'
     if (dry || always) return 'dry'
     return fromSource(io) && !isService(io) ? 'dry' : 'live'
 }

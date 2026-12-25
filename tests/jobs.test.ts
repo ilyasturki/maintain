@@ -941,6 +941,28 @@ const quick = (w: World): void =>
         `kind = "check"\napps = ["${w.app.id}"]\nevery = "1h"\nrun = ["true"]\n`,
     )
 
+test('the built program changes nothing either for the plan of a job', async () => {
+    const w = await setup()
+    quick(w)
+    const events = () =>
+        w.db.query<{ n: number }, []>('SELECT COUNT(*) AS n FROM events').get()
+    const [apps, before] = [listApps(w.db), events()]
+    let said = ''
+    const code = await runCli(['jobs', 'run', 'quick', '--dry-run'], {
+        env: { ...process.env, ...w.home.env, ...GIT_ENV },
+        ctx: realCtx({ quiet: true }),
+        out: (text) => (said += text),
+        err: (text) => (said += text),
+        color: false,
+        version: 'test',
+        sourceDir: '/$bunfs/root',
+    })
+    expect(said).toContain('true')
+    expect(code).toBe(0)
+    expect(listApps(w.db)).toEqual(apps)
+    expect(events()).toEqual(before)
+})
+
 test('with nothing online in reach, the plan of a job is read from the last copy', async () => {
     const w = await setup()
     quick(w)
