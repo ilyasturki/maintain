@@ -37,6 +37,25 @@ export const real = (path: string): string => {
 export const isCopy = (home: string, path: string): boolean =>
     dirname(path) === real(copiesDir(home))
 
+// Work on the app in `to` starts from the copy `from` holds of it, which stays as it is.
+export async function lendCopy(
+    db: Db,
+    ctx: Ctx,
+    from: string,
+    to: string,
+    app: App,
+): Promise<App> {
+    if (!isCopy(from, app.path)) return app
+    mkdirSync(copiesDir(to), { recursive: true })
+    const path = join(real(copiesDir(to)), basename(app.path))
+    const copied = await ctx.exec('cp', ['-a', '--', app.path, path], {
+        timeoutMs: CLONE_MS,
+    })
+    if (copied.code !== 0) return app
+    db.query('UPDATE apps SET path = ? WHERE id = ?').run(path, app.id)
+    return { ...app, path }
+}
+
 export type Address = { url: string; name: string; github: string | null }
 
 export function isBare(path: string): boolean {

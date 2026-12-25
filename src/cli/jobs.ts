@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { mkdirSync, writeFileSync } from '../core/disk.ts'
+import { lendCopy } from '../core/copies.ts'
 import type { Ctx } from '../core/ctx.ts'
 import type { Db } from '../core/db.ts'
 import { UsageError, UserError } from '../core/errors.ts'
@@ -55,6 +56,8 @@ export type JobsIo = {
     db: Db
     ctx: Ctx
     home: string
+    // Where the copies of the apps are, when `home` is thrown away after.
+    copiesFrom?: string
     configDir: string
     claudeBin?: string
     args: string[]
@@ -264,7 +267,11 @@ export async function jobsCommand(io: JobsIo): Promise<number> {
             throw new UserError(`the job ${entry.job.name} matches no app yet`)
         const results: { app: string; outcome: JobOutcome }[] = []
         for (const app of targets) {
-            const outcome = await runJob(env, entry, app, {
+            const given =
+                io.copiesFrom === undefined ?
+                    app
+                :   await lendCopy(io.db, io.ctx, io.copiesFrom, io.home, app)
+            const outcome = await runJob(env, entry, given, {
                 dryRun: io.dryRun,
                 manual: true,
             })

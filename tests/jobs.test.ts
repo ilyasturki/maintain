@@ -1,8 +1,14 @@
 import { INSIDE_PORT } from '../src/fix/outside.ts'
 import { afterEach, expect, test } from 'bun:test'
-import { refreshApp } from '../src/core/online.ts'
-import { readFileSync } from 'node:fs'
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { adopt, refreshApp } from '../src/core/online.ts'
+import {
+    existsSync,
+    mkdirSync,
+    readFileSync,
+    renameSync,
+    rmSync,
+    writeFileSync,
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 import { getFindingDetail, listFindings } from '../src/api/queries.ts'
 import { getFinding, setIntent, transition } from '../src/core/finding.ts'
@@ -21,7 +27,9 @@ import { getState, listRuns, trust } from '../src/jobs/store.ts'
 import { spentThisMonth } from '../src/review/store.ts'
 import { sandboxAvailable } from '../src/fix/sandbox.ts'
 import { type World, makeWorld, noLicense } from './fixkit.ts'
-import { cli } from './kit.ts'
+import { runCli } from '../src/cli/run.ts'
+import { listApps } from '../src/core/registry.ts'
+import { GIT_ENV, cli } from './kit.ts'
 
 let world: World | null = null
 afterEach(() => {
@@ -924,4 +932,23 @@ test('what your own jobs find is listed like any other finding', async () => {
     expect(mine).toHaveLength(2)
     for (const f of mine)
         expect(getFindingDetail(w.db, f.id)?.detail).toContain('From your job')
+})
+
+const quick = (w: World): void =>
+    writeJob(
+        w,
+        'quick',
+        `kind = "check"\napps = ["${w.app.id}"]\nevery = "1h"\nrun = ["true"]\n`,
+    )
+
+test('with nothing online in reach, the plan of a job is read from the last copy', async () => {
+    const w = await setup()
+    quick(w)
+    const adopted = await adopt(w.db, w.ctx, w.env.home, w.app)
+    expect(adopted?.path).not.toBe(w.app.path)
+    renameSync(w.repo.remotePath as string, `${w.repo.remotePath}.away`)
+    const dry = cli(w.home, ['jobs', 'run', 'quick', '--dry-run'])
+    expect(dry.stdout + dry.stderr).toContain('true')
+    expect(dry.code).toBe(0)
+    expect(listApps(w.db)[0]?.path).toBe(adopted?.path as string)
 })

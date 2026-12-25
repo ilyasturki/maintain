@@ -1161,7 +1161,9 @@ export async function runCli(argv: string[], given: CliIo): Promise<number> {
                         db,
                         ctx: io.ctx,
                         // A plan is read from a clean copy of the app, thrown away after.
-                        home: mode === 'look' && copy ? copy.dir : home,
+                        ...(mode === 'look' && copy ?
+                            { home: copy.dir, copiesFrom: home }
+                        :   { home }),
                         configDir: configDirectory,
                         claudeBin: io.env.MAINTAIN_CLAUDE_BIN,
                         args: parsed.args,
