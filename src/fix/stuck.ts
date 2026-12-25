@@ -116,8 +116,13 @@ export async function settleStuck(
     // A stop cuts the checks short: what they said then means nothing.
     if (env.signal?.aborted) return
     const { db } = env
-    const current = getFinding(db, finding.id)
-    if (current?.state !== 'proposed' || current.intent === 'reject') return
+    const isTakenBack = (): boolean => {
+        const current = getFinding(db, finding.id)
+        return (
+            current?.state !== 'proposed' || current.intent !== finding.intent
+        )
+    }
+    if (isTakenBack()) return
     const now = env.ctx.now()
     const stop = (ending: Ending, patch: { branch?: null; prUrl?: null }) => {
         transition(db, finding.id, 'needs_you', {
@@ -132,6 +137,7 @@ export async function settleStuck(
     else if (stuck.kind === 'stop') stop(stuck.ending, {})
     else if (stuck.kind === 'already') {
         await drop(env, finding, app, dir)
+        if (isTakenBack()) return
         transition(db, finding.id, 'resolved', {
             actor: 'runner',
             now,
@@ -146,6 +152,7 @@ export async function settleStuck(
     } else if (stuck.kind === 'kept') {
         const theirs = finding.fix === 'merge-pr'
         if (!theirs) await drop(env, finding, app, dir)
+        if (isTakenBack()) return
         transition(db, finding.id, 'open', {
             actor: 'runner',
             now,
@@ -156,6 +163,7 @@ export async function settleStuck(
         patchChange(db, finding.id, { failure: null, failureNext: null })
     } else {
         await drop(env, finding, app, dir)
+        if (isTakenBack()) return
         if (redosSinceTheOwner(env, finding.id) >= REDOS)
             stop(
                 stuck.cause === 'checks' ?

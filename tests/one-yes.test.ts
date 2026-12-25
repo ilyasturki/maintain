@@ -707,6 +707,40 @@ test.each([
     },
 )
 
+test.each([
+    ['refused', (w: World, id: string) => void press(w, id, 'reject')],
+    ['refused', (w: World, id: string) => void cli(w.home, ['dismiss', id])],
+    [
+        'ready',
+        (w: World, id: string) =>
+            void setIntent(w.db, id, null, { actor: 'user', now: w.clock.at }),
+    ],
+] as const)(
+    'taken back while the pull request that clashes is closed, it stays offline: %s',
+    async (state, takeBack) => {
+        const app = await ready('npm', ...TWO, { remote: true })
+        const { w, registry } = app
+        const { alpha, beta } = app.ids as { alpha: string; beta: string }
+        press(w, alpha, 'approve')
+        await pass(app)
+        const hub = w.gh.handler
+        w.gh.handler = (call) => {
+            if (call.args[0] === 'pr' && call.args[1] === 'close') {
+                w.gh.handler = hub
+                takeBack(w, beta)
+            }
+            return hub(call)
+        }
+        press(w, beta, 'approve')
+        await pass(app)
+        await pass(app)
+        expect(w.gh.handler).toBe(hub)
+        expect(registry.ran).toEqual([])
+        expect(app.online()).toEqual({ alpha: '1.2.0', beta: '1.0.0' })
+        expect(await page(w, beta)).toMatchObject({ state })
+    },
+)
+
 const start = ({ w }: App): (() => Promise<void>) => {
     const controller = new AbortController()
     const { sandbox, allowUnsandboxed, sleep, engine, ...env } = w.env
