@@ -503,6 +503,7 @@ function lostLine(env: QueryEnv, outlook: Outlook, app: App): string | null {
     const lost = outlook.reach(app.id)
     if (lost?.hold === 'gone') return lost.reason
     if (lost?.hold !== 'unreachable') return null
+    if (env.ctx.dry) return `${lost.reason} Nothing is sent in a dry run.`
     const again =
         outlook.running && lost.until ?
             whenIn(env).at(lost.until, env.ctx.now().getTime())

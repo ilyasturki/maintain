@@ -10,7 +10,7 @@ import type { ActionOutcome, DaemonState } from './types.ts'
 const PASS_SECONDS = 60
 
 export function daemonState(env: QueryEnv): DaemonState {
-    if (readLock(daemonLockPath(env.home)).state !== 'held')
+    if (env.ctx.dry || readLock(daemonLockPath(env.home)).state !== 'held')
         return { running: false, nextPassSeconds: null }
     const last = getMeta(env.db, 'last_tick')
     const due =

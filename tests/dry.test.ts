@@ -18,6 +18,7 @@ import { ROUTES } from '../src/api/product-routes.ts'
 import type { QueryEnv } from '../src/api/queries.ts'
 import { isPlain } from '../src/api/sentences.ts'
 import { COMMAND_HELP } from '../src/cli/help.ts'
+import { changeOf } from '../src/api/change.ts'
 import { agentRunsOf } from '../src/agent/record.ts'
 import { createRequest } from '../src/core/changes.ts'
 import { realCtx } from '../src/core/ctx.ts'
@@ -27,6 +28,7 @@ import { DryRefusal } from '../src/core/errors.ts'
 import { getFinding } from '../src/core/finding.ts'
 import { recordRunEvent } from '../src/core/live.ts'
 import { setFocus } from '../src/core/registry.ts'
+import { acquireLock, daemonLockPath } from '../src/daemon/lock.ts'
 import { attemptFix } from '../src/fix/index.ts'
 import { type World, makeWorld } from './fixkit.ts'
 import { GIT_ENV, makeHome } from './kit.ts'
@@ -433,6 +435,21 @@ test('beneath the page, whatever an action tries is stopped at the edge', async 
         copy.remove()
     }
     world.same()
+})
+
+test('beside a live one, a dry run says that nothing is worked on', async () => {
+    const { w } = await ready(false)
+    const lock = acquireLock(daemonLockPath(w.env.home), new Date())
+    cleanups.push(() => lock?.release())
+    const db = openDb(join(w.env.home, 'maintain.db'))
+    cleanups.push(() => db.close())
+    const id = createRequest(db, w.app.id, 'Add search', new Date())
+    const next = async (ctx: QueryEnv['ctx']) =>
+        (await changeOf({ ...w.env, db, version: '1', ctx }, id)).next
+    expect(await next(w.ctx)).not.toContain('dry run')
+    expect(await next(dryCtx(w.ctx))).toBe(
+        'In line. Nothing is worked on in a dry run.',
+    )
 })
 
 const COMMANDS: Record<string, (world: Ready) => string[][]> = {

@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { OWN_WAITING, projectOf } from '../src/api/home.ts'
 import { listFindings } from '../src/api/queries.ts'
 import type { Ctx } from '../src/core/ctx.ts'
+import { dryCtx } from '../src/core/dry.ts'
 import type { Detector } from '../src/core/detector.ts'
 import { listAttempts } from '../src/core/attempts.ts'
 import { changeState } from '../src/core/changes.ts'
@@ -192,6 +193,16 @@ test('out of reach: the last copy is looked at, nothing is sent, the line says w
     expect((await project(w)).notes).toEqual([])
     expect((await project(w)).trouble).toBe(
         'Your app online could not be reached. Nothing is sent; it tries again once maintain is running.',
+    )
+    expect(
+        (
+            await projectOf(
+                { ...w.env, ctx: dryCtx(w.ctx), version: '1' },
+                app(w).id,
+            )
+        ).trouble,
+    ).toBe(
+        'Your app online could not be reached. Nothing is sent in a dry run.',
     )
     const first = onlineState(w.db, app(w).id)?.retryAt as string
     expect(Date.parse(first) - w.clock.at.getTime()).toBe(10 * 60_000)
