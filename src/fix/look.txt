@@ -392,13 +392,17 @@ async function readBoth({ page, pass, bench, evaluate, snapDark }) {
         said
         || medias.some(({ text }) => text.includes('prefers-color-scheme'))
     if (!knows) return { light, dark: null }
-    await page('Emulation.setEmulatedMedia', {
-        features: [{ name: 'prefers-color-scheme', value: 'dark' }],
-    })
-    await pass(500)
-    await snapDark()
-    const { dark: _, ...dark } = await still()
-    return { light, dark }
+    try {
+        await page('Emulation.setEmulatedMedia', {
+            features: [{ name: 'prefers-color-scheme', value: 'dark' }],
+        })
+        await pass(500)
+        await snapDark()
+        const { dark: _, ...dark } = await still()
+        return { light, dark }
+    } catch {
+        return { light, dark: null, darkMissed: true }
+    }
 }
 
 async function shootWhole(url) {

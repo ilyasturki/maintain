@@ -353,11 +353,12 @@ export async function openingOf(
                 && wentFlat(before.picture, after.picture),
             ),
         )
+        const isUnmeasured = ({ shown }: Look): boolean =>
+            shown === null
+            || shown.read === null
+            || shown.read?.darkMissed === true
         const blind =
-            after.shown === null
-            || after.shown.read === null
-            || (before?.opens
-                && (before.shown === null || before.shown.read === null))
+            isUnmeasured(after) || (before?.opens && isUnmeasured(before))
         return (
             seen !== null ? { name: LOOK, ok: false, detail: seen }
             : blind ?

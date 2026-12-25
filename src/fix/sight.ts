@@ -11,7 +11,12 @@ export type Read = {
     readable?: Record<string, number>
     faint?: Record<string, number>
 }
-export type Reading = { light: Read; dark: Read | null }
+export type Reading = {
+    light: Read
+    // null when the page has no dark mode, or when it was missed.
+    dark: Read | null
+    darkMissed?: boolean
+}
 
 export type Sighted = {
     status: number | null
@@ -92,8 +97,12 @@ function unreadable(
         [now.dark, DARK_MODE],
     ] as const) {
         if (!side) continue
-        const old = mode ? (was?.dark ?? was?.light) : was?.light
-        if (!before) {
+        const old =
+            !mode ? was?.light
+            : was?.darkMissed ? null
+            : (was?.dark ?? was?.light)
+        const isAlone = !before || was === null || was?.darkMissed
+        if (!old && isAlone) {
             if (side.unread >= WORD && side.unread * 2 > side.letters)
                 return `Most of the ${text} cannot be read${mode}.`
         } else if (

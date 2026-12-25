@@ -116,6 +116,28 @@ test('only the text that can no longer be read is told, and with nothing before 
     expect(seen(read(60), page(MENU))).toBeNull()
 })
 
+const missed = (page: Sighted): Sighted => ({
+    ...page,
+    shown: page.shown && {
+        ...page.shown,
+        read: page.shown.read && { ...page.shown.read, darkMissed: true },
+    },
+})
+const unmeasured = page(MENU, {
+    shown: { text: MENU, parts: 0, errors: [], missing: [], read: null },
+})
+
+test('a reading that failed takes nothing from the one that did not', () => {
+    const some = 'Some of the text on its first page can no longer be read.'
+    const most = 'Most of the text on its first page cannot be read'
+    expect(seen(missed(read(34)), read(30, 0))).toBe(some)
+    expect(seen(read(34), missed(read(30)))).toBe(some)
+    expect(seen(read(0, 60), missed(read(0)))).toBe(`${most} in dark mode.`)
+    expect(seen(read(0, 40), missed(read(0)))).toBeNull()
+    expect(seen(read(60), unmeasured)).toBe(`${most}.`)
+    expect(seen(read(40), unmeasured)).toBeNull()
+})
+
 const asking = (...missing: string[]) =>
     page(MENU, { shown: { text: MENU, parts: 0, errors: [], missing } })
 
@@ -438,6 +460,30 @@ inBrowser(
         })
     },
     60_000,
+)
+
+inBrowser(
+    'text lost in the light is told even when the dark mode could not be read',
+    async () => {
+        // In the dark only, the name of the field sends the measure round in circles.
+        const form = (color: string) =>
+            html(
+                `<style>p{color:${color}}@media (prefers-color-scheme:dark){form{position:absolute}}</style>${SHOP}<form>Your name <input name="offsetParent"></form>`,
+            )
+        const w = await bakery({
+            ...NO_CHECKS,
+            'package.json':
+                '{"name":"shop","scripts":{"start":"bun server.js"}}',
+            'server.js': SERVER,
+            'page.html': form('#222'),
+        })
+        const same = await change(w, { 'page.html': form('#333') })
+        expect(same.told.seen).toContain('could not be seen')
+        const lost = await change(w, { 'page.html': form('#fff') })
+        expect(lost.told.seen).toContain('can no longer be read')
+        expect(lost.status).toBe('proposed')
+    },
+    120_000,
 )
 
 const winter = (w: World): void => {
