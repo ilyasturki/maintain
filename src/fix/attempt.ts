@@ -89,7 +89,8 @@ import {
     ALREADY_RED,
     BESIDE,
     BIG_JUMP,
-    NOT_AS_SHOWN,
+    isNotAsShown,
+    notAsShown,
     isBigJump,
     DOUBTED,
     refusedOnce,
@@ -1582,14 +1583,15 @@ async function runLocked(
         onlineRed = mergeBlocked !== null
         doubt = doubtIn(proofs, command.strength !== 'strong')
         const refused = refusedBy(db, app, finding.id)
-        const beyond =
+        const past =
             yes
             && (await beyondYes(env, dir, base, diff, finding, yes, {
                 proofs,
                 strength,
                 blocked: mergeBlocked !== null,
             }))
-        const isCovered = yes !== null && beyond === null
+        const beyond = past?.cause
+        const isCovered = yes !== null && !past
         const unsaid = decide({
             finding,
             policy,
@@ -1728,10 +1730,12 @@ async function runLocked(
                 && mergeBlocked !== CI_RED
                 && !isStillRed(proofs))
         if (unlikeShown && reasons.length > 0)
-            patchChange(db, finding.id, { why: NOT_AS_SHOWN })
+            patchChange(db, finding.id, {
+                why: notAsShown(past?.news ?? null),
+            })
         else if (beyond === 'rule' && reasons.length > 0)
             patchChange(db, finding.id, { why: REDO.rule })
-        else if (getChange(db, finding.id).why === NOT_AS_SHOWN)
+        else if (isNotAsShown(getChange(db, finding.id).why))
             patchChange(db, finding.id, { why: null })
         if (reasons.length > 0) {
             const proposed = await conclude('proposed', 'proposed', {

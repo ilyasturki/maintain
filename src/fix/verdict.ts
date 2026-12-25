@@ -31,8 +31,17 @@ export const BIG_JUMP =
 export const BESIDE =
     'Someone else added work to the earlier try, so it is left as it was and this one was made apart.'
 
-export const NOT_AS_SHOWN =
-    'Your app changed since your yes, and made again on top of that, this is not quite what you were shown. Look at it again.'
+const SINCE_YOUR_YES =
+    'Your app changed since your yes, and made again on top of that, this is not quite what you were shown.'
+const LOOK_AGAIN = 'Look at it again.'
+
+export const notAsShown = (news: string | null): string =>
+    [SINCE_YOUR_YES, news, LOOK_AGAIN].filter(Boolean).join(' ')
+
+export const NOT_AS_SHOWN = notAsShown(null)
+
+export const isNotAsShown = (why: string | null): boolean =>
+    why !== null && why.startsWith(SINCE_YOUR_YES)
 
 export const ALREADY_RED =
     'The checks that run online already fail on your app, so they cannot tell whether this change is fine.'

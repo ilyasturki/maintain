@@ -165,6 +165,46 @@ const NO_VERSIONS = new Set(['go.sum', 'pyproject.toml'])
 
 export type Beyond = 'other' | 'doubt' | 'rule' | 'checks'
 
+const NAMED = 3
+
+const listed = (items: string[]): string => {
+    const rest = items.length - NAMED
+    const all =
+        rest > 0 ? [...items.slice(0, NAMED), `${rest} more`] : [...items]
+    const last = all.pop() as string
+    return all.length > 0 ? `${all.join(', ')} and ${last}` : last
+}
+
+// package.json writes a range where the lock file writes the version.
+const bare = (version: string | null | undefined): string | null =>
+    version?.replace(/^[\^~=>v]+/, '') ?? null
+
+// The packages and versions that were not on the page the owner said yes to.
+function unseenWords(
+    shown: readonly MovedPackage[],
+    moved: readonly MovedPackage[],
+): string | null {
+    const changed = new Set<string>()
+    const added = new Set<string>()
+    const removed = new Set<string>()
+    for (const { name, to } of moved) {
+        const before = shown.filter((one) => plain(one.name) === plain(name))
+        const now = bare(to)
+        if (before.some((one) => bare(one.to) === now)) continue
+        const was = bare(before.find((one) => one.to !== null)?.to)
+        if (now === null) removed.add(name)
+        else if (was) changed.add(`${name} ${now} instead of ${was}`)
+        else added.add(`${name} ${now}`)
+    }
+    const brought = [...changed, ...added]
+    const words = [
+        brought.length > 0
+            && `It now ${changed.size > 0 ? '' : 'also '}brings ${listed(brought)}.`,
+        removed.size > 0 && `It now takes out ${listed([...removed])}.`,
+    ].filter(Boolean)
+    return words.join(' ') || null
+}
+
 // What the change made again holds that the yes did not cover, null when it covers it all.
 export async function beyondYes(
     env: FixEnv,
@@ -174,13 +214,13 @@ export async function beyondYes(
     finding: Finding,
     yes: Shown,
     made: { proofs: readonly Proof[]; strength: string; blocked: boolean },
-): Promise<Beyond | null> {
+): Promise<{ cause: Beyond; news: string | null } | null> {
     const agreed =
         listAttempts(env.db, finding.id).find(({ n }) => n === yes.attempt)
             ?.proofs ?? []
     const before = namesOut(agreed)
     if ([...namesOut(made.proofs)].some((name) => !before.has(name)))
-        return 'rule'
+        return { cause: 'rule', news: null }
     const moved = await movedByFile(env, dir, base, diff)
     const isShown = (one: MovedPackage): boolean =>
         yes.moved.some(
@@ -210,14 +250,15 @@ export async function beyondYes(
             ({ name }) => !before.has(name) && !came.has(plain(name)),
         )
     )
-        return 'other'
-    if (newDoubt(agreed, made.proofs) !== null) return 'doubt'
+        return { cause: 'other', news: unseenWords(yes.moved, moved) }
+    if (newDoubt(agreed, made.proofs) !== null)
+        return { cause: 'doubt', news: null }
     return (
             made.blocked
                 || (made.proofs.some(isAmber) && !agreed.some(isAmber))
                 || (made.strength !== yes.strength
                     && made.strength !== 'strong')
         ) ?
-            'checks'
+            { cause: 'checks', news: null }
         :   null
 }

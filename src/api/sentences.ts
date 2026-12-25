@@ -10,7 +10,7 @@ import { REDO } from '../fix/stuck.ts'
 import {
     ALREADY_RED,
     BIG_JUMP,
-    NOT_AS_SHOWN,
+    isNotAsShown,
     STILL_RED,
     isStillRed,
 } from '../fix/verdict.ts'
@@ -110,8 +110,9 @@ export function whyOf(
     if (
         !redo
         && change.why
-        && (![BIG_JUMP, ALREADY_RED, STILL_RED, NOT_AS_SHOWN].includes(
-            change.why ?? '',
+        && (!(
+            [BIG_JUMP, ALREADY_RED, STILL_RED].includes(change.why)
+            || isNotAsShown(change.why)
         )
             || state === 'ready')
     )

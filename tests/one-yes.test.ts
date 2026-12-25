@@ -213,28 +213,51 @@ test('what is online in a newer version already stays, and nothing is asked', as
     })
 })
 
+const asked = (news: string): string =>
+    NOT_AS_SHOWN.replace(' Look at it again.', ` ${news} Look at it again.`)
+
 test.each([
     [
         'a package',
         (registry: Registry) => {
             registry.brings = { beta: { extra: '3.0.0' } }
         },
+        asked('It now also brings extra 3.0.0.'),
     ],
     [
         'another version',
         (registry: Registry) => {
             registry.brings = { beta: { beta: '2.0.1' } }
         },
+        asked('It now brings beta 2.0.1 instead of 2.0.0.'),
+    ],
+    [
+        'more packages than a sentence holds',
+        (registry: Registry) => {
+            registry.brings = {
+                beta: {
+                    beta: '2.0.1',
+                    'one<b>': '1.0.0',
+                    two: '2.0.0',
+                    three: '3.0.0',
+                    four: '4.0.0',
+                },
+            }
+        },
+        asked(
+            'It now brings beta 2.0.1 instead of 2.0.0, four 4.0.0, one<b> 1.0.0 and 2 more.',
+        ),
     ],
     [
         'a file',
         (registry: Registry) => {
             registry.writes = { 'moved.txt': 'moved\n' }
         },
+        NOT_AS_SHOWN,
     ],
 ] as const)(
     '%s the owner was not shown is asked about, with why',
-    async (_, change) => {
+    async (_, change, why) => {
         const app = await ready('npm', ...TWO)
         const { alpha, beta } = app.ids as { alpha: string; beta: string }
         press(app.w, alpha, 'approve')
@@ -242,10 +265,7 @@ test.each([
         change(app.registry)
         press(app.w, beta, 'approve')
         await pass(app)
-        expect(await page(app.w, beta)).toMatchObject({
-            state: 'ready',
-            why: NOT_AS_SHOWN,
-        })
+        expect(await page(app.w, beta)).toMatchObject({ state: 'ready', why })
         expect(app.online()).toEqual({ alpha: '1.2.0', beta: '1.0.0' })
         await pass(app)
         expect(app.online().beta).toBe('1.0.0')
