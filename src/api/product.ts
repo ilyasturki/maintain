@@ -101,6 +101,8 @@ export type NeedsYou = {
     why: string
     // It was made again since it was last shown, and `why` says so.
     madeAnew: boolean
+    // As in `Change`.
+    made: string | null
     since: Iso
     question: Question | null
     failure: Failure | null
@@ -108,7 +110,7 @@ export type NeedsYou = {
     noticed: boolean
     costShare: number | null
     // The other apps the same change is ready for: one yes can answer them all.
-    same: { projectId: string; changeId: string }[]
+    same: { projectId: string; changeId: string; made: string | null }[]
 }
 
 export type ProjectCard = {
@@ -392,7 +394,11 @@ export type PostRoutes = {
     '/api/projects/:id/resume': { body: null; answer: Project }
     '/api/projects/:id/ask': { body: { text: string }; answer: Change }
     // One yes for the same change on several apps.
-    '/api/together': { body: { ids: string[] }; answer: Together }
+    // `made` holds, by change, what the page showed of it.
+    '/api/together': {
+        body: { ids: string[]; made?: Record<string, string | null> }
+        answer: Together
+    }
     '/api/changes/:id/accept': { body: null; answer: Change }
     '/api/changes/:id/refuse': { body: { reason?: string }; answer: Change }
     '/api/changes/:id/why': {

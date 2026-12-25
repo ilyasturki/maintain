@@ -53,6 +53,7 @@ import {
 import { setDailyUsd } from './ai.ts'
 import { bringHome } from '../fix/bring.ts'
 import { followFolders } from '../fix/deliver.ts'
+import { ENDINGS } from '../fix/endings.ts'
 import { homeOf, projectOf, requireProject } from './home.ts'
 import { actNow } from './now.ts'
 import type { Change, Home, Project, Together } from './product.ts'
@@ -361,7 +362,10 @@ export async function actOnChange(
 
 const MOST_TOGETHER = 500
 
-export function actTogether(env: QueryEnv, { ids }: Body): Together {
+export function actTogether(env: QueryEnv, { ids, made = {} }: Body): Together {
+    if (typeof made !== 'object' || made === null)
+        throw new UsageError('Say what the page showed of each change')
+    const shown = made as Record<string, unknown>
     if (
         !Array.isArray(ids)
         || ids.length === 0
@@ -375,9 +379,13 @@ export function actTogether(env: QueryEnv, { ids }: Body): Together {
     const refused: Together['refused'] = []
     for (const finding of findings)
         try {
-            if (isMadeAnew(env.db, getChange(env.db, finding.id)))
+            const change = getChange(env.db, finding.id)
+            if (
+                isMadeAnew(env.db, change)
+                || change.failure === ENDINGS.looksDifferent.failure
+            )
                 refuseWith('It is not as it was shown')
-            CHANGE.online?.(env, finding, {})
+            CHANGE.online?.(env, finding, { made: shown[finding.id] })
         } catch (error) {
             if (!(error instanceof TransitionError)) throw error
             refused.push({

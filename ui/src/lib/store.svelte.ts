@@ -213,9 +213,14 @@ export class Action {
     }
 }
 
-export async function sayYes(ids: string[]): Promise<void> {
+export async function sayYes(
+    shown: { changeId: string; made: string | null }[],
+): Promise<void> {
     const { done, refused } = await post<'/api/together'>('/api/together', {
-        ids,
+        ids: shown.map(({ changeId }) => changeId),
+        made: Object.fromEntries(
+            shown.map(({ changeId, made }) => [changeId, made]),
+        ),
     })
     await reload()
     if (done === 0 && refused[0])

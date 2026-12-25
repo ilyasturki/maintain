@@ -21,8 +21,9 @@
     let apps = $derived(
         need ?
             [need, ...need.same]
-                .map(({ projectId, changeId }) => ({
+                .map(({ projectId, changeId, made }) => ({
                     changeId,
+                    made,
                     projectId,
                     name: store.card(projectId)?.name ?? projectId,
                 }))
@@ -49,7 +50,9 @@
     const yes = (event: SubmitEvent) => {
         event.preventDefault()
         void act.run(async () => {
-            await sayYes(chosen)
+            await sayYes(
+                apps.filter(({ changeId }) => chosen.includes(changeId)),
+            )
             closeSheet()
         })
     }

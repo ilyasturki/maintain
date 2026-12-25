@@ -24,6 +24,7 @@ import {
     shownState,
     summaryOf,
     toQuestion,
+    madeOf,
 } from './change.ts'
 import {
     type Later,
@@ -198,6 +199,7 @@ function askedOf(env: QueryEnv, outlook: Outlook): Asked[] {
                     what,
                     why: summary.why,
                     madeAnew,
+                    made: madeOf(env.db, finding.id),
                     since: question?.askedAt ?? summary.at,
                     question: type === 'question' ? toQuestion(question) : null,
                     failure,
@@ -231,9 +233,10 @@ const needOf = (
         :   []
     return {
         ...need,
-        same: others.map(({ projectId, changeId }) => ({
+        same: others.map(({ projectId, changeId, made }) => ({
             projectId,
             changeId,
+            made,
         })),
     }
 }

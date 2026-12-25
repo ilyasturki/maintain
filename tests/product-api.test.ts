@@ -25,6 +25,7 @@ import type { Detector } from '../src/core/detector.ts'
 import { type RawFinding, getFinding } from '../src/core/finding.ts'
 import { noteOwnChecks } from '../src/core/checks.ts'
 import { getMeta } from '../src/core/meta.ts'
+import { ENDINGS } from '../src/fix/endings.ts'
 import { acquireLock } from '../src/fix/lock.ts'
 import { REDO } from '../src/fix/stuck.ts'
 import { NOT_AS_SHOWN } from '../src/fix/verdict.ts'
@@ -287,6 +288,43 @@ test.each([
         refused: [{ projectId: 'lunchbox' }],
     })
     expect(getFinding(s.db, mine)?.intent).toBeNull()
+})
+
+test('a yes to all covers what the page showed, and nothing made or found since', async () => {
+    const at = (app: string): SeedFinding => ({
+        ...update,
+        title: 'Update the building blocks',
+        state: 'proposed',
+        branch: 'b',
+        app,
+    })
+    const s = setup([at('lunchbox'), at('fern')], { running: true })
+    s.db.query("UPDATE apps SET focus = 'maintain'").run()
+    const [mine, other] = s.ids as [string, string]
+    const make = (id: string, headSha: string): void => {
+        const n = insertAttempt(s.db, {
+            findingId: id,
+            how: 'recipe',
+            startedAt: new Date().toISOString(),
+        })
+        updateAttempt(s.db, id, n, { outcome: 'proposed', headSha })
+    }
+    make(mine, 'first')
+    make(other, 'second')
+    const [need] = (await s.get<Home>('/home')).needsYou
+    const made = Object.fromEntries(
+        [need!, ...need!.same].map((each) => [each.changeId, each.made]),
+    )
+    expect(made).toEqual({ [mine]: 'first', [other]: 'second' })
+    make(mine, 'third')
+    patchChange(s.db, other, ENDINGS.looksDifferent)
+    expect(
+        await s.post('/together', { ids: [mine, other], made }),
+    ).toMatchObject({ done: 0 })
+    patchChange(s.db, other, { failure: null, failureNext: null })
+    expect(
+        await s.post('/together', { ids: [mine, other], made }),
+    ).toMatchObject({ done: 1, refused: [{ projectId: 'lunchbox' }] })
 })
 
 test('an app with nothing but extras to accept does not call', async () => {

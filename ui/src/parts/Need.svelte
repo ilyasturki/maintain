@@ -113,14 +113,7 @@
             <button
                 class="btn call"
                 disabled={act.busy}
-                onclick={() =>
-                    act.run(() =>
-                        sayYes(
-                            [need, ...need.same].map(
-                                ({ changeId }) => changeId,
-                            ),
-                        ),
-                    )}
+                onclick={() => act.run(() => sayYes([need, ...need.same]))}
             >
                 Yes to all {everywhere}
             </button>
