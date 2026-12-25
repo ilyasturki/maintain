@@ -91,14 +91,15 @@ async function placeOf(
     { moved }: Agreed,
 ): Promise<Place> {
     let found: Place = 'gone'
-    for (const { path, name, from, to } of moved) {
+    for (const one of moved) {
+        const { path, name, to } = one
         const file = await git(env, dir, ['show', `${base}:${path}`])
         const now =
             (file.code === 0 && readVersions(path, file.stdout)?.get(name))
             || []
         if (now.length === 0) continue
         const reached =
-            !(from !== null && now.includes(from))
+            !wentFrom(one).some((version) => now.includes(version))
             && now.some((version) => compare(version, to as string) >= 0)
         if (!reached) return 'behind'
         found = 'online'
@@ -182,6 +183,15 @@ const bare = (version: string | null | undefined): string | null =>
 const cameIn = ({ to, came }: MovedPackage): string[] =>
     came ?? (to === null ? [] : [to])
 
+const wentFrom = ({ from, went }: MovedPackage): string[] =>
+    went ?? (from === null ? [] : [from])
+
+// Old copies the owner saw leave, beside a version that is there already.
+const leavesAsShown = (one: MovedPackage, shown: MovedPackage): boolean =>
+    one.to === null
+    && one.stays === true
+    && wentFrom(one).every((version) => wentFrom(shown).includes(version))
+
 // The packages and versions that were not on the page the owner said yes to.
 function unseenWords(
     shown: readonly MovedPackage[],
@@ -194,7 +204,8 @@ function unseenWords(
         const { name, to } = one
         const before = shown.filter((each) => plain(each.name) === plain(name))
         if (to === null) {
-            if (!before.some((each) => each.to === null)) removed.add(name)
+            if (!one.stays && !before.some((each) => each.to === null))
+                removed.add(name)
             continue
         }
         const seen = new Set(before.flatMap(cameIn).map(bare))
@@ -238,7 +249,7 @@ export async function beyondYes(
             (each) =>
                 each.path === one.path
                 && each.name === one.name
-                && each.to === one.to
+                && (each.to === one.to || leavesAsShown(one, each))
                 && cameIn(one).every((version) =>
                     cameIn(each).includes(version),
                 ),

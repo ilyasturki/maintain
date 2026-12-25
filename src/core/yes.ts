@@ -9,6 +9,10 @@ export type MovedPackage = {
     to: string | null
     // Every version that arrived, `to` being the newest.
     came?: string[]
+    // Every version that left, `from` being the newest.
+    went?: string[]
+    // Whether the package is still there once those have left.
+    stays?: boolean
 }
 
 // What the owner was shown of an update made by its recipe alone.

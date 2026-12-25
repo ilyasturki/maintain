@@ -233,6 +233,36 @@ test('what is online in a newer version already stays, and nothing is asked', as
         why: ENDINGS.already.failure,
         canUndo: false,
         failure: null,
+const betaTwice = (top: string, deep: string | null) => ({
+    'package-lock.json': JSON.stringify({
+        packages: {
+            'node_modules/beta': { version: top },
+            ...(deep && {
+                'node_modules/deep/node_modules/beta': { version: deep },
+            }),
+        },
+    }),
+})
+
+test('an old copy that stays online is not taken for the update being there', async () => {
+    const app = await ready(
+        'npm',
+        { beta: '1.5.0' },
+        { beta: '2.0.0' },
+        { files: betaTwice('1.5.0', '1.0.0') },
+    )
+    const beta = app.ids.beta as string
+    elsewhere(app, {
+        ...filesOf(KINDS.npm, { beta: '2.0.0' }),
+        ...betaTwice('2.0.0', '1.0.0'),
+    })
+    app.registry.latest = { beta: '2.1.0' }
+    press(app.w, beta, 'approve')
+    await pass(app)
+    expect(app.registry.ran).toEqual(['npm install beta@2.0.0'])
+    expect(app.w.online('package-lock.json')).not.toContain('1.0.0')
+})
+
     })
 })
 
