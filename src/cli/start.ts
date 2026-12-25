@@ -23,7 +23,7 @@ import { type Level, type Runner, startRunner } from '../daemon/runner.ts'
 import { DETECTORS } from '../detectors/index.ts'
 import { alwaysDry, fromSource, isService } from './mode.ts'
 import type { CliIo } from './run.ts'
-import { liveCommand, startCommand } from './unit.ts'
+import { liveCommand, signInCommand, startCommand } from './unit.ts'
 
 export type StartOptions = {
     port: number
@@ -220,13 +220,11 @@ export async function startProgram(
     let runner: Runner | null = null
     try {
         let link = ''
+        const as = await startedAs(io, configDir)
         const page: QueryEnv = {
             ...env,
-            startWith: startCommand(
-                io,
-                options.port,
-                await startedAs(io, configDir),
-            ),
+            startWith: startCommand(io, options.port, as),
+            signInWith: signInCommand(io, options.port, as),
             // After the answer has left.
             erase: () => {
                 erase = true

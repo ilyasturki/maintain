@@ -7,7 +7,7 @@ import type { Db } from '../core/db.ts'
 import { TransitionError } from '../core/finding.ts'
 import { getMeta, setMeta } from '../core/meta.ts'
 import { productApi } from './product-routes.ts'
-import { type QueryEnv, startWith } from './queries.ts'
+import type { QueryEnv } from './queries.ts'
 
 export type ServerOptions = {
     env: QueryEnv
@@ -92,7 +92,7 @@ const escaped = (text: string): string =>
     text.replace(/[&<>"]/g, (sign) => `&#${sign.charCodeAt(0)};`)
 
 const loginForm = (env: QueryEnv, title: string, said = ''): string =>
-    `<h1>${title}</h1>${said ? `<p class="q" role="alert">${said}</p>` : ''}<p class="q">Type the password you set for ${BRAND}, or run <code>${escaped(startWith(env))}</code> on its computer and open the link it gives.</p><form method="post" action="/login"><label>Password <input class="input" type="password" name="token" autocomplete="current-password" autofocus required></label><button class="btn solid" type="submit">Open</button></form>`
+    `<h1>${title}</h1>${said ? `<p class="q" role="alert">${said}</p>` : ''}<p class="q">Type the password you set for ${BRAND}, or run <code>${escaped(env.signInWith ?? `${BRAND} start`)}</code> on its computer and open the link it gives.</p><form method="post" action="/login"><label>Password <input class="input" type="password" name="token" autocomplete="current-password" autofocus required></label><button class="btn solid" type="submit">Open</button></form>`
 
 async function givenToken(request: Request): Promise<string> {
     const type = request.headers.get('content-type') ?? ''

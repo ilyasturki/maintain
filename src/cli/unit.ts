@@ -115,6 +115,27 @@ export function startCommand(
 ): string {
     if (isService(io)) return `systemctl --user start ${BRAND}`
     if (io.env.MAINTAIN_DATA) return `docker start ${BRAND}`
+    return programCommand(io, port, as)
+}
+
+// Typed while it runs, it gives a new link: starting the service again gives none.
+export function signInCommand(
+    io: CliIo,
+    port: number,
+    as?: '--live' | '--dry-run',
+): string {
+    if (io.env.MAINTAIN_DATA)
+        return io.ctx.dry ?
+                `docker restart ${BRAND} && docker logs ${BRAND}`
+            :   `docker exec ${BRAND} ${BRAND} start`
+    return [...ownFolders(io.env), programCommand(io, port, as)].join(' ')
+}
+
+function programCommand(
+    io: CliIo,
+    port: number,
+    as?: '--live' | '--dry-run',
+): string {
     const exec = io.execPath ?? process.execPath
     const program = onPath(io, exec) ? basename(exec) : exec
     return [

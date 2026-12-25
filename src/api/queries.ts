@@ -52,6 +52,8 @@ export type QueryEnv = {
     clock?: Clock
     // What the owner types to start this program, as it was started this time.
     startWith?: string
+    // What the owner types for another link while it runs.
+    signInWith?: string
 }
 
 export const startWith = (env: Pick<QueryEnv, 'startWith'>): string =>

@@ -5,7 +5,7 @@ import { afterEach, expect, test } from 'bun:test'
 import type { Home } from '../src/api/product.ts'
 import type { CliIo } from '../src/cli/run.ts'
 import { addressOf } from '../src/cli/start.ts'
-import { startCommand } from '../src/cli/unit.ts'
+import { signInCommand, startCommand } from '../src/cli/unit.ts'
 import { type Home as Folder, GIT_ENV, cli, makeHome } from './kit.ts'
 
 const cleanups: (() => unknown)[] = []
@@ -142,4 +142,27 @@ test('the command shown to start it again is the one that starts it here', () =>
             4680,
         ),
     ).toBe('systemctl --user start maintain')
+})
+
+test('the sign-in page names a command that gives a link while it runs', () => {
+    const running = (dry: boolean, more: Partial<CliIo>): string =>
+        signInCommand(
+            io({ ctx: { dry } as CliIo['ctx'], ...more }),
+            4680,
+            dry ? '--dry-run' : undefined,
+        )
+    const service = { env: { SYSTEMD_EXEC_PID: String(process.pid) } }
+    const container = { env: { MAINTAIN_DATA: '/data' } }
+    expect(running(false, service)).toBe(
+        "'/home/sam/my tools/dist/maintain' start",
+    )
+    expect(running(false, container)).toBe(
+        'docker exec maintain maintain start',
+    )
+    expect(running(true, container)).toBe(
+        'docker restart maintain && docker logs maintain',
+    )
+    expect(running(true, { env: { MAINTAIN_HOME: '/tmp/trial' } })).toBe(
+        "MAINTAIN_HOME=/tmp/trial '/home/sam/my tools/dist/maintain' start --dry-run",
+    )
 })
