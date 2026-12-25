@@ -11,6 +11,7 @@ import {
     stopWork,
 } from '../core/changes.ts'
 import type { Ctx } from '../core/ctx.ts'
+import type { Db } from '../core/db.ts'
 import { UsageError } from '../core/errors.ts'
 import {
     type Finding,
@@ -20,6 +21,7 @@ import {
 } from '../core/finding.ts'
 import { recordRunEvent } from '../core/live.ts'
 import { dropWhy, keepWhy } from '../core/whys.ts'
+import { forgetYeses } from '../core/yes.ts'
 import { setGlobalPause } from '../core/meta.ts'
 import {
     type App,
@@ -182,12 +184,23 @@ export async function actOnProject(
 
 const ENDING_MS = 20_000
 
+function takeBackYeses(db: Db, appId: string, now: Date): void {
+    forgetYeses(db, appId)
+    const asked = db
+        .query<{ id: string }, [string]>(
+            "SELECT id FROM findings WHERE app_id = ? AND intent = 'approve'",
+        )
+        .all(appId)
+    for (const { id } of asked) setIntent(db, id, null, { actor: 'user', now })
+}
+
 export async function removeProject(
     env: QueryEnv,
     id: string,
 ): Promise<{ removed: true }> {
     const app = requireProject(env, id)
     if (isWorkedOn(env, app.id)) {
+        takeBackYeses(env.db, app.id, env.ctx.now())
         setPaused(env.db, env.ctx, app, true)
         env.runner?.nudge(app.id)
         const until = Date.now() + ENDING_MS

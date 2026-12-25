@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { removeProject } from '../src/api/actions.ts'
 import { changeOf } from '../src/api/change.ts'
 import { homeOf } from '../src/api/home.ts'
 import { realCtx } from '../src/core/ctx.ts'
@@ -605,6 +606,34 @@ const start = ({ w }: App): (() => Promise<void>) => {
     cleanups.push(stop)
     return stop
 }
+
+test.each([
+    ['working', false],
+    ['paused', true],
+])(
+    'an app removed while its update is made again puts nothing online: %s',
+    async (_, paused) => {
+        const hold = join(tmpdir(), `one-yes-${randomUUID()}`)
+        cleanups.push(() => {
+            for (const file of [hold, `${hold}.seen`])
+                rmSync(file, { force: true })
+        })
+        const app = await ready('npm', ...TWO, {
+            files: {
+                'test.sh': `if grep -q 1.2.0 package.json && grep -q 2.0.0 package.json; then touch "${hold}.seen"; while [ -f "${hold}" ]; do sleep 0.05; done; fi\necho " 3 pass"\n`,
+            },
+        })
+        writeFileSync(hold, '')
+        setPaused(app.w.db, app.w.ctx, app.w.app, paused)
+        yesToAll(app)
+        start(app)
+        await until('it is checked again', () => existsSync(`${hold}.seen`))
+        const removal = removeProject(asking(app.w), app.w.app.id)
+        rmSync(hold)
+        expect(await removal).toEqual({ removed: true })
+        expect(app.online()).toEqual({ alpha: '1.0.0', beta: '2.0.0' })
+    },
+)
 
 test('a yes outlives a stop while the update is made again, and the page says it is going online', async () => {
     const hold = join(tmpdir(), `one-yes-${randomUUID()}`)

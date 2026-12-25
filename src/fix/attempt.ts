@@ -512,6 +512,8 @@ async function runLocked(
     const checkPause = (): void => {
         if (env.signal?.aborted)
             throw new Parked(isPaused(db, app.id) ?? 'the work was stopped')
+        if (yes && !hasYes(db, finding.id))
+            throw new Parked('the yes was taken back')
         const paused = yes ? null : isPaused(db, app.id)
         if (paused) throw new Parked(paused)
         if (isStopping(db, finding.id)) throw new Parked('you stopped it')
