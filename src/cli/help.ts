@@ -86,7 +86,8 @@ you trust that exact file.
 Every fix attempt with its checks.`,
     pause: `maintain pause [<app>]
 
-Stop the tool acting, on one app or on all of them.`,
+Stop the tool acting, on one app or on all of them. What you already said yes
+to still goes online.`,
     resume: `maintain resume [<app>]
 
 Lift a pause.`,
