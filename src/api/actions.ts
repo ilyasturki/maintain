@@ -53,6 +53,7 @@ import { homeOf, projectOf, requireProject } from './home.ts'
 import { actNow } from './now.ts'
 import type { Change, Home, Project, Together } from './product.ts'
 import type { QueryEnv } from './queries.ts'
+import { isMadeAnew } from './sentences.ts'
 
 const OPENING_MS = 8000
 
@@ -355,6 +356,8 @@ export function actTogether(env: QueryEnv, { ids }: Body): Together {
     const refused: Together['refused'] = []
     for (const finding of findings)
         try {
+            if (isMadeAnew(getChange(env.db, finding.id)))
+                refuseWith('It is not as it was shown')
             CHANGE.online?.(env, finding, {})
         } catch (error) {
             if (!(error instanceof TransitionError)) throw error

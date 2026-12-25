@@ -99,6 +99,8 @@ export type NeedsYou = {
     changeId: string
     what: string
     why: string
+    // It was made again since it was last shown, and `why` says so.
+    madeAnew: boolean
     since: Iso
     question: Question | null
     failure: Failure | null

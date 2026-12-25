@@ -69,6 +69,10 @@ const firstSentence = (text: string): string =>
 const isRedo = (change: ChangeRow): boolean =>
     change.why !== null && Object.values<string>(REDO).includes(change.why)
 
+// It is ready again, and not as the owner last saw it.
+export const isMadeAnew = (change: ChangeRow): boolean =>
+    isRedo(change) || isNotAsShown(change.why)
+
 export function whatOf(finding: Finding, change: ChangeRow): string {
     const shownBefore =
         change.undoneAt !== null || change.refusedAt !== null || isRedo(change)

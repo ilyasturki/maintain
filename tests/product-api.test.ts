@@ -16,6 +16,7 @@ import {
     askQuestion,
     createRequest,
     getChange,
+    patchChange,
     setStep,
 } from '../src/core/changes.ts'
 import { realCtx } from '../src/core/ctx.ts'
@@ -25,6 +26,8 @@ import { type RawFinding, getFinding } from '../src/core/finding.ts'
 import { noteOwnChecks } from '../src/core/checks.ts'
 import { getMeta } from '../src/core/meta.ts'
 import { acquireLock } from '../src/fix/lock.ts'
+import { REDO } from '../src/fix/stuck.ts'
+import { NOT_AS_SHOWN } from '../src/fix/verdict.ts'
 import { daemonLockPath } from '../src/daemon/lock.ts'
 import { listApps, requireApp } from '../src/core/registry.ts'
 import type { Focus, Freedom } from '../src/core/types.ts'
@@ -250,6 +253,40 @@ test('the same change on several apps is one question, answered for all or for s
     })
     expect(getFinding(s.db, other)?.intent).toBe('approve')
     expect(getFinding(s.db, made)?.intent).toBeNull()
+})
+
+test.each([
+    [NOT_AS_SHOWN, 'Look at it again.'],
+    [REDO.rule, 'One of your rules keeps part of it as it is'],
+])('an update made anew is asked apart, with why: %s', async (why, words) => {
+    const at = (app: string): SeedFinding => ({
+        ...update,
+        title: 'Update the building blocks',
+        state: 'proposed',
+        branch: 'b',
+        app,
+    })
+    const s = setup([at('lunchbox'), at('fern')], { running: true })
+    s.db.query("UPDATE apps SET focus = 'maintain'").run()
+    const [mine, other] = s.ids as [string, string]
+    expect((await s.get<Home>('/home')).needsYou).toHaveLength(1)
+    patchChange(s.db, mine, { why })
+    const { needsYou } = await s.get<Home>('/home')
+    expect(needsYou).toHaveLength(2)
+    expect(needsYou.find((n) => n.changeId === mine)).toMatchObject({
+        madeAnew: true,
+        same: [],
+        why: expect.stringContaining(words),
+    })
+    expect(needsYou.find((n) => n.changeId === other)).toMatchObject({
+        madeAnew: false,
+        same: [],
+    })
+    expect(await s.post('/together', { ids: [mine, other] })).toMatchObject({
+        done: 1,
+        refused: [{ projectId: 'lunchbox' }],
+    })
+    expect(getFinding(s.db, mine)?.intent).toBeNull()
 })
 
 test('an app with nothing but extras to accept does not call', async () => {

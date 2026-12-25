@@ -55,6 +55,7 @@ import { hasOwnChecks } from '../core/checks.ts'
 import { HAS_YES } from '../core/yes.ts'
 import {
     ASK_CHECKS,
+    isMadeAnew,
     NO_SCANNER,
     noScanner,
     NO_SECRET_SCANNER,
@@ -182,8 +183,10 @@ function askedOf(env: QueryEnv, outlook: Outlook): Asked[] {
                 shownState(env, finding),
                 outlook,
             )
+            const madeAnew = type === 'ready' && isMadeAnew(change)
             const alike =
                 type === 'ready'
+                && !madeAnew
                 && !failure
                 && !change.asked
                 && !['agent', 'feature'].includes(finding.fix)
@@ -194,6 +197,7 @@ function askedOf(env: QueryEnv, outlook: Outlook): Asked[] {
                     changeId: finding.id,
                     what,
                     why: summary.why,
+                    madeAnew,
                     since: question?.askedAt ?? summary.at,
                     question: type === 'question' ? toQuestion(question) : null,
                     failure,

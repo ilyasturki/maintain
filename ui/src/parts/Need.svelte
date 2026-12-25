@@ -69,7 +69,9 @@
             {stop(need.question?.text ?? need.what)}
         {:else if need.type === 'ready'}
             {stop(need.what)}
-            {need.failure ? stop(need.failure.sentence) : 'Ready for your yes.'}
+            {need.failure ? stop(need.failure.sentence)
+            : need.madeAnew ? stop(need.why)
+            : 'Ready for your yes.'}
         {:else if need.type === 'idea'}
             {stop(need.what)}
             {need.noticed ?
