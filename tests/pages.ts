@@ -129,6 +129,20 @@ const LIES = `<script>window.getComputedStyle = () => ({ color: 'black', opacity
 
 export const PAGE_CASES: PageCase[] = [
     {
+        name: 'floating-labels',
+        ask: 'Add a form to order a cake',
+        app: APP,
+        edits: {
+            ...page(
+                `${HEADER}<form class="field"><input name="cake"><label>Which cake would you like</label></form>${SECTIONS}`,
+            ),
+            ...styled(
+                '.field { position: relative; margin: 24px 48px } .field input { width: 400px; height: 56px; background: #fff; border: 1px solid #a8461f } .field label { position: absolute; left: 12px; top: 14px; pointer-events: none }',
+            ),
+        },
+        seen: null,
+    },
+    {
         name: 'sections-never-appear',
         ask: 'Let the sections appear as people scroll',
         app: APP,

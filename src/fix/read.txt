@@ -110,6 +110,7 @@ function atScreen(y) {
             : 1
         return parseFloat(alpha) >= 0.95 && opacityOf(part) >= 0.9
     }
+    const nothingPressed = (part) => getComputedStyle(part).pointerEvents === 'none'
     const coveredAt = (element, x, y) => {
         const top = document.elementFromPoint(x, y)
         if (!top || element.contains(top) || top.contains(element)) return false
@@ -187,8 +188,10 @@ function atScreen(y) {
                 box: [x, y, width, height],
                 letters: (letters * line.width) / across,
                 faint,
+                // What nothing can press is not found at a point, on top or not: its pixels tell.
                 covered:
                     !faint
+                    && !(nothingPressed(element) && element.parentElement && !nothingPressed(element.parentElement))
                     && [0.2, 0.5, 0.8].every((share) =>
                         coveredAt(element, x + width * share, y + height / 2),
                     ),
