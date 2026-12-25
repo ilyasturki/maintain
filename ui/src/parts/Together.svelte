@@ -23,6 +23,7 @@
             [need, ...need.same]
                 .map(({ projectId, changeId }) => ({
                     changeId,
+                    projectId,
                     name: store.card(projectId)?.name ?? projectId,
                 }))
                 .toSorted((a, b) => a.name.localeCompare(b.name))
@@ -32,6 +33,12 @@
         apps
             .map(({ changeId }) => changeId)
             .filter((each) => !left.includes(each)),
+    )
+    const appsOf = (rows: typeof apps): number =>
+        new Set(rows.map(({ projectId }) => projectId)).size
+    let shared = $derived(appsOf(apps) < apps.length)
+    let onApps = $derived(
+        appsOf(apps.filter(({ changeId }) => chosen.includes(changeId))),
     )
     const flip = (changeId: string): void => {
         left =
@@ -51,7 +58,11 @@
 <Sheet title={need?.what ?? 'Already decided'}>
     {#if need}
         <form onsubmit={yes}>
-            <p class="q">Untick the apps to leave as they are.</p>
+            <p class="q">
+                {shared ?
+                    'Untick what to leave as it is.'
+                :   'Untick the apps to leave as they are.'}
+            </p>
             <ul>
                 {#each apps as { changeId, name } (changeId)}
                     <li>
@@ -79,6 +90,8 @@
                     disabled={act.busy || chosen.length === 0}
                 >
                     {chosen.length === 0 ? 'Choose an app'
+                    : onApps < chosen.length ?
+                        `Put ${chosen.length} updates online`
                     : chosen.length === 1 ? 'Put it online on 1 app'
                     : `Put it online on ${chosen.length} apps`}
                 </button>

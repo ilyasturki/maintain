@@ -22,6 +22,10 @@
 
     const act = new Action()
     let everywhere = $derived(need.same.length + 1)
+    let apps = $derived(
+        new Set([need, ...need.same].map(({ projectId }) => projectId)).size,
+    )
+    let others = $derived(apps - 1)
     const choose = () => openSheet(`same-${on(need.changeId)}`)
     let options = $derived(need.question?.options ?? [])
     let short = $derived(
@@ -56,7 +60,11 @@
 
 <div class="box" class:wide>
     <p class:cut={!bare} class:leads>
-        {#if named}<b>{everywhere > 1 ? `${everywhere} apps` : name}:</b>{/if}
+        {#if named}<b>
+                {apps > 1 ? `${apps} apps`
+                : everywhere > 1 ? `${name}, ${everywhere} updates`
+                : name}:
+            </b>{/if}
         {#if need.type === 'question'}
             {stop(need.question?.text ?? need.what)}
         {:else if need.type === 'ready'}
@@ -128,8 +136,12 @@
     </div>
     {#if everywhere > 1 && !named}
         <button class="lnk" onclick={choose}>
-            Ready on {everywhere - 1}
-            {everywhere === 2 ? 'other app' : 'other apps'} too
+            {#if others === 0}
+                {everywhere - 1} more
+                {everywhere === 2 ? 'update' : 'updates'} like it
+            {:else}
+                Ready on {others} other {others === 1 ? 'app' : 'apps'} too
+            {/if}
         </button>
     {/if}
     {#if act.error}<p class="wrong" role="alert">{stop(act.error)}</p>{/if}

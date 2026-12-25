@@ -100,6 +100,51 @@ test('one yes puts the same change online on every app, or on the chosen ones', 
     await expect(need).toHaveCount(0)
 })
 
+test('two updates of one app are counted as updates, not as apps', async ({
+    page,
+    start,
+}) => {
+    const update = {
+        app: APPS[0]!.id,
+        watcher: 'deps' as const,
+        detector: 'deps/updates',
+        title: 'Update the building blocks',
+        fix: 'deterministic' as const,
+        state: 'proposed' as const,
+        branch: 'b',
+        attempts: [
+            {
+                how: 'recipe' as const,
+                outcome: 'proposed' as const,
+                proofs: passed(12),
+            },
+        ],
+    }
+    const served = await start({
+        apps: APPS.map((app) => ({ ...app, paused: false })),
+        findings: { small: update, big: update },
+    })
+    const name = APPS[0]!.name
+    await page.goto(served.url)
+    const need = page.getByRole('region', { name: 'Needs you' })
+    await expect(need).toContainText(
+        `${name}, 2 updates: Update the building blocks.`,
+    )
+    await need.getByRole('button', { name: 'Choose' }).click()
+    await expect(sheet(page)).toContainText('Untick what to leave as it is.')
+    await expect(
+        sheet(page).getByRole('button', { name: 'Put 2 updates online' }),
+    ).toBeVisible()
+    await page.goto(`${served.url}/#/apps/${APPS[0]!.id}`)
+    await page.reload()
+    await expect(
+        page.getByRole('button', { name: '1 more update like it' }).first(),
+    ).toBeVisible()
+    await page.goto(served.url)
+    await need.getByRole('button', { name: 'Yes to all 2' }).click()
+    await expect(need).toHaveCount(0)
+})
+
 test('what was done since the last visit is one tap away, with Undo', async ({
     page,
     start,
