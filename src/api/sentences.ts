@@ -94,9 +94,9 @@ export function whatOf(finding: Finding, change: ChangeRow): string {
     )
 }
 
-function redone(cause: string, state: ChangeState): string {
+function redone(cause: string, state: ChangeState, made: boolean): string {
     const again =
-        state === 'ready' || state === 'going-online' ? 'it was done again'
+        made ? 'it was done again'
         : state === 'failed' || state === 'tried' ? 'it was tried again'
         : 'it is being done again'
     return `${cause}, so ${again}.`
@@ -110,7 +110,7 @@ export function whyOf(
     const redo = isRedo(change)
     // Once it is settled, why it was made matters again, not how it got there.
     if (redo && !['online', 'undoing', 'undone', 'refused'].includes(state))
-        return redone(change.why as string, state)
+        return redone(change.why as string, state, finding.state === 'proposed')
     if (
         !redo
         && change.why

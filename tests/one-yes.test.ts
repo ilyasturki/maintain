@@ -764,6 +764,7 @@ test('an update made again under a yes can be stopped, and stays offline', async
     await until('it is checked again', app.seen)
     expect(await page(w, alpha)).toMatchObject({
         state: 'going-online',
+        why: expect.stringContaining('so it is being done again.'),
         canStop: true,
         stopping: false,
     })
