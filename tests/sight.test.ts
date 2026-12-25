@@ -186,6 +186,13 @@ test('what was agreed to is asked again only when the page shows less since', ()
     expect(newDoubt(look(true, 'not-run'), look(true, 'not-run'))).toBeNull()
 })
 
+test('a page that was seen and is not opened again is a doubt', () => {
+    expect(newDoubt(look(true), [])).toContain('could not be seen')
+    expect(newDoubt(look(false), [])).toContain('could not be seen')
+    expect(newDoubt(look(true, 'not-run'), [])).toBeNull()
+    expect(newDoubt([], [])).toBeNull()
+})
+
 const html = (body: string): string =>
     `<!doctype html><html><head><title>TEST shop</title></head><body>${body}</body></html>\n`
 const SHOP = `<h1>The bakery</h1><p>Fresh bread every morning, baked in the old oven.</p><p>Open from seven to noon.</p>`

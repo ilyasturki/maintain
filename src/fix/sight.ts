@@ -162,6 +162,8 @@ function unlikeToSee(
 
 export const LOOK = 'start:look'
 
+export const UNSEEN = 'What its page shows could not be seen.'
+
 const lookIn = (proofs: readonly Proof[]): Proof | undefined =>
     proofs.findLast(({ name }) => name === LOOK)
 
@@ -182,6 +184,8 @@ export function newDoubt(
     again: readonly Proof[],
 ): string | null {
     const before = lookIn(agreed)
+    const wasSeen = before !== undefined && before.level !== 'not-run'
+    if (wasSeen && !lookIn(again)) return UNSEEN
     if (before && !before.ok) return null
-    return doubtIn(again, before !== undefined && before.level !== 'not-run')
+    return doubtIn(again, wasSeen)
 }

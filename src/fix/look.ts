@@ -13,7 +13,14 @@ import { START_GATE } from './endings.ts'
 import { INSIDE_DIR, INSIDE_PORT, openOutside } from './outside.ts'
 import { layClean } from './clean.ts'
 import { appFolder, tail, usesBun } from './proof.ts'
-import { LOOK, type Sight, type Sighted, inDarkMode, unlike } from './sight.ts'
+import {
+    LOOK,
+    type Sight,
+    type Sighted,
+    UNSEEN,
+    inDarkMode,
+    unlike,
+} from './sight.ts'
 import { cloneCtx, openScratch, scratchDir } from './sandbox.ts'
 import { type Settings, settingsOf } from './settings.ts'
 import { namesAsked, notOpened, troubleOf } from './trouble.ts'
@@ -296,7 +303,6 @@ const INSTALL_MS = 10 * 60_000
 
 const NO_BROWSER =
     'What its page shows was not seen: that takes Chrome or Chromium on this computer.'
-const UNSEEN = 'What its page shows could not be seen.'
 
 export async function openingOf(
     env: FixEnv,
