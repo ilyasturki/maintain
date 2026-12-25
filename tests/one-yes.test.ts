@@ -6,9 +6,11 @@ import { join } from 'node:path'
 import { actOnChange, removeProject } from '../src/api/actions.ts'
 import { changeOf } from '../src/api/change.ts'
 import { homeOf } from '../src/api/home.ts'
+import { insertAttempt } from '../src/core/attempts.ts'
 import { realCtx } from '../src/core/ctx.ts'
 import type { Detector } from '../src/core/detector.ts'
-import { getFinding, setIntent } from '../src/core/finding.ts'
+import { recordEvent } from '../src/core/events.ts'
+import { getFinding, setIntent, transition } from '../src/core/finding.ts'
 import {
     addApp,
     setFreedom,
@@ -18,6 +20,7 @@ import {
 } from '../src/core/registry.ts'
 import { scan } from '../src/core/scan.ts'
 import type { Intent } from '../src/core/types.ts'
+import { type Shown, keepYes, shownOf } from '../src/core/yes.ts'
 import { startRunner } from '../src/daemon/runner.ts'
 import { ENDINGS } from '../src/fix/endings.ts'
 import { attemptFix, giveUpIntent, processQueue } from '../src/fix/index.ts'
@@ -1036,4 +1039,41 @@ test('a yes outlives a stop while the update is made again, and the page says wh
         async () => (await page(app.w, alpha)).state === 'online',
     )
     expect(app.online()).toEqual(TWO[1])
+})
+
+test('an update left half made by a closed terminal is made again while the program runs', async () => {
+    const app = await ready('npm', ...TWO)
+    const { w } = app
+    const { alpha, beta } = app.ids as { alpha: string; beta: string }
+    const shown = shownOf(w.db, alpha) as Shown
+    start(app)
+    press(w, beta, 'approve')
+    await until(
+        'the other one is online',
+        async () => (await page(w, beta)).state === 'online',
+    )
+    w.db.transaction(() => {
+        const by = { actor: 'runner', now: w.clock.at } as const
+        transition(w.db, alpha, 'open', by)
+        transition(w.db, alpha, 'queued', by)
+        transition(w.db, alpha, 'fixing', by)
+        keepYes(w.db, alpha, shown)
+        const attempt = insertAttempt(w.db, {
+            findingId: alpha,
+            how: 'recipe',
+            startedAt: w.clock.at.toISOString(),
+        })
+        recordEvent(w.db, {
+            ts: w.clock.at.toISOString(),
+            appId: w.app.id,
+            findingId: alpha,
+            actor: 'runner',
+            action: 'fix_started',
+            detail: { attempt, intent: 'fix' },
+        })
+    })()
+    await until(
+        'it is settled',
+        async () => (await page(w, alpha)).state === 'online',
+    )
 })

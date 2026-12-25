@@ -10,7 +10,7 @@ import { describeQueue } from '../fix/phase.ts'
 import { giveUpIntent } from '../fix/intents.ts'
 import { processQueue } from '../fix/queue.ts'
 import { restoreRepairs } from '../core/past.ts'
-import { recoverInterrupted } from '../fix/recover.ts'
+import { recoverChanges, recoverInterrupted } from '../fix/recover.ts'
 import { jobsPhase } from '../jobs/phase.ts'
 import { checkAgain, seeApps } from '../fix/starts.ts'
 import { notifyPhase } from '../notify/phase.ts'
@@ -178,9 +178,18 @@ export function startRunner(options: RunnerOptions): Runner {
         passes.add(running)
     }
 
+    const recoveryEnv = fixEnvOf({ ...env, stop: () => false })
+    const tellRecovered = (count: number): void => {
+        if (count > 0)
+            log('info', `put ${count} interrupted changes back in line`)
+    }
+
     async function workLoop(): Promise<void> {
         while (!signal.aborted) {
             try {
+                tellRecovered(
+                    recoverChanges(recoveryEnv, (id) => working.has(id)),
+                )
                 const apps = new Map(listApps(db).map((app) => [app.id, app]))
                 for (const [id, entry] of working) {
                     const paused = isPaused(db, id) !== null
@@ -310,11 +319,7 @@ export function startRunner(options: RunnerOptions): Runner {
     }
 
     restoreRepairs(db)
-    const recovered = recoverInterrupted(
-        fixEnvOf({ ...env, stop: () => false }),
-    )
-    if (recovered > 0)
-        log('info', `put ${recovered} interrupted changes back in line`)
+    tellRecovered(recoverInterrupted(recoveryEnv))
     return {
         nudge,
         workNow() {
