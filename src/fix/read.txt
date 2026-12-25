@@ -248,7 +248,7 @@ function atScreen(y) {
 function hide() {
     const before = new Map()
     const set = (part, styles) => {
-        if (!before.has(part)) before.set(part, part.getAttribute('style'))
+        if (!before.has(part)) before.set(part, part.hasAttribute('style') ? part.style.cssText : null)
         for (const [name, value] of styles)
             part.style.setProperty(name, value, 'important')
     }
@@ -283,7 +283,8 @@ function hide() {
 function show() {
     for (const [part, style] of window.hidden)
         if (style === null) part.removeAttribute('style')
-        else part.setAttribute('style', style)
+        // A strict page refuses the attribute, never this.
+        else part.style.cssText = style
 }
 
 // In a blank tab of its own: which boxes hold something that the text alone paints and the eye can tell.
