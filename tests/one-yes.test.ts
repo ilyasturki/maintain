@@ -273,6 +273,44 @@ test('a check that fails once made again keeps it offline', async () => {
     )
 })
 
+test('a paused app starts no AI to mend what was said yes to', async () => {
+    const app = await ready('npm', ...TWO, {
+        files: {
+            'test.sh':
+                '! { grep -q 1.2.0 package.json && grep -q 2.0.0 package.json; } || exit 1\necho " 3 pass"\n',
+        },
+    })
+    const engine = scriptedEngine(() => ({}))
+    app.w.env.engine = engine
+    setPaused(app.w.db, app.w.ctx, app.w.app, true)
+    yesToAll(app)
+    await pass(app)
+    await pass(app)
+    expect(app.registry.ran).not.toEqual([])
+    expect(engine.runs).toEqual([])
+    expect(app.online()).toEqual({ alpha: '1.0.0', beta: '2.0.0' })
+})
+
+test('checks that prove less once it is made again are asked about, with why', async () => {
+    const flag = join(tmpdir(), `one-yes-${randomUUID()}`)
+    cleanups.push(() => rmSync(flag, { force: true }))
+    const app = await ready('npm', ...TWO, {
+        files: {
+            'test.sh': `if [ -f "${flag}" ]; then echo " 0 pass"; else echo " 3 pass"; fi\n`,
+        },
+    })
+    const beta = app.ids.beta as string
+    writeFileSync(flag, '')
+    elsewhere(app, filesOf(KINDS.npm, { alpha: '1.2.0', beta: '1.0.0' }))
+    press(app.w, beta, 'approve')
+    await pass(app)
+    expect(await page(app.w, beta)).toMatchObject({
+        state: 'ready',
+        why: NOT_AS_SHOWN,
+    })
+    expect(app.online()).toEqual({ alpha: '1.2.0', beta: '1.0.0' })
+})
+
 test('a rule given while it is made again keeps it offline', async () => {
     const app = await ready('npm', ...TWO)
     const alpha = app.ids.alpha as string

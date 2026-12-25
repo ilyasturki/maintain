@@ -924,6 +924,7 @@ async function runLocked(
                 agentTouched = true
                 yes = null
                 dropYes(db, finding.id)
+                checkPause()
                 deadline = deadlineOf(env, finding)
             }
             enter('changing')
@@ -1058,10 +1059,12 @@ async function runLocked(
                     ),
                     durationMs: 0,
                 })
-            if (isKept(db, app, finding))
+            if (isKept(db, app, finding)) {
+                dropYes(db, finding.id)
                 return await conclude('parked', 'open', {
                     reason: `a rule of the owner keeps ${kept.join(', ')} as it is`,
                 })
+            }
             for (const { path, content } of finding.recipe?.writes ?? []) {
                 if (!isRepoPath(path))
                     throw new FixError(
@@ -1607,7 +1610,9 @@ async function runLocked(
         }).reasons
         const reasons = isCovered ? [] : unsaid
         const mergeNote =
-            reasons.length === 0 ?
+            isCovered ?
+                'Made again under the yes of the owner: it goes online when the checks of this pull request are green.'
+            : reasons.length === 0 ?
                 'Eligible to merge alone when the checks of this pull request are green.'
             :   `Waits for the owner: ${reasons.join('; ')}.`
         const body = prBody({
@@ -1717,7 +1722,12 @@ async function runLocked(
         if (beside) patchChange(db, finding.id, { why: BESIDE })
         else if (getChange(db, finding.id).why === BESIDE)
             patchChange(db, finding.id, { why: null })
-        if (beyond === 'other' && reasons.length > 0)
+        const unlikeShown =
+            beyond === 'other'
+            || (beyond === 'checks'
+                && mergeBlocked !== CI_RED
+                && !isStillRed(proofs))
+        if (unlikeShown && reasons.length > 0)
             patchChange(db, finding.id, { why: NOT_AS_SHOWN })
         else if (beyond === 'rule' && reasons.length > 0)
             patchChange(db, finding.id, { why: REDO.rule })

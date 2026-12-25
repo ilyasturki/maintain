@@ -160,6 +160,9 @@ export async function planWithin(
 
 const isAmber = ({ level }: Proof): boolean => level === 'amber'
 
+// What moved in them is read from the lock file beside them.
+const NO_VERSIONS = new Set(['go.sum', 'pyproject.toml'])
+
 export type Beyond = 'other' | 'doubt' | 'rule' | 'checks'
 
 // What the change made again holds that the yes did not cover, null when it covers it all.
@@ -188,7 +191,7 @@ export async function beyondYes(
         diff.changes
             .filter(
                 ({ path }) =>
-                    isDependencyFile(path) && baseName(path) !== 'go.sum',
+                    isDependencyFile(path) && !NO_VERSIONS.has(baseName(path)),
             )
             .map(async ({ path }) => {
                 const file = await git(env, dir, [

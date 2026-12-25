@@ -100,6 +100,20 @@ export const KINDS = {
             `${name}==${to}`,
         ],
     },
+    'python past its range': {
+        files: ['uv.lock', 'pyproject.toml'],
+        program: 'uv',
+        render: (versions) => ({
+            'uv.lock': blocks(versions),
+            'pyproject.toml': `[project]\nname = "app"\ndependencies = [\n${names(
+                versions,
+            )
+                .map((name) => `    "${name}>=${versions[name]}",\n`)
+                .join('')}]\n`,
+        }),
+        read: (files) => readBlocks(files['uv.lock'] as string),
+        update: (name, _, to) => ['uv', 'add', `${name}>=${to}`],
+    },
     rust: {
         files: ['Cargo.lock'],
         program: 'cargo',
@@ -161,7 +175,8 @@ const asked = (kind: Kind, args: readonly string[]): [string, string][] => {
     }
     return args.flatMap((word): [string, string][] => {
         const [, name, to] =
-            /^(?:example\.com\/)?([\w-]+)(?:@v?|==)(\d[\w.]*)$/.exec(word) ?? []
+            /^(?:example\.com\/)?([\w-]+)(?:@v?|==|>=)(\d[\w.]*)$/.exec(word)
+            ?? []
         return name && to ? [[name, to]] : []
     })
 }
