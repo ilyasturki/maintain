@@ -234,6 +234,11 @@ test('what is online in a newer version already stays, and nothing is asked', as
         why: ENDINGS.already.failure,
         canUndo: false,
         failure: null,
+    app.registry.latest = { alpha: '1.2.0', beta: '3.0.0' }
+    await app.w.scanAll()
+    const next = await page(app.w, beta)
+    expect(next.state).toBe('planned')
+    expect(next.why).not.toContain('already')
 const betaTwice = (top: string, deep: string | null) => ({
     'package-lock.json': JSON.stringify({
         packages: {

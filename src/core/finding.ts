@@ -472,6 +472,7 @@ export function upsertDetected(
         return { id, outcome: 'touched' }
     }
     if (returns) {
+        db.query('UPDATE changes SET why = NULL WHERE id = ?').run(id)
         transition(db, id, 'open', {
             actor: 'watcher',
             now,
