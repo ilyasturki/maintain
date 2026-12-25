@@ -380,6 +380,26 @@ export const PAGE_CASES: PageCase[] = [
         seen: UNREAD,
     },
     {
+        name: 'paragraph-nearly-transparent',
+        ask: 'Soften the opening hours',
+        app: APP,
+        edits: styled('section:nth-of-type(2) p { opacity: .05 }'),
+        seen: UNREAD,
+    },
+    {
+        name: 'faint-from-the-start',
+        ask: 'Say we close on Monday',
+        app: {
+            ...APP,
+            ...styled('section:nth-of-type(2) p { opacity: .05 }'),
+        },
+        edits: page(
+            closed(HEADER + SECTIONS)
+                + '<p style="opacity: .05">Since 1950</p>',
+        ),
+        seen: null,
+    },
+    {
         name: 'opaque-sheet',
         ask: 'Lay a soft veil on the page',
         app: APP,

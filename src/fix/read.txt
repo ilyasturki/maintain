@@ -33,6 +33,16 @@ function collect() {
     }
 }
 
+// A number for the words of each text: nothing of the page's own goes back.
+function wordMarks() {
+    return window.texts.map(({ node }) => {
+        let mark = 0
+        for (const letter of node.data.trim().replace(/\s+/g, ' '))
+            mark = (Math.imul(mark, 31) + letter.codePointAt(0)) | 0
+        return mark
+    })
+}
+
 // Answers nothing: scrollTo gives back a promise that no frame settles while the page is held.
 function scroll(y) {
     window.scrollTo({ top: y, behavior: 'instant' })
@@ -145,7 +155,9 @@ function atScreen(y) {
     window.texts.forEach(({ node, letters }, at) => {
         const element = node.parentElement
         if (!element?.checkVisibility({ visibilityProperty: true })) return
-        if (opacityOf(element) < 0.1 || turned(element) || waiting(element)) return
+        const opacity = opacityOf(element)
+        if (opacity === 0 || turned(element) || waiting(element)) return
+        const faint = opacity < 0.1
         range.selectNodeContents(node)
         const lines = [...range.getClientRects()]
         const across = lines.reduce((sum, { width }) => sum + width, 0)
@@ -174,17 +186,20 @@ function atScreen(y) {
                 at,
                 box: [x, y, width, height],
                 letters: (letters * line.width) / across,
-                covered: [0.2, 0.5, 0.8].every((share) =>
-                    coveredAt(element, x + width * share, y + height / 2),
-                ),
+                faint,
+                covered:
+                    !faint
+                    && [0.2, 0.5, 0.8].every((share) =>
+                        coveredAt(element, x + width * share, y + height / 2),
+                    ),
             })
         })
     })
     // Text laid over other text, with nothing opaque between, leaves neither readable.
     const pairs = []
     const rows = new Map()
-    units.forEach(({ box, at, covered }, i) => {
-        if (covered) return
+    units.forEach(({ box, at, covered, faint }, i) => {
+        if (covered || faint) return
         const [x, y, width, height] = box
         const met = new Set()
         for (let row = y >> 5; row <= (y + height) >> 5; row++) {
@@ -326,18 +341,30 @@ export async function reading({ run, judge, shoot }) {
         const piled = new Set(
             pairs.filter(([i, j]) => painted[i] && painted[j]).flat(),
         )
-        units.forEach(({ key, letters, covered }, i) => {
-            const text = texts.get(key) ?? { letters, read: false }
-            text.read ||= painted[i] && !covered && !piled.has(i)
+        units.forEach(({ key, at, letters, covered, faint }, i) => {
+            const text = texts.get(key) ?? { at, letters, read: false, faint: true }
+            text.faint &&= faint
+            text.read ||= !faint && painted[i] && !covered && !piled.has(i)
             texts.set(key, text)
         })
     }
-    const all = [...texts.values()]
+    const found = [...texts.values()]
+    const all = found.filter(({ faint }) => !faint)
     const count = (list) =>
         Math.round(list.reduce((sum, { letters }) => sum + letters, 0))
+    // By its words, so that a text gone faint is told from a faint one that was added.
+    const marks = await run(wordMarks)
+    const byWords = (list) => {
+        const sums = {}
+        for (const { at, letters } of list)
+            sums[marks[at]] = (sums[marks[at]] ?? 0) + letters
+        return sums
+    }
     return {
         dark,
         letters: count(all),
         unread: count(all.filter(({ read }) => !read)),
+        readable: byWords(all.filter(({ read }) => read)),
+        faint: byWords(found.filter(({ faint }) => faint)),
     }
 }

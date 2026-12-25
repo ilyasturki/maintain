@@ -4,7 +4,13 @@ import type { Proof } from '../core/attempts.ts'
 export type Sight = { text: string; parts: number }
 
 // Letters of the text the eye should see, and of those the ones a person cannot read.
-export type Read = { letters: number; unread: number }
+export type Read = {
+    letters: number
+    unread: number
+    // Letters by a number standing for their words: those read, and those drawn nearly transparent.
+    readable?: Record<string, number>
+    faint?: Record<string, number>
+}
 export type Reading = { light: Read; dark: Read | null }
 
 export type Sighted = {
@@ -66,6 +72,13 @@ const DARK_MODE = ' in dark mode'
 export const inDarkMode = (sentence: string): boolean =>
     sentence.includes(`${DARK_MODE}.`)
 
+// Letters that could be read before and are nearly transparent now.
+const faded = (old: Read, now: Read): number =>
+    Object.entries(now.faint ?? {}).reduce((sum, [words, letters]) => {
+        const gone = (old.readable?.[words] ?? 0) - (now.readable?.[words] ?? 0)
+        return sum + Math.max(0, Math.min(letters, gone))
+    }, 0)
+
 // What can no longer be read, or with nothing to compare with, what mostly cannot.
 function unreadable(
     was: Reading | null | undefined,
@@ -83,7 +96,10 @@ function unreadable(
         if (!before) {
             if (side.unread >= WORD && side.unread * 2 > side.letters)
                 return `Most of the ${text} cannot be read${mode}.`
-        } else if (old && side.unread - old.unread >= WORD)
+        } else if (
+            old
+            && Math.max(0, side.unread - old.unread) + faded(old, side) >= WORD
+        )
             return `Some of the ${text} can no longer be read${mode}.`
     }
     return null
