@@ -451,6 +451,7 @@ async function initialised(
     const home = homeDir(io.env)
     if (!existsSync(join(home, 'maintain.db'))) return false
     const mode = await modeOf(io, configDirOf(io.env), 'today', asked)
+    if (mode !== 'live') for (const signal of STOPS) process.once(signal, stop)
     const copy = mode === 'live' ? null : throwaway(home)
     try {
         const db = copy ? openDb(copy.file) : openHome(home)
@@ -461,6 +462,7 @@ async function initialised(
         }
     } finally {
         copy?.remove()
+        for (const signal of STOPS) process.off(signal, stop)
     }
 }
 
