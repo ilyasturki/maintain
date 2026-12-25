@@ -177,12 +177,14 @@ function yarnLock(text: string): Versions {
     return out
 }
 
-function pnpmLock(text: string): Versions {
+function pnpmLock(text: string): Versions | null {
     const out: Versions = new Map()
     let inPackages = false
     for (const line of text.split('\n')) {
         if (/^\S/.test(line)) inPackages = line.startsWith('packages:')
         if (!inPackages) continue
+        // Before pnpm 8 a slash comes before the version, not an @.
+        if (/^ {2}['"]?\/(?:@[^/]+\/)?[^/@]+\//.test(line)) return null
         const match =
             /^ {2}['"]?\/?(@?[^@'"\s/]+(?:\/[^@'"\s]+)?)@([^:'"\s(]+)/.exec(
                 line,

@@ -408,6 +408,17 @@ const flake = (rev: string) =>
         },
     })
 
+const pnpmList = (key: string) =>
+    `lockfileVersion: 5.4\n\npackages:\n\n  ${key}:\n    dev: false\n`
+
+test('a pnpm list in a form that is not read is not taken for an empty one', () => {
+    const read = (key: string) => readVersions('pnpm-lock.yaml', pnpmList(key))
+    expect(read('/shop/1.0.0')).toBeNull()
+    expect(read('/@our/shop/1.0.0_react@17.0.2')).toBeNull()
+    expect(read('/shop@1.0.0')?.get('shop')).toEqual(['1.0.0'])
+    expect(read("'@our/shop@1.0.0'")?.get('@our/shop')).toEqual(['1.0.0'])
+})
+
 test('versions are read from manifests and lockfiles, and flake inputs count as patches', () => {
     const before = readVersions(
         'package.json',
