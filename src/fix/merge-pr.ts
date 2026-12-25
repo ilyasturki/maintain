@@ -25,7 +25,8 @@ import {
 } from './judge.ts'
 import { ruleProof } from './rules.ts'
 import type { FixEnv } from './env.ts'
-import { gh, mergePullRequest } from './publish.ts'
+import { gh } from './publish.ts'
+import { mergeKept } from './sent.ts'
 import { type Stuck, stuckMerge } from './stuck.ts'
 import { DOUBTED, decide, refusedOnce } from './verdict.ts'
 
@@ -280,7 +281,12 @@ export async function runMergePr(
         }
         const late = (await broken()) ?? stoppedByOwner()
         if (late) return late
-        const merged = await mergePullRequest(env, a.pull.url, sha)
+        const merged = await mergeKept(env, finding.id, {
+            sha,
+            prUrl: a.pull.url,
+            alone: true,
+            watch: true,
+        })
         if ('error' in merged)
             return conclude('proposed', 'proposed', {
                 reason: `the merge failed: ${merged.error}`,
@@ -403,7 +409,12 @@ export async function approveBotPr(
     )
     if (stuck) return { ok: false, reason: stuck.reason, stuck }
     checkWanted()
-    const merged = await mergePullRequest(env, a.pull.url, a.pull.sha)
+    const merged = await mergeKept(env, finding.id, {
+        sha: a.pull.sha,
+        prUrl: a.pull.url,
+        alone: false,
+        watch: false,
+    })
     if ('error' in merged)
         return {
             ok: false,

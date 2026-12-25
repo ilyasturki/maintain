@@ -261,7 +261,7 @@ export async function mergePullRequest(
     env: FixEnv,
     url: string,
     matchHead?: string,
-): Promise<{ sha: string } | { error: string }> {
+): Promise<{ sha: string } | { error: string; unread?: true }> {
     const merged = await gh(
         env,
         [
@@ -290,7 +290,10 @@ export async function mergePullRequest(
         const sha = parsed.mergeCommit?.oid
         if (sha) return { sha }
     } catch {}
-    return { error: 'merged, but the merge commit could not be read' }
+    return {
+        error: 'merged, but the merge commit could not be read',
+        unread: true,
+    }
 }
 
 export async function checkedOutAt(

@@ -4,6 +4,7 @@ import { UserError } from './errors.ts'
 import { recordEvent } from './events.ts'
 import { IS_PAST, keepRepair } from './past.ts'
 import type { Recipe } from './recipe.ts'
+import { IS_SENDING, dropSending } from './sending.ts'
 import { dropYes } from './yes.ts'
 import {
     ACTIVE_STATES,
@@ -266,7 +267,10 @@ export function transition(
             to === 'queued'
             || to === 'fixing'
             || (to === 'open' && ['queued', 'fixing'].includes(finding.state))
-        if (!goesOn) dropYes(db, id)
+        if (!goesOn) {
+            dropYes(db, id)
+            dropSending(db, id)
+        }
         recordEvent(db, {
             ts,
             appId: finding.appId,
@@ -562,7 +566,7 @@ export function resolveMissing(
         .query<{ id: string }, [string, string, string]>(
             `SELECT id FROM findings
              WHERE app_id = ? AND detector = ? AND state NOT IN ('dismissed', 'resolved', 'fixing') AND intent IS NULL
-               AND NOT (${IS_PAST} AND state != 'merged')
+               AND NOT (${IS_PAST} AND state != 'merged') AND NOT ${IS_SENDING}
                AND NOT (state = 'merged' AND (watch = 'open' OR merged_at >= ?))
              ORDER BY id`,
         )

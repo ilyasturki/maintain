@@ -8,6 +8,7 @@ import {
     setIntent,
     transition,
 } from '../core/finding.ts'
+import { keepSending } from '../core/sending.ts'
 import { liveIdOf } from '../core/past.ts'
 import type { Intent } from '../core/types.ts'
 import { getChange, patchChange, recordState } from '../core/changes.ts'
@@ -46,6 +47,7 @@ import {
     stuckDelivery,
     stuckMerge,
 } from './stuck.ts'
+import { mergeKept, sentBefore } from './sent.ts'
 import { agreedTo } from './standing.ts'
 import { ALREADY_RED } from './verdict.ts'
 import {
@@ -75,6 +77,8 @@ export type RevertOutcome =
     | { ok: false; reason: string; ending?: Ending }
 
 class TakenBack extends Error {}
+
+const BY_OWNER = { alone: false, watch: false }
 
 const LATER = 'another attempt is running on this app'
 
@@ -133,10 +137,29 @@ export async function approve(
         if (getFinding(env.db, finding.id)?.intent !== finding.intent)
             throw new TakenBack('you took your yes back')
     }
+    const online = async (sha: string, place: Place): Promise<IntentResult> => {
+        if (finding.fix !== 'merge-pr')
+            await recordDelivery(env, app, finding.id, place, sha)
+        transition(env.db, finding.id, 'merged', {
+            actor: 'user',
+            now: env.ctx.now(),
+            action: 'merged',
+            detail: { approved: true, sha },
+            patch: {
+                mergedSha: sha,
+                mergedAt: env.ctx.now().toISOString(),
+                mergedAlone: false,
+                watch: 'none',
+            },
+        })
+        return done(finding, 'approve')
+    }
     const outcome = await withLock(
         env,
         app,
         async (): Promise<IntentResult> => {
+            const sent = await sentBefore(env, finding, app)
+            if (sent) return await online(sent.sha, sent.place)
             if (finding.fix === 'merge-pr') {
                 const result = await approveBotPr(
                     env,
@@ -358,7 +381,11 @@ export async function approve(
                     })
                 }
                 checkWanted()
-                const merged = await mergePullRequest(env, finding.prUrl, tip)
+                const merged = await mergeKept(env, finding.id, {
+                    sha: tip,
+                    prUrl: finding.prUrl,
+                    ...BY_OWNER,
+                })
                 if ('error' in merged)
                     return stop(
                         await stuckMerge(env, finding.prUrl, merged.error),
@@ -371,27 +398,21 @@ export async function approve(
                     app,
                     branch,
                     proven,
-                    checkWanted,
+                    (commit) => {
+                        checkWanted()
+                        keepSending(env.db, finding.id, {
+                            sha: commit,
+                            prUrl: null,
+                            ...BY_OWNER,
+                        })
+                    },
                 )
                 if (!delivered.ok) return stop(stuckDelivery(delivered))
                 sha = delivered.sha
                 place = delivered.place
                 await deleteRemoteBranch(env, app, dir, branch)
             }
-            await recordDelivery(env, app, finding.id, place, sha)
-            transition(env.db, finding.id, 'merged', {
-                actor: 'user',
-                now: env.ctx.now(),
-                action: 'merged',
-                detail: { approved: true, sha },
-                patch: {
-                    mergedSha: sha,
-                    mergedAt: env.ctx.now().toISOString(),
-                    mergedAlone: false,
-                    watch: 'none',
-                },
-            })
-            return done(finding, 'approve')
+            return await online(sha, place)
         },
     ).catch((error: unknown) => {
         if (error instanceof TakenBack)

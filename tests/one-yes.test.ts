@@ -24,6 +24,7 @@ import { type Shown, keepYes, shownOf } from '../src/core/yes.ts'
 import { startRunner } from '../src/daemon/runner.ts'
 import { ENDINGS } from '../src/fix/endings.ts'
 import { attemptFix, giveUpIntent, processQueue } from '../src/fix/index.ts'
+import { recoverInterrupted } from '../src/fix/recover.ts'
 import { sandboxAvailable } from '../src/fix/sandbox.ts'
 import { NOT_AS_SHOWN } from '../src/fix/verdict.ts'
 import {
@@ -833,11 +834,14 @@ test.each([
 )
 
 test.each([
-    ['refused', (w: World, id: string) => void press(w, id, 'reject')],
-    ['refused', (w: World, id: string) => void cli(w.home, ['dismiss', id])],
+    ['refused', (w: World, id: string): void => void press(w, id, 'reject')],
+    [
+        'refused',
+        (w: World, id: string): void => void cli(w.home, ['dismiss', id]),
+    ],
     [
         'ready',
-        (w: World, id: string) =>
+        (w: World, id: string): void =>
             void setIntent(w.db, id, null, { actor: 'user', now: w.clock.at }),
     ],
 ] as const)(
@@ -1076,4 +1080,65 @@ test('an update left half made by a closed terminal is made again while the prog
         'it is settled',
         async () => (await page(w, alpha)).state === 'online',
     )
+})
+
+test.each([
+    ['sent as it was', false, false],
+    ['sent on top of a newer version', true, false],
+    ['merged on GitHub', false, true],
+])(
+    'a program stopped before it recorded what it sent still offers to undo it: %s',
+    async (_, moved, remote) => {
+        const app = await ready('npm', ...TWO, { remote })
+        const { w } = app
+        const beta = app.ids.beta as string
+        if (moved) elsewhere(app, { 'other.txt': 'theirs\n' })
+        press(w, beta, 'approve')
+        const cut: typeof w.ctx = {
+            ...w.ctx,
+            exec(...call) {
+                if (app.online().beta === '2.0.0') throw new Error('stopped')
+                return w.ctx.exec(...call)
+            },
+        }
+        await processQueue(cut, { ...w.env })
+        expect(app.online().beta).toBe('2.0.0')
+        expect(getFinding(w.db, beta)?.state).toBe('proposed')
+        await pass(app)
+        expect(await page(w, beta)).toMatchObject({
+            state: 'online',
+            canUndo: true,
+        })
+        press(w, beta, 'undo')
+        await pass(app)
+        expect(app.online().beta).toBe('1.0.0')
+    },
+)
+
+test('a program stopped as it sends an update made again under a yes still offers to undo it', async () => {
+    const app = await ready('npm', ...TWO)
+    const { w } = app
+    const { alpha, beta } = app.ids as { alpha: string; beta: string }
+    press(w, alpha, 'approve')
+    await pass(app)
+    press(w, beta, 'approve')
+    let isCut = false
+    const cut: typeof w.ctx = {
+        ...w.ctx,
+        exec(...call) {
+            if (app.online().beta !== '2.0.0') return w.ctx.exec(...call)
+            isCut = true
+            return new Promise(() => {})
+        },
+    }
+    void processQueue(cut, { ...w.env })
+    await until('it is sent', () => isCut)
+    rmSync(join(w.env.home, 'work', `${w.app.id}.lock`))
+    recoverInterrupted(w.env)
+    await w.scanAll()
+    await pass(app)
+    expect(await page(w, beta)).toMatchObject({
+        state: 'online',
+        canUndo: true,
+    })
 })

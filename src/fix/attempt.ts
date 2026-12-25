@@ -32,6 +32,7 @@ import {
 import type { Db } from '../core/db.ts'
 import { ConfigError } from '../core/errors.ts'
 import { recordEvent } from '../core/events.ts'
+import { keepSending } from '../core/sending.ts'
 import {
     type Finding,
     getFinding,
@@ -157,7 +158,6 @@ import {
     defaultBranchCiRed,
     deleteRemoteBranch,
     hasWorkflow,
-    mergePullRequest,
     onGithub,
     openPullRequest,
     checksWords,
@@ -193,6 +193,7 @@ import {
     refusedBy,
 } from './judge.ts'
 import { without } from './narrow.ts'
+import { type Sent, mergeKept, sentBefore } from './sent.ts'
 import { beyondYes, planWithin, rememberShown, unshown } from './standing.ts'
 import {
     type Broken,
@@ -431,6 +432,8 @@ async function startAttempt(
         const fresh = getFinding(db, finding.id)
         if (fresh?.state !== finding.state || fresh.intent !== finding.intent)
             return skipped('it changed while it waited its turn')
+        const sent = await sentBefore(env, finding, app)
+        if (sent) return await recordSent(env, finding, app, sent)
         forgetStop(db, finding.id)
         if (finding.fix === 'merge-pr') {
             const result = await runMergePr(env, finding, app, policy, (f) =>
@@ -452,6 +455,41 @@ async function startAttempt(
         settleStop(db, finding.id, ctx.now())
         lock.release()
     }
+}
+
+async function recordSent(
+    env: FixEnv,
+    initial: Finding,
+    app: App,
+    { sha, place, prUrl, alone, watch }: Sent,
+): Promise<AttemptResult> {
+    const { db, ctx } = env
+    const finding = moveToFixing(env, initial)
+    const { n } = listAttempts(db, finding.id).at(-1) as Attempt
+    updateAttempt(db, finding.id, n, {
+        outcome: 'merged',
+        error: null,
+        headSha: sha,
+        prUrl,
+    })
+    if (finding.fix !== 'merge-pr')
+        await recordDelivery(env, app, finding.id, place, sha)
+    transition(db, finding.id, 'merged', {
+        actor: alone ? 'runner' : 'user',
+        now: ctx.now(),
+        action: 'merged',
+        detail: { attempt: n, sha, ...(alone ? {} : { approved: true }) },
+        patch: {
+            attempts: finding.attempts + 1,
+            prUrl,
+            mergedSha: sha,
+            mergedAt: ctx.now().toISOString(),
+            mergedAlone: alone,
+            watch: watch ? 'open' : 'none',
+        },
+    })
+    recordState(db, finding.id, ctx.now())
+    return { findingId: finding.id, status: 'merged', reason: null, attempt: n }
 }
 
 const NIX_STEPS = new Set([NIX_HASH_STEP, NIX_HASH_SCRIPT_STEP])
@@ -1066,12 +1104,8 @@ async function runLocked(
             keeps = heldOf(db, app, finding)
             const listed = itemsOf(finding).map(({ name }) => name)
             const kept = [...new Set(keeps.map(({ name }) => name))]
-            const narrow = (
-                recipe: Recipe,
-                among = listed,
-                held = kept,
-            ): Recipe | null =>
-                held.length > 0 ? without(recipe, among, held) : recipe
+            const narrow = (recipe: Recipe): Recipe | null =>
+                kept.length > 0 ? without(recipe, listed, kept) : recipe
             for (const rule of new Set(keeps.map((held) => held.rule)))
                 add({
                     name: KEPT,
@@ -1262,12 +1296,11 @@ async function runLocked(
                     const names = vulnerableNames(left)
                     const open = itemsOf(left).map(({ name }) => name)
                     // A package that became vulnerable since is not part of the yes.
+                    const held = [...kept, ...(yes ? unshown(yes, open) : [])]
                     const newer =
-                        left.recipe
-                        && narrow(left.recipe, open, [
-                            ...kept,
-                            ...(yes ? unshown(yes, open) : []),
-                        ])
+                        left.recipe && held.length > 0 ?
+                            without(left.recipe, open, held)
+                        :   left.recipe
                     if (newer) {
                         add({
                             name: 'retarget',
@@ -1824,11 +1857,12 @@ async function runLocked(
             const against = await stoppedNow()
             if (against) return await waits(against)
             checkPause()
-            const merged = await mergePullRequest(
-                env,
+            const merged = await mergeKept(env, finding.id, {
+                sha: headSha,
                 prUrl,
-                headSha ?? undefined,
-            )
+                alone: !isCovered,
+                watch: watch && !isCovered,
+            })
             if ('error' in merged)
                 return await waits(await stuckMerge(env, prUrl, merged.error))
             mergedSha = merged.sha
@@ -1843,7 +1877,15 @@ async function runLocked(
                 app,
                 branch,
                 listAttempts(db, finding.id).at(-1) as Attempt,
-                checkPause,
+                (commit) => {
+                    checkPause()
+                    keepSending(db, finding.id, {
+                        sha: commit,
+                        prUrl: null,
+                        alone: !isCovered,
+                        watch: watch && !isCovered,
+                    })
+                },
             )
             if (!delivered.ok) {
                 // The delivery may have stored what the page shows now, which concluding would write over.
