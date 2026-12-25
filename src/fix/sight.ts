@@ -61,6 +61,11 @@ function lostFile(was: Sighted | null, now: Sighted): string | null {
 // A word or a button's label.
 const WORD = 4
 
+const DARK_MODE = ' in dark mode'
+
+export const inDarkMode = (sentence: string): boolean =>
+    sentence.includes(`${DARK_MODE}.`)
+
 // What can no longer be read, or with nothing to compare with, what mostly cannot.
 function unreadable(
     was: Reading | null | undefined,
@@ -71,7 +76,7 @@ function unreadable(
     const text = `text on ${page.charAt(0).toLowerCase()}${page.slice(1)}`
     for (const [side, mode] of [
         [now.light, ''],
-        [now.dark, ' in dark mode'],
+        [now.dark, DARK_MODE],
     ] as const) {
         if (!side) continue
         const old = mode ? (was?.dark ?? was?.light) : was?.light

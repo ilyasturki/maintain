@@ -342,7 +342,7 @@ const valueOf = async (asked) => {
 }
 
 // Read in the light, and in the dark too when the page's styles say they know it.
-async function readBoth({ page, pass, bench, evaluate }) {
+async function readBoth({ page, pass, bench, evaluate, snapDark }) {
     await page('DOM.enable')
     await page('CSS.enable')
     const { medias } = await page('CSS.getMediaQueries')
@@ -382,6 +382,7 @@ async function readBoth({ page, pass, bench, evaluate }) {
         features: [{ name: 'prefers-color-scheme', value: 'dark' }],
     })
     await pass(500)
+    await snapDark()
     const { dark: _, ...dark } = await still()
     return { light, dark }
 }
@@ -443,34 +444,48 @@ async function shootWhole(url) {
         const { result } = await evaluate(SCROLL)
         await pass(1000)
         const { result: sight } = await evaluate(SIGHT)
-        const { cssContentSize } = await page('Page.getLayoutMetrics')
-        const full = Math.max(800, Math.ceil(cssContentSize.height))
-        let height = Math.min(full, tallest)
-        let bytes
-        do {
-            const { data } = await page('Page.captureScreenshot', {
-                format: 'png',
-                captureBeyondViewport: true,
-                clip: { x: 0, y: 0, width: 1280, height, scale: 1 },
-            })
-            bytes = Buffer.from(data, 'base64')
-            if (bytes.length <= heaviest) break
-            height = Math.floor(height / 2)
-        } while (height >= 800)
-        writeFileSync(picture, bytes)
+        const snap = async (path) => {
+            const { cssContentSize } = await page('Page.getLayoutMetrics')
+            const full = Math.max(800, Math.ceil(cssContentSize.height))
+            let height = Math.min(full, tallest)
+            let bytes
+            do {
+                const { data } = await page('Page.captureScreenshot', {
+                    format: 'png',
+                    captureBeyondViewport: true,
+                    clip: { x: 0, y: 0, width: 1280, height, scale: 1 },
+                })
+                bytes = Buffer.from(data, 'base64')
+                if (bytes.length <= heaviest) break
+                height = Math.floor(height / 2)
+            } while (height >= 800)
+            writeFileSync(path, bytes)
+            return (
+                result.value === false
+                && height === full
+                && cssContentSize.width <= 1280
+            )
+        }
+        const whole = await snap(picture)
+        let darkWhole = false
         const errors = [...new Set(thrown.map(errorOf))]
         const lost = [...missing]
         clearTimeout(timer)
         timer = setTimeout(() => child.kill('SIGKILL'), 45_000)
-        const read = await readBoth({ page, pass, bench, evaluate }).catch(
-            () => null,
-        )
+        const snapDark = async () => {
+            darkWhole = await snap(`${picture}.dark`)
+        }
+        const read = await readBoth({
+            page,
+            pass,
+            bench,
+            evaluate,
+            snapDark,
+        }).catch(() => null)
         return {
             drawn: true,
-            whole:
-                result.value === false
-                && height === full
-                && cssContentSize.width <= 1280,
+            whole,
+            darkWhole,
             shown: sight.value && {
                 ...sight.value,
                 read,

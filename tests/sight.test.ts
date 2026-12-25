@@ -1,4 +1,6 @@
 import { afterEach, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import { changeOf } from '../src/api/change.ts'
 import type { Change } from '../src/api/product.ts'
 import { isPlain } from '../src/api/sentences.ts'
@@ -12,7 +14,7 @@ import { giveUpIntent } from '../src/fix/intents.ts'
 import { findBrowser } from '../src/fix/look.ts'
 import { sandboxAvailable } from '../src/fix/sandbox.ts'
 import { type Sighted, newDoubt, unlike } from '../src/fix/sight.ts'
-import { wentFlat } from '../src/api/png.ts'
+import { changedIn, wentFlat } from '../src/api/png.ts'
 import { drawn } from './drawn.ts'
 import { type World, makeWorld } from './fixkit.ts'
 import { PAGE_CASES, type PageCase } from './pages.ts'
@@ -451,6 +453,45 @@ inBrowser(
         expect(asked.failure?.sentence).toStartWith('Your app changed since')
         expect(asked.seen).toContain('blank')
         expect((await yes()).state).toBe('online')
+    },
+    120_000,
+)
+
+const styled = (css: string): string => html(`<style>${css}</style>${SHOP}`)
+const dark = (css: string): string =>
+    `@media (prefers-color-scheme:dark){${css}}`
+
+inBrowser(
+    'a doubt about the dark mode is shown by the two pictures in the dark',
+    async () => {
+        for (const before of [
+            '',
+            dark('body{background:#101010;color:#eee}'),
+        ]) {
+            const w = await bakery({
+                ...NO_CHECKS,
+                'package.json':
+                    '{"name":"shop","scripts":{"start":"bun server.js"}}',
+                'server.js': SERVER,
+                'page.html': styled(before),
+            })
+            const broken =
+                before ? 'body{color:#141414}' : 'body{color:#f7f1e3}'
+            const { told } = await change(w, {
+                'page.html': styled(`${before}${dark(broken)}`),
+            })
+            expect(told.seen).toContain('dark mode')
+            const [was, is] = [told.before, told.after].map((url) =>
+                readFileSync(join(w.env.home, 'pictures', basename(url ?? ''))),
+            ) as [Buffer, Buffer]
+            const changed = changedIn(was, is)
+            if (!changed || changed === 'same')
+                throw new Error('the two pictures are the same')
+            // Text alone differs: a light picture beside a dark one would differ all over.
+            if (before)
+                expect(changed.box.width).toBeLessThan(changed.width * 0.9)
+            world?.cleanup()
+        }
     },
     120_000,
 )

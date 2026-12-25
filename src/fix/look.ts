@@ -13,7 +13,7 @@ import { START_GATE } from './endings.ts'
 import { INSIDE_DIR, INSIDE_PORT, openOutside } from './outside.ts'
 import { layClean } from './clean.ts'
 import { appFolder, tail, usesBun } from './proof.ts'
-import { LOOK, type Sight, type Sighted, unlike } from './sight.ts'
+import { LOOK, type Sight, type Sighted, inDarkMode, unlike } from './sight.ts'
 import { cloneCtx, openScratch, scratchDir } from './sandbox.ts'
 import { type Settings, settingsOf } from './settings.ts'
 import { namesAsked, notOpened, troubleOf } from './trouble.ts'
@@ -26,6 +26,9 @@ export type Look = Sighted & {
     picture: Buffer | null
     // Whether the picture holds all there is to see of the page.
     whole: boolean
+    // The same in the visitor's dark mode; null when the page has none.
+    darkPicture: Buffer | null
+    darkWhole: boolean
     // Empty when the run carried a setting: what it printed may hold the value in any shape.
     output: string
     asked: string[]
@@ -217,11 +220,14 @@ export async function look(
             if (closed) discard(dir)
         })
     const bytes = takePicture(picture)
+    const dark = takePicture(`${picture}.dark`)
+    discard(`${picture}.dark`)
     discard(closed ? scratch : picture)
     type Said = {
         status: number | null
         crashed: boolean
         whole?: boolean
+        darkWhole?: boolean
         served?: Sight
         shown?: Sighted['shown']
         output: string
@@ -240,6 +246,8 @@ export async function look(
         status: said.status,
         picture: opens ? bytes : null,
         whole: said.whole === true,
+        darkPicture: opens ? dark : null,
+        darkWhole: said.darkWhole === true,
         served: said.served ?? { text: '', parts: 0 },
         shown: said.shown ?? null,
         output: carried ? '' : said.output,
@@ -388,7 +396,21 @@ export async function openingOf(
                 }
             }
             if (after?.opens) sight ??= compare(page, before, after)
-            Object.assign(opening, { before, after, page })
+            const dark = sight !== null && inDarkMode(sight.detail)
+            // A page with no dark mode looks the same in it.
+            const pictured = (side: Look | null): Look | null =>
+                dark && side?.darkPicture ?
+                    {
+                        ...side,
+                        picture: side.darkPicture,
+                        whole: side.darkWhole,
+                    }
+                :   side
+            Object.assign(opening, {
+                before: pictured(before),
+                after: pictured(after),
+                page,
+            })
             const durationMs = env.ctx.now().getTime() - started
             if (after?.opens && sight)
                 return [
