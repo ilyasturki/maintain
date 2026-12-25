@@ -1,12 +1,14 @@
 import { type ChildProcess, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
+    existsSync,
     lstatSync,
     mkdirSync,
     readFileSync,
     readdirSync,
     readlinkSync,
     realpathSync,
+    rmSync,
     writeFileSync,
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -27,7 +29,7 @@ import { recordRunEvent } from '../src/core/live.ts'
 import { setFocus } from '../src/core/registry.ts'
 import { attemptFix } from '../src/fix/index.ts'
 import { type World, makeWorld } from './fixkit.ts'
-import { GIT_ENV } from './kit.ts'
+import { GIT_ENV, makeHome } from './kit.ts'
 import { scriptedEngine } from './scripted-engine.ts'
 import { until } from './stub-engine.ts'
 
@@ -266,7 +268,7 @@ test('started from its source, nothing pressed on any address changes anything',
         const { error } = (await answer.json()) as { error: string }
         expect([path, answer.status, error]).toEqual([
             path,
-            409,
+            403,
             'This is a dry run, so nothing was changed',
         ])
         expect(isPlain(error)).toBe(true)
@@ -478,11 +480,112 @@ test('the two options contradict each other, and a setting nobody can read start
     expect(wrong.said).toContain('dryRun')
 })
 
-const PLACES = new Set(['core/disk.ts', 'core/dry.ts', 'core/ctx.ts'])
+test('a dry run reads what a killed program left, beside a live one, and makes nothing where nothing is', async () => {
+    const world = await ready(false)
+    const state = world.w.env.home
+    const last = Bun.spawn(
+        [
+            process.execPath,
+            '-e',
+            `import { openHome } from '${resolve(import.meta.dirname, '../src/core/db.ts')}'
+const db = openHome('${state}')
+db.query("INSERT INTO meta (key, value) VALUES ('paused', '1') ON CONFLICT (key) DO UPDATE SET value = '1'").run()
+process.kill(process.pid, 'SIGKILL')`,
+        ],
+        { env: world.env },
+    )
+    await last.exited
+    expect(existsSync(join(state, 'maintain.db-wal'))).toBe(true)
+    const left = tree(state)
+    const dry = await start(world.env, 'start', '--no-open', '--port', '0')
+    expect((await said(dry.url)).status.paused).toBe(true)
+    expect(tree(state)).toEqual(left)
+
+    rmSync(join(state, 'maintain.db-shm'))
+    const moved = tree(state)
+    const again = await start(world.env, 'start', '--no-open', '--port', '0')
+    expect((await said(again.url)).status.paused).toBe(true)
+    expect(tree(state)).toEqual(moved)
+
+    const live = await start(
+        world.env,
+        'start',
+        '--live',
+        '--page-only',
+        '--no-open',
+        '--port',
+        '0',
+    )
+    const beside = await start(world.env, 'start', '--no-open', '--port', '0')
+    expect((await ask(live.url, 'POST', 'home/resume', {})).status).toBe(200)
+    expect((await said(live.url)).status.paused).toBe(false)
+    expect((await said(beside.url)).status.paused).toBe(true)
+
+    const nowhere = join(world.w.home.path, 'nowhere')
+    const first = await start(
+        {
+            ...world.env,
+            MAINTAIN_HOME: join(nowhere, 'state'),
+            XDG_CONFIG_HOME: join(nowhere, 'config'),
+        },
+        'start',
+        '--no-open',
+        '--port',
+        '0',
+    )
+    expect((await said(first.url)).apps).toEqual([])
+    await first.stop()
+    expect(existsSync(nowhere)).toBe(false)
+})
+
+test('the command for working on it opens invented apps, dry, and leaves nothing', async () => {
+    const world = makeHome()
+    cleanups.push(world.cleanup)
+    const temp = join(world.path, 'temp')
+    mkdirSync(temp)
+    const child = spawn(
+        process.execPath,
+        [resolve(import.meta.dirname, '../scripts/dev.ts')],
+        {
+            env: { ...process.env, ...world.env, TMPDIR: temp },
+            stdio: ['ignore', 'pipe', 'inherit'],
+        },
+    )
+    const ended = new Promise((done) => child.on('exit', done))
+    cleanups.push(() => child.kill('SIGKILL'))
+    let printed = ''
+    child.stdout.on('data', (chunk: Buffer) => (printed += chunk.toString()))
+    await until('it opened', () => /Open \S+\n/.test(printed))
+    const link = /Open (\S+)/.exec(printed)?.[1] as string
+    const signedIn = await fetch(link, { redirect: 'manual' })
+    const cookie = signedIn.headers.get('set-cookie')?.split(';')[0] as string
+    const home = await fetch(new URL('/api/home', link), {
+        headers: { cookie },
+    })
+    const { status, apps, needsYou } = (await home.json()) as HomePage
+    expect(status.dry).toBe(true)
+    expect(apps.length).toBeGreaterThan(2)
+    expect(needsYou.length).toBeGreaterThan(1)
+
+    child.kill('SIGINT')
+    child.kill('SIGINT')
+    expect(await ended).toBe(0)
+    expect(readdirSync(temp).filter((n) => n.startsWith('maintain'))).toEqual(
+        [],
+    )
+    expect(existsSync(world.env.MAINTAIN_HOME as string)).toBe(false)
+})
+
+const PLACES = new Set([
+    'core/disk.ts',
+    'core/sqlite.ts',
+    'core/dry.ts',
+    'core/ctx.ts',
+])
 const WRITES =
     /\b(appendFile|chmod|chown|copyFile|cp|createWriteStream|link|mkdir|mkdtemp|open|rename|rm|rmdir|symlink|truncate|unlink|utimes|writeFile)(Sync)?\b/
 
-test('nothing writes, starts a program or reaches out but through the two guarded places', async () => {
+test('nothing writes, starts a program or reaches out but through the few guarded places', async () => {
     const src = resolve(import.meta.dirname, '../src')
     const found: string[] = []
     for (const path of new Bun.Glob('**/*.ts').scanSync(src)) {
