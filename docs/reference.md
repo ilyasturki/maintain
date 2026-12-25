@@ -184,6 +184,8 @@ cwd = "repo"
 
 `maintain start` is the program to leave running: the web page and the work, on one address, until SIGTERM or SIGINT. It works on two apps at once, one agent per app (`[daemon] appsAtOnce`), while scans, the page and the work never wait on one another. A busy machine delays scans by up to 30 minutes and nothing else. Pausing an app stops the agent working on it. It logs one line per thing done (priority-prefixed when journald runs it).
 
+**A dry run.** `maintain start --dry-run` shows the pages on a throwaway copy of the database. It does not scan, work, call the AI, notify, or reach GitHub or your apps; your repositories, the data folder and the settings are at most read; and a button that would change something answers that this is a dry run. It runs beside a live one, on another port when theirs is taken. Started from the source code (`bun src/cli.ts …`), every command that changes something is a dry run, and `--live` does it for real. `dryRun = true` under `[daemon]` in your own `config.toml` makes the built program behave the same way on that computer, and `--live` wins over it too.
+
 **systemd.** `maintain install --systemd` writes `~/.config/systemd/user/maintain.service` (no new privileges, 2 GB memory cap, restart on failure), prints the two commands that enable it and enables nothing:
 
 ```sh
@@ -700,6 +702,8 @@ Local `git` only, except `no-license`, which asks `gh` whether the repo is publi
 Try it on a repo without touching it: `MAINTAIN_HOME=$(mktemp -d) maintain add . && maintain scan --watcher ci && maintain findings`.
 
 ### Checks
+
+`bun run dev` builds the web app and starts a dry run on invented apps, on a free port, with a link that signs you in. Its folder is removed when it stops.
 
 `bun run check` runs lint (oxlint), typecheck (tsc and svelte-check), the format check, `bun test` and the UI build. `bun run e2e` builds the UI and runs the Playwright specs in chromium at 1280×800 and 390×844; off CI it enters `nix develop .#e2e` for the browsers.
 

@@ -20,6 +20,8 @@ docker run -d --name maintain --restart unless-stopped -p 127.0.0.1:4680:4680 -v
 docker logs maintain    # the link is in there
 ```
 
+To look around first, add `--dry-run`: the page opens on a copy of what the program knows, and nothing you press changes anything. Started from its source code (`bun src/cli.ts start`), it is always a dry run unless you add `--live`. `bun run dev` opens it on invented apps, removed when it stops.
+
 The container starts again with the machine and after a failure. Outside it, you need `git`, and `bubblewrap` to change anything. Pictures of your apps, and seeing a page before and after a change, need Chromium or Google Chrome: without one, a change to an app whose own checks pass can still go online alone, and its page says that the app's page was not seen. `gh` adds GitHub, `gitleaks` the search for passwords already in an app, and `osv-scanner` known security holes. When one of the last two is missing, the app's page says so.
 
 On the page, choose an app: one of your GitHub repositories, the address of any git repository, or a folder of this computer. An address is copied under the tool's own data directory, and the work happens on that copy. A folder stays where it is, and nothing in it changes by itself: once a change is online, a button on the app's page brings it there, only when nothing in the folder would be lost. Otherwise the page says why, with the words to give to the AI you build with. The app's web address is guessed from the repository and can be corrected.

@@ -93,7 +93,7 @@ Lift a pause.`,
 
 The audit log, oldest first.`,
     start: `maintain start [--port n] [--host h] [--no-open] [--page-only]
-               [--interval seconds]
+               [--interval seconds] [--dry-run | --live]
 
 The one program: the web page and the work, until stopped. It prints the
 address to open, with a login that works once, and opens the browser when there
@@ -102,7 +102,12 @@ gives a new login. The page is always behind a token: MAINTAIN_TOKEN, a [web]
 token in config.toml, or one made on first start in the tool's data folder.
   --no-open     do not open the browser
   --page-only   show the page without doing any work
-  --interval    seconds between two looks for what is due, 60 by default`,
+  --interval    seconds between two looks for what is due, 60 by default
+  --dry-run     show the pages on a copy of what it knows: nothing is scanned,
+                sent or changed, whatever is pressed
+  --live        do the work for real. Needed when it is started from its source
+                code, or with dryRun = true under [daemon] in config.toml: both
+                make every start a dry run`,
     serve: `maintain serve
 
 The same as \`maintain start\`, kept for old scripts. Same options.`,
