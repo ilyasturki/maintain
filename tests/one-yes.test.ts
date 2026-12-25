@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { actOnChange, removeProject } from '../src/api/actions.ts'
+import { actOnChange, actTogether, removeProject } from '../src/api/actions.ts'
 import { changeOf } from '../src/api/change.ts'
 import { homeOf } from '../src/api/home.ts'
 import { insertAttempt } from '../src/core/attempts.ts'
@@ -26,6 +26,7 @@ import { ENDINGS } from '../src/fix/endings.ts'
 import { attemptFix, giveUpIntent, processQueue } from '../src/fix/index.ts'
 import { recoverInterrupted } from '../src/fix/recover.ts'
 import { sandboxAvailable } from '../src/fix/sandbox.ts'
+import { REDO } from '../src/fix/stuck.ts'
 import { NOT_AS_SHOWN } from '../src/fix/verdict.ts'
 import {
     BASE_FILES,
@@ -1141,4 +1142,29 @@ test('a program stopped as it sends an update made again under a yes still offer
         state: 'online',
         canUndo: true,
     })
+})
+
+test('a big update made anew says so, and is not part of the yes to all', async () => {
+    const app = await ready('npm', ...TWO, {
+        config: '[verify]\ncommand = "sh test.sh"\n',
+        mode: 'propose',
+    })
+    const { w, registry } = app
+    const beta = app.ids.beta as string
+    const { branch } = getFinding(w.db, beta) as { branch: string }
+    git(w.kept(), 'branch', '-D', branch)
+    registry.brings = { beta: { extra: '3.0.0' } }
+    setFreedom(w.db, w.ctx, w.app, 'small')
+    press(w, beta, 'approve')
+    await pass(app)
+    await pass(app)
+    expect(app.online().beta).toBe('1.0.0')
+    const { needsYou } = await homeOf(asking(w))
+    expect(needsYou.find(({ changeId }) => changeId === beta)).toMatchObject({
+        type: 'ready',
+        madeAnew: true,
+        same: [],
+        why: expect.stringContaining(REDO.gone),
+    })
+    expect(actTogether(asking(w), { ids: [beta] })).toMatchObject({ done: 0 })
 })

@@ -375,7 +375,7 @@ export function actTogether(env: QueryEnv, { ids }: Body): Together {
     const refused: Together['refused'] = []
     for (const finding of findings)
         try {
-            if (isMadeAnew(getChange(env.db, finding.id)))
+            if (isMadeAnew(env.db, getChange(env.db, finding.id)))
                 refuseWith('It is not as it was shown')
             CHANGE.online?.(env, finding, {})
         } catch (error) {

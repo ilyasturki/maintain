@@ -183,7 +183,7 @@ function askedOf(env: QueryEnv, outlook: Outlook): Asked[] {
                 shownState(env, finding),
                 outlook,
             )
-            const madeAnew = type === 'ready' && isMadeAnew(change)
+            const madeAnew = type === 'ready' && isMadeAnew(env.db, change)
             const alike =
                 type === 'ready'
                 && !madeAnew

@@ -1,4 +1,8 @@
 import { afterEach, expect, test } from 'bun:test'
+import { actTogether } from '../src/api/actions.ts'
+import { homeOf } from '../src/api/home.ts'
+import type { QueryEnv } from '../src/api/queries.ts'
+import { REDO } from '../src/fix/stuck.ts'
 import { listAttempts } from '../src/core/attempts.ts'
 import { getChange } from '../src/core/changes.ts'
 import { getFinding, setIntent } from '../src/core/finding.ts'
@@ -321,6 +325,35 @@ test('approve is refused when the pull request moved after it was judged', async
     expect(hub.merged).toEqual([])
     expect(getFinding(w.db, id)?.state).toBe('open')
     expect(eventActions(w.db, id)).toContain('approve_blocked')
+})
+
+test('a robot pull request that moved since the yes comes back with why, apart from the yes to all', async () => {
+    const { w, hub, ids } = await setup(
+        [PATCH],
+        `${VERIFY}[policy]\nmode = "propose"\n`,
+    )
+    const id = ids[1] as string
+    const page = { ...w.env, version: '1' } as unknown as QueryEnv
+    await attemptFix(w.env, id)
+    const { state } = hub
+    ;(state.pulls as { head: { sha: string } }[])[0]!.head.sha = 'h1b'
+    state.checks!.h1b = state.checks!.h1!
+    state.contents!['h1b:package-lock.json'] = lock({
+        shop: '1.0.1',
+        surprise: '9.0.0',
+    })
+    setIntent(w.db, id, 'approve', { actor: 'user', now: w.clock.at })
+    await processIntent(w.env, id)
+    await attemptFix(w.env, id, { force: true })
+    expect((await homeOf(page)).needsYou).toMatchObject([
+        {
+            type: 'ready',
+            madeAnew: true,
+            why: expect.stringContaining(REDO.bot),
+        },
+    ])
+    expect(actTogether(page, { ids: [id] })).toMatchObject({ done: 0 })
+    expect(hub.merged).toEqual([])
 })
 
 test('a check that turns red between detection and the fix stops the merge', async () => {

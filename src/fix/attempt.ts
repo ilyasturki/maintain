@@ -31,7 +31,7 @@ import {
 } from '../core/changes.ts'
 import type { Db } from '../core/db.ts'
 import { ConfigError } from '../core/errors.ts'
-import { recordEvent } from '../core/events.ts'
+import { isRemade, recordEvent } from '../core/events.ts'
 import { keepSending } from '../core/sending.ts'
 import {
     type Finding,
@@ -1789,7 +1789,8 @@ async function runLocked(
             )
         )
             patchChange(db, finding.id, { why: null })
-        if (reasons.includes(BIG_JUMP))
+        // Made again, it says so first.
+        if (reasons.includes(BIG_JUMP) && !isRemade(db, finding.id))
             patchChange(db, finding.id, { why: BIG_JUMP })
         if (beside) patchChange(db, finding.id, { why: BESIDE })
         else if (getChange(db, finding.id).why === BESIDE)

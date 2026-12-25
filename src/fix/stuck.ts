@@ -23,6 +23,7 @@ export const REDO = {
     checks: 'The checks that run online did not pass',
     rule: 'One of your rules keeps part of it as it is',
     gone: 'The prepared change was not there any more',
+    bot: 'The robot that made it changed it since your yes',
 } as const
 
 export type Cause = keyof typeof REDO

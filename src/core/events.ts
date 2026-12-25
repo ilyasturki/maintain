@@ -26,3 +26,12 @@ export function recordEvent(db: Db, event: EventInput): number {
         })
     return Number(result.lastInsertRowid)
 }
+
+// It was made again, or changed by others, since the owner last answered.
+export const isRemade = (db: Db, findingId: string): boolean =>
+    db
+        .query(
+            `SELECT 1 FROM events WHERE finding_id = $id AND action IN ('redo', 'approve_blocked')
+             AND id > COALESCE((SELECT MAX(id) FROM events WHERE finding_id = $id AND actor = 'user'), 0) LIMIT 1`,
+        )
+        .get({ id: findingId }) !== null

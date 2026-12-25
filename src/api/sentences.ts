@@ -2,6 +2,7 @@ import { isNoticed } from '../core/noticed.ts'
 import type { Attempt, Proof } from '../core/attempts.ts'
 import type { ChangeRow } from '../core/changes.ts'
 import type { Db } from '../core/db.ts'
+import { isRemade } from '../core/events.ts'
 import type { Finding } from '../core/finding.ts'
 import { type Lane, laneOf } from '../core/focus.ts'
 import type { ChangeState, Outcome } from '../core/types.ts'
@@ -70,8 +71,8 @@ const isRedo = (change: ChangeRow): boolean =>
     change.why !== null && Object.values<string>(REDO).includes(change.why)
 
 // It is ready again, and not as the owner last saw it.
-export const isMadeAnew = (change: ChangeRow): boolean =>
-    isRedo(change) || isNotAsShown(change.why)
+export const isMadeAnew = (db: Db, change: ChangeRow): boolean =>
+    isRedo(change) || isNotAsShown(change.why) || isRemade(db, change.id)
 
 export function whatOf(finding: Finding, change: ChangeRow): string {
     const shownBefore =

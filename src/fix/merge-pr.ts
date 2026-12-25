@@ -27,7 +27,7 @@ import { ruleProof } from './rules.ts'
 import type { FixEnv } from './env.ts'
 import { gh } from './publish.ts'
 import { mergeKept } from './sent.ts'
-import { type Stuck, stuckMerge } from './stuck.ts'
+import { REDO, type Stuck, stuckMerge } from './stuck.ts'
 import { DOUBTED, decide, refusedOnce } from './verdict.ts'
 
 type Evidence = { number?: number; sha?: string; action?: string }
@@ -382,6 +382,7 @@ export async function approveBotPr(
                 attempts: Math.max(0, finding.attempts - 1),
             },
         })
+        patchChange(env.db, finding.id, { why: REDO.bot })
         return {
             ok: false,
             reason: 'the pull request changed after it was judged, so it will be judged again',
