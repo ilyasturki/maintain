@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { changeOf } from '../src/api/change.ts'
 import { homeOf } from '../src/api/home.ts'
 import { realCtx } from '../src/core/ctx.ts'
-import { setIntent } from '../src/core/finding.ts'
+import { getFinding, setIntent } from '../src/core/finding.ts'
 import {
     addApp,
     setFreedom,
@@ -30,7 +30,7 @@ import {
     makeWorld,
     ok,
 } from './fixkit.ts'
-import { git, makeRepo } from './kit.ts'
+import { cli, git, makeRepo } from './kit.ts'
 import { scriptedEngine } from './scripted-engine.ts'
 import { until } from './stub-engine.ts'
 import {
@@ -492,6 +492,38 @@ test('a paused app puts nothing online that was not shown, even free to do every
     setPaused(w.db, w.ctx, w.app, false)
     await pass(app)
     expect(app.online()).toMatchObject({ beta: '2.0.0', extra: '3.0.0' })
+})
+
+test('dismissed from the command line while it is made again, it stays offline', async () => {
+    const app = await ready('npm', ...TWO)
+    const { w, registry } = app
+    const { alpha, beta } = app.ids as { alpha: string; beta: string }
+    press(w, alpha, 'approve')
+    await pass(app)
+    let said = ''
+    registry.during = () => {
+        said = cli(w.home, [
+            'dismiss',
+            beta,
+            '--reason',
+            'not now',
+            '--for',
+            '90d',
+        ]).stdout
+    }
+    press(w, beta, 'approve')
+    await pass(app)
+    expect(app.online()).toEqual({ alpha: '1.2.0', beta: '1.0.0' })
+    expect(said).toContain('is then dismissed')
+    await pass(app)
+    expect(registry.ran).toHaveLength(1)
+    expect(await page(w, beta)).toMatchObject({
+        state: 'refused',
+        failure: null,
+    })
+    const kept = getFinding(w.db, beta)
+    expect(kept?.dismissReason).toBe('not now')
+    expect(kept?.dismissUntil).not.toBeNull()
 })
 
 const start = ({ w }: App): (() => Promise<void>) => {

@@ -43,7 +43,8 @@ its first characters.`,
     dismiss: `maintain dismiss <finding> [--reason text] [--for 90d]
 
 Ignore a finding, even while the detectors keep reporting it. With --for the
-dismissal ends after that long (for example 90d) and the finding comes back.`,
+dismissal ends after that long (for example 90d) and the finding comes back.
+One that is being worked on stops at its next step first.`,
     reopen: `maintain reopen <finding>
 
 Bring back a dismissed finding, or one that was waiting on you.`,

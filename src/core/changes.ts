@@ -13,6 +13,7 @@ import {
     transition,
 } from './finding.ts'
 import { recordRunEvent } from './live.ts'
+import { getMeta, setMeta } from './meta.ts'
 import type { ChangeState, StepName } from './types.ts'
 import { hasYes } from './yes.ts'
 
@@ -174,15 +175,40 @@ export const isStopping = (db: Db, id: string): boolean =>
     getChange(db, id).refusedAt !== null
     && getFinding(db, id)?.state === 'fixing'
 
+type Dismissal = { reason?: string; until?: string }
+
+const dismissalKey = (id: string): string => `dismissal:${id}`
+
+export function stopWork(
+    db: Db,
+    id: string,
+    now: Date,
+    dismissal: Dismissal = {},
+): void {
+    db.transaction(() => {
+        setMeta(db, dismissalKey(id), JSON.stringify(dismissal))
+        patchChange(db, id, { refusedAt: now.toISOString() })
+    })()
+}
+
+export function forgetStop(db: Db, id: string): void {
+    setMeta(db, dismissalKey(id), null)
+    patchChange(db, id, { refusedAt: null })
+}
+
 export function settleStop(db: Db, id: string, now: Date): void {
     if (getChange(db, id).refusedAt === null) return
     const finding = getFinding(db, id)
     if (!finding) return
+    const { reason, until } = JSON.parse(
+        getMeta(db, dismissalKey(id)) ?? '{}',
+    ) as Dismissal
+    setMeta(db, dismissalKey(id), null)
     if (finding.state === 'proposed')
-        setIntent(db, id, 'reject', { actor: 'user', now })
+        setIntent(db, id, 'reject', { actor: 'user', now, reason })
     else if (['open', 'needs_you', 'gave_up'].includes(finding.state)) {
         if (finding.intent) setIntent(db, id, null, { actor: 'user', now })
-        transition(db, id, 'dismissed', { actor: 'user', now })
+        transition(db, id, 'dismissed', { actor: 'user', now, reason, until })
         patchChange(db, id, { failure: null, failureNext: null })
     } else return
     recordState(db, id, now)

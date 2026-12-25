@@ -8,6 +8,7 @@ import {
     openQuestion,
     patchChange,
     recordState,
+    stopWork,
 } from '../core/changes.ts'
 import type { Ctx } from '../core/ctx.ts'
 import { UsageError } from '../core/errors.ts'
@@ -277,9 +278,7 @@ const CHANGE: Record<string, ChangeAction> = {
     stop(env, finding) {
         if (shownState(env, finding) !== 'working')
             refuseWith('Nobody is working on it right now')
-        patchChange(env.db, finding.id, {
-            refusedAt: env.ctx.now().toISOString(),
-        })
+        stopWork(env.db, finding.id, env.ctx.now())
         tell(env, finding.appId, 'Stopped by you')
         env.runner?.nudge(finding.appId)
     },

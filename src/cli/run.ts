@@ -9,6 +9,7 @@ import {
 } from '../api/queries.ts'
 import type { Disabled, FindingFilters, FindingSummary } from '../api/types.ts'
 import { listAttempts } from '../core/attempts.ts'
+import { stopWork } from '../core/changes.ts'
 import type { Ctx } from '../core/ctx.ts'
 import {
     configDir as configDirOf,
@@ -48,6 +49,7 @@ import {
 } from '../fix/index.ts'
 import { dropSettings } from '../fix/settings.ts'
 import type { FixEnv } from '../fix/env.ts'
+import { isLocked } from '../fix/lock.ts'
 import {
     type Intent,
     type Json,
@@ -831,6 +833,23 @@ export async function runCli(argv: string[], given: CliIo): Promise<number> {
                         command === 'dismiss' ?
                             expiryFrom(flag(parsed, 'for'), now())
                         :   null
+                    const reason = reasonFlag(parsed)
+                    if (
+                        command === 'dismiss'
+                        && finding.state === 'fixing'
+                        && isLocked(`${home}/work/${finding.appId}.lock`)
+                    ) {
+                        stopWork(db, finding.id, now(), {
+                            reason,
+                            ...(lapse ? { until: lapse } : {}),
+                        })
+                        print(
+                            { finding, stopping: true },
+                            () =>
+                                `${finding.id.slice(0, 8)} is being worked on: it stops at the next step, and is then dismissed`,
+                        )
+                        return 0
+                    }
                     const updated = transition(
                         db,
                         finding.id,
@@ -839,7 +858,7 @@ export async function runCli(argv: string[], given: CliIo): Promise<number> {
                             actor: 'user',
                             now: now(),
                             ...(lapse ? { until: lapse } : {}),
-                            reason: reasonFlag(parsed),
+                            reason,
                         },
                     )
                     print(

@@ -21,6 +21,7 @@ import {
 } from '../core/attempts.ts'
 import {
     askQuestion,
+    forgetStop,
     getChange,
     isStopping,
     patchChange,
@@ -420,7 +421,7 @@ async function startAttempt(
         const fresh = getFinding(db, finding.id)
         if (fresh?.state !== finding.state || fresh.intent !== finding.intent)
             return skipped('it changed while it waited its turn')
-        patchChange(db, finding.id, { refusedAt: null })
+        forgetStop(db, finding.id)
         if (finding.fix === 'merge-pr') {
             const result = await runMergePr(env, finding, app, policy, (f) =>
                 moveToFixing(env, f),
@@ -1791,6 +1792,7 @@ async function runLocked(
             checkPause()
             const against = await stoppedNow()
             if (against) return await waits(against)
+            checkPause()
             const merged = await mergePullRequest(
                 env,
                 prUrl,

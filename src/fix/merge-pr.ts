@@ -7,7 +7,7 @@ import {
     summaryOf,
 } from '../detectors/ci/bot-pr-gates.ts'
 import { insertAttempt, listAttempts, updateAttempt } from '../core/attempts.ts'
-import { patchChange } from '../core/changes.ts'
+import { isStopping, patchChange } from '../core/changes.ts'
 import { type Finding, transition } from '../core/finding.ts'
 import type { App } from '../core/registry.ts'
 import { isDoubted } from '../core/whys.ts'
@@ -249,7 +249,13 @@ export async function runMergePr(
                 sha,
                 patch: link,
             })
+        const stoppedByOwner = (): AttemptResult | null =>
+            isStopping(db, finding.id) ?
+                conclude('parked', 'open', { reason: 'you stopped it' })
+            :   null
         if (a.action === 'close') {
+            const taken = stoppedByOwner()
+            if (taken) return taken
             const closed = await gh(env, [
                 'pr',
                 'close',
@@ -272,7 +278,7 @@ export async function runMergePr(
                 patch: { ...link, mergedAlone: true, watch: 'none' },
             })
         }
-        const late = await broken()
+        const late = (await broken()) ?? stoppedByOwner()
         if (late) return late
         const merged = await mergePullRequest(env, a.pull.url, sha)
         if ('error' in merged)
