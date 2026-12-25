@@ -50,7 +50,7 @@ systemctl --user disable --now maintain   # stop the service (NixOS: disable the
 maintain uninstall                   # remove the unit; add --data to delete the tool's own database and cache
 ```
 
-Your repositories are never touched by any of these. A second `maintain start` does no harm: it says where the first one is and gives you a new login.
+Your repositories are never touched by any of these. A second `maintain start` does no harm: it says where the first one is and gives you a new login. Add `--dry-run` for a dry run: a plain `maintain start` opens or starts the real one.
 
 ## Commands
 

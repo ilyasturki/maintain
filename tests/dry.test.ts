@@ -310,6 +310,23 @@ test('the line to start it for real does no more than the dry run showed', async
     )
 })
 
+test('the sign-in page of a dry run names the command that opens a dry run', async () => {
+    const world = await ready(false)
+    const { url } = await start(
+        world.env,
+        'start',
+        '--dry-run',
+        '--no-open',
+        '--port',
+        '0',
+    )
+    for (const path of ['/login', '/login/used']) {
+        const page = await (await fetch(url + path)).text()
+        expect(page).toContain(`${CLI} start</code>`)
+        expect(page).not.toContain('<code>maintain start</code>')
+    }
+})
+
 test('the same change goes online once started with --live', async () => {
     const { w, env, change } = await ready()
     const { url } = await start(

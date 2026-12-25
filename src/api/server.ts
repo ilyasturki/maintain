@@ -7,7 +7,7 @@ import type { Db } from '../core/db.ts'
 import { TransitionError } from '../core/finding.ts'
 import { getMeta, setMeta } from '../core/meta.ts'
 import { productApi } from './product-routes.ts'
-import type { QueryEnv } from './queries.ts'
+import { type QueryEnv, startWith } from './queries.ts'
 
 export type ServerOptions = {
     env: QueryEnv
@@ -88,8 +88,11 @@ function html(body: string, status = 200): Response {
     )
 }
 
-const loginForm = (title: string, said = ''): string =>
-    `<h1>${title}</h1>${said ? `<p class="q" role="alert">${said}</p>` : ''}<p class="q">Type the password you set for ${BRAND}, or run <code>${BRAND} start</code> on its computer and open the link it gives.</p><form method="post" action="/login"><label>Password <input class="input" type="password" name="token" autocomplete="current-password" autofocus required></label><button class="btn solid" type="submit">Open</button></form>`
+const escaped = (text: string): string =>
+    text.replace(/[&<>"]/g, (sign) => `&#${sign.charCodeAt(0)};`)
+
+const loginForm = (env: QueryEnv, title: string, said = ''): string =>
+    `<h1>${title}</h1>${said ? `<p class="q" role="alert">${said}</p>` : ''}<p class="q">Type the password you set for ${BRAND}, or run <code>${escaped(startWith(env))}</code> on its computer and open the link it gives.</p><form method="post" action="/login"><label>Password <input class="input" type="password" name="token" autocomplete="current-password" autofocus required></label><button class="btn solid" type="submit">Open</button></form>`
 
 async function givenToken(request: Request): Promise<string> {
     const type = request.headers.get('content-type') ?? ''
@@ -181,7 +184,7 @@ function createGate(token: string, env: QueryEnv) {
     function useLink(request: Request, url: URL): Response {
         const nonce = url.pathname.slice('/login/'.length)
         if (request.method !== 'GET' || !links.delete(nonce))
-            return html(loginForm('This link has already been used.'), 401)
+            return html(loginForm(env, 'This link has already been used.'), 401)
         return open(request, url, env.ctx.now().getTime())
     }
 
@@ -207,7 +210,7 @@ function createGate(token: string, env: QueryEnv) {
 
     async function login(request: Request, url: URL): Promise<Response> {
         if (request.method === 'GET' || request.method === 'HEAD')
-            return html(loginForm(`Open ${BRAND}`))
+            return html(loginForm(env, `Open ${BRAND}`))
         if (request.method !== 'POST')
             return new Response('Method not allowed', { status: 405 })
         if (!loginOriginOk(request))
@@ -228,7 +231,7 @@ function createGate(token: string, env: QueryEnv) {
         attempts.push(now)
         if (!equal(await givenToken(request), token))
             return html(
-                loginForm(`Open ${BRAND}`, 'This is not the password.'),
+                loginForm(env, `Open ${BRAND}`, 'This is not the password.'),
                 401,
             )
         sessions.prune(now)
@@ -368,7 +371,7 @@ export function startServer(options: ServerOptions): Bun.Server<undefined> {
                             },
                             401,
                         )
-                    :   html(loginForm(`Open ${BRAND}`), 401)
+                    :   html(loginForm(options.env, `Open ${BRAND}`), 401)
             if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
                 if (!hostIsAllowed(request, options.host))
                     return json(
