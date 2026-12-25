@@ -231,7 +231,10 @@ function nextFor(
         return isGloballyPaused(env.db) ?
                 'In line. It starts once you resume.'
             :   'In line. It starts once its app is no longer paused.'
-    if (!outlook.running) return `In line. It starts once ${BRAND} is started.`
+    if (!outlook.running)
+        return env.ctx.dry ?
+                'In line. Nothing is worked on in a dry run.'
+            :   `In line. It starts once ${BRAND} is started.`
     if (next.will === 'wait')
         return {
             answer: 'It waits for your answer.',

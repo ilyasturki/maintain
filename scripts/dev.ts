@@ -35,7 +35,11 @@ child = spawn(
         ...process.argv.slice(2),
     ],
     {
-        env: { ...Object.fromEntries(inherited), ...home.env },
+        env: {
+            ...Object.fromEntries(inherited),
+            ...home.env,
+            MAINTAIN_SAMPLE: '1',
+        },
         stdio: 'inherit',
     },
 )

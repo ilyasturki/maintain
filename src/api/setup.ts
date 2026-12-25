@@ -320,7 +320,10 @@ export async function planOf(
         waits:
             isGloballyPaused(env.db) ?
                 'Everything is paused. It starts once you resume.'
-            : !outlook.running ? `It starts once ${BRAND} is started.`
+            : !outlook.running ?
+                env.ctx.dry ?
+                    'Nothing is worked on in a dry run.'
+                :   `It starts once ${BRAND} is started.`
             : stopped ? ended(holdWords(env, outlook, stopped))
             : null,
     }

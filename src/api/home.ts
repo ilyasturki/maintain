@@ -423,7 +423,9 @@ const partHold = (env: QueryEnv, app: App): Later | null => {
 
 function restingLine(env: QueryEnv, outlook: Outlook, app: App): string {
     if (!outlook.running)
-        return `Nobody looks after it while ${BRAND} is stopped`
+        return env.ctx.dry ?
+                'Nothing is worked on in a dry run'
+            :   `Nobody looks after it while ${BRAND} is stopped`
     const away = outlook.reach(app.id)
     if (away) return holdWords(env, outlook, away)
     const queue = queueOf(env, outlook, app)
@@ -479,7 +481,10 @@ function saysOf(
     if (!app.focus) return null
     const lost = now ? null : lostLine(env, outlook, app)
     if (lost) return lost
-    if (!outlook.running) return `It goes on once ${BRAND} is started.`
+    if (!outlook.running)
+        return env.ctx.dry ?
+                'Nothing is worked on in a dry run.'
+            :   `It goes on once ${BRAND} is started.`
     if (now) return ended(now.what)
     const trouble = notStarted(env, app) ?? broken(env, app)
     if (trouble) return ended(trouble)

@@ -71,6 +71,17 @@ async function forReal(
         :   'take --dry-run out of its command and restart it'
 }
 
+// Beside invented apps, starting for real would open the real data instead.
+async function realLine(
+    io: CliIo,
+    port: number,
+    configDir: string,
+): Promise<string> {
+    return io.env.MAINTAIN_SAMPLE ?
+            ''
+        :   `To start it for real: ${await forReal(io, port, configDir)}\n`
+}
+
 async function announce(
     io: CliIo,
     options: StartOptions,
@@ -79,7 +90,7 @@ async function announce(
 ): Promise<void> {
     io.out(
         io.ctx.dry ?
-            `${BRAND} is running dry: nothing will change, whatever you press. Open ${address}\nTo start it for real: ${await forReal(io, options.port, configDir)}\n`
+            `${BRAND} is running dry: nothing will change, whatever you press. Open ${address}\n${await realLine(io, options.port, configDir)}`
         :   `${BRAND} is running. Open ${address}\n`,
     )
     if (options.open && hasBrowser(io)) openBrowser(io, address)

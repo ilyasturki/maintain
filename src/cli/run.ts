@@ -467,6 +467,8 @@ const dryRunLine = (asked: boolean): string =>
 export async function runCli(argv: string[], given: CliIo): Promise<number> {
     let io = given
     let copy: Throwaway | null = null
+    // A dry run answers this in place of a command's own words, which tell of things done.
+    let answer = ''
     const style: Style = { color: io.color }
     setTableWidth(io.columns ?? (Number(io.env.COLUMNS) || 80))
     try {
@@ -512,8 +514,11 @@ export async function runCli(argv: string[], given: CliIo): Promise<number> {
         const mode = await modeOf(io, configDirectory, command, parsed)
         if (mode === 'dry') io = { ...io, ctx: dryCtx(io.ctx) }
         if (mode === 'look') io = { ...io, ctx: lookCtx(io.ctx) }
-        if (mode === 'dry' && !PROGRAM.has(command))
-            (json ? io.err : io.out)(dryRunLine(parsed.flags.has('dry-run')))
+        if (mode === 'dry' && !PROGRAM.has(command)) {
+            ;(json ? io.err : io.out)(dryRunLine(parsed.flags.has('dry-run')))
+            if (json) answer = `${JSON.stringify({ dryRun: true })}\n`
+            io = { ...io, out: () => {}, ask: undefined, confirm: undefined }
+        }
         // A signal would end the process with the copy still there.
         if (mode !== 'live' && !PROGRAM.has(command))
             for (const signal of STOPS) process.once(signal, stop)
@@ -1814,20 +1819,14 @@ export async function runCli(argv: string[], given: CliIo): Promise<number> {
             if (!PROGRAM.has(command)) db.close()
         }
     } catch (error) {
-        if (io.ctx.dry && error instanceof DryRefusal) {
-            io.out(
-                argv.includes('--json') ?
-                    `${JSON.stringify({ dryRun: true, stoppedBefore: error.stopped })}\n`
-                :   `It stopped before ${error.stopped}.\n`,
-            )
-            return 0
-        }
+        if (io.ctx.dry && error instanceof DryRefusal) return 0
         const known =
             error instanceof UsageError
             || error instanceof UserError
             || error instanceof ConfigError
         if (argv.includes('--json')) {
-            io.out(
+            answer = ''
+            given.out(
                 `${JSON.stringify({ error: error instanceof Error ? error.message : String(error) })}\n`,
             )
             return 1
@@ -1851,6 +1850,7 @@ export async function runCli(argv: string[], given: CliIo): Promise<number> {
         // What a dry run left unfinished still may not write.
         copy?.remove({ keepHolding: io.ctx.dry })
         for (const signal of STOPS) process.off(signal, stop)
+        if (answer) given.out(answer)
     }
 }
 

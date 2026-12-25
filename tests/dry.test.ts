@@ -276,6 +276,8 @@ test('started from its source, nothing pressed on any address changes anything',
     await get()
     const { status, needsYou } = await said(url)
     expect(status).toMatchObject({ dry: true, head: 'Dry run.' })
+    const page = await ask(url, 'GET', `projects/${w.app.id}`)
+    expect(await page.text()).not.toMatch(/once maintain is|is stopped/)
     expect(needsYou).toMatchObject([{ changeId: change }])
 
     expect(await stop()).toBe(0)
@@ -440,6 +442,7 @@ test('from source, every command that changes something says it is a dry run and
                 command,
                 expect.stringMatching(/^This is a dry run, .*--live/),
             ])
+            expect([command, out.split('\n').slice(1)]).toEqual([command, ['']])
         }
     }
     world.same()
@@ -448,7 +451,7 @@ test('from source, every command that changes something says it is a dry run and
     const json = await run(['approve', world.change, '--json'])
     expect(json.err).toContain('dry run')
     expect(json.code).toBe(0)
-    JSON.parse(json.out)
+    expect(JSON.parse(json.out)).toEqual({ dryRun: true })
 
     const listed = await run(['findings', '--json'])
     expect(listed).toMatchObject({ code: 0, err: '' })
@@ -580,6 +583,8 @@ test('the command for working on it opens invented apps, dry, and leaves nothing
     const link = /Open (\S+)/.exec(printed)?.[1] as string
     const signedIn = await fetch(link, { redirect: 'manual' })
     const cookie = signedIn.headers.get('set-cookie')?.split(';')[0] as string
+    expect(printed).toContain('running dry')
+    expect(printed).not.toContain('--live')
     const home = await fetch(new URL('/api/home', link), {
         headers: { cookie },
     })
