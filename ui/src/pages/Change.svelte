@@ -233,18 +233,6 @@
                                 {line.sentence}
                             </li>{/each}
                     </ul>
-                    {#if making}
-                        <button
-                            class="btn"
-                            disabled={act.busy || change.stopping}
-                            onclick={() => send('stop', null)}
-                        >
-                            {change.stopping ? 'Stopping' : 'Stop this change'}
-                        </button>
-                        {#if act.error}
-                            <p class="wrong" role="alert">{stop(act.error)}</p>
-                        {/if}
-                    {/if}
                 {:else}
                     {#if change.state !== 'question' || store.lost}
                         <p role="status">{headline}</p>
@@ -261,6 +249,18 @@
                             :   ''}
                             {change.proof ?? ''}
                         </p>
+                    {/if}
+                {/if}
+                {#if change.canStop && store.alive}
+                    <button
+                        class="btn"
+                        disabled={act.busy || change.stopping}
+                        onclick={() => send('stop', null)}
+                    >
+                        {change.stopping ? 'Stopping' : 'Stop this change'}
+                    </button>
+                    {#if act.error}
+                        <p class="wrong" role="alert">{stop(act.error)}</p>
                     {/if}
                 {/if}
 

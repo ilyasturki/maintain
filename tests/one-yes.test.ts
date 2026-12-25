@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { removeProject } from '../src/api/actions.ts'
+import { actOnChange, removeProject } from '../src/api/actions.ts'
 import { changeOf } from '../src/api/change.ts'
 import { homeOf } from '../src/api/home.ts'
 import { realCtx } from '../src/core/ctx.ts'
@@ -651,7 +651,8 @@ test.each([
     },
 )
 
-test('a yes outlives a stop while the update is made again, and the page says it is going online', async () => {
+// Holds the update made again at its checks until `go`.
+async function heldAtChecks(): Promise<App & { seen(): boolean; go(): void }> {
     const hold = join(tmpdir(), `one-yes-${randomUUID()}`)
     cleanups.push(() => {
         for (const file of [hold, `${hold}.seen`]) rmSync(file, { force: true })
@@ -661,25 +662,81 @@ test('a yes outlives a stop while the update is made again, and the page says it
             'test.sh': `if grep -q 1.2.0 package.json && grep -q 2.0.0 package.json; then touch "${hold}.seen"; while [ -f "${hold}" ]; do sleep 0.05; done; fi\necho " 3 pass"\n`,
         },
     })
-    const alpha = app.ids.alpha as string
     writeFileSync(hold, '')
+    return {
+        ...app,
+        seen: () => existsSync(`${hold}.seen`),
+        go: () => rmSync(hold),
+    }
+}
+
+test('an update made again under a yes can be stopped, and stays offline', async () => {
+    const app = await heldAtChecks()
+    const { w } = app
+    const alpha = app.ids.alpha as string
+    yesToAll(app)
+    start(app)
+    await until('it is checked again', app.seen)
+    expect(await page(w, alpha)).toMatchObject({
+        state: 'going-online',
+        canStop: true,
+        stopping: false,
+    })
+    await expect(actOnChange(asking(w), alpha, 'refuse', {})).rejects.toThrow(
+        'Stop it first',
+    )
+    expect(await actOnChange(asking(w), alpha, 'stop', {})).toMatchObject({
+        stopping: true,
+    })
+    app.go()
+    await until(
+        'it is stopped',
+        async () => (await page(w, alpha)).state === 'refused',
+    )
+    expect(app.online()).toEqual({ alpha: '1.0.0', beta: '2.0.0' })
+})
+
+test('an update waiting to be made again under a yes is in line, and can be refused', async () => {
+    const app = await heldAtChecks()
+    const { w } = app
+    const alpha = app.ids.alpha as string
     yesToAll(app)
     const stop = start(app)
-    await until('it is checked again', () => existsSync(`${hold}.seen`))
-    const going = async () => {
-        expect(await page(app.w, alpha)).toMatchObject({
-            state: 'going-online',
-            failure: null,
-        })
-        expect(JSON.stringify(await homeOf(asking(app.w)))).toContain(
-            '"step":"online"',
-        )
-    }
-    await going()
+    await until('it is checked again', app.seen)
+    await stop()
+    expect(await page(w, alpha)).toMatchObject({
+        state: 'planned',
+        canStop: false,
+        next: expect.stringContaining('In line.'),
+    })
+    expect(await actOnChange(asking(w), alpha, 'refuse', {})).toMatchObject({
+        state: 'refused',
+    })
+    app.go()
+    await pass(app)
+    expect(app.online()).toEqual({ alpha: '1.0.0', beta: '2.0.0' })
+})
+
+test('a yes outlives a stop while the update is made again, and the page says where it is', async () => {
+    const app = await heldAtChecks()
+    const alpha = app.ids.alpha as string
+    yesToAll(app)
+    const stop = start(app)
+    await until('it is checked again', app.seen)
+    expect(await page(app.w, alpha)).toMatchObject({
+        state: 'going-online',
+        failure: null,
+    })
+    expect(JSON.stringify(await homeOf(asking(app.w)))).toContain(
+        '"step":"online"',
+    )
     await stop()
     expect(app.online().alpha).toBe('1.0.0')
-    await going()
-    rmSync(hold)
+    expect(await page(app.w, alpha)).toMatchObject({
+        state: 'planned',
+        failure: null,
+    })
+    app.go()
     start(app)
     await until(
         'it is online',

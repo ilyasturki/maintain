@@ -69,10 +69,20 @@ export const isWorkedOn = (env: QueryEnv, appId: string): boolean =>
 // A stop in the middle of the work leaves it stored as being worked on.
 export function shownState(env: QueryEnv, finding: Finding): ChangeState {
     const state = changeState(env.db, finding)
-    return state === 'working' && !isWorkedOn(env, finding.appId) ?
+    const beingMade =
+        state === 'working'
+        || (state === 'going-online' && finding.state !== 'proposed')
+    return (
+            beingMade
+                && (finding.state === 'open' || !isWorkedOn(env, finding.appId))
+        ) ?
             'planned'
         :   state
 }
+
+export const canStop = (finding: Finding, state: ChangeState): boolean =>
+    state === 'working'
+    || (state === 'going-online' && finding.state === 'fixing')
 
 const UNDO_MS = 7 * 24 * 60 * 60_000
 
@@ -399,7 +409,8 @@ export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
             && requireApp(db, finding.appId).focus === 'build',
         step: moving ? change.step : null,
         stepStartedAt: moving ? change.stepStartedAt : null,
-        stopping: summary.state === 'working' && isStopping(db, id),
+        canStop: canStop(finding, summary.state),
+        stopping: canStop(finding, summary.state) && isStopping(db, id),
         proof:
             proven && last ?
                 proofOf(last.proofs, seen.told, isPlainUpdate)

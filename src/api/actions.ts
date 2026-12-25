@@ -41,6 +41,7 @@ import {
     type Intent,
 } from '../core/types.ts'
 import {
+    canStop,
     canUndo,
     changeOf,
     isIdea,
@@ -252,7 +253,7 @@ const CHANGE: Record<string, ChangeAction> = {
     refuse(env, finding, body) {
         const reason = reasonOf(body)
         const state = shownState(env, finding)
-        if (state === 'working')
+        if (canStop(finding, state))
             refuseWith('It is being worked on. Stop it first')
         if (
             ['online', 'going-online', 'undoing'].includes(state)
@@ -291,7 +292,7 @@ const CHANGE: Record<string, ChangeAction> = {
         env.runner?.nudge(app.id)
     },
     stop(env, finding) {
-        if (shownState(env, finding) !== 'working')
+        if (!canStop(finding, shownState(env, finding)))
             refuseWith('Nobody is working on it right now')
         stopWork(env.db, finding.id, env.ctx.now())
         tell(env, finding.appId, 'Stopped by you')

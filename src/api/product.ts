@@ -229,6 +229,7 @@ export type Change = ChangeSummary & {
     idea: boolean
     step: Step | null
     stepStartedAt: Iso | null
+    canStop: boolean
     // You stopped it, and the work is ending.
     stopping: boolean
     // What was checked, in a sentence or two; null when nothing could be.
