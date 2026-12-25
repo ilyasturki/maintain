@@ -963,6 +963,24 @@ test('the built program changes nothing either for the plan of a job', async () 
     expect(events()).toEqual(before)
 })
 
+test('from its source, a job started without --live is a dry run that did not fail', async () => {
+    const w = await setup()
+    quick(w)
+    let said = ''
+    const code = await runCli(['jobs', 'run', 'quick'], {
+        env: { ...process.env, ...w.home.env, ...GIT_ENV },
+        ctx: realCtx({ quiet: true }),
+        out: (text) => (said += text),
+        err: (text) => (said += text),
+        color: false,
+        version: 'test',
+        sourceDir: import.meta.dirname,
+    })
+    expect(said).toContain('This is a dry run')
+    expect(code).toBe(0)
+    expect(listRuns(w.db, 'quick')).toEqual([])
+})
+
 test('with nothing online in reach, the plan of a job is read from the last copy', async () => {
     const w = await setup()
     quick(w)

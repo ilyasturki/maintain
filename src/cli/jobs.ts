@@ -281,11 +281,12 @@ export async function jobsCommand(io: JobsIo): Promise<number> {
             results.map((r) => outcomeLine(r.app, r.outcome)).join('\n'),
         )
         return (
-                results.some(
-                    (r) =>
-                        r.outcome.status === 'broken'
-                        || r.outcome.status === 'refused',
-                )
+                !io.ctx.dry
+                    && results.some(
+                        (r) =>
+                            r.outcome.status === 'broken'
+                            || r.outcome.status === 'refused',
+                    )
             ) ?
                 1
             :   0
