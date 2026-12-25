@@ -40,6 +40,29 @@ On a machine you host, GitHub can also be reached through [a GitHub App of your 
 
 An app that does not start is said so, and repaired when its job allows it. One that only lacks a setting (an environment variable) is named with it: give the value on the app's page. It stays on your machine and is never shown to the AI.
 
+## On Ubuntu
+
+For the second way above, on a fresh machine:
+
+```sh
+sudo apt install -y git unzip
+curl -fsSL https://bun.sh/install | bash    # then open a new terminal
+```
+
+Ubuntu stops programs from making the separate space your apps' code runs in, so nothing can be changed until it is told to let bubblewrap do it. This installs bubblewrap and turns on Ubuntu's own rule for it. The protection stays on for every other program, and the rule is still there after a restart:
+
+```sh
+sudo apt install -y bubblewrap apparmor-profiles && sudo ln -sf /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/ && sudo systemctl reload apparmor
+```
+
+Ubuntu 26.04 has the rule on already: there, `sudo apt install -y bubblewrap` is enough. The page notices within a minute, without a restart.
+
+For pictures of your apps, install Google Chrome (x86_64 only). Ubuntu's own Chromium is a snap, which cannot run inside that separate space:
+
+```sh
+curl -fsSLO https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb && sudo apt install -y ./google-chrome-stable_current_amd64.deb
+```
+
 ## Your AI, and who pays
 
 The agent is Claude Code or Codex, installed and signed in by you (`claude auth login` or `codex login`), or given an API key. You pay them, on your plan or your key; this tool sells and resells nothing.

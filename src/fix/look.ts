@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto'
-import { closeSync, fstatSync, readFileSync, realpathSync } from 'node:fs'
-import { join } from 'node:path'
+import {
+    closeSync,
+    fstatSync,
+    readFileSync,
+    realpathSync,
+    statSync,
+} from 'node:fs'
+import { basename, join } from 'node:path'
 import { mkdirSync, rmSync, writeFileSync } from '../core/disk.ts'
 import { wentFlat } from '../api/png.ts'
 import type { Ctx } from '../core/ctx.ts'
@@ -110,15 +116,29 @@ const BROWSERS = [
 
 const isUnmeasured = ({ shown }: Look): boolean =>
     shown === null || shown.read === null || shown.read?.darkMissed === true
+// Ubuntu's Chromium is a snap, started through a link to snapd or a script: no snap runs in the sandbox.
+function ofSnap(browser: string): boolean {
+    if (/^snapd?$/.test(basename(browser))) return true
+    return (
+        statSync(browser).size < 64_000
+        && readFileSync(browser, 'utf8').includes('/snap/bin/')
+    )
+}
+
+const onPath = (): string[] =>
+    BROWSERS.flatMap((name) => {
+        const found = Bun.which(name)
+        return found ? [realpathSync(found)] : []
+    })
 
 export function findBrowser(env: FixEnv): string | null {
     if (env.browser !== undefined) return env.browser
-    for (const name of BROWSERS) {
-        const found = Bun.which(name)
-        if (found) return realpathSync(found)
-    }
-    return null
+    return onPath().find((browser) => !ofSnap(browser)) ?? null
 }
+
+// What to install, said when no browser was found: where Chromium is a snap, it is no answer.
+export const browserWanted = (): string =>
+    onPath().some(ofSnap) ? 'Google Chrome' : 'Chrome or Chromium'
 
 function takePicture(path: string): Buffer | null {
     const fd = openMade(path)
@@ -305,8 +325,8 @@ export type Opening = {
 
 const INSTALL_MS = 10 * 60_000
 
-const NO_BROWSER =
-    'What its page shows was not seen: that takes Chrome or Chromium on this computer.'
+const noBrowser = (): string =>
+    `What its page shows was not seen: that takes ${browserWanted()} on this computer.`
 
 export async function openingOf(
     env: FixEnv,
@@ -373,7 +393,7 @@ export async function openingOf(
                     name: LOOK,
                     ok: true,
                     level: 'not-run',
-                    detail: findBrowser(env) ? UNSEEN : NO_BROWSER,
+                    detail: findBrowser(env) ? UNSEEN : noBrowser(),
                 }
             :   {
                     name: LOOK,

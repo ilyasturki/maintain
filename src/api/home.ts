@@ -17,6 +17,7 @@ import { dueRows } from '../daemon/scan-phase.ts'
 import { DETECTORS } from '../detectors/index.ts'
 import type { Next } from '../fix/eligibility.ts'
 import { nextCandidates } from '../fix/queue.ts'
+import { browserWanted } from '../fix/look.ts'
 import {
     costShareOf,
     failureFor,
@@ -403,7 +404,7 @@ function drawnFor(env: QueryEnv, app: App): string | null {
     if (state?.unseen === 'no-page')
         return 'It has no page to open, so this is a drawing.'
     if (state?.unseen === 'no-browser')
-        return 'This is a drawing: seeing the app takes Chrome or Chromium on this computer.'
+        return `This is a drawing: seeing the app takes ${browserWanted()} on this computer.`
     return 'This is a drawing until the app has been opened.'
 }
 

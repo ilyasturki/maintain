@@ -90,6 +90,8 @@ export function sandboxAvailable(ctx: Ctx): Promise<boolean> {
             .then((r) => r.code === 0)
             .catch(() => false)
         probed.set(ctx, result)
+        // A refusal is asked again: the computer may be allowed while the program runs.
+        void result.then((works) => works || probed.delete(ctx))
     }
     return result
 }

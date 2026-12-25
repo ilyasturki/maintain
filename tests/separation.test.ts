@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { type Ctx, realCtx } from '../src/core/ctx.ts'
-import { separationTrouble } from '../src/fix/separation.ts'
+import { allowCommand, separationTrouble } from '../src/fix/separation.ts'
 
 const machine = (bwrap: boolean, files: Record<string, string> = {}): Ctx => ({
     ...realCtx({ quiet: true }),
@@ -45,12 +47,43 @@ test('a system file the kernel refuses to read is no error', async () => {
     expect(await said(refusing)).toContain('docker run')
 })
 
-test('on a computer that restricts it, the command that allows it is given', async () => {
+const RESTRICTED = readFileSync(
+    join(
+        import.meta.dir,
+        'fixtures/ubuntu/apparmor_restrict_unprivileged_userns',
+    ),
+    'utf8',
+)
+const SYSCTL = '/proc/sys/kernel/apparmor_restrict_unprivileged_userns'
+const RULE = '/etc/apparmor.d/bwrap-userns-restrict'
+
+test('on Ubuntu one command allows bubblewrap alone, and the README gives it', async () => {
+    const ubuntu = machine(true, { [SYSCTL]: RESTRICTED })
+    const command = (await allowCommand(ubuntu)) as string
+    expect(await said(ubuntu)).toEndWith(`bubblewrap alone with: ${command}`)
+    expect(command).not.toContain('sysctl')
+    expect(command).toContain(
+        '/usr/share/apparmor/extra-profiles/bwrap-userns-restrict',
+    )
     expect(
-        await said(
-            machine(true, {
-                '/proc/sys/kernel/apparmor_restrict_unprivileged_userns': '1\n',
-            }),
-        ),
-    ).toEndWith('kernel.apparmor_restrict_unprivileged_userns=0')
+        readFileSync(join(import.meta.dir, '../README.md'), 'utf8'),
+    ).toContain(`\n${command}\n`)
+})
+
+test('where Ubuntu’s rule is there already, it is only loaded: nothing is written over it', async () => {
+    const shipped = machine(true, { [SYSCTL]: RESTRICTED, [RULE]: 'abi' })
+    expect(await allowCommand(shipped)).toBe(
+        'sudo apt install -y bubblewrap && sudo systemctl reload apparmor',
+    )
+})
+
+test('a newcomer without bubblewrap gets the whole command at once', async () => {
+    const bare = machine(false, { [SYSCTL]: RESTRICTED })
+    expect(await said(bare)).toStartWith('install bubblewrap')
+    expect(await said(bare)).toEndWith((await allowCommand(bare)) as string)
+})
+
+test('a computer that restricts nothing is given no command', async () => {
+    expect(await allowCommand(machine(true, { [SYSCTL]: '0\n' }))).toBeNull()
+    expect(await said(machine(true))).not.toContain('sudo')
 })
