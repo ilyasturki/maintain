@@ -71,7 +71,10 @@ function atScreen(y) {
         if (!part) return 1
         let opacity = opacities.get(part)
         if (opacity === undefined) {
-            opacity = getComputedStyle(part).opacity * opacityOf(part.parentElement)
+            opacity =
+                window.clippedAway(part) ? 0 : (
+                    getComputedStyle(part).opacity * opacityOf(part.parentElement)
+                )
             opacities.set(part, opacity)
         }
         return opacity

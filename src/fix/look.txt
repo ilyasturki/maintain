@@ -246,8 +246,21 @@ function drive() {
 const SEEN = '__seen_by_eye'
 const FURTHEST = 40_000
 
+// A clip that leaves nothing of a part closes it, as a menu is closed.
+const CLIPPED_AWAY = `(part) => {
+    const { clipPath } = getComputedStyle(part)
+    if (/^circle\\(0(px|%)?[ )]/.test(clipPath)) return true
+    const [, inside] = /^inset\\(([^()]*?)(?: round [^()]*)?\\)/.exec(clipPath) ?? []
+    if (!inside) return false
+    const [top, right = top, bottom = top, left = right] = inside.split(' ')
+    const { width, height } = part.getBoundingClientRect()
+    const cut = (side, of) => parseFloat(side) * (side.endsWith('%') ? of / 100 : 1)
+    return cut(top, height) + cut(bottom, height) >= height - 1 || cut(left, width) + cut(right, width) >= width - 1
+}`
+
 // Keeps what the eye can see now, so a part that hides again once scrolled past still counts.
 const LOOK_OVER = `(() => {
+    const clippedAway = ${CLIPPED_AWAY}
     const root = document.scrollingElement ?? document.documentElement
     const sideways = ![root, document.body].some((part) => part && /hidden|clip/.test(getComputedStyle(part).overflowX))
     const width = sideways ? Math.max(innerWidth, root.scrollWidth) : innerWidth
@@ -265,7 +278,7 @@ const LOOK_OVER = `(() => {
         const opacity = above * style.opacity
         const { width: across, height: down } = part.getBoundingClientRect()
         const closed = part !== document.body && !/visible/.test(style.overflow) && (across < 2 || down < 2)
-        if (opacity < 0.1 || closed) return
+        if (opacity < 0.1 || closed || clippedAway(part)) return
         const shows = style.visibility === 'visible'
         if (shows && part.matches('${PARTS}') && part.naturalWidth !== 0 && onPage(part))
             window.${SEEN}.add(part)
@@ -347,6 +360,7 @@ async function readBoth({ page, pass, bench, evaluate, snapDark }) {
     await page('CSS.enable')
     const { medias } = await page('CSS.getMediaQueries')
     const call = (fn, ...args) => `(${fn})(...${JSON.stringify(args)})`
+    await evaluate(`window.clippedAway = ${CLIPPED_AWAY}`)
     const once = () =>
         reading({
             run: (fn, ...args) => valueOf(evaluate(call(fn, ...args))),

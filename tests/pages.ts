@@ -256,6 +256,27 @@ export const PAGE_CASES: PageCase[] = [
         seen: null,
     },
     {
+        name: 'menus-closed-by-a-clip',
+        ask: 'Add a menu that opens',
+        app: APP,
+        edits: {
+            ...page(
+                `<nav class="drop"><a>Our bread of the week</a></nav><nav class="round"><a>Find us by the fountain</a></nav>${HEADER}${SECTIONS}`,
+            ),
+            ...styled(
+                '.drop { clip-path: inset(0 0 100% 0) } .round { clip-path: circle(0% at 100% 0) }',
+            ),
+        },
+        seen: null,
+    },
+    {
+        name: 'page-clipped-away',
+        ask: 'Open the page with a wipe',
+        app: APP,
+        edits: styled('body { clip-path: inset(0 0 100% 0) }'),
+        seen: BLANK,
+    },
+    {
         name: 'dark-redesign',
         ask: 'Make it dark',
         app: APP,
