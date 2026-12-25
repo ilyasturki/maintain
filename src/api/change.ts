@@ -50,6 +50,13 @@ import {
     whyOf,
 } from './sentences.ts'
 
+export const madeOf = (db: Db, id: string): string | null => {
+    const last = listAttempts(db, id).findLast(
+        ({ outcome }) => outcome === 'proposed' || outcome === 'merged',
+    )
+    return last ? (last.headSha ?? String(last.n)) : null
+}
+
 export function requireChange(db: Db, id: string): Finding {
     const finding = getFinding(db, id)
     if (!finding) throw new UserError('This change does not exist')
@@ -385,6 +392,7 @@ export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
     const proven = ['merged', 'proposed'].includes(last?.outcome ?? '')
     return {
         ...summary,
+        made: madeOf(db, id),
         why: glossed(summary),
         idea:
             isIdea(finding, change)

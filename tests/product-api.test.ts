@@ -481,6 +481,30 @@ test('a change: its step, checks, cost and what can be done', async () => {
     expect(sentences(change).filter((text) => !isPlain(text))).toEqual([])
 })
 
+test('a yes covers what the page showed, not what was made since', async () => {
+    const s = setup([{ ...update, state: 'proposed', branch: 'b' }], {
+        running: true,
+    })
+    const id = s.ids[0] as string
+    const make = (headSha: string): void => {
+        const n = insertAttempt(s.db, {
+            findingId: id,
+            how: 'recipe',
+            startedAt: NOW.toISOString(),
+        })
+        updateAttempt(s.db, id, n, { outcome: 'proposed', headSha })
+    }
+    make('a'.repeat(40))
+    const { made } = await s.get<Change>(`/changes/${id}`)
+    make('b'.repeat(40))
+    const late = await s.send(`/changes/${id}/online`, { made })
+    expect(late.status).toBe(409)
+    expect(getFinding(s.db, id)?.intent).toBeNull()
+    const now = await s.get<Change>(`/changes/${id}`)
+    await s.post(`/changes/${id}/online`, { made: now.made })
+    expect(getFinding(s.db, id)?.intent).toBe('approve')
+})
+
 test('an idea is accepted or refused, once', async () => {
     const s = setup([idea, { ...idea, subject: 'other' }, update], {
         focus: 'build',

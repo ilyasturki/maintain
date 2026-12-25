@@ -224,6 +224,8 @@ export type Technical = {
 }
 
 export type Change = ChangeSummary & {
+    // Names what is shown, for a yes to cover that and nothing made since; null when nothing is made.
+    made: string | null
     idea: boolean
     step: Step | null
     stepStartedAt: Iso | null
@@ -401,7 +403,10 @@ export type PostRoutes = {
         answer: Change
     }
     '/api/changes/:id/stop': { body: null; answer: Change }
-    '/api/changes/:id/online': { body: null; answer: Change }
+    '/api/changes/:id/online': {
+        body: { made?: string | null } | null
+        answer: Change
+    }
     '/api/changes/:id/undo': { body: { reason?: string }; answer: Change }
     '/api/changes/:id/retry': { body: null; answer: Change }
     '/api/ai/stop': { body: { percent: number }; answer: Home }

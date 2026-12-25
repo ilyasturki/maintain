@@ -2,7 +2,7 @@
     import type { LiveEvent, PostRoutes } from '../../../src/api/product.ts'
     import { on, post } from '../lib/api.ts'
     import { openSheet, router } from '../lib/router.svelte.ts'
-    import { Action, loadHome, store } from '../lib/store.svelte.ts'
+    import { Action, loadHome, reload, store } from '../lib/store.svelte.ts'
     import {
         STEPS,
         capital,
@@ -47,6 +47,11 @@
             )
             await loadHome()
         })
+    const putOnline = async () => {
+        await send('online', { made: change?.made })
+        // What was refused is not what is there now.
+        if (act.error) await reload()
+    }
     let why = $state('')
     let ruled = $state('')
     const sayWhy = async (always: boolean) => {
@@ -354,7 +359,7 @@
                                 <button
                                     class="btn call"
                                     disabled={act.busy}
-                                    onclick={() => send('online', null)}
+                                    onclick={putOnline}
                                 >
                                     Put it online
                                 </button>

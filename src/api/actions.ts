@@ -45,6 +45,7 @@ import {
     changeOf,
     isIdea,
     isWorkedOn,
+    madeOf,
     requireChange,
     shownState,
 } from './change.ts'
@@ -311,9 +312,13 @@ const CHANGE: Record<string, ChangeAction> = {
         )
         env.runner?.nudge(finding.appId)
     },
-    online(env, finding) {
+    online(env, finding, { made }) {
         if (shownState(env, finding) !== 'ready')
             refuseWith('This change is not waiting to go online')
+        if (made !== undefined && made !== madeOf(env.db, finding.id))
+            refuseWith(
+                'It was made again since you opened it. Look at it again',
+            )
         intend(env, finding, 'approve')
     },
     undo(env, finding, body) {
