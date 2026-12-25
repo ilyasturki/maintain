@@ -323,6 +323,35 @@ inBrowser(
 )
 
 inBrowser(
+    'a first page that could not be measured is not taken for good when the change is seen on another',
+    async () => {
+        const w = await bakery({
+            ...NO_CHECKS,
+            'package.json':
+                '{"name":"shop","scripts":{"start":"bun server.js"}}',
+            'server.js': SERVER,
+            // The name of the field hides from any script what a form answers.
+            'page.html': html(
+                `${SHOP}<form>Your name <input name="getBoundingClientRect"></form>`,
+            ),
+            'about.html': html('<p>We bake since 1950, near the river.</p>'),
+        })
+        const { status, told } = await change(
+            w,
+            {
+                'about.html': html(
+                    '<p>We bake since 1948, near the river.</p>',
+                ),
+            },
+            '/about',
+        )
+        expect(told.seen).toContain('could not be seen')
+        expect(status).toBe('proposed')
+    },
+    120_000,
+)
+
+inBrowser(
     'an app with checks of its own that pass is looked at as well',
     async () => {
         const w = await shop({})

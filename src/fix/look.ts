@@ -398,7 +398,8 @@ export async function openingOf(
                         sight = there
                         before = first
                         after = home
-                    }
+                    } else if (there && there.level === 'not-run' && sight.ok)
+                        sight = there
                 }
             }
             if (after?.opens) sight ??= compare(page, before, after)
