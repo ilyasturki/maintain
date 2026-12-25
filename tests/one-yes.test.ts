@@ -290,6 +290,57 @@ test('an old copy that stays online is not taken for the update being there', as
     expect(app.w.online('package-lock.json')).not.toContain('1.0.0')
 })
 
+test('an old copy the owner was never shown is not taken for the update being there', async () => {
+    const byList: Detector = {
+        id: 'deps/outdated',
+        watcher: 'deps',
+        title: 'Packages are recent',
+        applies: () => true,
+        async run(app) {
+            const list = readFileSync(
+                join(app.path, 'package-lock.json'),
+                'utf8',
+            )
+            const current = /"version": ?"(1[^"]*)"/.exec(list)?.[1]
+            if (!current) return []
+            return [
+                {
+                    kind: 'outdated',
+                    subject: 'beta',
+                    severity: 'low',
+                    title: 'New version of beta',
+                    detail: 'beta has a newer version.',
+                    evidence: {
+                        class: 'major',
+                        packages: [{ name: 'beta', current, target: '2.0.0' }],
+                    },
+                    fix: 'deterministic',
+                    recipe: {
+                        commands: [['npm', 'install', 'beta@2.0.0']],
+                        network: true,
+                        allowedPaths: ['package.json', 'package-lock.json'],
+                    },
+                },
+            ]
+        },
+    }
+    const app = await ready(
+        'npm',
+        { beta: '1.0.0' },
+        { beta: '2.0.0' },
+        { detectors: [byList] },
+    )
+    const beta = app.ids.beta as string
+    elsewhere(app, {
+        ...filesOf(KINDS.npm, { beta: '2.0.0' }),
+        ...betaTwice('2.0.0', '1.1.0'),
+    })
+    press(app.w, beta, 'approve')
+    await pass(app)
+    expect(app.registry.ran).toEqual(['npm install beta@2.0.0'])
+    expect((await page(app.w, beta)).why).not.toBe(ENDINGS.already.failure)
+})
+
 test('an update of several packages is not said to be online when one stayed behind', async () => {
     const [from, to] = TWO
     const both: Detector = {

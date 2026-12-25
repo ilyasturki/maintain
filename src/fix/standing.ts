@@ -147,9 +147,12 @@ export async function planWithin(
     const places = await Promise.all(
         parts.map((part) => placeOf(env, dir, base, part)),
     )
-    const behind = parts.filter(
-        ({ name }, i) => places[i] === 'behind' && listed.has(name),
-    )
+    // An old copy that was never shown can stay online beside the new version.
+    const isBehind = ({ name, to }: Agreed, i: number): boolean =>
+        listed.has(name)
+        && (places[i] === 'behind'
+            || (to !== undefined && listed.get(name) === to))
+    const behind = parts.filter(isBehind)
     const wanted = new Set(behind.map(({ name }) => name))
     const same = behind.every(({ name, to }) => listed.get(name) === to)
     const plan =
