@@ -327,6 +327,28 @@ test('the sign-in page of a dry run names the command that opens a dry run', asy
     }
 })
 
+test('a service that --live keeps from being dry says so when it starts', async () => {
+    const world = await ready()
+    writeFileSync(
+        join(world.w.home.path, 'config/maintain/config.toml'),
+        '[daemon]\ndryRun = true\n',
+    )
+    const child = spawn(
+        'sh',
+        [
+            '-c',
+            `SYSTEMD_EXEC_PID=$$ exec '${process.execPath}' '${CLI}' start --live --page-only --port 0`,
+        ],
+        { env: { ...(process.env as Record<string, string>), ...world.env } },
+    )
+    cleanups.push(() => child.kill('SIGKILL'))
+    let printed = ''
+    child.stdout.on('data', (chunk: Buffer) => (printed += chunk.toString()))
+    await until('it opened', () => /Open \S+\n/.test(printed))
+    expect(printed).toContain('is not followed')
+    expect(printed).toContain('Take --live out')
+})
+
 test('the same change goes online once started with --live', async () => {
     const { w, env, change } = await ready()
     const { url } = await start(

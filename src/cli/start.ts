@@ -245,6 +245,11 @@ export async function startProgram(
         )
         const url = addressOf(options.host, server.port ?? options.port)
         lock?.setUrl(url)
+        if (!ctx.dry && isService(io) && (await alwaysDry(io, configDir)))
+            log(
+                'warn',
+                `dryRun = true in ${join(configDir, 'config.toml')} is not followed: --live in the command of this service wins over it. Take --live out of its ExecStart, then restart it`,
+            )
         if (lock) {
             await lowerPriority(ctx)
             runner = startRunner({
