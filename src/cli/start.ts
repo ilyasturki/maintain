@@ -33,6 +33,8 @@ export type StartOptions = {
     pageOnly: boolean
     // The port was not asked for, so a dry run beside a live one takes another.
     anyPort: boolean
+    // Called once a signal ends it properly.
+    onSignals(): void
 }
 
 const ANY_HOST = new Set(['0.0.0.0', '::', '[::]'])
@@ -203,6 +205,7 @@ export async function startProgram(
     process.on('SIGINT', stop)
     // A closed terminal would leave the copy behind.
     if (ctx.dry) process.on('SIGHUP', stop)
+    options.onSignals()
     const journal = Boolean(io.env.JOURNAL_STREAM)
     const priority = { info: 6, warn: 4, error: 3 }
     const log = (level: Level, line: string): void =>

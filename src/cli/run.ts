@@ -530,7 +530,7 @@ export async function runCli(argv: string[], given: CliIo): Promise<number> {
             io = { ...io, out: () => {}, ask: undefined, confirm: undefined }
         }
         // A signal would end the process with the copy still there.
-        if (mode !== 'live' && !PROGRAM.has(command))
+        if (mode !== 'live')
             for (const signal of STOPS) process.once(signal, stop)
         if (mode !== 'live') copy = throwaway(home)
         const db = copy ? openDb(copy.file) : openHome(home)
@@ -1841,6 +1841,10 @@ export async function runCli(argv: string[], given: CliIo): Promise<number> {
                         open: !parsed.flags.has('no-open'),
                         pageOnly: parsed.flags.has('page-only'),
                         anyPort: !parsed.flags.has('port'),
+                        onSignals: () => {
+                            for (const signal of STOPS)
+                                process.off(signal, stop)
+                        },
                     })
                 }
             }

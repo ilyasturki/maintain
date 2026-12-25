@@ -437,6 +437,24 @@ test('beneath the page, whatever an action tries is stopped at the edge', async 
     world.same()
 })
 
+test('stopped as it starts, a dry run leaves no copy behind', async () => {
+    const { w, env } = await ready(false)
+    const temp = join(w.home.path, 'temp')
+    mkdirSync(temp)
+    const copies = () => readdirSync(temp).filter((n) => n.includes('dry'))
+    const child = spawn(
+        process.execPath,
+        [CLI, 'start', '--no-open', '--port', '0'],
+        { env: { ...env, TMPDIR: temp }, stdio: 'ignore' },
+    )
+    const ended = new Promise((done) => child.on('exit', done))
+    cleanups.push(() => child.kill('SIGKILL'))
+    while (copies().length === 0) await Bun.sleep(1)
+    child.kill('SIGINT')
+    await ended
+    expect(copies()).toEqual([])
+})
+
 test('beside a live one, a dry run says that nothing is worked on', async () => {
     const { w } = await ready(false)
     const lock = acquireLock(daemonLockPath(w.env.home), new Date())
