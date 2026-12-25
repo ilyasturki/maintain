@@ -111,6 +111,11 @@ export const planName = (ai: Pick<Ai, 'billing' | 'plan'>): string =>
     : ai.plan ? `your ${capital(ai.plan)} plan`
     : 'your account'
 
+export const payLine = (ai: Pick<Ai, 'billing' | 'plan'>): string =>
+    ai.billing === 'key' ? 'Your API key, paid as you use it.'
+    : ai.billing ? `${capital(planName(ai))}, nothing more to pay.`
+    : ''
+
 export const usd = (amount: number): string =>
     `$${Number.isInteger(amount) ? amount : amount.toFixed(2)}`
 

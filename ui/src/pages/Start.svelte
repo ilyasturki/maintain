@@ -5,14 +5,7 @@
     import { type Picked, forget, keep, kept } from '../lib/picked.ts'
     import { START_STEPS, go } from '../lib/router.svelte.ts'
     import { Action, loadHome } from '../lib/store.svelte.ts'
-    import {
-        JOBS,
-        capital,
-        engineName,
-        limitLine,
-        planName,
-        stop,
-    } from '../lib/words.ts'
+    import { JOBS, engineName, limitLine, payLine, stop } from '../lib/words.ts'
     import Command from '../parts/Command.svelte'
     import ChooseApp from '../parts/ChooseApp.svelte'
     import Glass from '../parts/Glass.svelte'
@@ -141,10 +134,7 @@
                         >
                             {engineName(each)}<small>
                                 {each.connected ?
-                                    (each.billing === 'key' ?
-                                        'Your API key, paid as you use it.'
-                                    :   `${capital(planName(each))}, nothing more to pay.`)
-                                    + (each.account ? ` ${each.account}` : '')
+                                    `${payLine(each)} ${each.account ?? ''}`.trim()
                                 :   stop(
                                         each.problem?.sentence
                                             ?? 'Not connected yet',

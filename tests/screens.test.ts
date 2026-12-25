@@ -10,6 +10,7 @@ import {
     lasting,
     limitLine,
     needing,
+    payLine,
     stop,
 } from '../ui/src/lib/words.ts'
 
@@ -185,6 +186,12 @@ test('an app without a picture keeps its own window, whatever its name', () => {
         return `${shape} ${ground}`
     })
     expect(new Set(looks).size).toBeGreaterThan(20)
+})
+
+test('what the AI costs is said only when it is known', () => {
+    expect(payLine({ billing: null, plan: null })).toBe('')
+    expect(payLine({ billing: 'plan', plan: 'max' })).toContain('nothing more')
+    expect(payLine({ billing: 'key', plan: null })).toContain('as you use it')
 })
 
 test('the limit is one sentence that holds for one app and for fifteen', () => {
