@@ -107,6 +107,9 @@ const BROWSERS = [
     'google-chrome-stable',
 ]
 
+const isUnmeasured = ({ shown }: Look): boolean =>
+    shown === null || shown.read === null || shown.read?.darkMissed === true
+
 export function findBrowser(env: FixEnv): string | null {
     if (env.browser !== undefined) return env.browser
     for (const name of BROWSERS) {
@@ -353,10 +356,6 @@ export async function openingOf(
                 && wentFlat(before.picture, after.picture),
             ),
         )
-        const isUnmeasured = ({ shown }: Look): boolean =>
-            shown === null
-            || shown.read === null
-            || shown.read?.darkMissed === true
         const blind =
             isUnmeasured(after) || (before?.opens && isUnmeasured(before))
         return (

@@ -116,11 +116,11 @@ test('only the text that can no longer be read is told, and with nothing before 
     expect(seen(read(60), page(MENU))).toBeNull()
 })
 
-const missed = (page: Sighted): Sighted => ({
-    ...page,
-    shown: page.shown && {
-        ...page.shown,
-        read: page.shown.read && { ...page.shown.read, darkMissed: true },
+const missed = (whole: Sighted): Sighted => ({
+    ...whole,
+    shown: whole.shown && {
+        ...whole.shown,
+        read: whole.shown.read && { ...whole.shown.read, darkMissed: true },
     },
 })
 const unmeasured = page(MENU, {
