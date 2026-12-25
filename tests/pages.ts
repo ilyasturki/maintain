@@ -159,6 +159,20 @@ export const PAGE_CASES: PageCase[] = [
         seen: null,
     },
     {
+        name: 'floating-labels-around-a-word',
+        ask: 'Add a form to order a cake',
+        app: APP,
+        edits: {
+            ...page(
+                `${HEADER}<form class="field"><input name="cake"><label><span>Which cake would you like</span></label></form>${SECTIONS}`,
+            ),
+            ...styled(
+                '.field { position: relative; margin: 24px 48px } .field input { width: 400px; height: 56px; background: #fff; border: 1px solid #a8461f } .field label { position: absolute; left: 12px; top: 14px; pointer-events: none }',
+            ),
+        },
+        seen: null,
+    },
+    {
         name: 'web-components-gone-pale',
         ask: 'Use softer colours',
         app: {
