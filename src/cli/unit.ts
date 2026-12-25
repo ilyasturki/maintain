@@ -1,4 +1,4 @@
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { rmSync } from '../core/disk.ts'
 import { BRAND } from '../core/brand.ts'
@@ -76,20 +76,35 @@ export const stableExec = (io: CliIo, exec: string): string =>
 const quoted = (word: string): string =>
     /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`
 
+// Read from the account itself: Bun gives back the variable, whatever is asked.
+function accountHome(): string | null {
+    const uid = String(process.getuid?.())
+    try {
+        const line = readFileSync('/etc/passwd', 'utf8')
+            .split('\n')
+            .find((each) => each.split(':')[2] === uid)
+        return line?.split(':')[5] ?? null
+    } catch {
+        return null
+    }
+}
+
 // The folders this one works in, when they are not the usual ones.
 function ownFolders(env: CliIo['env']): string[] {
     const usual: Record<string, string> = {
+        HOME: accountHome() ?? env.HOME ?? '',
         XDG_STATE_HOME: `${env.HOME ?? ''}/.local/state`,
         XDG_CONFIG_HOME: `${env.HOME ?? ''}/.config`,
     }
-    return ['MAINTAIN_HOME', 'XDG_STATE_HOME', 'XDG_CONFIG_HOME'].flatMap(
-        (key) => {
-            const value = env[key]
-            return value && value !== usual[key] ?
-                    [`${key}=${quoted(value)}`]
-                :   []
-        },
-    )
+    return [
+        'HOME',
+        'MAINTAIN_HOME',
+        'XDG_STATE_HOME',
+        'XDG_CONFIG_HOME',
+    ].flatMap((key) => {
+        const value = env[key]
+        return value && value !== usual[key] ? [`${key}=${quoted(value)}`] : []
+    })
 }
 
 // What a dry run was given, so that starting for real does no more than it showed.
