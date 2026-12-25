@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import { mkdirSync } from '../core/disk.ts'
+import { mkdirInTmp, mkdirSync } from '../core/disk.ts'
 import type { Ctx, ExecOptions } from '../core/ctx.ts'
 import { ownerFix } from '../core/policy.ts'
 import type { FixEnv } from './env.ts'
@@ -70,11 +69,8 @@ export function commandEnv(
 }
 
 export function sandboxProbeArgv(): string[] {
-    const dir = join(tmpdir(), 'maintain-sandbox-probe')
-    const cwd = join(dir, 'cwd')
-    const scratch = join(dir, 'scratch')
-    mkdirSync(cwd, { recursive: true })
-    mkdirSync(scratch, { recursive: true })
+    const cwd = mkdirInTmp('maintain-sandbox-probe', 'cwd')
+    const scratch = mkdirInTmp('maintain-sandbox-probe', 'scratch')
     return bwrapArgv('/bin/sh', ['-c', 'true'], {
         cwd,
         scratch,

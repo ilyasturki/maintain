@@ -21,7 +21,7 @@ const READS: Record<string, Allowed> = {
         /^(--get|--get-all|--get-regexp|--list)$/.test(first ?? ''),
     diff: always,
     'for-each-ref': always,
-    grep: (args) => !args.some((arg) => /^(-O|--open)/.test(arg)),
+    grep: (args) => !args.some((arg) => /^(-[^-]*O|--op)/.test(arg)),
     log: always,
     'ls-files': always,
     'ls-tree': always,
@@ -138,6 +138,8 @@ function copyFiles(from: string, to: string): boolean {
 
 // `readonly_shm` keeps SQLite from writing beside a database it only reads.
 function copyLive(from: string, to: string): boolean {
+    // `VACUUM INTO` refuses a file that is there, as an earlier try may have left.
+    for (const part of ['', '-wal']) rmSync(to + part, { force: true })
     try {
         const db = new Database(
             `${pathToFileURL(from).href}?readonly_shm=1`,

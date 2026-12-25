@@ -57,7 +57,7 @@ export async function alwaysDry(
         if (!(error instanceof ConfigError)) throw error
         // A file that cannot be read whole still may not start for real by mistake.
         const text = await io.ctx.readFile(join(configDir, 'config.toml'))
-        if (text?.includes('dryRun')) throw error
+        if (/dry[-_]?run/i.test(text ?? '')) throw error
         return false
     }
 }

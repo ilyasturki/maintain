@@ -24,7 +24,7 @@ import {
     UsageError,
     UserError,
 } from '../core/errors.ts'
-import { fromSource, modeOf } from './mode.ts'
+import { modeOf } from './mode.ts'
 import { resolveFindingId, setIntent, transition } from '../core/finding.ts'
 import { setGlobalPause } from '../core/meta.ts'
 import {
@@ -106,6 +106,7 @@ import { channelNames } from '../notify/channels.ts'
 import { flushOutbox, digestFromState, queueDigest } from '../notify/phase.ts'
 import { TIERS, type Tier } from '../core/types.ts'
 import { existsSync } from 'node:fs'
+import { constants } from 'node:os'
 import {
     type Style,
     ago,
@@ -432,10 +433,14 @@ function findingRows(
     )
 }
 
-function initialised(io: CliIo): boolean {
+async function initialised(
+    io: CliIo,
+    asked: Parameters<typeof modeOf>[3],
+): Promise<boolean> {
     const home = homeDir(io.env)
     if (!existsSync(join(home, 'maintain.db'))) return false
-    const copy = fromSource(io) ? throwaway(home) : null
+    const mode = await modeOf(io, configDirOf(io.env), 'today', asked)
+    const copy = mode === 'live' ? null : throwaway(home)
     try {
         const db = copy ? openDb(copy.file) : openHome(home)
         try {
@@ -448,7 +453,8 @@ function initialised(io: CliIo): boolean {
     }
 }
 
-const DRY_RUN = `This is a dry run, so nothing is changed. Add --live to do it for real.\n`
+const dryRunLine = (asked: boolean): string =>
+    `This is a dry run, so nothing is changed. ${asked ? 'Put --live in place of --dry-run' : 'Add --live'} to do it for real.\n`
 
 export async function runCli(argv: string[], given: CliIo): Promise<number> {
     let io = given
@@ -462,7 +468,8 @@ export async function runCli(argv: string[], given: CliIo): Promise<number> {
             return 0
         }
         const [first, ...rest] = parsed.args
-        const command = first ?? (initialised(io) ? 'today' : undefined)
+        const command =
+            first ?? ((await initialised(io, parsed)) ? 'today' : undefined)
         if (command === 'version') {
             io.out(`${io.version}\n`)
             return 0
@@ -498,7 +505,10 @@ export async function runCli(argv: string[], given: CliIo): Promise<number> {
         if (mode === 'dry') io = { ...io, ctx: dryCtx(io.ctx) }
         if (mode === 'look') io = { ...io, ctx: lookCtx(io.ctx) }
         if (mode === 'dry' && !PROGRAM.has(command))
-            (json ? io.err : io.out)(DRY_RUN)
+            (json ? io.err : io.out)(dryRunLine(parsed.flags.has('dry-run')))
+        // A signal would end the process with the copy still there.
+        if (mode !== 'live' && !PROGRAM.has(command))
+            for (const signal of STOPS) process.once(signal, stop)
         if (mode !== 'live') copy = throwaway(home)
         const db = copy ? openDb(copy.file) : openHome(home)
         const env: QueryEnv = {
@@ -1832,10 +1842,14 @@ export async function runCli(argv: string[], given: CliIo): Promise<number> {
     } finally {
         // What a dry run left unfinished still may not write.
         copy?.remove({ keepHolding: io.ctx.dry })
+        for (const signal of STOPS) process.off(signal, stop)
     }
 }
 
 const PROGRAM = new Set(['start', 'serve', 'daemon'])
+const STOPS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
+const stop = (signal: (typeof STOPS)[number]): void =>
+    process.exit(128 + constants.signals[signal])
 
 const COMMANDS = new Set([
     'add',

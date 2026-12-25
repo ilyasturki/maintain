@@ -4,6 +4,7 @@ import {
     mkdirSync,
     mkdtempSync,
     rmSync,
+    statSync,
     writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -133,6 +134,10 @@ test('the compiled program works for real unless told to stay dry', () => {
         writeFileSync(join(config, 'config.toml'), '[daemon]\ndryRun = true\n')
         expect(said('resume', 'shop')).toContain('dry run')
         expect(paused()).toBe(true)
+        const data = home.env.MAINTAIN_HOME as string
+        const before = statSync(data).mtimeMs
+        expect(said()).not.toContain('Usage:')
+        expect(statSync(data).mtimeMs).toBe(before)
         expect(said('resume', 'shop', '--live')).not.toContain('dry run')
         expect(paused()).toBe(false)
     } finally {

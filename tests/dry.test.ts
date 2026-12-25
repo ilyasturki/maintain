@@ -478,6 +478,14 @@ test('the two options contradict each other, and a setting nobody can read start
     const wrong = run(['pause'])
     expect(wrong.code).toBe(1)
     expect(wrong.said).toContain('dryRun')
+
+    writeFileSync(
+        join(world.w.home.path, 'config/maintain/config.toml'),
+        '[daemon]\ndryrun = true\n',
+    )
+    const misspelt = run(['pause'])
+    expect(misspelt.code).toBe(1)
+    expect(misspelt.said).toContain('dryrun')
 })
 
 test('a dry run reads what a killed program left, beside a live one, and makes nothing where nothing is', async () => {

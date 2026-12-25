@@ -1,5 +1,6 @@
 import * as fs from 'node:fs'
 import * as later from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { DryRefusal } from './errors.ts'
 
@@ -76,6 +77,13 @@ export function mkdirSync(path: Path, options?: fs.MakeDirectoryOptions): void {
 
 export const mkdtempSync = (prefix: string): string =>
     fs.mkdtempSync(only === null ? prefix : join(only, basename(prefix)))
+
+// An empty folder under tmp changes nothing, so a dry run may make one too.
+export function mkdirInTmp(...names: string[]): string {
+    const dir = join(tmpdir(), ...names)
+    fs.mkdirSync(dir, { recursive: true })
+    return dir
+}
 
 export function writeFileSync(
     path: Path,
