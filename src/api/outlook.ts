@@ -39,6 +39,8 @@ export type Outlook = {
     // Another AI that is signed in, while the one in use is not.
     spare: string | null
     look(finding: Finding): Next
+    // Whether its settings could be read.
+    readable(appId: string): boolean
     // Why no app of this id can be worked on now, whatever the change; null when it can.
     reach(appId: string): Later | null
     // What a config file lowered it to, when one did.
@@ -113,6 +115,7 @@ export async function loadOutlook(env: QueryEnv): Promise<Outlook> {
                 (terms.get(app.id)?.policy.freedom ?? app.freedom ?? 'ask')
             :   (app.freedom ?? 'ask'),
         reach: (appId) => reachOf(env, appId),
+        readable: (appId) => terms.has(appId),
         look(finding) {
             const known = terms.get(finding.appId)
             if (!known)

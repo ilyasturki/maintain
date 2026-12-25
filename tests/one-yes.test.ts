@@ -717,6 +717,36 @@ test('an update waiting to be made again under a yes is in line, and can be refu
     expect(app.online()).toEqual({ alpha: '1.0.0', beta: '2.0.0' })
 })
 
+test('settings that cannot be read end the yes to an update to make again, with why', async () => {
+    const app = await ready('npm', ...TWO)
+    const { w } = app
+    const { alpha, beta } = app.ids as { alpha: string; beta: string }
+    press(w, alpha, 'approve')
+    await pass(app)
+    // Spoiled once the yes has been taken, as the update is about to be made again.
+    const ctx: typeof w.ctx = {
+        ...w.ctx,
+        async readFile(path) {
+            return (
+                    path.endsWith('/.maintain.toml')
+                        && getFinding(w.db, beta)?.intent === 'fix'
+                ) ?
+                    'surprise = 1\n'
+                :   w.ctx.readFile(path)
+        },
+    }
+    press(w, beta, 'approve')
+    await processQueue(ctx, w.env)
+    expect(await changeOf({ ...asking(w), ctx }, beta)).toMatchObject({
+        state: 'planned',
+        next: 'In line. It starts once the settings file of the app can be read.',
+        failure: { sentence: ENDINGS.settings.failure },
+    })
+    await pass(app)
+    expect(app.online()).toEqual({ alpha: '1.2.0', beta: '1.0.0' })
+    expect(await page(w, beta)).toMatchObject({ state: 'ready' })
+})
+
 test('a yes outlives a stop while the update is made again, and the page says where it is', async () => {
     const app = await heldAtChecks()
     const alpha = app.ids.alpha as string

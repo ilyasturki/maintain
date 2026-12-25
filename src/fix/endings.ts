@@ -183,6 +183,10 @@ export const ENDINGS = {
         'Your rules could not be read against this change, so nothing was changed.',
         'Try again, or say no to it.',
     ),
+    settings: say(
+        'The settings file of your app cannot be read, so it did not go online.',
+        'Correct its .maintain.toml, or say no to it.',
+    ),
     gone: say(
         'The main version of your app is no longer where it is kept online, so nothing was changed.',
         'Put it back there, then try again.',

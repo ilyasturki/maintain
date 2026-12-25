@@ -30,6 +30,7 @@ import {
     settleStop,
 } from '../core/changes.ts'
 import type { Db } from '../core/db.ts'
+import { ConfigError } from '../core/errors.ts'
 import { recordEvent } from '../core/events.ts'
 import {
     type Finding,
@@ -335,6 +336,14 @@ const promised = new WeakMap<Db, number>()
 const promise = (db: Db, usd: number): void =>
     void promised.set(db, (promised.get(db) ?? 0) + usd)
 
+async function settingsOf({ ctx, configDir }: FixEnv, app: App) {
+    return {
+        ...(await resolvePolicy(ctx, app, configDir, tierDefaults)),
+        review: (await loadGlobalSettings(ctx, configDir)).review,
+        resolved: await resolveFixLimits(ctx, app, configDir),
+    }
+}
+
 export async function attemptFix(
     env: FixEnv,
     findingId: string,
@@ -353,14 +362,15 @@ export async function attemptFix(
         withWhys(env.db, appById(env, finding.appId), finding.id),
         finding,
     )
-    const { policy, tier } = await resolvePolicy(
-        ctx,
-        app,
-        env.configDir,
-        tierDefaults,
+    const { policy, tier, review, resolved } = await settingsOf(env, app).catch(
+        (error: unknown) => {
+            if (error instanceof ConfigError && hasYes(db, findingId)) {
+                patchChange(db, findingId, ENDINGS.settings)
+                loseYes(env, findingId)
+            }
+            throw error
+        },
     )
-    const review = (await loadGlobalSettings(ctx, env.configDir)).review
-    const resolved = await resolveFixLimits(ctx, app, env.configDir)
     const limits =
         finding.fix === 'feature' ? buildLimits(resolved, review) : resolved
     const asksAi = usesAi(finding) || needsReading(db, app, finding)

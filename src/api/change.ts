@@ -242,6 +242,8 @@ function nextFor(
             :   'An idea, waiting for your yes.'
     if (!requireApp(env.db, finding.appId).focus)
         return 'It waits until you choose a job for the app.'
+    if (!outlook.readable(finding.appId))
+        return 'In line. It starts once the settings file of the app can be read.'
     const next = outlook.look(finding)
     if (next.will === 'never') return 'It is not part of the job you chose.'
     if (next.will === 'wait' && next.waitFor === 'paused')
