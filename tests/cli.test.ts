@@ -377,6 +377,22 @@ test('fix, attempts, approve, undo and reject run the pipeline from the command 
     }
 })
 
+test('a word nobody expects after start is refused, not ignored', () => {
+    withHome((home) => {
+        for (const command of ['start', 'serve', 'daemon']) {
+            // The port is wrong too, so that nothing starts whatever is answered.
+            const port = ['--port', 'none']
+            const forgotten = cli(home, [command, 'dry-run', ...port])
+            expect(forgotten.code).toBe(2)
+            expect(forgotten.stderr).toContain('dry-run is written --dry-run')
+            const unknown = cli(home, [command, 'shop', ...port])
+            expect(unknown.code).toBe(2)
+            expect(unknown.stderr).toContain(`${command} takes no "shop"`)
+        }
+        expect(cli(home, ['run', 'dry-run']).code).toBe(2)
+    })
+})
+
 test('dismiss --reason is stored and shown, and cleared on reopen', () => {
     withHome((home) => {
         seed(home, { apps: [{ id: 'x' }], findings: [{ app: 'x' }] })

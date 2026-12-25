@@ -513,6 +513,13 @@ export async function runCli(argv: string[], given: CliIo): Promise<number> {
             throw new UsageError(
                 `unknown command "${command}": see \`maintain --help\``,
             )
+        const [stray] = rest
+        if (stray !== undefined && TAKES_NO_WORD.has(command))
+            throw new UsageError(
+                BOOLEAN_FLAGS.has(stray) || VALUE_FLAGS.has(stray) ?
+                    `${stray} is written --${stray}`
+                :   `${command} takes no "${stray}": see \`${BRAND} ${command} --help\``,
+            )
         const mode = await modeOf(io, configDirectory, command, parsed)
         if (mode === 'dry') io = { ...io, ctx: dryCtx(io.ctx) }
         if (mode === 'look') io = { ...io, ctx: lookCtx(io.ctx) }
@@ -1874,6 +1881,7 @@ export async function runCli(argv: string[], given: CliIo): Promise<number> {
 }
 
 const PROGRAM = new Set(['start', 'serve', 'daemon'])
+const TAKES_NO_WORD = new Set([...PROGRAM, 'run'])
 const STOPS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
 const stop = (signal: (typeof STOPS)[number]): void =>
     process.exit(128 + constants.signals[signal])
