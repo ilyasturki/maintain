@@ -9,7 +9,7 @@ import {
     rmSync,
     writeFileSync,
 } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { getFindingDetail, listFindings } from '../src/api/queries.ts'
 import { getFinding, setIntent, transition } from '../src/core/finding.ts'
 import { fakeCtx, realCtx } from '../src/core/ctx.ts'
@@ -966,18 +966,18 @@ test('the built program changes nothing either for the plan of a job', async () 
 test('from its source, a job started without --live is a dry run that did not fail', async () => {
     const w = await setup()
     quick(w)
-    let said = ''
-    const code = await runCli(['jobs', 'run', 'quick'], {
-        env: { ...process.env, ...w.home.env, ...GIT_ENV },
-        ctx: realCtx({ quiet: true }),
-        out: (text) => (said += text),
-        err: (text) => (said += text),
-        color: false,
-        version: 'test',
-        sourceDir: import.meta.dirname,
-    })
-    expect(said).toContain('This is a dry run')
-    expect(code).toBe(0)
+    const ran = Bun.spawnSync(
+        [
+            'bun',
+            resolve(import.meta.dirname, '../src/cli.ts'),
+            'jobs',
+            'run',
+            'quick',
+        ],
+        { env: { ...process.env, ...w.home.env, ...GIT_ENV } },
+    )
+    expect(ran.stdout.toString()).toContain('This is a dry run')
+    expect(ran.exitCode).toBe(0)
     expect(listRuns(w.db, 'quick')).toEqual([])
 })
 
