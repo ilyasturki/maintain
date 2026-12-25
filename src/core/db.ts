@@ -1,7 +1,8 @@
 import type { Database } from 'bun:sqlite'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { mkdirSync, openDatabase } from './disk.ts'
+import { mkdirSync } from './disk.ts'
+import { openDatabase } from './sqlite.ts'
 
 export type Db = Database
 

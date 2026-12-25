@@ -1,4 +1,3 @@
-import { Database, type DatabaseOptions } from 'bun:sqlite'
 import * as fs from 'node:fs'
 import * as later from 'node:fs/promises'
 import { basename, dirname, join, resolve, sep } from 'node:path'
@@ -37,7 +36,7 @@ const refuse = (path: string): never => {
 const isInside = (path: string, dir: string): boolean =>
     path === dir || path.startsWith(dir + sep)
 
-function allow(path: Path): void {
+export function allow(path: Path): void {
     if (only === null) return
     const full = resolve(String(path))
     const target = real(full)
@@ -155,12 +154,4 @@ export async function cp(
 ): Promise<void> {
     allow(to)
     await later.cp(from, to, options)
-}
-
-export function openDatabase(
-    path: string,
-    options?: DatabaseOptions,
-): Database {
-    if (path !== ':memory:') allow(path)
-    return new Database(path, options)
 }

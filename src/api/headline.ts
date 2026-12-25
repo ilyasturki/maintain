@@ -40,10 +40,7 @@ const ONLINE = 'Your apps stay online.'
 export function headlineOf(told: Told, when: When, now: number): Headline {
     const { ai, engine, next } = told
     if (told.dry)
-        return say(
-            'Dry run.',
-            'Nothing will change, whatever you press. The page stays as it was when this was started.',
-        )
+        return say('Dry run.', 'Nothing will change, whatever you press.')
     if (!told.running)
         return say(
             'Stopped.',

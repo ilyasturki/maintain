@@ -263,9 +263,11 @@ export async function startProgram(
     } finally {
         await server?.stop(true)
         lock?.release()
-        process.off('SIGTERM', stop)
-        process.off('SIGINT', stop)
-        process.off('SIGHUP', stop)
+        // Signalled again, a dry run would leave its copy behind.
+        if (!ctx.dry) {
+            process.off('SIGTERM', stop)
+            process.off('SIGINT', stop)
+        }
         if (erase) {
             db.close()
             await eraseData(io.env, home, configDir)

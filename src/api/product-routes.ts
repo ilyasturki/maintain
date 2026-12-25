@@ -191,7 +191,7 @@ export async function productApi(
         if (!found) return json({ error: 'There is nothing here' }, 404)
         const { route, names } = found
         if (env.ctx.dry && route.method !== 'GET')
-            return json({ error: DRY }, 409)
+            return json({ error: DRY }, 403)
         const answer = await route.answer({
             env,
             request,
@@ -204,7 +204,7 @@ export async function productApi(
     } catch (error) {
         if (error instanceof URIError)
             return json({ error: 'There is nothing here' }, 404)
-        if (error instanceof DryRefusal) return json({ error: DRY }, 409)
+        if (error instanceof DryRefusal) return json({ error: DRY }, 403)
         const status =
             error instanceof TransitionError ? 409
             : error instanceof UsageError ? 400
