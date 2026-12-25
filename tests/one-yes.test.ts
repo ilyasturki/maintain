@@ -234,11 +234,32 @@ test('what is online in a newer version already stays, and nothing is asked', as
         why: ENDINGS.already.failure,
         canUndo: false,
         failure: null,
+    })
     app.registry.latest = { alpha: '1.2.0', beta: '3.0.0' }
     await app.w.scanAll()
     const next = await page(app.w, beta)
     expect(next.state).toBe('planned')
     expect(next.why).not.toContain('already')
+})
+
+test('an old copy that leaves is not said to take the package out', async () => {
+    const app = await ready('npm', ...TWO)
+    const { alpha, beta } = app.ids as { alpha: string; beta: string }
+    press(app.w, alpha, 'approve')
+    await pass(app)
+    const lock = JSON.parse(app.w.online('package-lock.json')) as {
+        packages: Record<string, { version: string }>
+    }
+    lock.packages['node_modules/beta/node_modules/alpha'] = { version: '0.9.0' }
+    elsewhere(app, { 'package-lock.json': JSON.stringify(lock) })
+    press(app.w, beta, 'approve')
+    await pass(app)
+    expect(await page(app.w, beta)).toMatchObject({
+        state: 'ready',
+        why: NOT_AS_SHOWN,
+    })
+})
+
 const betaTwice = (top: string, deep: string | null) => ({
     'package-lock.json': JSON.stringify({
         packages: {
