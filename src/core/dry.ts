@@ -1,5 +1,5 @@
 import { Database, constants } from 'bun:sqlite'
-import { copyFileSync, existsSync, statSync } from 'node:fs'
+import { copyFileSync, existsSync, realpathSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -186,7 +186,9 @@ export function throwaway(home: string): Throwaway {
     }
     try {
         const file = join(dir, 'maintain.db')
-        copyDb(join(home, 'maintain.db'), file)
+        const from = join(home, 'maintain.db')
+        // SQLite keeps its latest writes beside the file itself, not beside a link to it.
+        copyDb(existsSync(from) ? realpathSync(from) : from, file)
         release = holdWrites(dir)
         return { dir, file, remove }
     } catch (error) {

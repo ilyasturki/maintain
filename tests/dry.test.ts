@@ -4,13 +4,16 @@ import {
     existsSync,
     lstatSync,
     mkdirSync,
+    mkdtempSync,
     readFileSync,
     readdirSync,
     readlinkSync,
     realpathSync,
     rmSync,
+    symlinkSync,
     writeFileSync,
 } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { afterEach, expect, test } from 'bun:test'
 import type { Home as HomePage } from '../src/api/product.ts'
@@ -27,6 +30,7 @@ import { dryCtx, throwaway } from '../src/core/dry.ts'
 import { DryRefusal } from '../src/core/errors.ts'
 import { getFinding } from '../src/core/finding.ts'
 import { recordRunEvent } from '../src/core/live.ts'
+import { getMeta, setMeta } from '../src/core/meta.ts'
 import { setFocus } from '../src/core/registry.ts'
 import { acquireLock, daemonLockPath } from '../src/daemon/lock.ts'
 import { attemptFix } from '../src/fix/index.ts'
@@ -787,4 +791,20 @@ test('nothing writes, starts a program or reaches out but through the few guarde
         if (call) found.push(`${path}: ${call[0]}`)
     }
     expect(found).toEqual([])
+})
+
+test('a dry run beside a database that is a link shows its latest writes', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'dry-link-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const home = join(root, 'home')
+    mkdirSync(home)
+    const db = openDb(join(root, 'real.db'))
+    cleanups.push(() => db.close())
+    symlinkSync(join(root, 'real.db'), join(home, 'maintain.db'))
+    setMeta(db, 'said', 'last')
+    const copy = throwaway(home)
+    cleanups.push(() => copy.remove())
+    const seen = openDb(copy.file)
+    cleanups.push(() => seen.close())
+    expect(getMeta(seen, 'said')).toBe('last')
 })
