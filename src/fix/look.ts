@@ -385,6 +385,7 @@ export async function openingOf(
             let before = first
             let after = await see(page, at)
             let sight: Omit<Proof, 'durationMs'> | null = null
+            let dark = false
             if (page !== '/') {
                 const home = await see('/', at)
                 if (!after?.opens || (opening.opens && !home?.opens)) {
@@ -393,17 +394,26 @@ export async function openingOf(
                 } else {
                     before = await seeBefore(page)
                     sight = compare(page, before, after)
+                    dark = inDarkMode(sight.detail)
                     const there = home?.opens && compare('/', first, home)
                     if (there && !there.ok && sight.ok) {
                         sight = there
                         before = first
                         after = home
-                    } else if (there && there.level === 'not-run' && sight.ok)
+                        dark = inDarkMode(there.detail)
+                    } else if (there && !there.ok)
+                        sight = {
+                            ...sight,
+                            detail: `${sight.detail} ${there.detail}`,
+                        }
+                    else if (there && there.level === 'not-run' && sight.ok)
                         sight = there
                 }
             }
-            if (after?.opens) sight ??= compare(page, before, after)
-            const dark = sight !== null && inDarkMode(sight.detail)
+            if (after?.opens && !sight) {
+                sight = compare(page, before, after)
+                dark = inDarkMode(sight.detail)
+            }
             // A page with no dark mode looks the same in it.
             const pictured = (side: Look | null): Look | null =>
                 dark && side?.darkPicture ?

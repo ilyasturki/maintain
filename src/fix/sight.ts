@@ -162,11 +162,12 @@ function unlikeToSee(
     const read = inBrowser ? now.shown?.read : null
     const lost =
         read && unreadable(before?.shown?.read, read, page, before !== null)
-    if (lost) return lost
     const known = new Set((inBrowser && before?.shown?.errors) || [])
-    if (inBrowser && now.shown?.errors.some((error) => !known.has(error)))
-        return `Something in ${page.charAt(0).toLowerCase()}${page.slice(1)} fails as it opens${before ? ', which did not happen before' : ''}.`
-    return null
+    const fails =
+        inBrowser && now.shown?.errors.some((error) => !known.has(error)) ?
+            `Something in ${page.charAt(0).toLowerCase()}${page.slice(1)} fails as it opens${before ? ', which did not happen before' : ''}.`
+        :   null
+    return [lost, fails].filter(Boolean).join(' ') || null
 }
 
 export const LOOK = 'start:look'
@@ -187,6 +188,9 @@ export function doubtIn(
     return look.detail
 }
 
+const sentencesOf = (detail: string): string[] =>
+    unhashed(detail).split(/(?<=\.) (?=[A-Z])/)
+
 // What the same change shows on a newer version of the app, when that is worse than what was agreed to.
 export function newDoubt(
     agreed: readonly Proof[],
@@ -196,8 +200,7 @@ export function newDoubt(
     const wasSeen = before !== undefined && before.level !== 'not-run'
     if (wasSeen && !lookIn(again)) return UNSEEN
     const doubt = doubtIn(again, wasSeen)
-    const accepted = before && !before.ok && doubt !== null
-    return accepted && unhashed(doubt) === unhashed(before.detail) ?
-            null
-        :   doubt
+    if (!before || before.ok || doubt === null) return doubt
+    const accepted = new Set(sentencesOf(before.detail))
+    return sentencesOf(doubt).every((said) => accepted.has(said)) ? null : doubt
 }

@@ -227,6 +227,40 @@ test('a yes despite one doubt does not cover another', () => {
     expect(newDoubt(pale, told(asking('/js/menu.js')))).toContain('menu.js')
 })
 
+test('a yes despite one doubt does not cover a second one told beside it', () => {
+    const say = (detail: string) => [
+        { name: 'start:look', ok: false, detail, durationMs: 0 },
+    ]
+    const [pale, blank] = [
+        'Some of the text on the page it changes can no longer be read.',
+        'Its first page opens, but it is blank.',
+    ] as const
+    expect(newDoubt(say(pale), say(`${pale} ${blank}`))).toContain('blank')
+    expect(newDoubt(say(`${pale} ${blank}`), say(pale))).toBeNull()
+    const unread = (errors: string[]) =>
+        page(MENU, {
+            shown: {
+                text: MENU,
+                parts: 0,
+                errors,
+                missing: [],
+                read: { light: { letters: 60, unread: 20 }, dark: null },
+            },
+        })
+    const legible = page(MENU, {
+        shown: {
+            text: MENU,
+            parts: 0,
+            errors: [],
+            missing: [],
+            read: { light: { letters: 60, unread: 0 }, dark: null },
+        },
+    })
+    const both = seen(unread(['a is undefined']), legible)
+    expect(both).toContain('can no longer be read')
+    expect(both).toContain('fails as it opens')
+})
+
 const html = (body: string): string =>
     `<!doctype html><html><head><title>TEST shop</title></head><body>${body}</body></html>\n`
 const SHOP = `<h1>The bakery</h1><p>Fresh bread every morning, baked in the old oven.</p><p>Open from seven to noon.</p>`
@@ -586,6 +620,44 @@ inBrowser(
                 expect(changed.box.width).toBeLessThan(changed.width * 0.9)
             world?.cleanup()
         }
+    },
+    120_000,
+)
+
+inBrowser(
+    'a yes for a doubt on one page does not cover the first page gone blank since',
+    async () => {
+        const w = await shop()
+        w.app = setFreedom(w.db, w.ctx, w.app, 'ask')
+        const { told } = await change(
+            w,
+            {
+                'server.js': SERVER.replace(
+                    'await file.text()',
+                    "(await file.text()).replace(/<h1>Winter[^]*/, '')",
+                ),
+                'about.html': html('<p>Since 1950.</p>'),
+            },
+            '/about',
+        )
+        expect(told.seen).toContain('lost most of its text')
+        const other = makeRepo({ name: 'other' })
+        const remote = w.repo.remotePath as string
+        other.git('fetch', '-q', remote, 'main')
+        other.git('reset', '-q', '--hard', 'FETCH_HEAD')
+        other.commit('feat: winter', {
+            'page.html': html(`<h1>Winter hours</h1>${SHOP}`),
+        })
+        other.git('push', '-q', remote, 'HEAD:main')
+        other.cleanup()
+        setIntent(w.db, told.id, 'approve', { actor: 'user', now: w.clock.at })
+        await processIntent(w.env, told.id)
+        const now = await changeOf(
+            { ...w.env, version: '', configDir: w.env.configDir },
+            told.id,
+        )
+        expect(w.online('about.html')).toContain('near the river')
+        expect(now.seen).toContain('blank')
     },
     120_000,
 )
