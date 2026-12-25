@@ -136,6 +136,10 @@ const DRAWER = `customElements.define('slow-drawer', class extends HTMLElement {
 
 const DRAWN = `${HEADER}${SECTIONS}<slow-drawer></slow-drawer>${script('drawer')}`
 
+const DARK_CARD =
+    ':root { --card: #fff } @media (prefers-color-scheme: dark) { :root { --card: #222 } }'
+const WHITE_BOX = `${HEADER}${SECTIONS}<p style="padding:20px;background:#fff">Walnut bread is warm on Friday</p>`
+
 const STRICT = html(
     HEADER + SECTIONS.replaceAll('<p>', '<p style="margin: 0">'),
 ).replace(
@@ -201,6 +205,24 @@ export const PAGE_CASES: PageCase[] = [
             'js/drawer.js': DRAWER,
         },
         edits: page(closed(DRAWN)),
+        seen: null,
+    },
+    {
+        name: 'unreadable-dark-box-with-a-variable-background',
+        ask: 'Tell about the walnut bread',
+        app: { ...APP, ...styled(DARK_CARD) },
+        edits: page(
+            `${HEADER}${SECTIONS}<p style="padding: 20px; color: #222; background: var(--card); background-size: cover">Walnut bread is warm on Friday</p>`,
+        ),
+        seen: 'in dark mode',
+    },
+    {
+        name: 'dark-mode-that-names-an-inline-style',
+        ask: 'Add a dark mode',
+        app: { ...APP, ...page(WHITE_BOX) },
+        edits: styled(
+            '@media (prefers-color-scheme: dark) { body { background: #1c120c; color: #f3e6d0 } .card { background: #2b1c13 } [style*="background:#fff"] { background: #222 !important } }',
+        ),
         seen: null,
     },
     {
