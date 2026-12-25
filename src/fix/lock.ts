@@ -1,12 +1,6 @@
-import {
-    closeSync,
-    mkdirSync,
-    openSync,
-    readFileSync,
-    unlinkSync,
-    writeSync,
-} from 'node:fs'
+import { closeSync, readFileSync, writeSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { mkdirSync, openSync, unlinkSync } from '../core/disk.ts'
 
 type LockInfo = { pid: number; startedAt: string; procStart: string | null }
 

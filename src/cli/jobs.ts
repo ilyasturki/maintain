@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { mkdirSync, writeFileSync } from '../core/disk.ts'
 import type { Ctx } from '../core/ctx.ts'
 import type { Db } from '../core/db.ts'
 import { UsageError, UserError } from '../core/errors.ts'

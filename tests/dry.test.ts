@@ -1,0 +1,511 @@
+import { type ChildProcess, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import {
+    lstatSync,
+    mkdirSync,
+    readFileSync,
+    readdirSync,
+    readlinkSync,
+    realpathSync,
+    writeFileSync,
+} from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { afterEach, expect, test } from 'bun:test'
+import type { Home as HomePage } from '../src/api/product.ts'
+import { ROUTES } from '../src/api/product-routes.ts'
+import type { QueryEnv } from '../src/api/queries.ts'
+import { isPlain } from '../src/api/sentences.ts'
+import { COMMAND_HELP } from '../src/cli/help.ts'
+import { agentRunsOf } from '../src/agent/record.ts'
+import { createRequest } from '../src/core/changes.ts'
+import { realCtx } from '../src/core/ctx.ts'
+import { openDb } from '../src/core/db.ts'
+import { dryCtx, throwaway } from '../src/core/dry.ts'
+import { DryRefusal } from '../src/core/errors.ts'
+import { getFinding } from '../src/core/finding.ts'
+import { recordRunEvent } from '../src/core/live.ts'
+import { setFocus } from '../src/core/registry.ts'
+import { attemptFix } from '../src/fix/index.ts'
+import { type World, makeWorld } from './fixkit.ts'
+import { GIT_ENV } from './kit.ts'
+import { scriptedEngine } from './scripted-engine.ts'
+import { until } from './stub-engine.ts'
+
+const cleanups: (() => unknown)[] = []
+afterEach(async () => {
+    for (const clean of cleanups.splice(0).toReversed()) await clean()
+})
+
+const TOKEN = 'TEST-token'
+const CLI = resolve(import.meta.dirname, '../src/cli.ts')
+
+type Ready = {
+    w: World
+    // The change built and waiting to go online.
+    change: string
+    run: string
+    env: Record<string, string>
+    started(): string[]
+    same(): void
+}
+
+function tree(...roots: string[]): Map<string, string> {
+    const found = new Map<string, string>()
+    const visit = (path: string): void => {
+        const at = lstatSync(path)
+        const holds =
+            at.isDirectory() ? ''
+            : at.isSymbolicLink() ? readlinkSync(path)
+            : at.isFile() ?
+                createHash('sha256').update(readFileSync(path)).digest('hex')
+            :   ''
+        found.set(path, `${at.mode} ${at.mtimeMs} ${at.size} ${holds}`)
+        if (at.isDirectory())
+            for (const name of readdirSync(path)) visit(join(path, name))
+    }
+    for (const root of roots) visit(root)
+    return found
+}
+
+// Every program found by name writes itself down before it runs.
+function watched(w: World): { env: Record<string, string>; log: string } {
+    const bin = join(w.home.path, 'watched')
+    const log = join(w.home.path, 'started.log')
+    const from = process.env.PATH as string
+    const real = (name: string) => realpathSync(join(from, name))
+    mkdirSync(bin)
+    writeFileSync(log, '')
+    const put = (name: string, runs: string) =>
+        writeFileSync(
+            join(bin, name),
+            `#!${real('sh')}\necho "${name} $*" >> '${log}'\n${runs}\n`,
+            { mode: 0o755 },
+        )
+    for (const name of readdirSync(from)) put(name, `exec '${real(name)}' "$@"`)
+    for (const name of ['gh', 'claude', 'codex', 'xdg-open', 'notify-send'])
+        put(name, 'exit 1')
+    return {
+        log,
+        env: {
+            PATH: bin,
+            MAINTAIN_CLAUDE_BIN: join(bin, 'claude'),
+            MAINTAIN_CODEX_BIN: join(bin, 'codex'),
+        },
+    }
+}
+
+// While `open`, the database is in use, as beside a copy that works for real.
+async function ready(open = true): Promise<Ready> {
+    const w = await makeWorld({
+        detectors: [],
+        ownerCheckedOut: true,
+        name: 'TEST-shop',
+    })
+    cleanups.push(() => w.cleanup())
+    const config = join(w.home.path, 'config/maintain')
+    mkdirSync(config, { recursive: true })
+    writeFileSync(
+        join(config, 'config.toml'),
+        '[fix]\nallowUnsandboxed = true\n',
+    )
+    setFocus(w.db, w.ctx, w.app, 'build')
+    w.env.engine = scriptedEngine(({ cwd }) => {
+        writeFileSync(join(cwd, 'page.html'), 'new\n')
+        return {}
+    })
+    const change = createRequest(w.db, w.app.id, 'Add a page', w.clock.at)
+    expect((await attemptFix(w.env, change)).status).toBe('proposed')
+    recordRunEvent(w.db, {
+        ts: w.clock.at.toISOString(),
+        appId: w.app.id,
+        kind: 'state',
+        sentence: 'Ready',
+    })
+    const run = String(agentRunsOf(w.db, change)[0]?.id)
+    const { env, log } = watched(w)
+    if (!open) w.db.close()
+    const root = dirname(w.repo.path)
+    const roots = [
+        root,
+        join(w.home.path, 'state'),
+        join(w.home.path, 'config'),
+    ]
+    const before = tree(...roots)
+    return {
+        w,
+        change,
+        run,
+        env: {
+            ...(process.env as Record<string, string>),
+            ...w.home.env,
+            ...GIT_ENV,
+            ...env,
+            MAINTAIN_TOKEN: TOKEN,
+        },
+        started: () =>
+            readFileSync(log, 'utf8').split('\n').filter(Boolean).toSorted(),
+        same() {
+            const after = tree(...roots)
+            for (const [path, was] of before)
+                expect([path, after.get(path)]).toEqual([path, was])
+            expect([...after.keys()].filter((p) => !before.has(p))).toEqual([])
+        },
+    }
+}
+
+type Running = { url: string; said(): string; stop(): Promise<number | null> }
+
+async function start(
+    env: Record<string, string>,
+    ...args: string[]
+): Promise<Running> {
+    const child: ChildProcess = spawn(process.execPath, [CLI, ...args], { env })
+    let said = ''
+    const ended = new Promise<number | null>((done) => child.on('exit', done))
+    const stop = () => {
+        child.kill('SIGTERM')
+        return ended
+    }
+    cleanups.push(stop)
+    const url = await new Promise<string>((found, failed) => {
+        const read = (chunk: Buffer): void => {
+            said += chunk.toString()
+            const at = /Open (http:\/\/[^/\s]+)/.exec(said)?.[1]
+            if (at) found(at)
+        }
+        child.stdout?.on('data', read)
+        child.stderr?.on('data', read)
+        child.on('exit', () => failed(new Error(said)))
+    })
+    return { url, said: () => said, stop }
+}
+
+const ask = (url: string, method: string, path: string, body?: unknown) =>
+    fetch(`${url}/api/${path}`, {
+        method,
+        headers: { authorization: `Bearer ${TOKEN}` },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+
+const said = async (url: string): Promise<HomePage> =>
+    (await (await ask(url, 'GET', 'home')).json()) as HomePage
+
+// What a person would send there; an address missing here is sent an empty order.
+const orders = ({ w, change }: Ready): Record<string, unknown> => ({
+    together: { ids: [change] },
+    delete: { confirm: 'delete everything' },
+    'projects/add': { address: w.repo.path, focus: 'fix' },
+    'setup/choose': { address: w.repo.path },
+    'setup/start': { address: w.repo.path, path: w.repo.path, focus: 'fix' },
+    'ai/stop': { percent: 5 },
+    'ai/daily': { usd: 1 },
+    'ai/engine': { engine: 'codex' },
+    'projects/:id/ask': { text: 'Add another page' },
+    'projects/:id/start': { focus: 'fix' },
+    'projects/:id/focus': { focus: 'fix' },
+    'projects/:id/freedom': { freedom: 'everything' },
+    'projects/:id/rules': { rules: ['Keep it small'] },
+    'projects/:id/url': { url: 'http://127.0.0.1:9', sure: true },
+    'projects/:id/setting': { name: 'SHOP_KEY', value: 'TEST' },
+    'changes/:id/why': { text: 'No need', always: true },
+    'changes/:id/answer': { questionId: 1, answer: 'Yes' },
+})
+
+const readsOnly = (line: string): boolean =>
+    /^git (--version|(--no-optional-locks )?(cat-file|check-ignore|config --get|diff|for-each-ref|grep|log|ls-files|ls-tree|merge-base|remote get-url|rev-list|rev-parse|show|show-ref|status|symbolic-ref)) /.test(
+        `${line} `,
+    )
+
+const addressOf = (path: string, ids: Record<string, string>): string =>
+    path.replace(/:(\w+)/g, (_, name: string) => ids[name] ?? '')
+
+test('started from its source, nothing pressed on any address changes anything', async () => {
+    const world = await ready()
+    const { w, change, run } = world
+    const {
+        url,
+        said: printed,
+        stop,
+    } = await start(world.env, 'start', '--no-open', '--port', '0')
+    expect(printed()).toContain('nothing will change')
+    expect(printed()).toMatch(/start --live/)
+
+    const get = async (): Promise<void> => {
+        for (const { path } of ROUTES.filter((r) => r.method === 'GET')) {
+            const id = path.startsWith('projects') ? w.app.id : change
+            const query =
+                path === 'setup' ?
+                    `?dir=${w.repo.path}&path=${w.repo.path}&focus=fix`
+                :   ''
+            const answer = await ask(
+                url,
+                'GET',
+                addressOf(path, { id, run }) + query,
+            )
+            await answer.body?.cancel()
+            // No picture was taken of this change.
+            expect([path, answer.status]).toEqual([
+                path,
+                path === 'pictures/:id' ? 404 : 200,
+            ])
+        }
+    }
+    await get()
+
+    const orderOf = orders(world)
+    const changing = ROUTES.filter((r) => r.method !== 'GET')
+    expect(changing.length).toBeGreaterThan(25)
+    for (const { method, path } of changing) {
+        const id = path.startsWith('projects') ? w.app.id : change
+        const answer = await ask(
+            url,
+            method,
+            addressOf(path, { id }),
+            orderOf[path] ?? {},
+        )
+        const { error } = (await answer.json()) as { error: string }
+        expect([path, answer.status, error]).toEqual([
+            path,
+            409,
+            'This is a dry run, so nothing was changed',
+        ])
+        expect(isPlain(error)).toBe(true)
+    }
+    await get()
+    const { status, needsYou } = await said(url)
+    expect(status).toMatchObject({ dry: true, head: 'Dry run.' })
+    expect(needsYou).toMatchObject([{ changeId: change }])
+
+    expect(await stop()).toBe(0)
+    world.same()
+    expect(world.started().filter((line) => !readsOnly(line))).toEqual([])
+    expect(world.started().length).toBeGreaterThan(0)
+})
+
+test('the same change goes online once started with --live', async () => {
+    const { w, env, change } = await ready()
+    const { url } = await start(
+        env,
+        'start',
+        '--live',
+        '--page-only',
+        '--no-open',
+        '--port',
+        '0',
+    )
+    expect((await said(url)).status.dry).toBe(false)
+    expect(
+        (await ask(url, 'POST', `changes/${change}/online`, {})).status,
+    ).toBe(200)
+    await until('the change is online', async () => {
+        const answer = await ask(url, 'GET', `changes/${change}`)
+        return ((await answer.json()) as { state: string }).state === 'online'
+    })
+    expect(w.online('page.html')).toBe('new')
+})
+
+test('beneath the page, whatever an action tries is stopped at the edge', async () => {
+    const world = await ready(false)
+    const { w, change } = world
+    const copy = throwaway(w.env.home)
+    const refused: string[] = []
+    const ran: string[] = []
+    const real = realCtx({ quiet: true })
+    const db = openDb(copy.file)
+    try {
+        const ctx = dryCtx({
+            ...real,
+            exec(cmd, args, opts) {
+                ran.push([cmd, ...args].join(' '))
+                return real.exec(cmd, args, opts)
+            },
+            log: (_, line) => void refused.push(line),
+        })
+        const env: QueryEnv = {
+            db,
+            ctx,
+            configDir: w.env.configDir,
+            home: w.env.home,
+            version: '1',
+        }
+        const orderOf = orders(world)
+        // Removing the app comes last, since the others name it.
+        const changing = ROUTES.filter((r) => r.method !== 'GET').toSorted(
+            (a, b) =>
+                Number(a.path.endsWith('remove'))
+                - Number(b.path.endsWith('remove')),
+        )
+        const online = changing.findIndex(
+            (r) => r.path === 'changes/:id/online',
+        )
+        for (const route of [...changing.splice(online, 1), ...changing]) {
+            const id = route.path.startsWith('projects') ? w.app.id : change
+            try {
+                await route.answer({
+                    env,
+                    request: new Request('http://127.0.0.1/'),
+                    url: new URL('http://127.0.0.1/'),
+                    id,
+                    run: '',
+                    body: (orderOf[route.path] ?? {}) as never,
+                })
+            } catch (error) {
+                if (error instanceof DryRefusal) refused.push(error.message)
+            }
+            if (route.path === 'changes/:id/online')
+                await until(
+                    'its order was dropped',
+                    () => getFinding(db, change)?.intent === null,
+                )
+        }
+        expect(refused.join('\n')).toContain('This is a dry run')
+        world.same()
+        expect(ran.filter((line) => !readsOnly(line))).toEqual([])
+    } finally {
+        db.close()
+        copy.remove()
+    }
+    world.same()
+})
+
+const COMMANDS: Record<string, (world: Ready) => string[][]> = {
+    add: ({ w }) => [[w.repo.path]],
+    scan: () => [[]],
+    fix: ({ change }) => [[change], ['--pending'], ['--next']],
+    review: ({ w }) => [[w.app.id, '--kind', 'bugs']],
+    mode: ({ w }) => [[w.app.id, 'auto']],
+    tier: ({ w }) => [[w.app.id, 'prod']],
+    prod: ({ w }) => [
+        ['add', w.app.id, 'http://127.0.0.1:9', '--yes'],
+        ['remove', w.app.id],
+        ['discover', '--yes'],
+    ],
+    jobs: () => [['new', 'check', 'mine']],
+    install: ({ w }) => [['--systemd', '--dir', join(w.home.path, 'state')]],
+    uninstall: ({ w }) => [
+        ['--data', '--yes', '--dir', join(w.home.path, 'state')],
+    ],
+    init: ({ w }) => [
+        [dirname(w.repo.path), '--yes', '--ntfy', 'http://127.0.0.1:9/TEST'],
+    ],
+    discover: ({ w }) => [[dirname(w.repo.path), '--yes']],
+    remove: ({ w }) => [[w.app.id]],
+    pause: ({ w }) => [[w.app.id], []],
+    resume: ({ w }) => [[w.app.id], []],
+    ...Object.fromEntries(
+        ['approve', 'reject', 'undo', 'dismiss', 'reopen'].map((name) => [
+            name,
+            ({ change }: Ready) => [[change]],
+        ]),
+    ),
+}
+
+const PRINTS = new Set([
+    'apps',
+    'status',
+    'today',
+    'findings',
+    'show',
+    'attempts',
+    'log',
+    'due',
+    'watchers',
+    'reviews',
+    'doctor',
+    'version',
+])
+
+test('from source, every command that changes something says it is a dry run and stops there', async () => {
+    const world = await ready()
+    const run = async (args: string[]) => {
+        const child = Bun.spawn([process.execPath, CLI, ...args], {
+            env: world.env,
+            stdout: 'pipe',
+            stderr: 'pipe',
+        })
+        const [out, err] = await Promise.all([
+            new Response(child.stdout).text(),
+            new Response(child.stderr).text(),
+        ])
+        return { code: await child.exited, out, err }
+    }
+    for (const command of Object.keys(COMMAND_HELP)) {
+        if (PRINTS.has(command)) continue
+        if (['start', 'serve', 'daemon'].includes(command)) continue
+        for (const args of COMMANDS[command]?.(world) ?? [[]]) {
+            const { out, err } = await run([command, ...args])
+            expect([command, out + err]).toEqual([
+                command,
+                expect.stringMatching(/^This is a dry run, .*--live/),
+            ])
+        }
+    }
+    world.same()
+    expect(world.started().filter((line) => !readsOnly(line))).toEqual([])
+
+    const json = await run(['approve', world.change, '--json'])
+    expect(json.err).toContain('dry run')
+    expect(json.code).toBe(0)
+    JSON.parse(json.out)
+
+    const listed = await run(['findings', '--json'])
+    expect(listed).toMatchObject({ code: 0, err: '' })
+    expect(listed.out).toContain(world.change)
+    world.same()
+}, 60_000)
+
+test('the two options contradict each other, and a setting nobody can read starts nothing', async () => {
+    const world = await ready()
+    const run = (args: string[]) => {
+        const child = Bun.spawnSync([process.execPath, CLI, ...args], {
+            env: world.env,
+        })
+        return {
+            code: child.exitCode,
+            said: child.stdout.toString() + child.stderr.toString(),
+        }
+    }
+    const both = run(['start', '--live', '--dry-run'])
+    expect(both.code).toBe(2)
+    expect(both.said).toContain('contradict')
+
+    writeFileSync(
+        join(world.w.home.path, 'config/maintain/config.toml'),
+        '[daemon]\ndryRun = "yes"\n',
+    )
+    const wrong = run(['pause'])
+    expect(wrong.code).toBe(1)
+    expect(wrong.said).toContain('dryRun')
+})
+
+const PLACES = new Set(['core/disk.ts', 'core/dry.ts', 'core/ctx.ts'])
+const WRITES =
+    /\b(appendFile|chmod|chown|copyFile|cp|createWriteStream|link|mkdir|mkdtemp|open|rename|rm|rmdir|symlink|truncate|unlink|utimes|writeFile)(Sync)?\b/
+
+test('nothing writes, starts a program or reaches out but through the two guarded places', async () => {
+    const src = resolve(import.meta.dirname, '../src')
+    const found: string[] = []
+    for (const path of new Bun.Glob('**/*.ts').scanSync(src)) {
+        if (PLACES.has(path)) continue
+        const text = readFileSync(join(src, path), 'utf8')
+        for (const [, names, from] of text.matchAll(
+            /import\s+([^'"]*?)\s+from\s+['"]([^'"]+)['"]/g,
+        )) {
+            if (/^(node:)?fs(\/promises)?$/.test(from as string)) {
+                if (WRITES.test(names as string) || !names?.includes('{'))
+                    found.push(`${path}: ${names}`)
+            } else if (
+                /child_process|node:(https?|dgram|tls)$/.test(from as string)
+            )
+                found.push(`${path}: ${from}`)
+            else if (from === 'bun:sqlite' && !names?.startsWith('type'))
+                found.push(`${path}: ${from}`)
+        }
+        const call =
+            /\bBun\.(write|spawn|spawnSync|\$|file\([^)]*\)\.(writer|write|delete))|(?<![.\w])fetch\((?!request)|new Database\(/.exec(
+                text,
+            )
+        if (call) found.push(`${path}: ${call[0]}`)
+    }
+    expect(found).toEqual([])
+})

@@ -3,6 +3,7 @@ import type { Ai, Headline, NextItem, StoppedBecause } from './product.ts'
 import type { When } from './when.ts'
 
 export type Told = {
+    dry: boolean
     running: boolean
     paused: boolean
     reason: StoppedBecause | null
@@ -38,6 +39,11 @@ const ONLINE = 'Your apps stay online.'
 
 export function headlineOf(told: Told, when: When, now: number): Headline {
     const { ai, engine, next } = told
+    if (told.dry)
+        return say(
+            'Dry run.',
+            'Nothing will change, whatever you press. The page stays as it was when this was started.',
+        )
     if (!told.running)
         return say(
             'Stopped.',

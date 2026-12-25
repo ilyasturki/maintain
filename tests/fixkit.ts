@@ -169,6 +169,7 @@ export type WorldOptions = {
     globalConfig?: string
     mode?: Mode | null
     ownerCheckedOut?: boolean
+    name?: string
 }
 
 export async function makeWorld(options: WorldOptions = {}): Promise<World> {
@@ -176,7 +177,7 @@ export async function makeWorld(options: WorldOptions = {}): Promise<World> {
     mkdirSync(join(home.path, 'state'), { recursive: true })
     const files = { ...BASE_FILES, ...options.files }
     if (options.config !== undefined) files['.maintain.toml'] = options.config
-    const repo = makeRepo({ files, remote: true })
+    const repo = makeRepo({ files, remote: true, name: options.name })
     if (options.globalConfig !== undefined) {
         mkdirSync(join(home.path, 'config'), { recursive: true })
         writeFileSync(

@@ -18,7 +18,13 @@ type Running = { address: string; output(): string; stop(): Promise<number> }
 async function start(home: Folder, ...args: string[]): Promise<Running> {
     const child = spawn(
         'bun',
-        [resolve(import.meta.dirname, '../src/cli.ts'), ...args, '--port', '0'],
+        [
+            resolve(import.meta.dirname, '../src/cli.ts'),
+            ...args,
+            '--live',
+            '--port',
+            '0',
+        ],
         { env: { ...process.env, ...home.env, ...GIT_ENV } },
     )
     let output = ''

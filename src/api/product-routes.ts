@@ -1,10 +1,12 @@
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
 import { BRAND } from '../core/brand.ts'
-import { UsageError, UserError } from '../core/errors.ts'
+import { DryRefusal, UsageError, UserError } from '../core/errors.ts'
 import { TransitionError } from '../core/finding.ts'
 import {
     type Body,
+    CHANGE_ACTIONS,
+    PROJECT_ACTIONS,
     actOnChange,
     actOnProject,
     actTogether,
@@ -58,85 +60,14 @@ async function bodyOf(request: Request): Promise<Body> {
     throw new UsageError('This request could not be read')
 }
 
-async function get(
-    env: QueryEnv,
-    request: Request,
-    url: URL,
-    [head, id, last, run]: string[],
-    length: number,
-): Promise<Response | null> {
-    if (length === 1) {
-        if (head === 'home') return json(await homeOf(env))
-        if (head === 'setup') return json(await setupOf(env, url.searchParams))
-        if (head === 'live') return liveResponse(env, request, url)
-        if (head === 'ai') return json(await enginesOf(env))
-        if (head === 'repositories')
-            return json(
-                await repositoriesOf(env, url.searchParams.get('q') ?? ''),
-            )
-        if (head === 'idle') return json(await idleOf(env))
-        if (head === 'export')
-            return new Response((await exportData(env)) as BodyInit, {
-                headers: {
-                    'content-type': 'application/gzip',
-                    'content-disposition': `attachment; filename="${BRAND}-export.tar.gz"`,
-                    'cache-control': 'no-store',
-                },
-            })
-    }
-    if (length === 2 && id) {
-        if (head === 'projects') return json(await projectOf(env, id))
-        if (head === 'changes') return json(await changeOf(env, id))
-        if (head === 'pictures') return picture(env, id)
-    }
-    if (length === 3 && head === 'changes' && id && last === 'live') {
-        requireChange(env.db, id)
-        return liveResponse(env, request, url, id)
-    }
-    if (length === 4 && head === 'changes' && id && last === 'runs' && run)
-        return json(runOf(env, id, run))
-    return null
-}
-
-async function post(
-    env: QueryEnv,
-    request: Request,
-    [head, id, action]: string[],
-    length: number,
-): Promise<Response | null> {
-    const body = await bodyOf(request)
-    let answer: unknown = null
-    if (length === 1) {
-        if (head === 'work') {
-            env.runner?.workNow?.()
-            answer = await idleOf(env)
-        } else if (head === 'together') answer = actTogether(env, body)
-        else if (head === 'delete') answer = erase(env, body)
-    } else if (length === 2) {
-        if (head === 'projects' && id === 'add')
-            answer = await addProject(env, body)
-        else if (head === 'setup' && id === 'choose')
-            answer = await chooseApp(env, body)
-        else if (head === 'setup' && id === 'start')
-            answer = await startSetup(env, body)
-        else if (head === 'home' && (id === 'pause' || id === 'resume'))
-            answer = await pauseAll(env, id === 'pause')
-        else if (head === 'ai' && id === 'stop')
-            answer = await setStop(env, body)
-        else if (head === 'ai' && id === 'daily')
-            answer = await setDaily(env, body)
-        else if (head === 'ai' && id === 'engine')
-            answer = await pickEngine(env, body)
-    } else if (length === 3 && id && action) {
-        if (head === 'projects' && action === 'remove')
-            answer = await removeProject(env, id)
-        else if (head === 'projects')
-            answer = await actOnProject(env, id, action, body)
-        else if (head === 'changes')
-            answer = await actOnChange(env, id, action, body)
-    }
-    return answer ? json(answer) : null
-}
+const archive = (bytes: Uint8Array): Response =>
+    new Response(bytes as BodyInit, {
+        headers: {
+            'content-type': 'application/gzip',
+            'content-disposition': `attachment; filename="${BRAND}-export.tar.gz"`,
+            'cache-control': 'no-store',
+        },
+    })
 
 function erase(env: QueryEnv, body: Body): { deleted: true } {
     if (body.confirm !== 'delete everything')
@@ -147,21 +78,101 @@ function erase(env: QueryEnv, body: Body): { deleted: true } {
     return { deleted: true }
 }
 
-const HEADS = new Set([
-    'home',
-    'projects',
-    'changes',
-    'setup',
-    'live',
-    'ai',
-    'pictures',
-    'repositories',
-    'idle',
-    'export',
-    'work',
-    'delete',
-    'together',
-])
+type Asked = {
+    env: QueryEnv
+    request: Request
+    url: URL
+    id: string
+    run: string
+    body: Body
+}
+
+// `path` holds `:id` and `:run` where an address names something.
+export type Route = {
+    method: 'GET' | 'POST'
+    path: string
+    answer(asked: Asked): unknown
+}
+
+const reads = (path: string, answer: Route['answer']): Route => ({
+    method: 'GET',
+    path,
+    answer,
+})
+const changes = (path: string, answer: Route['answer']): Route => ({
+    method: 'POST',
+    path,
+    answer,
+})
+
+// Every address of the product. What changes something is a POST, which a dry run refuses whole.
+export const ROUTES: readonly Route[] = [
+    reads('home', ({ env }) => homeOf(env)),
+    reads('setup', ({ env, url }) => setupOf(env, url.searchParams)),
+    reads('live', ({ env, request, url }) => liveResponse(env, request, url)),
+    reads('ai', ({ env }) => enginesOf(env)),
+    reads('repositories', ({ env, url }) =>
+        repositoriesOf(env, url.searchParams.get('q') ?? ''),
+    ),
+    reads('idle', ({ env }) => idleOf(env)),
+    reads('export', async ({ env }) => archive(await exportData(env))),
+    reads('projects/:id', ({ env, id }) => projectOf(env, id)),
+    reads('changes/:id', ({ env, id }) => changeOf(env, id)),
+    reads('pictures/:id', ({ env, id }) => picture(env, id)),
+    reads('changes/:id/live', ({ env, request, url, id }) => {
+        requireChange(env.db, id)
+        return liveResponse(env, request, url, id)
+    }),
+    reads('changes/:id/runs/:run', ({ env, id, run }) => runOf(env, id, run)),
+    changes('work', ({ env }) => {
+        env.runner?.workNow?.()
+        return idleOf(env)
+    }),
+    changes('together', ({ env, body }) => actTogether(env, body)),
+    changes('delete', ({ env, body }) => erase(env, body)),
+    changes('projects/add', ({ env, body }) => addProject(env, body)),
+    changes('setup/choose', ({ env, body }) => chooseApp(env, body)),
+    changes('setup/start', ({ env, body }) => startSetup(env, body)),
+    changes('home/pause', ({ env }) => pauseAll(env, true)),
+    changes('home/resume', ({ env }) => pauseAll(env, false)),
+    changes('ai/stop', ({ env, body }) => setStop(env, body)),
+    changes('ai/daily', ({ env, body }) => setDaily(env, body)),
+    changes('ai/engine', ({ env, body }) => pickEngine(env, body)),
+    changes('projects/:id/remove', ({ env, id }) => removeProject(env, id)),
+    ...PROJECT_ACTIONS.map((action) =>
+        changes(`projects/:id/${action}`, ({ env, id, body }) =>
+            actOnProject(env, id, action, body),
+        ),
+    ),
+    ...CHANGE_ACTIONS.map((action) =>
+        changes(`changes/:id/${action}`, ({ env, id, body }) =>
+            actOnChange(env, id, action, body),
+        ),
+    ),
+]
+
+const HEADS = new Set(ROUTES.map(({ path }) => path.split('/')[0]))
+
+function matched(
+    method: string,
+    parts: string[],
+): { route: Route; names: Record<string, string> } | null {
+    for (const route of ROUTES) {
+        const wanted = route.path.split('/')
+        if (route.method !== method || wanted.length !== parts.length) continue
+        const names: Record<string, string> = {}
+        const fits = wanted.every((want, at) => {
+            const part = parts[at] as string
+            if (!want.startsWith(':')) return want === part
+            names[want.slice(1)] = part
+            return part !== ''
+        })
+        if (fits) return { route, names }
+    }
+    return null
+}
+
+const DRY = 'This is a dry run, so nothing was changed'
 
 // Resolves to null when the address is not one of the product's.
 export async function productApi(
@@ -176,17 +187,24 @@ export async function productApi(
         clock: readClock(request.headers.get(CLOCK_HEADER)),
     }
     try {
-        const decoded = parts.map(decodeURIComponent)
-        const response =
-            request.method === 'GET' ?
-                await get(env, request, url, decoded, parts.length)
-            : request.method === 'POST' ?
-                await post(env, request, decoded, parts.length)
-            :   null
-        return response ?? json({ error: 'There is nothing here' }, 404)
+        const found = matched(request.method, parts.map(decodeURIComponent))
+        if (!found) return json({ error: 'There is nothing here' }, 404)
+        const { route, names } = found
+        if (env.ctx.dry && route.method !== 'GET')
+            return json({ error: DRY }, 409)
+        const answer = await route.answer({
+            env,
+            request,
+            url,
+            id: names.id ?? '',
+            run: names.run ?? '',
+            body: route.method === 'GET' ? {} : await bodyOf(request),
+        })
+        return answer instanceof Response ? answer : json(answer)
     } catch (error) {
         if (error instanceof URIError)
             return json({ error: 'There is nothing here' }, 404)
+        if (error instanceof DryRefusal) return json({ error: DRY }, 409)
         const status =
             error instanceof TransitionError ? 409
             : error instanceof UsageError ? 400

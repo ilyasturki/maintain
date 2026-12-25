@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
-import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { chmodSync, mkdirSync, writeFileSync } from '../core/disk.ts'
 import type { Ctx } from '../core/ctx.ts'
 import { ConfigError } from '../core/errors.ts'
 import { rememberSecret } from '../core/scrub.ts'
@@ -22,6 +22,7 @@ export async function loadToken(
     if (kept) return { token: kept, generatedAt: null }
     const token = randomBytes(32).toString('hex')
     rememberSecret(token)
+    if (ctx.dry) return { token, generatedAt: null }
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, `${token}\n`, { mode: 0o600 })
     chmodSync(file, 0o600)

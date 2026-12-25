@@ -5,6 +5,7 @@ import { type AiSettings, DEFAULT_AI } from '../core/settings.ts'
 import { loadGlobalSettings } from './global.ts'
 import { SCHEMA_VERSION, type Db, schemaVersion } from '../core/db.ts'
 import type { Ctx } from '../core/ctx.ts'
+import { DryRefusal } from '../core/errors.ts'
 import { getMeta } from '../core/meta.ts'
 import type { HealthCheck, HealthResponse } from '../api/types.ts'
 import { ConfigError } from '../core/errors.ts'
@@ -44,7 +45,8 @@ async function probe(ctx: Ctx, cmd: string, args: string[]): Promise<Probe> {
         const result = await ctx.exec(cmd, args, { timeoutMs: 15_000 })
         if (result.missing) return { present: false, code: null, stdout: '' }
         return { present: true, code: result.code, stdout: result.stdout }
-    } catch {
+    } catch (error) {
+        if (error instanceof DryRefusal) throw error
         return { present: false, code: null, stdout: '' }
     }
 }

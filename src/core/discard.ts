@@ -1,5 +1,6 @@
-import { chmodSync, lstatSync, readdirSync, rmSync } from 'node:fs'
+import { lstatSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { chmodSync, rmSync } from './disk.ts'
 
 function unlock(dir: string): void {
     if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return

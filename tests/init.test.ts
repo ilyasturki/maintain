@@ -18,7 +18,7 @@ import { type Home, cli, makeHome, makeRepo } from './kit.ts'
 
 async function cliAsync(home: Home, args: string[]): Promise<string> {
     const proc = Bun.spawn(
-        ['bun', join(import.meta.dir, '../src/cli.ts'), ...args],
+        ['bun', join(import.meta.dir, '../src/cli.ts'), ...args, '--live'],
         {
             env: { ...process.env, ...home.env },
             stdout: 'pipe',
@@ -147,7 +147,7 @@ test('init flags choose modes and the log says they came from a flag', () => {
 test('Enter at every mode prompt leaves every mode unset', async () => {
     const world = fleet()
     try {
-        const code = await runCli(['init', world.dir], {
+        const code = await runCli(['init', world.dir, '--live'], {
             env: { ...process.env, ...world.home.env },
             ctx: realCtx({ load: () => ({ load1: 0, cpus: 4 }) }),
             out: () => {},
@@ -169,7 +169,7 @@ test('init asks, with no default mode, when someone is at the keyboard', async (
     try {
         const questions: string[] = []
         const out: string[] = []
-        const code = await runCli(['init', world.dir], {
+        const code = await runCli(['init', world.dir, '--live'], {
             env: { ...process.env, ...world.home.env },
             ctx: realCtx({ load: () => ({ load1: 0, cpus: 4 }) }),
             out: (t) => out.push(t),

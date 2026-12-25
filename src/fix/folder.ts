@@ -1,13 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import {
-    chmodSync,
-    existsSync,
-    mkdirSync,
-    readFileSync,
-    rmSync,
-    writeFileSync,
-} from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from '../core/disk.ts'
 import type { ExecResult } from '../core/ctx.ts'
 import { safeGit } from '../core/git.ts'
 import { INSTALLED } from '../core/outputs.ts'

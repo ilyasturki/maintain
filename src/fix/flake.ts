@@ -1,5 +1,6 @@
-import { existsSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { renameSync, rmSync, writeFileSync } from '../core/disk.ts'
 import { ownerFix } from '../core/policy.ts'
 import type { App } from '../core/registry.ts'
 import type { FixEnv } from './env.ts'

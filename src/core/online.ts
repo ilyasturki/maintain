@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { mkdirSync, rm } from './disk.ts'
 import { BRAND } from './brand.ts'
 import {
     copiesDir,

@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { mkdirSync, writeFileSync } from './disk.ts'
 import { ConfigError } from './errors.ts'
 import { type Table, isTable, parseToml } from './toml.ts'
 

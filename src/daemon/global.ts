@@ -25,6 +25,7 @@ export async function loadGlobalSettings(
         baseUrl: parsed.baseUrl ?? null,
         retentionDays: parsed.retentionDays ?? DEFAULT_SETTINGS.retentionDays,
         appsAtOnce: parsed.appsAtOnce ?? DEFAULT_SETTINGS.appsAtOnce,
+        dryRun: parsed.dryRun ?? DEFAULT_SETTINGS.dryRun,
         review: parsed.review ?? DEFAULT_SETTINGS.review,
         ai: parsed.ai ?? DEFAULT_SETTINGS.ai,
     }

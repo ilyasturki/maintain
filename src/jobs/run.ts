@@ -1,5 +1,5 @@
-import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { mkdirSync } from '../core/disk.ts'
 import type { Ctx } from '../core/ctx.ts'
 import { engineReady } from '../agent/select.ts'
 import { runRecorded } from '../agent/record.ts'

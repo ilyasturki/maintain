@@ -1,13 +1,6 @@
-import {
-    closeSync,
-    openSync,
-    readFileSync,
-    renameSync,
-    rmSync,
-    writeFileSync,
-    writeSync,
-} from 'node:fs'
+import { closeSync, readFileSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
+import { openSync, renameSync, rmSync, writeFileSync } from '../core/disk.ts'
 
 export type LockInfo = {
     pid: number

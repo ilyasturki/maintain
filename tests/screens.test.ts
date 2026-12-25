@@ -37,6 +37,7 @@ test('the headline never says running when it is not', () => {
     const said = (told: Partial<Told>, about: Partial<Ai> = {}) =>
         headlineOf(
             {
+                dry: false,
                 running: true,
                 paused: false,
                 reason: null,

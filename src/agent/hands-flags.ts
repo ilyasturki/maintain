@@ -1,4 +1,4 @@
-import { writeFile } from 'node:fs/promises'
+import { writeFile } from '../core/disk.ts'
 import type { Ctx } from '../core/ctx.ts'
 import type { Hands } from './engine.ts'
 

@@ -154,12 +154,14 @@ const tell = (env: QueryEnv, appId: string | null, sentence: string): void =>
         sentence,
     })
 
+export const PROJECT_ACTIONS = ['ask', ...Object.keys(PROJECT)]
+
 export async function actOnProject(
     env: QueryEnv,
     id: string,
     action: string,
     body: Body,
-): Promise<Project | Change | null> {
+): Promise<Project | Change> {
     const app = requireProject(env, id)
     if (action === 'ask') {
         if (!app.focus)
@@ -170,9 +172,7 @@ export async function actOnProject(
         env.runner?.nudge(app.id)
         return asked
     }
-    const run = Object.hasOwn(PROJECT, action) ? PROJECT[action] : undefined
-    if (!run) return null
-    await run(env, app, body)
+    await PROJECT[action]?.(env, app, body)
     tell(env, app.id, 'Changed by you')
     env.runner?.nudge(app.id)
     return projectOf(env, app.id)
@@ -328,16 +328,15 @@ const CHANGE: Record<string, ChangeAction> = {
     },
 }
 
+export const CHANGE_ACTIONS = Object.keys(CHANGE)
+
 export async function actOnChange(
     env: QueryEnv,
     id: string,
     action: string,
     body: Body,
-): Promise<Change | null> {
-    const finding = requireChange(env.db, id)
-    const run = Object.hasOwn(CHANGE, action) ? CHANGE[action] : undefined
-    if (!run) return null
-    run(env, finding, body)
+): Promise<Change> {
+    CHANGE[action]?.(env, requireChange(env.db, id), body)
     return changeOf(env, id)
 }
 

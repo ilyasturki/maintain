@@ -141,6 +141,7 @@ test('prod check against a local server prints each probe and the request count'
                 'add',
                 id,
                 `http://localhost:${server.port}`,
+                '--live',
             ],
             { env: { ...process.env, ...home.env }, stdout: 'pipe' },
         )
@@ -220,7 +221,7 @@ async function cliAsync(
     args: string[],
 ): Promise<{ code: number; stdout: string }> {
     const child = Bun.spawn(
-        ['bun', join(import.meta.dirname, '../src/cli.ts'), ...args],
+        ['bun', join(import.meta.dirname, '../src/cli.ts'), ...args, '--live'],
         {
             env: { ...process.env, ...home.env },
             stdout: 'pipe',

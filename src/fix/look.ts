@@ -1,14 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import {
-    closeSync,
-    fstatSync,
-    mkdirSync,
-    readFileSync,
-    realpathSync,
-    rmSync,
-    writeFileSync,
-} from 'node:fs'
+import { closeSync, fstatSync, readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
+import { mkdirSync, rmSync, writeFileSync } from '../core/disk.ts'
 import { wentFlat } from '../api/png.ts'
 import type { Ctx } from '../core/ctx.ts'
 import { discard } from '../core/discard.ts'

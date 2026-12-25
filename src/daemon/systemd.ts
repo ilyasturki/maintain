@@ -1,6 +1,6 @@
 import { BRAND } from '../core/brand.ts'
-import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { mkdirSync, writeFileSync } from '../core/disk.ts'
 
 export const UNIT_NAME = 'maintain.service'
 

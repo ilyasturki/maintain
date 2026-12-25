@@ -103,6 +103,7 @@ test('one program: an app added by its address, built on, put online, then moved
             [
                 resolve(import.meta.dirname, '../src/cli.ts'),
                 'start',
+                '--live',
                 '--no-open',
                 '--port',
                 '0',

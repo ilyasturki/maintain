@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { mkdirSync, rmSync } from '../core/disk.ts'
 import { getChange, patchChange } from '../core/changes.ts'
 import { recordRunEvent } from '../core/live.ts'
 import { type App, listApps, addressOf, isTyped } from '../core/registry.ts'

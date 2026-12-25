@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
-import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { mkdirSync } from '../core/disk.ts'
 import type { Hands } from '../agent/engine.ts'
 import { isPlain } from '../api/sentences.ts'
 import { scrub } from '../core/scrub.ts'

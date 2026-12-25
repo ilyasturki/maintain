@@ -1,5 +1,11 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import {
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    rmSync,
+    writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterAll, beforeAll, expect, test } from 'bun:test'
@@ -107,3 +113,29 @@ test('init --yes from the built binary adds, scans and leaves the mode unchosen'
         home.cleanup()
     }
 }, 60_000)
+
+test('the compiled program works for real unless told to stay dry', () => {
+    const home = makeHome()
+    try {
+        seed(home, { apps: [{ id: 'shop' }] })
+        const paused = (): boolean =>
+            JSON.parse(run(home, ['status', '--json']).stdout.toString())
+                .apps[0].paused
+        const said = (...args: string[]): string =>
+            run(home, args).stdout.toString()
+        expect(said('pause', 'shop', '--dry-run')).toContain('dry run')
+        expect(paused()).toBe(false)
+        expect(said('pause', 'shop')).not.toContain('dry run')
+        expect(paused()).toBe(true)
+
+        const config = join(home.env.XDG_CONFIG_HOME as string, 'maintain')
+        mkdirSync(config, { recursive: true })
+        writeFileSync(join(config, 'config.toml'), '[daemon]\ndryRun = true\n')
+        expect(said('resume', 'shop')).toContain('dry run')
+        expect(paused()).toBe(true)
+        expect(said('resume', 'shop', '--live')).not.toContain('dry run')
+        expect(paused()).toBe(false)
+    } finally {
+        home.cleanup()
+    }
+})

@@ -91,7 +91,18 @@ export async function repositoriesOf(
     const now = env.ctx.now().getTime()
     let entry = cache.get(env.db)
     if (!entry || now - entry.at > FRESH_MS) {
-        entry = { at: now, read: pages(env, false) }
+        entry = {
+            at: now,
+            read:
+                env.ctx.dry ?
+                    Promise.resolve(
+                        problem(
+                            'A dry run does not ask GitHub for your apps',
+                            null,
+                        ),
+                    )
+                :   pages(env, false),
+        }
         cache.set(env.db, entry)
     }
     const { connected, problem: said, list } = await entry.read

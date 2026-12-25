@@ -97,6 +97,7 @@ export type GlobalSettings = Sections & {
     baseUrl: string | null
     retentionDays: number
     appsAtOnce: number
+    dryRun: boolean
     review: ReviewSettings
 }
 
@@ -311,7 +312,17 @@ export function parseSections(
     if (ai) out.ai = parseAi(file, ai)
     const daemon = section(file, table, 'daemon')
     if (daemon) {
-        rejectUnknown(file, daemon, 'daemon.', ['retentionDays', 'appsAtOnce'])
+        rejectUnknown(file, daemon, 'daemon.', [
+            'retentionDays',
+            'appsAtOnce',
+            'dryRun',
+        ])
+        const { dryRun } = daemon
+        if (dryRun !== undefined) {
+            if (typeof dryRun !== 'boolean')
+                fail(file, 'daemon.dryRun', 'true or false')
+            out.dryRun = dryRun as boolean
+        }
         const atOnce = daemon.appsAtOnce
         if (atOnce !== undefined) {
             if (
@@ -344,6 +355,7 @@ export const DEFAULT_SETTINGS: GlobalSettings = {
     baseUrl: null,
     retentionDays: 30,
     appsAtOnce: 2,
+    dryRun: false,
     review: DEFAULT_REVIEW,
     ai: DEFAULT_AI,
 }

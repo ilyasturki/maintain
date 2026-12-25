@@ -18,7 +18,9 @@ export type ServerOptions = {
     onLink?: (path: string) => void
 }
 
-export const COOKIE = 'maintain_session'
+// Cookies ignore the port, so a dry run beside the real one keeps its own.
+const cookieName = ({ ctx }: QueryEnv): string =>
+    ctx.dry ? 'maintain_dry_session' : 'maintain_session'
 
 export function isLoopbackHost(host: string): boolean {
     return LOOPBACK.has(host) || host === '::1'
@@ -147,6 +149,7 @@ function keptSessions(db: Db, token: string) {
 }
 
 function createGate(token: string, env: QueryEnv) {
+    const cookie = cookieName(env)
     const sessions = keptSessions(env.db, token)
     let attempts: number[] = []
 
@@ -169,7 +172,7 @@ function createGate(token: string, env: QueryEnv) {
             status: 303,
             headers: {
                 location: '/',
-                'set-cookie': `${COOKIE}=${id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_MS / 1000}${secure ? '; Secure' : ''}`,
+                'set-cookie': `${cookie}=${id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_MS / 1000}${secure ? '; Secure' : ''}`,
                 'cache-control': 'no-store',
             },
         })
@@ -191,7 +194,7 @@ function createGate(token: string, env: QueryEnv) {
 
     function valid(request: Request): boolean {
         if (bearer(request)) return true
-        const id = cookieOf(request, COOKIE)
+        const id = cookieOf(request, cookie)
         if (!id) return false
         const expires = sessions.get(id)
         if (expires === undefined) return false

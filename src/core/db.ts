@@ -1,7 +1,7 @@
-import { Database } from 'bun:sqlite'
-import { mkdirSync } from 'node:fs'
+import type { Database } from 'bun:sqlite'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { mkdirSync, openDatabase } from './disk.ts'
 
 export type Db = Database
 
@@ -550,7 +550,7 @@ export const SCHEMA_VERSION = MIGRATIONS.length
 
 export function openDb(path: string): Db {
     if (path !== ':memory:') mkdirSync(join(path, '..'), { recursive: true })
-    const db = new Database(path, { create: true, strict: true })
+    const db = openDatabase(path, { create: true, strict: true })
     db.exec('PRAGMA journal_mode = WAL')
     db.exec('PRAGMA foreign_keys = ON')
     db.exec('PRAGMA busy_timeout = 5000')

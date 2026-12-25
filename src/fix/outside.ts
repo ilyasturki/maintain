@@ -1,4 +1,3 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import {
     BlockList,
     type Server,
@@ -10,6 +9,7 @@ import {
 } from 'node:net'
 import { networkInterfaces, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { mkdtempSync, rmSync, writeFileSync } from '../core/disk.ts'
 import type { Ctx } from '../core/ctx.ts'
 import { isPrivateHost } from '../detectors/prod/net.ts'
 import inner from './inner.txt' with { type: 'text' }

@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { mkdirSync, renameSync, writeFileSync } from '../core/disk.ts'
 import { isCopy } from '../core/copies.ts'
 import type { ExecResult } from '../core/ctx.ts'
 import { discard } from '../core/discard.ts'

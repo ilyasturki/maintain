@@ -1,5 +1,6 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { mkdirSync, rmSync, writeFileSync } from '../core/disk.ts'
 
 export type Settings = Readonly<Record<string, string>>
 

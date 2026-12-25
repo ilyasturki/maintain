@@ -118,6 +118,7 @@ async function lookAt(env: QueryEnv, path: string): Promise<Seen> {
             )
             .get(app.id)
     if (app && known) return seenIn(env.db, app.id)
+    if (env.ctx.dry) return { ...NOTHING_SEEN, unscanned: true, unread: false }
     const db = openDb(':memory:')
     try {
         const ctx = { ...env.ctx, log: () => {} }

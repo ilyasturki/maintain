@@ -31,7 +31,8 @@
     // What stops everything is said on every page; the first run asks for the sign-in itself.
     let stopped = $derived(
         home !== null
-            && (home.status.paused
+            && (home.status.dry
+                || home.status.paused
                 || !home.status.running
                 || home.status.stoppedBecause === 'blocked'
                 || (home.status.stoppedBecause === 'no-ai'

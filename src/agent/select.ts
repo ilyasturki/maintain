@@ -88,7 +88,23 @@ const seen = new WeakMap<Db, Map<EngineId, Seen>>()
 export const connected = (status: EngineStatus): boolean =>
     status.installed && status.signedIn
 
+// A dry run asks no AI anything, so the one in use is taken to be ready.
+const notAsked = (engine: EngineId): EngineStatus => ({
+    engine,
+    installed: true,
+    version: null,
+    signedIn: true,
+    account: null,
+    plan: null,
+    billing: null,
+    models: [],
+    expiresAt: null,
+    note: 'A dry run does not ask it anything, so this may not be up to date',
+    problem: null,
+})
+
 export function statusOf(env: EngineEnv, id: EngineId): Promise<EngineStatus> {
+    if (env.ctx.dry) return Promise.resolve(notAsked(id))
     const known = seen.get(env.db) ?? new Map<EngineId, Seen>()
     seen.set(env.db, known)
     const now = env.ctx.now().getTime()

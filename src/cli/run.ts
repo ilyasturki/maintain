@@ -10,9 +10,21 @@ import {
 import type { Disabled, FindingFilters, FindingSummary } from '../api/types.ts'
 import { listAttempts } from '../core/attempts.ts'
 import type { Ctx } from '../core/ctx.ts'
-import { configDir as configDirOf, homeDir, openHome } from '../core/db.ts'
+import {
+    configDir as configDirOf,
+    homeDir,
+    openDb,
+    openHome,
+} from '../core/db.ts'
+import { type Throwaway, dryCtx, lookCtx, throwaway } from '../core/dry.ts'
 import { discard } from '../core/discard.ts'
-import { ConfigError, UsageError, UserError } from '../core/errors.ts'
+import {
+    ConfigError,
+    DryRefusal,
+    UsageError,
+    UserError,
+} from '../core/errors.ts'
+import { fromSource, modeOf } from './mode.ts'
 import { resolveFindingId, setIntent, transition } from '../core/finding.ts'
 import { setGlobalPause } from '../core/meta.ts'
 import {
@@ -193,6 +205,9 @@ Options:
   --json       machine-readable output on every read command
   --help       show this help
   --version    show the version
+  --live       do it for real when ${BRAND} is started from its source code, where
+               every command that changes something is a dry run
+  --dry-run    change nothing: start shows the pages on a copy of what it knows
 
 Exit codes: 0 fine, 1 error, 2 usage; 3 for a fix that was skipped or parked.
 Environment: MAINTAIN_HOME holds the database (default $XDG_STATE_HOME/maintain).
@@ -241,6 +256,7 @@ const BOOLEAN_FLAGS = new Set([
     'print',
     'systemd',
     'dry-run',
+    'live',
     'plan',
     'next',
     'pending',
@@ -416,18 +432,27 @@ function findingRows(
     )
 }
 
-function initialised(env: Record<string, string | undefined>): boolean {
-    const file = join(homeDir(env), 'maintain.db')
-    if (!existsSync(file)) return false
-    const db = openHome(homeDir(env))
+function initialised(io: CliIo): boolean {
+    const home = homeDir(io.env)
+    if (!existsSync(join(home, 'maintain.db'))) return false
+    const copy = fromSource(io) ? throwaway(home) : null
     try {
-        return listApps(db).length > 0
+        const db = copy ? openDb(copy.file) : openHome(home)
+        try {
+            return listApps(db).length > 0
+        } finally {
+            db.close()
+        }
     } finally {
-        db.close()
+        copy?.remove()
     }
 }
 
-export async function runCli(argv: string[], io: CliIo): Promise<number> {
+const DRY_RUN = `This is a dry run, so nothing is changed. Add --live to do it for real.\n`
+
+export async function runCli(argv: string[], given: CliIo): Promise<number> {
+    let io = given
+    let copy: Throwaway | null = null
     const style: Style = { color: io.color }
     setTableWidth(io.columns ?? (Number(io.env.COLUMNS) || 80))
     try {
@@ -437,7 +462,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
             return 0
         }
         const [first, ...rest] = parsed.args
-        const command = first ?? (initialised(io.env) ? 'today' : undefined)
+        const command = first ?? (initialised(io) ? 'today' : undefined)
         if (command === 'version') {
             io.out(`${io.version}\n`)
             return 0
@@ -469,7 +494,13 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
             throw new UsageError(
                 `unknown command "${command}": see \`maintain --help\``,
             )
-        const db = openHome(home)
+        const mode = await modeOf(io, configDirectory, command, parsed)
+        if (mode === 'dry') io = { ...io, ctx: dryCtx(io.ctx) }
+        if (mode === 'look') io = { ...io, ctx: lookCtx(io.ctx) }
+        if (mode === 'dry' && !PROGRAM.has(command))
+            (json ? io.err : io.out)(DRY_RUN)
+        if (mode !== 'live') copy = throwaway(home)
+        const db = copy ? openDb(copy.file) : openHome(home)
         const env: QueryEnv = {
             db,
             ctx: io.ctx,
@@ -536,7 +567,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                         need(parsed, 'an app')[0] as string,
                     )
                     removeApp(db, io.ctx, app)
-                    dropSettings(homeDir(io.env), app.id)
+                    dropSettings(home, app.id)
                     print({ removed: app.id }, () => `removed ${app.id}`)
                     return 0
                 }
@@ -554,7 +585,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                         need: 'now',
                         detectors: DETECTORS,
                         watchers: watcher ? [watcher as Watcher] : undefined,
-                        home: homeDir(io.env),
+                        home,
                     })
                     print({ runs }, () => {
                         if (runs.length === 0) return 'nothing to scan'
@@ -885,7 +916,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                     print({ result }, () =>
                         intentText(finding.id, command, result),
                     )
-                    return intentExit(command, result)
+                    return io.ctx.dry ? 0 : intentExit(command, result)
                 }
                 case 'pause':
                 case 'resume': {
@@ -1079,7 +1110,8 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                     return await jobsCommand({
                         db,
                         ctx: io.ctx,
-                        home,
+                        // A plan is read from a clean copy of the app, thrown away after.
+                        home: mode === 'look' && copy ? copy.dir : home,
                         configDir: configDirectory,
                         claudeBin: io.env.MAINTAIN_CLAUDE_BIN,
                         args: parsed.args,
@@ -1754,6 +1786,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
                         intervalMs: interval * 1000,
                         open: !parsed.flags.has('no-open'),
                         pageOnly: parsed.flags.has('page-only'),
+                        anyPort: !parsed.flags.has('port'),
                     })
                 }
             }
@@ -1763,6 +1796,14 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
             if (!PROGRAM.has(command)) db.close()
         }
     } catch (error) {
+        if (io.ctx.dry && error instanceof DryRefusal) {
+            io.out(
+                argv.includes('--json') ?
+                    `${JSON.stringify({ dryRun: true, stoppedBefore: error.stopped })}\n`
+                :   `It stopped before ${error.stopped}.\n`,
+            )
+            return 0
+        }
         const known =
             error instanceof UsageError
             || error instanceof UserError
@@ -1788,6 +1829,9 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
             :   `${BRAND}: ${message.split('\n')[0]}\nThis was not expected. Run it again with MAINTAIN_DEBUG=1 to see where it happened.\n`,
         )
         return 1
+    } finally {
+        // What a dry run left unfinished still may not write.
+        copy?.remove({ keepHolding: io.ctx.dry })
     }
 }
 

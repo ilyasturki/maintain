@@ -39,6 +39,8 @@ export type Headline = {
 }
 
 export type Status = Headline & {
+    // Nothing pressed here changes anything.
+    dry: boolean
     running: boolean
     // Everything at once, not each app on its own.
     paused: boolean

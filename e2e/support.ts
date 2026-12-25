@@ -64,6 +64,7 @@ export function startServe(
     const args = [
         resolve(root, 'src/cli.ts'),
         'start',
+        '--live',
         '--page-only',
         '--port',
         String(options.port ?? 0),
@@ -568,7 +569,7 @@ export const house = (extra: World = {}): World => ({
 })
 
 export function command(served: Served, ...args: string[]): void {
-    execFileSync('bun', [resolve(root, 'src/cli.ts'), ...args], {
+    execFileSync('bun', [resolve(root, 'src/cli.ts'), ...args, '--live'], {
         env: { ...process.env, ...served.home.env },
         stdio: 'ignore',
     })

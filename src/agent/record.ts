@@ -1,5 +1,5 @@
-import { appendFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { appendFileSync, mkdirSync } from '../core/disk.ts'
 import { activeAi, recordAllowance, shareOf } from '../core/allowance.ts'
 import type { Db } from '../core/db.ts'
 import type { FixEnv } from '../fix/env.ts'

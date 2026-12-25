@@ -70,9 +70,18 @@ const describe = (status: EngineStatus) => ({
 export async function enginesOf(env: QueryEnv): Promise<EngineChoice[]> {
     const asked = engineEnv(env)
     const chosen = await chosenId(asked)
+    const other = {
+        connected: false,
+        note: null,
+        problem: {
+            sentence: 'A dry run does not ask it anything',
+            command: null,
+        },
+    }
     return Promise.all(
         ENGINES.map(async (id) => ({
             ...describe(await statusOf(asked, id)),
+            ...(env.ctx.dry && id !== chosen ? other : {}),
             engine: id,
             chosen: id === chosen,
         })),
@@ -93,7 +102,7 @@ export async function aiOf(
     const [status, engine, apart] = await Promise.all([
         statusOf(asked, id),
         engineNamed(asked, id),
-        separation(env),
+        env.ctx.dry ? null : separation(env),
     ])
     const now = env.ctx.now()
     const week = readAllowance(env.db, 'week', now, id)

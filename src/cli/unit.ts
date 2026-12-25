@@ -1,7 +1,9 @@
-import { existsSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
+import { rmSync } from '../core/disk.ts'
 import { BRAND } from '../core/brand.ts'
 import { UNIT_NAME, installUnit } from '../daemon/systemd.ts'
+import { fromSource, isService } from './mode.ts'
 import type { CliIo } from './run.ts'
 
 export function defaultUnitDir(io: CliIo): string {
@@ -71,18 +73,20 @@ export const stableExec = (io: CliIo, exec: string): string =>
 const quoted = (word: string): string =>
     /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`
 
-export function startCommand(io: CliIo, port: number): string {
-    if (io.env.SYSTEMD_EXEC_PID === String(process.pid))
-        return `systemctl --user start ${BRAND}`
+export function startCommand(
+    io: CliIo,
+    port: number,
+    as?: '--live' | '--dry-run',
+): string {
+    if (isService(io)) return `systemctl --user start ${BRAND}`
     if (io.env.MAINTAIN_DATA) return `docker start ${BRAND}`
     const exec = io.execPath ?? process.execPath
     const program = onPath(io, exec) ? basename(exec) : exec
     return [
         program,
-        ...(io.sourceDir.startsWith('/$bunfs') ?
-            []
-        :   [`${io.sourceDir}/cli.ts`]),
+        ...(fromSource(io) ? [`${io.sourceDir}/cli.ts`] : []),
         'start',
+        ...(as ? [as] : []),
         ...(port === PORT || port === 0 ? [] : ['--port', String(port)]),
     ]
         .map(quoted)
@@ -93,10 +97,11 @@ export function writeUnit(
     io: CliIo,
     dir: string | undefined,
 ): { file: string; commands: string[] } {
-    const bundled = io.sourceDir.startsWith('/$bunfs')
     const exec = stableExec(io, io.execPath ?? process.execPath)
     const execStart =
-        bundled ? `${exec} start` : `${exec} ${io.sourceDir}/cli.ts start`
+        fromSource(io) ?
+            `${exec} ${io.sourceDir}/cli.ts start --live`
+        :   `${exec} start`
     const env: Record<string, string> = {}
     for (const key of CARRIED) {
         const value = io.env[key]

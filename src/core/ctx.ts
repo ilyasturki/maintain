@@ -1,9 +1,10 @@
-import { closeSync, openSync } from 'node:fs'
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { closeSync } from 'node:fs'
+import { readFile, stat } from 'node:fs/promises'
 import { lookup } from 'node:dns/promises'
 import { connect, checkServerIdentity } from 'node:tls'
 import { availableParallelism, loadavg } from 'node:os'
 import { join } from 'node:path'
+import { openSync, mkdir, writeFile } from './disk.ts'
 
 export type ExecOptions = {
     cwd?: string
@@ -45,6 +46,8 @@ export type TlsPeer = {
 export type Ctx = {
     configDir?: string
     scheduled?: boolean
+    // Nothing outside may change, and nothing is asked of anyone: see `dryCtx`.
+    dry?: boolean
     tls: { peer(host: string, port: number): Promise<TlsPeer> }
     cache: {
         read(key: string): Promise<CacheEntry | null>

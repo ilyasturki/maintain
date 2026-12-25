@@ -1,4 +1,5 @@
-import { existsSync, rmSync, statSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
+import { rmSync } from '../core/disk.ts'
 import { getChange, patchChange } from '../core/changes.ts'
 import { FixError, type FixEnv } from './env.ts'
 import {

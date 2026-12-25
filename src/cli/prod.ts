@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from '../core/disk.ts'
 import type { Ctx } from '../core/ctx.ts'
 import { ConfigError, UsageError } from '../core/errors.ts'
 import { resolvePolicy } from '../core/policy.ts'

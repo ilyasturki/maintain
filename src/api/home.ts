@@ -775,12 +775,14 @@ function statusOf(
         :   (upcoming.toSorted((a, b) =>
                 (a.at ?? '').localeCompare(b.at ?? ''),
             )[0] ?? null)
+    const dry = env.ctx.dry === true
     const running = outlook.running
     const paused = isGloballyPaused(env.db)
     const sentence = statusSentence(env, outlook, stop, now)
     return {
         ...headlineOf(
             {
+                dry,
                 running,
                 paused,
                 reason: stop.reason,
@@ -801,6 +803,7 @@ function statusOf(
             whenIn(env),
             env.ctx.now().getTime(),
         ),
+        dry,
         running,
         paused,
         sentence,

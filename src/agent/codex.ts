@@ -1,6 +1,6 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
+import { mkdtempSync, rmSync, writeFileSync } from '../core/disk.ts'
 import type { Ctx } from '../core/ctx.ts'
 import type {
     DoneEvent,

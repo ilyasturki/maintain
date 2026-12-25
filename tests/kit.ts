@@ -124,12 +124,16 @@ export function seed(home: Home, spec: SeedSpec): string[] {
     return JSON.parse(result.stdout) as string[]
 }
 
+// Started from its source it is a dry run unless told otherwise; with --dry-run it prints a plan.
+const live = (args: string[]): string[] =>
+    args.includes('--dry-run') ? [] : ['--live']
+
 export type Cli = { code: number; stdout: string; stderr: string }
 
 export function cli(home: Home, args: string[]): Cli {
     const result = spawnSync(
         'bun',
-        [resolve(import.meta.dirname, '../src/cli.ts'), ...args],
+        [resolve(import.meta.dirname, '../src/cli.ts'), ...args, ...live(args)],
         {
             encoding: 'utf8',
             env: { ...process.env, ...home.env, ...GIT_ENV },

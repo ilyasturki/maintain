@@ -1,7 +1,7 @@
-import { mkdirSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve as absolute } from 'node:path'
+import { mkdirSync } from '../core/disk.ts'
 import type { QueryEnv } from '../api/queries.ts'
 import {
     type ServerOptions,
@@ -21,6 +21,7 @@ import {
 import { lowerPriority } from '../daemon/priority.ts'
 import { type Level, type Runner, startRunner } from '../daemon/runner.ts'
 import { DETECTORS } from '../detectors/index.ts'
+import { alwaysDry, fromSource, isService } from './mode.ts'
 import type { CliIo } from './run.ts'
 import { startCommand } from './unit.ts'
 
@@ -30,6 +31,8 @@ export type StartOptions = {
     intervalMs: number
     open: boolean
     pageOnly: boolean
+    // The port was not asked for, so a dry run beside a live one takes another.
+    anyPort: boolean
 }
 
 const ANY_HOST = new Set(['0.0.0.0', '::', '[::]'])
@@ -56,9 +59,40 @@ function openBrowser(io: CliIo, address: string): void {
     void io.ctx.exec(command, [address], { timeoutMs: 10_000 }).catch(() => {})
 }
 
-function announce(io: CliIo, options: StartOptions, address: string): void {
-    io.out(`${BRAND} is running. Open ${address}\n`)
+async function forReal(
+    io: CliIo,
+    port: number,
+    configDir: string,
+): Promise<string> {
+    if (!isService(io) && !io.env.MAINTAIN_DATA)
+        return startCommand(io, port, '--live')
+    return (await alwaysDry(io, configDir)) ?
+            `take dryRun = true out of ${join(configDir, 'config.toml')} and restart it`
+        :   'take --dry-run out of its command and restart it'
+}
+
+async function announce(
+    io: CliIo,
+    options: StartOptions,
+    address: string,
+    configDir: string,
+): Promise<void> {
+    io.out(
+        io.ctx.dry ?
+            `${BRAND} is running dry: nothing will change, whatever you press. Open ${address}\nTo start it for real: ${await forReal(io, options.port, configDir)}\n`
+        :   `${BRAND} is running. Open ${address}\n`,
+    )
     if (options.open && hasBrowser(io)) openBrowser(io, address)
+}
+
+// The option that starts it again the way it runs now, when it needs one.
+async function startedAs(
+    io: CliIo,
+    configDir: string,
+): Promise<'--live' | '--dry-run' | undefined> {
+    const dryAlone = fromSource(io) || (await alwaysDry(io, configDir))
+    if (io.ctx.dry) return dryAlone ? undefined : '--dry-run'
+    return dryAlone ? '--live' : undefined
 }
 
 // The first one may still be opening its port when a second one starts.
@@ -87,11 +121,15 @@ async function freshLink(
     return url
 }
 
-function listen(options: ServerOptions): Bun.Server<undefined> {
+function listen(
+    options: ServerOptions,
+    anyPort: boolean,
+): Bun.Server<undefined> {
     try {
         return startServer(options)
     } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw error
+        if (anyPort) return startServer({ ...options, port: 0 })
         throw new UserError(
             `another program already uses port ${options.port}: choose one with --port, for example --port ${options.port + 1}`,
         )
@@ -124,14 +162,19 @@ export async function startProgram(
 ): Promise<number> {
     const { db, ctx, home, configDir } = env
     const web = await loadToken(ctx, configDir, io.env, home)
-    let lock =
-        options.pageOnly ? null : acquireLock(daemonLockPath(home), ctx.now())
-    if (!options.pageOnly && !lock) {
+    const works = !options.pageOnly && !ctx.dry
+    let lock = works ? acquireLock(daemonLockPath(home), ctx.now()) : null
+    if (works && !lock) {
         const first = await holder(home)
         if (first?.url) {
             io.out(`Already running since ${first.startedAt}.\n`)
             const { token } = web
-            announce(io, options, await freshLink(io, first.url, token))
+            await announce(
+                io,
+                options,
+                await freshLink(io, first.url, token),
+                configDir,
+            )
             return 0
         }
         if (first) {
@@ -148,6 +191,8 @@ export async function startProgram(
     const stop = (): void => controller.abort()
     process.on('SIGTERM', stop)
     process.on('SIGINT', stop)
+    // A closed terminal would leave the copy behind.
+    if (ctx.dry) process.on('SIGHUP', stop)
     const journal = Boolean(io.env.JOURNAL_STREAM)
     const priority = { info: 6, warn: 4, error: 3 }
     const log = (level: Level, line: string): void =>
@@ -155,7 +200,7 @@ export async function startProgram(
             `${journal ? `<${priority[level]}>` : `${ctx.now().toISOString()} ${level} `}${line}\n`,
         )
     // The sandbox hides the home folder, and cannot when an empty data volume has none yet.
-    if (io.env.MAINTAIN_DATA && io.env.HOME)
+    if (!ctx.dry && io.env.MAINTAIN_DATA && io.env.HOME)
         mkdirSync(io.env.HOME, { recursive: true })
     let server: Bun.Server<undefined> | null = null
     let erase = false
@@ -164,23 +209,30 @@ export async function startProgram(
         let link = ''
         const page: QueryEnv = {
             ...env,
-            startWith: startCommand(io, options.port),
+            startWith: startCommand(
+                io,
+                options.port,
+                await startedAs(io, configDir),
+            ),
             // After the answer has left.
             erase: () => {
                 erase = true
                 setTimeout(stop, 200)
             },
         }
-        server = listen({
-            env: page,
-            port: options.port,
-            host: options.host,
-            token: web.token,
-            uiDir: embeddedUiDir(io.sourceDir),
-            onLink: (path) => {
-                link = path
+        server = listen(
+            {
+                env: page,
+                port: options.port,
+                host: options.host,
+                token: web.token,
+                uiDir: embeddedUiDir(io.sourceDir),
+                onLink: (path) => {
+                    link = path
+                },
             },
-        })
+            Boolean(ctx.dry) && options.anyPort,
+        )
         const url = addressOf(options.host, server.port ?? options.port)
         lock?.setUrl(url)
         if (lock) {
@@ -201,7 +253,7 @@ export async function startProgram(
             })
             page.runner = runner
         }
-        announce(io, options, `${url}${link}`)
+        await announce(io, options, `${url}${link}`, configDir)
         if (runner) await runner.stopped
         else
             await new Promise<void>((resolve) => {
@@ -213,6 +265,7 @@ export async function startProgram(
         lock?.release()
         process.off('SIGTERM', stop)
         process.off('SIGINT', stop)
+        process.off('SIGHUP', stop)
         if (erase) {
             db.close()
             await eraseData(io.env, home, configDir)

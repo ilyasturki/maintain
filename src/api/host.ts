@@ -1,8 +1,7 @@
-import { Database } from 'bun:sqlite'
-import { mkdirSync, mkdtempSync } from 'node:fs'
-import { cp, readFile, rm } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { mkdirSync, mkdtempSync, cp, openDatabase, rm } from '../core/disk.ts'
 import { workAhead } from './home.ts'
 import type { Idle } from './product.ts'
 import type { QueryEnv } from './queries.ts'
@@ -33,7 +32,7 @@ export async function exportData(env: QueryEnv): Promise<Uint8Array> {
         await copy(join(env.configDir, 'jobs'), 'config/jobs')
         const snapshot = join(data, 'maintain.db')
         env.db.query('VACUUM INTO ?').run(snapshot)
-        const db = new Database(snapshot)
+        const db = openDatabase(snapshot)
         db.query("DELETE FROM meta WHERE key = 'web_sessions'").run()
         db.close()
         const files: Record<string, Uint8Array> = {}

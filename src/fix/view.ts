@@ -4,15 +4,12 @@ import {
     existsSync,
     fstatSync,
     lstatSync,
-    mkdirSync,
-    openSync,
     readFileSync,
     readdirSync,
     realpathSync,
-    renameSync,
-    writeFileSync,
 } from 'node:fs'
 import { basename, dirname, isAbsolute, join } from 'node:path'
+import { mkdirSync, openSync, renameSync, writeFileSync } from '../core/disk.ts'
 import { syscallFilter } from './syscalls.ts'
 
 type Source = Record<string, string | undefined>
