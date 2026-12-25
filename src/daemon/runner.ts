@@ -182,13 +182,16 @@ export function startRunner(options: RunnerOptions): Runner {
         while (!signal.aborted) {
             try {
                 const apps = new Map(listApps(db).map((app) => [app.id, app]))
-                for (const [id, { controller, ordersOnly }] of working)
+                for (const [id, entry] of working) {
+                    const paused = isPaused(db, id) !== null
+                    if (!paused) entry.ordersOnly = false
                     if (
                         !apps.has(id)
-                        || (!ordersOnly && isPaused(db, id))
+                        || (paused && !entry.ordersOnly)
                         || stopAsked(id)
                     )
-                        controller.abort()
+                        entry.controller.abort()
+                }
                 const { appsAtOnce } = await loadGlobalSettings(
                     env.ctx,
                     env.configDir,

@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test'
 import { startServer } from '../src/api/server.ts'
 import type { Change, Home } from '../src/api/product.ts'
 import { createRequest, getChange } from '../src/core/changes.ts'
-import { getFinding } from '../src/core/finding.ts'
+import { getFinding, setIntent } from '../src/core/finding.ts'
 import { runEventsAfter } from '../src/core/live.ts'
 import { getMeta, setMeta } from '../src/core/meta.ts'
 import {
@@ -213,6 +213,38 @@ test('pausing an app stops its agent and leaves the other one working', async ()
     await Bun.sleep(100)
     expect(b.engine.runs).toHaveLength(2)
 }, 30_000)
+
+test('paused again after a resume, an app that was carrying out an order stops its agent', async () => {
+    const b = await bench()
+    const { db, ctx, app } = b.world
+    b.engine.release()
+    const ask = (text: string) => createRequest(db, app.id, text, new Date())
+    const first = ask('Add search')
+    await until('all is ready', () =>
+        db
+            .query<{ state: string }, []>('SELECT state FROM findings')
+            .all()
+            .every(({ state }) => state === 'proposed'),
+    )
+    b.engine.hold()
+    setPaused(db, ctx, app, true)
+    await until('nothing runs', () => b.runner.working().length === 0)
+    ask('Add search again')
+    const before = b.engine.runs.length
+    const { exec } = ctx
+    ctx.exec = (cmd, args, options) => {
+        if (args.includes('push')) setPaused(db, ctx, app, false)
+        return exec(cmd, args, options)
+    }
+    cleanups.push(() => void (ctx.exec = exec))
+    setIntent(db, first, 'approve', { actor: 'user', now: new Date() })
+    b.runner.nudge(app.id)
+    await until('its agent runs', () => b.engine.runs.length > before)
+    await Bun.sleep(100)
+    setPaused(db, ctx, app, true)
+    b.runner.nudge()
+    await until('it stopped', () => !b.runner.working().includes(app.id), 500)
+}, 60_000)
 
 test('stopping the program stops the agents and puts their work back in line', async () => {
     const b = await bench()
