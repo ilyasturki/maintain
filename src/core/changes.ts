@@ -14,6 +14,7 @@ import {
 } from './finding.ts'
 import { recordRunEvent } from './live.ts'
 import type { ChangeState, StepName } from './types.ts'
+import { hasYes } from './yes.ts'
 
 export type ChangeRow = {
     id: string
@@ -126,6 +127,12 @@ export function setStep(
 export function changeState(db: Db, finding: Finding): ChangeState {
     if (finding.intent === 'undo') return 'undoing'
     if (finding.intent === 'reject') return 'refused'
+    if (
+        (finding.intent === 'fix'
+            || ['queued', 'fixing'].includes(finding.state))
+        && hasYes(db, finding.id)
+    )
+        return 'going-online'
     if (finding.intent === 'fix') return 'planned'
     switch (finding.state) {
         case 'open':

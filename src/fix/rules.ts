@@ -1,4 +1,5 @@
 import type { Proof } from '../core/attempts.ts'
+import type { MovedPackage } from '../core/yes.ts'
 import {
     type PackageChange,
     type Versions,
@@ -154,6 +155,23 @@ export async function movedPackages(
     )
 }
 
+export async function movedByFile(
+    env: FixEnv,
+    dir: string,
+    base: string,
+    diff: Pick<Diff, 'changes' | 'tree'>,
+): Promise<MovedPackage[]> {
+    return (await versionsOf(env, dir, base, diff)).flatMap(
+        ([before, after, path]) =>
+            diffVersions(before, after, false).map(({ name, from, to }) => ({
+                path,
+                name,
+                from,
+                to,
+            })),
+    )
+}
+
 // An update never takes a building block back: only an undo may.
 export async function gateOlder(
     env: FixEnv,
@@ -184,8 +202,8 @@ async function versionsOf(
     dir: string,
     base: string,
     diff: Pick<Diff, 'changes' | 'tree'>,
-): Promise<[before: Versions, after: Versions][]> {
-    const found: [Versions, Versions][] = []
+): Promise<[before: Versions, after: Versions, path: string][]> {
+    const found: [Versions, Versions, string][] = []
     for (const { path } of diff.changes) {
         if (!isDependencyFile(path)) continue
         const at = async (ref: string) => {
@@ -193,7 +211,7 @@ async function versionsOf(
             return shown.code === 0 ? readVersions(path, shown.stdout) : null
         }
         const [before, after] = [await at(base), await at(diff.tree)]
-        if (before && after) found.push([before, after])
+        if (before && after) found.push([before, after, path])
     }
     return found
 }

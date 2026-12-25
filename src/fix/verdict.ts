@@ -31,6 +31,9 @@ export const BIG_JUMP =
 export const BESIDE =
     'Someone else added work to the earlier try, so it is left as it was and this one was made apart.'
 
+export const NOT_AS_SHOWN =
+    'Your app changed since your yes, and made again on top of that, this is not quite what you were shown. Look at it again.'
+
 export const ALREADY_RED =
     'The checks that run online already fail on your app, so they cannot tell whether this change is fine.'
 

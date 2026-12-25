@@ -51,7 +51,7 @@ export const keptOf = (
         return name === KEPT && names && rule ? [{ names, rule }] : []
     })
 
-const namesOut = (proofs: readonly Proof[]): Set<string> =>
+export const namesOut = (proofs: readonly Proof[]): Set<string> =>
     new Set(keptOf(proofs).flatMap(({ names }) => names.split(', ')))
 
 export class Unjudged extends Error {

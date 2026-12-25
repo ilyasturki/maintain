@@ -9,6 +9,7 @@ import { ConfigError, UsageError, UserError } from './errors.ts'
 import { recordEvent } from './events.ts'
 import { getMeta, setMeta } from './meta.ts'
 import { TransitionError } from './finding.ts'
+import { forgetYeses } from './yes.ts'
 import { freedomOfMode, modeOfFreedom } from './focus.ts'
 import { resolvePolicy } from './policy.ts'
 import { guessRepoTier } from './tier.ts'
@@ -270,6 +271,7 @@ export function removeApp(db: Db, ctx: Ctx, app: App): void {
             action: 'app_removed',
             detail: { path: app.path },
         })
+        forgetYeses(db, app.id)
         db.query('DELETE FROM apps WHERE id = ?').run(app.id)
         setMeta(db, folderKey(app.id), null)
         setMeta(db, goneKey(app.id), null)

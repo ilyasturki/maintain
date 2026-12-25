@@ -1,0 +1,468 @@
+import { afterEach, expect, test } from 'bun:test'
+import { randomUUID } from 'node:crypto'
+import { existsSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { changeOf } from '../src/api/change.ts'
+import { homeOf } from '../src/api/home.ts'
+import { realCtx } from '../src/core/ctx.ts'
+import { setIntent } from '../src/core/finding.ts'
+import { addApp, setMode, setPaused, setRules } from '../src/core/registry.ts'
+import { scan } from '../src/core/scan.ts'
+import type { Intent } from '../src/core/types.ts'
+import { startRunner } from '../src/daemon/runner.ts'
+import { ENDINGS } from '../src/fix/endings.ts'
+import { attemptFix, processQueue } from '../src/fix/index.ts'
+import { sandboxAvailable } from '../src/fix/sandbox.ts'
+import { NOT_AS_SHOWN } from '../src/fix/verdict.ts'
+import {
+    BASE_FILES,
+    type World,
+    type WorldOptions,
+    fail,
+    fakeGithub,
+    makeWorld,
+    ok,
+} from './fixkit.ts'
+import { git, makeRepo } from './kit.ts'
+import { scriptedEngine } from './scripted-engine.ts'
+import { until } from './stub-engine.ts'
+import {
+    KINDS,
+    type KindName,
+    type Registry,
+    filesOf,
+    installPrograms,
+    outdatedPackages,
+    registryOf,
+} from './packages-kit.ts'
+
+const cleanups: (() => unknown)[] = []
+afterEach(async () => {
+    for (const clean of cleanups.splice(0).toReversed()) await clean()
+})
+
+const ASKS = '[verify]\ncommand = "sh test.sh"\n[policy]\nmode = "propose"\n'
+
+type App = {
+    w: World
+    registry: Registry
+    ids: Record<string, string>
+    online(): Record<string, string>
+}
+
+// Several pull requests at once, and a merge GitHub refuses when two changed the same lines.
+function github(w: World): void {
+    const hub = fakeGithub(w)
+    const answer = w.gh.handler
+    const bare = w.repo.remotePath as string
+    w.gh.handler = (call) => {
+        const [group, action, url] = call.args
+        if (group !== 'pr' || action !== 'merge') return answer(call)
+        const head = hub.created[Number(url?.split('/').at(-1)) - 1]
+        const tip = git(bare, 'rev-parse', `refs/heads/${head}`)
+        if (
+            git(bare, 'merge-base', 'main', tip)
+            !== git(bare, 'rev-parse', 'main')
+        )
+            return fail('the merge commit cannot be cleanly created')
+        git(bare, 'update-ref', 'refs/heads/main', tip)
+        git(bare, 'update-ref', '-d', `refs/heads/${head}`)
+        hub.merged.push(tip)
+        return ok()
+    }
+}
+
+// An app with these packages, and one update ready for each that has a newer version.
+async function ready(
+    kindName: KindName,
+    versions: Record<string, string>,
+    latest: Record<string, string>,
+    { sandboxed, ...options }: WorldOptions & { sandboxed?: boolean } = {},
+): Promise<App> {
+    const kind = KINDS[kindName]
+    const registry = registryOf(latest)
+    const w = await makeWorld({
+        config: ASKS,
+        ownerCheckedOut: true,
+        detectors: [outdatedPackages(kind, registry)],
+        ...options,
+        files: { ...filesOf(kind, versions), ...options.files },
+    })
+    cleanups.push(() => w.cleanup())
+    if (options.remote) github(w)
+    if (sandboxed) {
+        w.env.sandbox = undefined
+        w.env.allowUnsandboxed = undefined
+        w.env.browser = null
+    }
+    installPrograms(w, kind, registry)
+    await w.scanAll()
+    const ids: Record<string, string> = {}
+    for (const { id, subject } of w.db
+        .query<{ id: string; subject: string }, []>(
+            'SELECT id, subject FROM findings ORDER BY subject',
+        )
+        .all()) {
+        ids[subject] = id
+        expect(await attemptFix(w.env, id)).toMatchObject({
+            status: 'proposed',
+        })
+    }
+    registry.ran = []
+    return {
+        w,
+        registry,
+        ids,
+        online: () =>
+            kind.read(
+                Object.fromEntries(
+                    kind.files.map((file) => [file, w.online(file)]),
+                ),
+            ),
+    }
+}
+
+const asking = (w: World) =>
+    ({ ...w.env, version: '1' }) as unknown as Parameters<typeof changeOf>[0]
+const page = (w: World, id: string) => changeOf(asking(w), id)
+
+// What "Yes to all" leaves for the program to do.
+function yesToAll({ w, ids }: App): void {
+    for (const id of Object.values(ids))
+        setIntent(w.db, id, 'approve', { actor: 'user', now: w.clock.at })
+}
+
+const TWO = [
+    { alpha: '1.0.0', beta: '1.0.0' },
+    { alpha: '1.2.0', beta: '2.0.0' },
+] as const
+
+test.each(Object.keys(KINDS) as KindName[])(
+    'two updates of the same list go online from one yes: %s',
+    async (kind) => {
+        const app = await ready(kind, ...TWO)
+        yesToAll(app)
+        await processQueue(app.w.ctx, app.w.env)
+        for (const id of Object.values(app.ids))
+            expect(await page(app.w, id)).toMatchObject({
+                state: 'online',
+                failure: null,
+            })
+        expect(app.online()).toEqual(TWO[1])
+    },
+)
+
+const press = (w: World, id: string, intent: Intent) =>
+    setIntent(w.db, id, intent, { actor: 'user', now: w.clock.at })
+const pass = ({ w }: App) => processQueue(w.ctx, w.env)
+
+const THREE = [
+    { alpha: '1.0.0', beta: '1.0.0', gamma: '1.0.0' },
+    { alpha: '1.2.0', beta: '2.0.0', gamma: '1.1.0' },
+] as const
+
+// Someone else sends a change to the place the app is kept.
+function elsewhere({ w }: App, files: Record<string, string>): void {
+    const other = makeRepo({ name: 'other' })
+    cleanups.push(() => other.cleanup())
+    other.git('fetch', '-q', w.repo.remotePath as string, 'main')
+    other.git('reset', '-q', '--hard', 'FETCH_HEAD')
+    other.commit('feat: from elsewhere', files)
+    other.git('push', '-q', w.repo.remotePath as string, 'HEAD:main')
+}
+
+test('every update of a longer list goes online from one yes, each proven', async () => {
+    const app = await ready('npm', ...THREE)
+    yesToAll(app)
+    await pass(app)
+    expect(app.online()).toEqual(THREE[1])
+    for (const id of Object.values(app.ids))
+        expect(await page(app.w, id)).toMatchObject({ state: 'online' })
+})
+
+test('on GitHub too, both go online from one yes', async () => {
+    const app = await ready('npm', ...TWO, { remote: true })
+    yesToAll(app)
+    await pass(app)
+    expect(app.online()).toEqual(TWO[1])
+})
+
+test('a version published since the yes is not the one that goes online', async () => {
+    const app = await ready('npm', ...TWO)
+    yesToAll(app)
+    app.registry.latest = { alpha: '1.9.0', beta: '2.7.0' }
+    await pass(app)
+    expect(app.online()).toEqual(TWO[1])
+})
+
+test('what is online in a newer version already stays, and nothing is asked', async () => {
+    const app = await ready('npm', ...TWO)
+    const beta = app.ids.beta as string
+    elsewhere(app, filesOf(KINDS.npm, { alpha: '1.0.0', beta: '2.4.0' }))
+    app.registry.latest = { alpha: '1.2.0', beta: '2.4.0' }
+    press(app.w, beta, 'approve')
+    await pass(app)
+    expect(app.online().beta).toBe('2.4.0')
+    expect(app.registry.ran).toEqual([])
+    expect(await page(app.w, beta)).toMatchObject({
+        state: 'online',
+        why: ENDINGS.already.failure,
+        canUndo: false,
+        failure: null,
+    })
+})
+
+test.each([
+    [
+        'a package',
+        (registry: Registry) => {
+            registry.brings = { beta: { extra: '3.0.0' } }
+        },
+    ],
+    [
+        'another version',
+        (registry: Registry) => {
+            registry.brings = { beta: { beta: '2.0.1' } }
+        },
+    ],
+    [
+        'a file',
+        (registry: Registry) => {
+            registry.writes = { 'moved.txt': 'moved\n' }
+        },
+    ],
+] as const)(
+    '%s the owner was not shown is asked about, with why',
+    async (_, change) => {
+        const app = await ready('npm', ...TWO)
+        const { alpha, beta } = app.ids as { alpha: string; beta: string }
+        press(app.w, alpha, 'approve')
+        await pass(app)
+        change(app.registry)
+        press(app.w, beta, 'approve')
+        await pass(app)
+        expect(await page(app.w, beta)).toMatchObject({
+            state: 'ready',
+            why: NOT_AS_SHOWN,
+        })
+        expect(app.online()).toEqual({ alpha: '1.2.0', beta: '1.0.0' })
+        await pass(app)
+        expect(app.online().beta).toBe('1.0.0')
+        press(app.w, beta, 'approve')
+        await pass(app)
+        expect(await page(app.w, beta)).toMatchObject({ state: 'online' })
+    },
+)
+
+test('a check that fails once made again keeps it offline', async () => {
+    const app = await ready('npm', ...TWO, {
+        files: {
+            'test.sh':
+                '! { grep -q 1.2.0 package.json && grep -q 2.0.0 package.json; } || exit 1\necho " 3 pass"\n',
+        },
+    })
+    yesToAll(app)
+    app.w.env.engine = scriptedEngine()
+    await pass(app)
+    expect(app.online()).toEqual({ alpha: '1.0.0', beta: '2.0.0' })
+    await pass(app)
+    expect(app.online().alpha).toBe('1.0.0')
+    expect((await page(app.w, app.ids.alpha as string)).state).not.toBe(
+        'going-online',
+    )
+})
+
+test('a rule given while it is made again keeps it offline', async () => {
+    const app = await ready('npm', ...TWO)
+    const alpha = app.ids.alpha as string
+    app.registry.during = () => {
+        setRules(app.w.db, app.w.ctx, app.w.app, ['Never touch alpha.'])
+    }
+    app.w.env.engine = scriptedEngine()
+    yesToAll(app)
+    await pass(app)
+    await pass(app)
+    expect(app.registry.ran).not.toEqual([])
+    expect(app.online()).toEqual({ alpha: '1.0.0', beta: '2.0.0' })
+    expect((await page(app.w, alpha)).state).not.toBe('going-online')
+})
+
+const SERVER = `const { dependencies } = await Bun.file('package.json').json()
+const both = dependencies.alpha === '^1.2.0' && dependencies.beta === '^2.0.0'
+Bun.serve({ port: Number(process.env.PORT ?? 3000), fetch: () =>
+  new Response(both ? '' : '<h1>The bakery</h1><p>Fresh bread every morning, baked in the old oven.</p>', { headers: { 'content-type': 'text/html' } }) })
+`
+
+test.skipIf(!(await sandboxAvailable(realCtx({ quiet: true }))))(
+    'a page gone blank once both are together is asked about, with why',
+    async () => {
+        const app = await ready('bun', ...TWO, {
+            files: { 'server.js': SERVER },
+            sandboxed: true,
+        })
+        yesToAll(app)
+        await pass(app)
+        expect(app.online()).toEqual({ alpha: '1.0.0', beta: '2.0.0' })
+        expect(await page(app.w, app.ids.alpha as string)).toMatchObject({
+            state: 'ready',
+            failure: { sentence: ENDINGS.looksDifferent.failure },
+        })
+    },
+    120_000,
+)
+
+test('an update someone added to is asked about again', async () => {
+    const app = await ready('npm', ...TWO)
+    const { alpha, beta } = app.ids as { alpha: string; beta: string }
+    const dir = app.w.kept()
+    const { branch } = app.w.db
+        .query('SELECT branch FROM findings WHERE id = ?')
+        .get(beta) as { branch: string }
+    git(dir, 'checkout', '-q', branch)
+    writeFileSync(join(dir, 'theirs.txt'), 'theirs\n')
+    git(dir, 'add', '.')
+    git(dir, 'commit', '-qm', 'more')
+    git(dir, 'checkout', '-q', 'main')
+    press(app.w, alpha, 'approve')
+    press(app.w, beta, 'approve')
+    await pass(app)
+    expect(app.online()).toEqual({ alpha: '1.2.0', beta: '1.0.0' })
+    await pass(app)
+    expect(app.online().beta).toBe('1.0.0')
+})
+
+test.each(['undo', 'reject'] as const)(
+    'the yes is spent: after a %s, the update tried again waits for another',
+    async (intent) => {
+        const app = await ready('npm', ...TWO)
+        const alpha = app.ids.alpha as string
+        // More than was shown: it comes back, for the owner to say no to.
+        if (intent === 'reject')
+            app.registry.brings = { alpha: { extra: '3.0.0' } }
+        yesToAll(app)
+        await pass(app)
+        app.registry.brings = {}
+        press(app.w, alpha, intent)
+        await pass(app)
+        await pass(app)
+        expect(app.online()).toEqual({ alpha: '1.0.0', beta: '2.0.0' })
+        press(app.w, alpha, 'fix')
+        await pass(app)
+        expect(await page(app.w, alpha)).toMatchObject({ state: 'ready' })
+        expect(app.online().alpha).toBe('1.0.0')
+    },
+)
+
+test('one yes finishes its own app, and leaves the same updates of another alone', async () => {
+    const app = await ready('npm', ...TWO)
+    const { w } = app
+    const repo = makeRepo({
+        name: 'second',
+        files: {
+            ...BASE_FILES,
+            '.maintain.toml': ASKS,
+            ...filesOf(KINDS.npm, TWO[0]),
+        },
+        remote: true,
+    })
+    cleanups.push(() => repo.cleanup())
+    const second = setMode(
+        w.db,
+        w.ctx,
+        (await addApp(w.db, w.ctx, repo.path)).app,
+        'auto',
+    )
+    await scan(w.db, w.ctx, [second], { detectors: w.detectors })
+    const theirs = w.db
+        .query<{ id: string }, [string]>(
+            'SELECT id FROM findings WHERE app_id = ? ORDER BY subject',
+        )
+        .all(second.id)
+        .map(({ id }) => id)
+    for (const id of theirs) await attemptFix(w.env, id)
+    const online = (): Record<string, string> =>
+        KINDS.npm.read({
+            'package.json': git(
+                repo.remotePath as string,
+                'show',
+                'main:package.json',
+            ),
+        })
+    yesToAll(app)
+    press(w, theirs[0] as string, 'approve')
+    await pass(app)
+    expect(app.online()).toEqual(TWO[1])
+    expect(online()).toEqual({ alpha: '1.2.0', beta: '1.0.0' })
+    expect((await page(w, theirs[1] as string)).state).toBe('ready')
+    press(w, theirs[1] as string, 'approve')
+    await pass(app)
+    expect(online()).toEqual(TWO[1])
+})
+
+test('a paused app still finishes what was said yes to', async () => {
+    const app = await ready('npm', ...TWO)
+    setPaused(app.w.db, app.w.ctx, app.w.app, true)
+    yesToAll(app)
+    await pass(app)
+    expect(app.online()).toEqual(TWO[1])
+})
+
+const start = ({ w }: App): (() => Promise<void>) => {
+    const controller = new AbortController()
+    const { sandbox, allowUnsandboxed, sleep, engine, ...env } = w.env
+    const runner = startRunner({
+        env: {
+            ...env,
+            load: () => ({ load1: 0, cpus: 1 }),
+            fix: { sandbox, allowUnsandboxed, sleep, engine },
+        },
+        signal: controller.signal,
+        intervalMs: 20,
+        pollMs: 5,
+        log: () => {},
+    })
+    const stop = async (): Promise<void> => {
+        controller.abort()
+        await runner.stopped
+    }
+    cleanups.push(stop)
+    return stop
+}
+
+test('a yes outlives a stop while the update is made again, and the page says it is going online', async () => {
+    const hold = join(tmpdir(), `one-yes-${randomUUID()}`)
+    cleanups.push(() => {
+        for (const file of [hold, `${hold}.seen`]) rmSync(file, { force: true })
+    })
+    const app = await ready('npm', ...TWO, {
+        files: {
+            'test.sh': `if grep -q 1.2.0 package.json && grep -q 2.0.0 package.json; then touch "${hold}.seen"; while [ -f "${hold}" ]; do sleep 0.05; done; fi\necho " 3 pass"\n`,
+        },
+    })
+    const alpha = app.ids.alpha as string
+    writeFileSync(hold, '')
+    yesToAll(app)
+    const stop = start(app)
+    await until('it is checked again', () => existsSync(`${hold}.seen`))
+    const going = async () => {
+        expect(await page(app.w, alpha)).toMatchObject({
+            state: 'going-online',
+            failure: null,
+        })
+        expect(JSON.stringify(await homeOf(asking(app.w)))).toContain(
+            '"step":"online"',
+        )
+    }
+    await going()
+    await stop()
+    expect(app.online().alpha).toBe('1.0.0')
+    await going()
+    rmSync(hold)
+    start(app)
+    await until(
+        'it is online',
+        async () => (await page(app.w, alpha)).state === 'online',
+    )
+    expect(app.online()).toEqual(TWO[1])
+})

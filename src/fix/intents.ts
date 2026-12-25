@@ -1,4 +1,5 @@
 import { keepWhy, withWhys } from '../core/whys.ts'
+import { hasYes } from '../core/yes.ts'
 import { listAttempts, updateAttempt } from '../core/attempts.ts'
 import {
     type Finding,
@@ -45,6 +46,7 @@ import {
     stuckDelivery,
     stuckMerge,
 } from './stuck.ts'
+import { agreedTo } from './standing.ts'
 import { ALREADY_RED } from './verdict.ts'
 import {
     closeProposal,
@@ -158,8 +160,18 @@ export async function approve(
                 return done(finding, 'approve')
             }
             const { dir, baseRef } = await syncClone(env, app)
+            const proven = listAttempts(env.db, finding.id).findLast(
+                (a) => a.outcome === 'proposed',
+            )
             const stop = async (stuck: Stuck): Promise<IntentResult> => {
-                await settleStuck(env, finding, app, dir, stuck)
+                await settleStuck(
+                    env,
+                    finding,
+                    app,
+                    dir,
+                    stuck,
+                    proven && agreedTo(env.db, finding, proven),
+                )
                 return skipped(
                     finding,
                     'approve',
@@ -173,9 +185,6 @@ export async function approve(
                     cause: 'gone',
                     reason: `the branch ${branch} is gone`,
                 })
-            const proven = listAttempts(env.db, finding.id).findLast(
-                (a) => a.outcome === 'proposed',
-            )
             if (!proven?.headSha)
                 return stop({
                     kind: 'redo',
@@ -655,6 +664,22 @@ export async function undo(
     return outcome ?? skipped(finding, 'undo', LATER)
 }
 
+// The yes covers the same update made again from what is online now, so it is made at once.
+async function finishApproved(
+    env: FixEnv,
+    finding: Finding,
+    approved: IntentResult,
+): Promise<IntentResult> {
+    let result = approved
+    while (hasYes(env.db, finding.id)) {
+        const made = await attemptFix(env, finding.id, { force: true })
+        if (made.status === 'merged') return done(finding, 'approve')
+        result = skipped(finding, 'approve', made.reason ?? made.status)
+        if (made.status !== 'proposed') break
+    }
+    return result
+}
+
 async function buildIdea(env: FixEnv, finding: Finding): Promise<IntentResult> {
     const result = await attemptFix(env, finding.id, { force: true })
     return {
@@ -721,7 +746,11 @@ async function runIntent(
         case 'approve':
             if (finding.fix === 'feature' && finding.state !== 'proposed')
                 return buildIdea(env, finding)
-            return await approve(pressed, finding, app)
+            return await finishApproved(
+                env,
+                finding,
+                await approve(pressed, finding, app),
+            )
         case 'reject':
             return finding.fix === 'feature' ?
                     await rejectIdea(pressed, finding, app)

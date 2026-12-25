@@ -89,6 +89,7 @@ import {
     ALREADY_RED,
     BESIDE,
     BIG_JUMP,
+    NOT_AS_SHOWN,
     isBigJump,
     DOUBTED,
     refusedOnce,
@@ -97,6 +98,7 @@ import {
     isStillRed,
 } from './verdict.ts'
 import {
+    REDO,
     type Stuck,
     settleStuck,
     stuckChecks,
@@ -116,6 +118,7 @@ import {
     scanClone,
 } from './gates.ts'
 import { ownScripts } from '../jobs/load.ts'
+import { dropYes, hasYes, yesOf } from '../core/yes.ts'
 import { prepareFlake } from './flake.ts'
 import {
     addAuthored,
@@ -187,6 +190,7 @@ import {
     refusedBy,
 } from './judge.ts'
 import { without } from './narrow.ts'
+import { beyondYes, planWithin, rememberShown } from './standing.ts'
 import {
     type Broken,
     RULE_GATE,
@@ -298,6 +302,13 @@ export function keepRetry(env: FixEnv, id: string): void {
     recordState(env.db, id, now)
 }
 
+// What it waits for now may last: the page says so, and asks again once it is ready.
+function loseYes(env: FixEnv, id: string): void {
+    if (!hasYes(env.db, id)) return
+    dropYes(env.db, id)
+    recordState(env.db, id, env.ctx.now())
+}
+
 function moveToFixing(env: FixEnv, finding: Finding): Finding {
     const now = env.ctx.now()
     let current = finding
@@ -358,7 +369,10 @@ export async function attemptFix(
         promisedUsd: promised.get(db),
         signedIn,
     })
-    if (next.will !== 'run') return skipped(next.reason)
+    if (next.will !== 'run') {
+        loseYes(env, findingId)
+        return skipped(next.reason)
+    }
     const held = asksAi ? next.budgetUsd : 0
     promise(db, held)
     try {
@@ -396,6 +410,7 @@ async function startAttempt(
     if (refusal) {
         if (!hasEvent(env, finding.id, 'needs_sandbox'))
             note(env, finding, 'needs_sandbox', { reason: refusal })
+        loseYes(env, finding.id)
         return skipped(refusal)
     }
     const lock = acquireLock(`${env.home}/work/${app.id}.lock`, ctx.now())
@@ -443,6 +458,8 @@ async function runLocked(
     const how = initial.fix === 'agent' || !initial.recipe ? 'agent' : 'recipe'
     const intent = initial.intent
     const ordered = intent === 'fix' || isRefused(db, checksId(app.id))
+    let yes = how === 'recipe' && ordered ? yesOf(db, initial.id) : null
+    if (!yes) dropYes(db, initial.id)
     const finding = moveToFixing(env, initial)
     const enter = (name: Parameters<typeof setStep>[2]): void =>
         setStep(db, finding, name, ctx.now())
@@ -493,7 +510,7 @@ async function runLocked(
     const checkPause = (): void => {
         if (env.signal?.aborted)
             throw new Parked(isPaused(db, app.id) ?? 'the work was stopped')
-        const paused = isPaused(db, app.id)
+        const paused = yes ? null : isPaused(db, app.id)
         if (paused) throw new Parked(paused)
         if (isStopping(db, finding.id)) throw new Parked('you stopped it')
     }
@@ -516,10 +533,12 @@ async function runLocked(
             reason?: string
             error?: string
             ending?: Ending
+            approved?: boolean
             patch?: Parameters<typeof transition>[3]['patch']
         } = {},
     ): Promise<AttemptResult> => {
         const goesOn = outcome === 'question' || outcome === 'parked'
+        if (outcome !== 'parked') dropYes(db, finding.id)
         if (goesOn && how === 'agent') {
             if (agentTouched)
                 await saveWork(env, dir, base, finding.id).catch(
@@ -548,7 +567,7 @@ async function runLocked(
                 outcome === 'merged' || outcome === 'proposed' ? branch : null,
         })
         transition(db, finding.id, state, {
-            actor: 'runner',
+            actor: detail.approved ? 'user' : 'runner',
             now: ctx.now(),
             action:
                 outcome === 'merged' || outcome === 'proposed' ?
@@ -557,6 +576,9 @@ async function runLocked(
             detail: {
                 attempt: n,
                 ...(detail.reason ? { reason: detail.reason } : {}),
+                ...(detail.approved ?
+                    { approved: true, sha: detail.patch?.mergedSha ?? null }
+                :   {}),
             },
             patch: { attempts, ...detail.patch },
         })
@@ -611,6 +633,14 @@ async function runLocked(
             detail: { reason },
         })
         return { ...ended, status: 'skipped' }
+    }
+
+    // As a change that was ready and is online already ends.
+    const alreadyOnline = async (reason: string): Promise<AttemptResult> => {
+        const ended = await over(reason)
+        patchChange(db, finding.id, { why: ENDINGS.already.failure })
+        recordState(db, finding.id, ctx.now())
+        return ended
     }
 
     try {
@@ -802,7 +832,13 @@ async function runLocked(
             && !before.errors.has(finding.detector)
         ) {
             const now = before.findings.get(finding.id)
-            if (now && (now.recipe || !finding.recipe))
+            const left =
+                yes && (await planWithin(env, dir, base, finding, yes, now))
+            if (left === 'online')
+                return await alreadyOnline('all of it is online already')
+            if (left === 'gone') return await over('nothing is left to update')
+            if (left) planAnew(db, finding, left)
+            else if (now && (now.recipe || !finding.recipe))
                 planAnew(db, finding, now)
             else if (
                 !now
@@ -855,11 +891,14 @@ async function runLocked(
             } catch (error) {
                 if (!(error instanceof Unjudged)) throw error
                 checkPause()
-                if (error.away)
+                if (error.away) {
+                    yes = null
+                    dropYes(db, finding.id)
                     throw new Parked(
                         `the owner's rules wait to be read: ${error.message}`,
                         error.until,
                     )
+                }
                 throw new FixError(
                     `the owner's rules could not be read: ${error.message}`,
                     ENDINGS.rulesUnjudged,
@@ -883,6 +922,8 @@ async function runLocked(
                 :   null
             if (!agentTouched) {
                 agentTouched = true
+                yes = null
+                dropYes(db, finding.id)
                 deadline = deadlineOf(env, finding)
             }
             enter('changing')
@@ -1538,7 +1579,15 @@ async function runLocked(
         onlineRed = mergeBlocked !== null
         doubt = doubtIn(proofs, command.strength !== 'strong')
         const refused = refusedBy(db, app, finding.id)
-        const reasons = decide({
+        const beyond =
+            yes
+            && (await beyondYes(env, dir, base, diff, finding, yes, {
+                proofs,
+                strength,
+                blocked: mergeBlocked !== null,
+            }))
+        const isCovered = yes !== null && beyond === null
+        const unsaid = decide({
             finding,
             policy,
             modeChosen: true,
@@ -1556,6 +1605,7 @@ async function runLocked(
                 :   []),
             ],
         }).reasons
+        const reasons = isCovered ? [] : unsaid
         const mergeNote =
             reasons.length === 0 ?
                 'Eligible to merge alone when the checks of this pull request are green.'
@@ -1582,6 +1632,12 @@ async function runLocked(
         })
         await gitOut(env, dir, ['update-ref', `refs/heads/${branch}`, headSha])
         note(env, finding, 'committed', { attempt: n, sha: headSha })
+        if (!agentTouched && how === 'recipe' && isUpdate(finding))
+            await rememberShown(env, finding, dir, base, diff, {
+                attempt: n,
+                headSha,
+                strength,
+            })
 
         keepPictures(env, {
             id: finding.id,
@@ -1661,19 +1717,37 @@ async function runLocked(
         if (beside) patchChange(db, finding.id, { why: BESIDE })
         else if (getChange(db, finding.id).why === BESIDE)
             patchChange(db, finding.id, { why: null })
-        if (reasons.length > 0)
-            return await conclude('proposed', 'proposed', {
+        if (beyond === 'other' && reasons.length > 0)
+            patchChange(db, finding.id, { why: NOT_AS_SHOWN })
+        else if (beyond === 'rule' && reasons.length > 0)
+            patchChange(db, finding.id, { why: REDO.rule })
+        else if (getChange(db, finding.id).why === NOT_AS_SHOWN)
+            patchChange(db, finding.id, { why: null })
+        if (reasons.length > 0) {
+            const proposed = await conclude('proposed', 'proposed', {
                 reason: reasons.join('; '),
                 patch: { branch, prUrl },
             })
+            if (beyond === 'doubt')
+                patchChange(db, finding.id, ENDINGS.looksDifferent)
+            return proposed
+        }
 
         const waits = async (stuck: Stuck): Promise<AttemptResult> => {
+            if (isCovered) checkPause()
             const waiting = await conclude('proposed', 'proposed', {
                 reason: stuck.reason,
                 patch: { branch, prUrl },
             })
             const proposed = getFinding(db, finding.id) as Finding
-            await settleStuck(env, proposed, app, dir, stuck)
+            await settleStuck(
+                env,
+                proposed,
+                app,
+                dir,
+                stuck,
+                isCovered ? yes : null,
+            )
             return waiting
         }
         const stoppedNow = (): Promise<Stuck | null> =>
@@ -1734,19 +1808,21 @@ async function runLocked(
             await deleteRemoteBranch(env, app, dir, branch)
         }
         await recordDelivery(env, app, finding.id, place, mergedSha)
-        note(env, finding, 'merged_alone', {
-            attempt: n,
-            sha: mergedSha,
-            watch,
-        })
+        if (!isCovered)
+            note(env, finding, 'merged_alone', {
+                attempt: n,
+                sha: mergedSha,
+                watch,
+            })
         return await conclude('merged', 'merged', {
+            approved: isCovered,
             patch: {
                 branch,
                 prUrl,
                 mergedSha,
                 mergedAt: ctx.now().toISOString(),
-                mergedAlone: true,
-                watch: watch ? 'open' : 'none',
+                mergedAlone: !isCovered,
+                watch: watch && !isCovered ? 'open' : 'none',
             },
         })
     } catch (error) {

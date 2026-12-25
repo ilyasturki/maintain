@@ -4,6 +4,7 @@ import { isGloballyPaused, setMeta } from '../core/meta.ts'
 import { folderGone } from '../core/folder.ts'
 import { onlineState } from '../core/online.ts'
 import { type App, listApps } from '../core/registry.ts'
+import { HAS_YES } from '../core/yes.ts'
 import { isPaused } from '../fix/eligibility.ts'
 import { describeQueue } from '../fix/phase.ts'
 import { giveUpIntent } from '../fix/intents.ts'
@@ -94,7 +95,8 @@ export function startRunner(options: RunnerOptions): Runner {
     const hasOrders = (appId: string): boolean =>
         db
             .query(
-                "SELECT 1 FROM findings WHERE app_id = ? AND intent IN ('approve', 'reject', 'undo') LIMIT 1",
+                `SELECT 1 FROM findings f WHERE app_id = ?
+                 AND (intent IN ('approve', 'reject', 'undo') OR (intent = 'fix' AND ${HAS_YES})) LIMIT 1`,
             )
             .get(appId) !== null
 

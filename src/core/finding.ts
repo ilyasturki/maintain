@@ -4,6 +4,7 @@ import { UserError } from './errors.ts'
 import { recordEvent } from './events.ts'
 import { IS_PAST, keepRepair } from './past.ts'
 import type { Recipe } from './recipe.ts'
+import { dropYes } from './yes.ts'
 import {
     ACTIVE_STATES,
     type Intent,
@@ -261,6 +262,11 @@ export function transition(
             mergedAlone: (patch.mergedAlone ?? finding.mergedAlone) ? 1 : 0,
             watch: patch.watch === undefined ? finding.watch : patch.watch,
         })
+        const goesOn =
+            to === 'queued'
+            || to === 'fixing'
+            || (to === 'open' && ['queued', 'fixing'].includes(finding.state))
+        if (!goesOn) dropYes(db, id)
         recordEvent(db, {
             ts,
             appId: finding.appId,
@@ -348,7 +354,11 @@ export function setIntent(
     })()
 }
 
-export function planAnew(db: Db, finding: Finding, raw: RawFinding): void {
+export type Plan = Pick<RawFinding, 'title' | 'detail' | 'evidence'> & {
+    recipe?: Recipe | null
+}
+
+export function planAnew(db: Db, finding: Finding, raw: Plan): void {
     const { title, detail, evidence, recipe = null } = raw
     Object.assign(finding, { title, detail, evidence, recipe })
     db.query(

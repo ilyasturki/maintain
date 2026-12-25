@@ -12,6 +12,7 @@ import type { FixLimits } from '../core/policy.ts'
 import { type App, listApps } from '../core/registry.ts'
 import type { ReviewSettings } from '../core/settings.ts'
 import type { Focus, Policy } from '../core/types.ts'
+import { hasYes } from '../core/yes.ts'
 import { ANY_OWN_CHANGE, tierDefaults } from '../core/policy-defaults.ts'
 import { allowedBy } from '../detectors/ci/bot-pr-gates.ts'
 
@@ -247,7 +248,7 @@ export function nextStep(
         return never('a rule of the owner keeps it as it is')
     const readsRules = needsReading(db, app, finding)
     const paused = isPaused(db, app.id)
-    if (paused) return waits('paused', paused)
+    if (paused && !hasYes(db, finding.id)) return waits('paused', paused)
     if (!force && waitsForChecks(db, finding))
         return waits('checks', "the app's own checks must pass first")
 

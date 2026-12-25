@@ -1,6 +1,7 @@
 import { patchChange, recordState } from '../core/changes.ts'
 import { type Finding, setIntent, transition } from '../core/finding.ts'
 import type { App } from '../core/registry.ts'
+import { type Shown, keepYes } from '../core/yes.ts'
 import type { Delivered } from './deliver.ts'
 import { ENDINGS, type Ending } from './endings.ts'
 import type { FixEnv } from './env.ts'
@@ -98,13 +99,14 @@ async function drop(
         await deleteRemoteBranch(env, app, dir, finding.branch)
 }
 
-// The finding is `proposed`; returns what is true of it now.
+// The finding is `proposed`; returns what is true of it now. A yes outlives only a clash with what is online.
 export async function settleStuck(
     env: FixEnv,
     finding: Finding,
     app: App,
     dir: string,
     stuck: Stuck,
+    yes: Shown | null = null,
 ): Promise<void> {
     // A stop cuts the checks short: what they said then means nothing.
     if (env.signal?.aborted) return
@@ -154,29 +156,31 @@ export async function settleStuck(
                 :   ENDINGS.keepsMoving,
                 { branch: null, prUrl: null },
             )
-        else {
-            transition(db, finding.id, 'open', {
-                actor: 'runner',
-                now,
-                action: 'redo',
-                detail: { reason: stuck.reason },
-                patch: {
-                    branch: null,
-                    prUrl: null,
-                    attempts: Math.max(0, finding.attempts - 1),
-                },
-            })
-            setIntent(db, finding.id, 'fix', { actor: 'runner', now })
-            patchChange(db, finding.id, {
-                why: REDO[stuck.cause],
-                failure: null,
-                failureNext: null,
-                retryAt: null,
-                beforePicture: null,
-                afterPicture: null,
-                resume: null,
-            })
-        }
+        else
+            db.transaction(() => {
+                transition(db, finding.id, 'open', {
+                    actor: 'runner',
+                    now,
+                    action: 'redo',
+                    detail: { reason: stuck.reason },
+                    patch: {
+                        branch: null,
+                        prUrl: null,
+                        attempts: Math.max(0, finding.attempts - 1),
+                    },
+                })
+                setIntent(db, finding.id, 'fix', { actor: 'runner', now })
+                patchChange(db, finding.id, {
+                    why: REDO[stuck.cause],
+                    failure: null,
+                    failureNext: null,
+                    retryAt: null,
+                    beforePicture: null,
+                    afterPicture: null,
+                    resume: null,
+                })
+                if (yes && stuck.cause === 'moved') keepYes(db, finding.id, yes)
+            })()
     }
     recordState(db, finding.id, now)
 }

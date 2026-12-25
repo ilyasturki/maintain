@@ -52,6 +52,7 @@ import type {
 import { type QueryEnv, startWith } from './queries.ts'
 import { pictureUrl } from './pictures.ts'
 import { hasOwnChecks } from '../core/checks.ts'
+import { HAS_YES } from '../core/yes.ts'
 import {
     ASK_CHECKS,
     NO_SCANNER,
@@ -99,7 +100,7 @@ function findingsWhere(
 function nowItems(env: QueryEnv, appId: string | null = null): NowItem[] {
     const items = findingsWhere(
         env,
-        "f.state IN ('queued', 'fixing') OR f.intent IN ('approve', 'undo')",
+        `f.state IN ('queued', 'fixing') OR f.intent IN ('approve', 'undo') OR ${HAS_YES}`,
         appId,
     ).flatMap((finding): NowItem[] => {
         const change = getChange(env.db, finding.id)

@@ -365,15 +365,31 @@ export async function scanClone(
 
 export type CiCheck = { ok: boolean; detail: string; notRun?: boolean }
 
-type Listed = { packages?: { name: string; coveredBy?: string | null }[] }
+type Listed = {
+    packages?: {
+        name: string
+        current?: string
+        target?: string
+        coveredBy?: string | null
+    }[]
+}
 
 // The packages of a group this change updated, even when the group is still reported for others.
 function updatedNames(finding: Finding, after: Json): string[] {
     if (finding.kind === 'vuln') return closedNames(finding.evidence, after)
     if (finding.kind !== 'outdated') return []
-    const still = new Set((after as Listed).packages?.map((p) => p.name))
+    const left = new Map(
+        (after as Listed).packages?.map((p) => [p.name, p.current]),
+    )
     return ((finding.evidence as Listed).packages ?? [])
-        .filter((p) => !p.coveredBy && !still.has(p.name))
+        .filter(
+            (p) =>
+                !p.coveredBy
+                && (!left.has(p.name)
+                    // Another version came out since this one was planned.
+                    || (p.target !== undefined
+                        && left.get(p.name) === p.target)),
+        )
         .map((p) => p.name)
 }
 

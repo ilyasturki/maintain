@@ -8,6 +8,7 @@ import { isGloballyPaused } from '../core/meta.ts'
 import { waitsToRetry } from '../core/online.ts'
 import { listApps } from '../core/registry.ts'
 import { type Focus, SEVERITIES } from '../core/types.ts'
+import { HAS_YES } from '../core/yes.ts'
 import { type AttemptResult, attemptFix, parkedUntil } from './attempt.ts'
 import type { FixEnv } from './env.ts'
 import { type IntentResult, processIntent } from './intents.ts'
@@ -116,7 +117,7 @@ export async function processQueue(
         >(
             `SELECT id, app_id AS appId,
                 intent = 'fix' OR (intent = 'approve' AND fix = 'feature' AND state != 'proposed') AS builds
-             FROM findings WHERE intent IS NOT NULL ${paused ? "AND intent != 'fix'" : ''}
+             FROM findings f WHERE intent IS NOT NULL ${paused ? `AND (intent != 'fix' OR ${HAS_YES})` : ''}
              AND (? IS NULL OR app_id = ?) ORDER BY first_seen, id`,
         )
         .all(opts.app ?? null, opts.app ?? null)

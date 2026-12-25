@@ -7,7 +7,13 @@ import { type Lane, laneOf } from '../core/focus.ts'
 import type { ChangeState, Outcome } from '../core/types.ts'
 import { doubtIn } from '../fix/sight.ts'
 import { REDO } from '../fix/stuck.ts'
-import { ALREADY_RED, BIG_JUMP, STILL_RED, isStillRed } from '../fix/verdict.ts'
+import {
+    ALREADY_RED,
+    BIG_JUMP,
+    NOT_AS_SHOWN,
+    STILL_RED,
+    isStillRed,
+} from '../fix/verdict.ts'
 import type { Delivery, Failure, Technical } from './product.ts'
 
 const TECHNICAL =
@@ -104,7 +110,9 @@ export function whyOf(
     if (
         !redo
         && change.why
-        && (![BIG_JUMP, ALREADY_RED, STILL_RED].includes(change.why ?? '')
+        && (![BIG_JUMP, ALREADY_RED, STILL_RED, NOT_AS_SHOWN].includes(
+            change.why ?? '',
+        )
             || state === 'ready')
     )
         return change.why
