@@ -19,6 +19,7 @@ import {
     type Sighted,
     UNSEEN,
     inDarkMode,
+    lostFiles,
     unlike,
 } from './sight.ts'
 import { cloneCtx, openScratch, scratchDir } from './sandbox.ts'
@@ -358,8 +359,15 @@ export async function openingOf(
         )
         const blind =
             isUnmeasured(after) || (before?.opens && isUnmeasured(before))
+        const lost = lostFiles(before, after)
         return (
-            seen !== null ? { name: LOOK, ok: false, detail: seen }
+            seen !== null ?
+                {
+                    name: LOOK,
+                    ok: false,
+                    detail: seen,
+                    ...(lost.length > 0 && { lost }),
+                }
             : blind ?
                 {
                     name: LOOK,
@@ -405,6 +413,10 @@ export async function openingOf(
                         sight = {
                             ...sight,
                             detail: `${sight.detail} ${there.detail}`,
+                            lost: [
+                                ...(sight.lost ?? []),
+                                ...(there.lost ?? []),
+                            ],
                         }
                     else if (there && there.level === 'not-run' && sight.ok)
                         sight = there

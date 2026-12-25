@@ -13,7 +13,7 @@ import { attemptFix, processIntent } from '../src/fix/index.ts'
 import { giveUpIntent } from '../src/fix/intents.ts'
 import { findBrowser } from '../src/fix/look.ts'
 import { sandboxAvailable } from '../src/fix/sandbox.ts'
-import { type Sighted, newDoubt, unlike } from '../src/fix/sight.ts'
+import { type Sighted, lostFiles, newDoubt, unlike } from '../src/fix/sight.ts'
 import { changedIn, wentFlat } from '../src/api/png.ts'
 import { drawn } from './drawn.ts'
 import { type World, makeWorld } from './fixkit.ts'
@@ -227,10 +227,34 @@ test('a yes despite one doubt does not cover another', () => {
     expect(newDoubt(pale, told(asking('/js/menu.js')))).toContain('menu.js')
 })
 
-test('a yes despite one doubt does not cover a second one told beside it', () => {
-    const say = (detail: string) => [
-        { name: 'start:look', ok: false, detail, durationMs: 0 },
+test('a yes covers the same missing files, in any order, and no other one', () => {
+    const lost = (...paths: string[]) => [
+        {
+            name: 'start:look',
+            ok: false,
+            detail: seen(asking(...paths)) as string,
+            durationMs: 0,
+            lost: lostFiles(page(MENU), asking(...paths)),
+        },
     ]
+    const doubt = (before: string[], now: string[]) =>
+        newDoubt(lost(...before), lost(...now))
+    expect(doubt(['/a.css', '/b.js'], ['/b.js', '/a.css'])).toBeNull()
+    expect(doubt(['/a.css', '/b.js'], ['/a.css', '/c.js'])).not.toBeNull()
+    expect(
+        doubt(['/icon-Croissant.png'], ['/icon-Breakfast.png']),
+    ).not.toBeNull()
+    expect(
+        doubt(['/step-2-checkout.js'], ['/step-3-delivery.js']),
+    ).not.toBeNull()
+    expect(doubt(['/a-B-x3f_aQ.js'], ['/a-Zk-9sTq1.js'])).toBeNull()
+})
+
+const say = (detail: string) => [
+    { name: 'start:look', ok: false, detail, durationMs: 0 },
+]
+
+test('a yes despite one doubt does not cover a second one told beside it', () => {
     const [pale, blank] = [
         'Some of the text on the page it changes can no longer be read.',
         'Its first page opens, but it is blank.',

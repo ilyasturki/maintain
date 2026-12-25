@@ -7,6 +7,8 @@ export type Proof = {
     detail: string
     durationMs: number
     level?: 'amber' | 'not-run'
+    // The files of the app its page asked for and did not find; `detail` names one.
+    lost?: string[]
 }
 
 export type DiffSummary = {

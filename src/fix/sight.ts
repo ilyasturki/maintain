@@ -52,21 +52,30 @@ function lostWords(before: Sight, after: Sight): boolean {
 // Under it, a few letters more or less say nothing.
 const ENOUGH = 20
 
-// A build names the same file anew each time.
-const HASH = /[-.](?=[\w-]*[\dA-Z])[\w-]{8,}(?=\.\w+(?!\S*\/))/g
+// A build names the same file anew each time; a word or a step's number in a name is no such mark.
+const HASH =
+    /[-.](?:(?=\w*(?:\d|[a-z_][A-Z]))\w{8,}|(?=[\w-]*[a-z\d_][A-Z])[\w-]{8})(?=\.\w+(?!\S*\/))/g
 const unhashed = (text: string): string => text.replace(HASH, '')
 
-function lostFile(was: Sighted | null, now: Sighted): string | null {
-    const known = new Set(was?.shown?.missing.map(unhashed))
-    const lost = now.shown?.missing.filter((path) => !known.has(unhashed(path)))
-    if (!lost?.length) return null
+export function lostFiles(was: Sighted | null, now: Sighted): string[] {
+    if (!now.shown || (was?.opens && !was.shown)) return []
+    const known = new Set(was?.opens ? was.shown?.missing.map(unhashed) : [])
+    return now.shown.missing
+        .filter((path) => !known.has(unhashed(path)))
+        .toSorted()
+}
+
+const NOT_FOUND = 'not found in the app'
+
+function toldLost(lost: readonly string[]): string | null {
+    if (lost.length === 0) return null
     const name = lost[0]?.split('/').pop() ?? ''
     const file = /^[\w@.-]{1,60}$/.test(name) ? name : 'one of its files'
     const more =
         lost.length === 1 ? ''
         : lost.length === 2 ? ' and another file'
         : ` and ${lost.length - 1} other files`
-    return `asks for ${file}${more}, not found in the app`
+    return `asks for ${file}${more}, ${NOT_FOUND}`
 }
 
 // A word or a button's label.
@@ -122,8 +131,7 @@ export function unlike(
     wentFlat = false,
 ): string | null {
     const seen = unlikeToSee(was, now, page, wentFlat)
-    const compared = now.shown && (!was?.opens || was.shown)
-    const lost = compared ? lostFile(was?.opens ? was : null, now) : null
+    const lost = toldLost(lostFiles(was, now))
     if (!lost) return seen
     return seen ? `${seen} It ${lost}.` : `${page} ${lost}.`
 }
@@ -202,5 +210,11 @@ export function newDoubt(
     const doubt = doubtIn(again, wasSeen)
     if (!before || before.ok || doubt === null) return doubt
     const accepted = new Set(sentencesOf(before.detail))
-    return sentencesOf(doubt).every((said) => accepted.has(said)) ? null : doubt
+    const known = before.lost && new Set(before.lost.map(unhashed))
+    const lost = lookIn(again)?.lost
+    const isAccepted = (said: string): boolean =>
+        known && lost && said.endsWith(`${NOT_FOUND}.`) ?
+            lost.every((path) => known.has(unhashed(path)))
+        :   accepted.has(said)
+    return sentencesOf(doubt).every(isAccepted) ? null : doubt
 }
