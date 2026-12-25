@@ -1,12 +1,13 @@
 import { afterEach, expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
-import { existsSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { actOnChange, removeProject } from '../src/api/actions.ts'
 import { changeOf } from '../src/api/change.ts'
 import { homeOf } from '../src/api/home.ts'
 import { realCtx } from '../src/core/ctx.ts'
+import type { Detector } from '../src/core/detector.ts'
 import { getFinding, setIntent } from '../src/core/finding.ts'
 import {
     addApp,
@@ -207,7 +208,7 @@ test('an update that waits keeps the name of what was made when a newer version 
     const app = await ready('npm', ...TWO)
     const beta = app.ids.beta as string
     const packages = () =>
-        (getFinding(app.w.db, beta)?.evidence as { packages: unknown }).packages
+        (getFinding(app.w.db, beta)!.evidence as { packages: unknown }).packages
     const shown = packages()
     app.registry.latest = { alpha: '1.2.0', beta: '2.7.0' }
     await app.w.scanAll()
@@ -263,6 +264,55 @@ test('an old copy that stays online is not taken for the update being there', as
     expect(app.w.online('package-lock.json')).not.toContain('1.0.0')
 })
 
+test('an update of several packages is not said to be online when one stayed behind', async () => {
+    const [from, to] = TWO
+    const both: Detector = {
+        id: 'deps/outdated',
+        watcher: 'deps',
+        title: 'Packages are recent',
+        applies: () => true,
+        async run(app) {
+            const text = readFileSync(join(app.path, 'package.json'), 'utf8')
+            if (text.includes('1.2.0')) return []
+            return [
+                {
+                    kind: 'outdated',
+                    subject: 'group',
+                    severity: 'low',
+                    title: 'New versions of alpha and beta',
+                    detail: 'Two packages have a newer version.',
+                    evidence: {
+                        class: 'major',
+                        packages: [
+                            {
+                                name: 'alpha',
+                                current: '1.0.0',
+                                target: '1.2.0',
+                            },
+                            { name: 'beta', current: '1.0.0', target: '2.0.0' },
+                        ],
+                    },
+                    fix: 'deterministic',
+                    recipe: {
+                        commands: [
+                            ['npm', 'install', 'alpha@1.2.0', 'beta@2.0.0'],
+                        ],
+                        network: true,
+                        allowedPaths: ['package.json', 'package-lock.json'],
+                    },
+                },
+            ]
+        },
+    }
+    const app = await ready('npm', from, to, { detectors: [both] })
+    const id = app.ids.group as string
+    elsewhere(app, filesOf(KINDS.npm, { alpha: '1.2.0', beta: '1.0.0' }))
+    press(app.w, id, 'approve')
+    await pass(app)
+    expect(app.registry.ran).toEqual([])
+    expect(await page(app.w, id)).toMatchObject({
+        why: ENDINGS.partlyAlready.failure,
+        canUndo: false,
     })
 })
 

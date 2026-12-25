@@ -138,7 +138,7 @@ export async function planWithin(
     finding: Finding,
     yes: Shown,
     now: Plan | undefined,
-): Promise<Plan | 'online' | 'gone'> {
+): Promise<Plan | 'online' | 'partly' | 'gone'> {
     const { kind } = finding
     const listed = new Map(
         now ? itemsOf(asUpdate(kind, now)).map((i) => [i.name, i.to]) : [],
@@ -156,7 +156,8 @@ export async function planWithin(
         wanted.size > 0
         && only(kind, same && now?.recipe ? now : yes.plan, wanted)
     if (plan) return plan
-    return places.includes('online') ? 'online' : 'gone'
+    if (!places.includes('online')) return 'gone'
+    return places.includes('behind') ? 'partly' : 'online'
 }
 
 const isAmber = ({ level }: Proof): boolean => level === 'amber'

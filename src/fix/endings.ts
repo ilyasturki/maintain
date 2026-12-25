@@ -99,6 +99,9 @@ export const ENDINGS = {
         'Your app changed since, and the checks fail with both together.',
     ),
     already: say('Your app already had this change.'),
+    partlyAlready: say(
+        'Your app already had part of this change, and the rest is no longer needed.',
+    ),
     stillChecking: say(
         'The checks that run online are still running, so it did not go online yet.',
         'Put it online again in a while, or say no to it.',

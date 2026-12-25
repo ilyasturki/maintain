@@ -650,9 +650,12 @@ async function runLocked(
     }
 
     // As a change that was ready and is online already ends.
-    const alreadyOnline = async (reason: string): Promise<AttemptResult> => {
+    const alreadyOnline = async (
+        reason: string,
+        { failure: why }: Ending = ENDINGS.already,
+    ): Promise<AttemptResult> => {
         const ended = await over(reason)
-        patchChange(db, finding.id, { why: ENDINGS.already.failure })
+        patchChange(db, finding.id, { why })
         recordState(db, finding.id, ctx.now())
         return ended
     }
@@ -850,6 +853,11 @@ async function runLocked(
                 yes && (await planWithin(env, dir, base, finding, yes, now))
             if (left === 'online')
                 return await alreadyOnline('all of it is online already')
+            if (left === 'partly')
+                return await alreadyOnline(
+                    'part of it is online already, the rest is not asked for',
+                    ENDINGS.partlyAlready,
+                )
             if (left === 'gone') return await over('nothing is left to update')
             if (left) planAnew(db, finding, left)
             else if (now && (now.recipe || !finding.recipe))
