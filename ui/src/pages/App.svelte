@@ -810,7 +810,7 @@
                         {card.name} has no checks of its own{(
                             card.freedom === 'everything' && opens
                         ) ?
-                            ': a change goes online once its page opens, neither empty nor in error, with no text made unreadable. Its looks are not judged beyond that.'
+                            ': a change goes online once its page opens, neither empty nor in error, and no text is seen to become unreadable on a computer’s screen. Its looks are not judged beyond that.'
                         : opens ? ', so its changes still wait for your yes.'
                         : ' and is not seen to open, so its changes still wait for your yes.'}
                     </p>
