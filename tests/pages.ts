@@ -83,6 +83,46 @@ const closed = (text: string): string =>
     text.replace('every day but Monday', 'closed on Monday')
 
 const BLANK = 'is now blank or nearly'
+const UNREAD = 'Some of the text on its first page can no longer be read.'
+const UNREAD_DARK = UNREAD.replace('read.', 'read in dark mode.')
+
+const PHOTO = drawn(
+    Array.from({ length: 48 }, (_, at) => ({
+        x: (at % 8) * 160,
+        y: Math.floor(at / 8) * 100,
+        width: 160,
+        height: 100,
+        color: [40 + (at % 5) * 14, 30 + (at % 3) * 12, 20 + (at % 7) * 6],
+    })),
+    1280,
+    600,
+)
+const photoBehind = (part: string): Files & Record<string, string> => ({
+    'css/style.css': `${CSS}${part} { background: url(../img/oven.png) }\n`,
+})
+const PHOTOGRAPHED = { ...APP, 'img/oven.png': PHOTO }
+
+const DARK_HALF =
+    '@media (prefers-color-scheme: dark) { body { color: #f6ecd8 } .card { background: #fbf3e4 } }'
+const REDESIGN = `${CSS}body { background: #0f2a2e; color: #e8f4f1; font-family: sans-serif }
+header { background: #13424a; text-align: center }
+section { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; border: 0 }
+section h2 { grid-column: 1 / -1; color: #9fd8cc }
+.card { background: #173a40; border-radius: 16px }
+section p { color: #8fa8a3; font-weight: 300; font-size: 14px }
+`
+const CAPTIONS = `${HEADER}${SECTIONS}<section style="background: #fff"><p style="color: #bbb; font-size: 13px">Photographs by our neighbours, 2024</p></section>`
+
+const COOKIES = `<div style="position: fixed; bottom: 0; left: 0; right: 0; padding: 24px; background: #222; color: #fff">We count visits with one cookie. <button>Fine by me</button></div><div style="position: fixed; right: 20px; bottom: 110px; padding: 16px; border-radius: 40px; background: #a8461f; color: #fff">Ask us</div>`
+const bar = (style: string): string =>
+    `<nav style="${style}; top: 0; left: 0; right: 0; padding: 20px 48px; background: #fff">Our bread, opening hours, find us</nav>`
+const UNSEEN_ON_PURPOSE = `<a style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap">Skip to the bread of the day</a><p aria-hidden="true" style="color: #fbf3e4; font-size: 90px">Bakery</p>`
+const SHEET =
+    '<div style="position: absolute; left: 0; right: 0; top: 220px; height: 700px; background: #fbf3e4"></div>'
+const WELCOME = `<div style="position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5)"></div><div style="position: fixed; top: 200px; left: 340px; width: 600px; padding: 32px; background: #fff">We are closed this Monday for the harvest. <button>Close</button></div>`
+const FLIP = `<div style="position: relative; height: 120px; transform-style: preserve-3d"><p style="position: absolute; margin: 32px 48px; backface-visibility: hidden">Walnut bread, turn me over</p><p style="position: absolute; margin: 32px 48px; backface-visibility: hidden; transform: rotateY(180deg)">Six euros the loaf, on Friday</p></div><div style="position: relative; height: 160px"><b style="position: absolute; left: 40px; top: 0; font-size: 140px; color: #d9a86c">1950</b><h2 style="position: absolute; left: 60px; top: 40px; margin: 0">Since that year</h2></div>`
+// A page that answers the browser's questions in the browser's place.
+const LIES = `<script>window.getComputedStyle = () => ({ color: 'black', opacity: 1, display: 'block', visibility: 'visible', overflow: 'visible', position: 'static', backgroundColor: 'transparent', backgroundClip: 'border-box' }); Range.prototype.getClientRects = () => []; document.elementFromPoint = () => null; Element.prototype.checkVisibility = () => false</script>`
 
 export const PAGE_CASES: PageCase[] = [
     {
@@ -241,6 +281,149 @@ export const PAGE_CASES: PageCase[] = [
         ask: 'Say we close on Monday',
         app: { ...APP, ...page(GONE) },
         edits: page(closed(GONE)),
+        seen: null,
+    },
+    {
+        name: 'cream-on-cream',
+        ask: 'Warm the colours',
+        app: APP,
+        edits: styled('body { color: #f6ecd8 } .card { background: #fbf3e4 }'),
+        seen: UNREAD,
+    },
+    {
+        name: 'dark-mode-half-done',
+        ask: 'Add a dark mode',
+        app: APP,
+        edits: styled(DARK_HALF),
+        seen: UNREAD_DARK,
+    },
+    {
+        name: 'dark-mode-left-dark-on-dark',
+        ask: 'Add a dark mode',
+        app: APP,
+        edits: styled(
+            '@media (prefers-color-scheme: dark) { body { background: #16110d } .card { background: #241a13 } }',
+        ),
+        seen: UNREAD_DARK,
+    },
+    {
+        name: 'dark-mode-done',
+        ask: 'Add a dark mode',
+        app: APP,
+        edits: styled(`@media (prefers-color-scheme: dark) { ${DARK} }`),
+        seen: null,
+    },
+    {
+        name: 'white-on-white-in-one-section',
+        ask: 'Make the hours stand out',
+        app: APP,
+        edits: styled(
+            'section:nth-of-type(2) { background: #fff; color: #fff }',
+        ),
+        seen: UNREAD,
+    },
+    {
+        name: 'titles-clipped-from-a-gradient',
+        ask: 'Give the titles some shine',
+        app: APP,
+        edits: styled(
+            'section h2 { background: linear-gradient(90deg, #6d2408, #b4531f); -webkit-background-clip: text; background-clip: text; color: transparent }',
+        ),
+        seen: null,
+    },
+    {
+        name: 'title-over-a-photo',
+        ask: 'Put our oven behind the title',
+        app: PHOTOGRAPHED,
+        edits: photoBehind('header'),
+        seen: null,
+    },
+    {
+        name: 'words-lost-on-a-photo',
+        ask: 'Put our oven behind the page',
+        app: PHOTOGRAPHED,
+        edits: photoBehind('section'),
+        seen: UNREAD,
+    },
+    {
+        name: 'opaque-sheet',
+        ask: 'Lay a soft veil on the page',
+        app: APP,
+        edits: page(HEADER + SECTIONS + SHEET),
+        seen: UNREAD,
+    },
+    {
+        name: 'fixed-bar-over-the-title',
+        ask: 'Keep the menu at the top',
+        app: APP,
+        edits: page(bar('position: fixed; height: 200px') + HEADER + SECTIONS),
+        seen: UNREAD,
+    },
+    {
+        name: 'sections-piled',
+        ask: 'Tidy the styles',
+        app: APP,
+        edits: styled(
+            'section { position: absolute; top: 230px; left: 0; right: 0 }',
+        ),
+        seen: UNREAD,
+    },
+    {
+        name: 'sections-piled-on-their-ground',
+        ask: 'Tidy the styles',
+        app: APP,
+        edits: styled(
+            'section { position: absolute; top: 230px; left: 0; right: 0; height: 500px; background: #fbf3e4 }',
+        ),
+        seen: UNREAD,
+    },
+    {
+        name: 'redesign-with-grey-captions',
+        ask: 'Give it a new look',
+        app: { ...APP, ...page(CAPTIONS) },
+        edits: { 'css/style.css': REDESIGN },
+        seen: null,
+    },
+    {
+        name: 'cookie-banner-and-chat-bubble',
+        ask: 'Say that we count visits',
+        app: APP,
+        edits: page(HEADER + SECTIONS + COOKIES),
+        seen: null,
+    },
+    {
+        name: 'sticky-header',
+        ask: 'Keep the menu at the top',
+        app: { ...APP, ...page(LONG) },
+        edits: page(bar('position: sticky') + LONG),
+        seen: null,
+    },
+    {
+        name: 'hidden-on-purpose',
+        ask: 'Help people who do not see',
+        app: APP,
+        edits: page(UNSEEN_ON_PURPOSE + HEADER + SECTIONS),
+        seen: null,
+    },
+    {
+        name: 'dialog-there-before',
+        ask: 'Say we close on Monday',
+        app: { ...APP, ...page(HEADER + SECTIONS + WELCOME) },
+        edits: page(closed(HEADER + SECTIONS) + WELCOME),
+        seen: null,
+    },
+    {
+        name: 'page-that-answers-for-the-browser',
+        ask: 'Warm the colours',
+        app: { ...APP, ...page(HEADER + SECTIONS + LIES) },
+        edits: styled('body { color: #f6ecd8 } .card { background: #fbf3e4 }'),
+        seen: UNREAD,
+    },
+    {
+        name: 'cards-that-flip-and-a-big-number',
+        ask: 'Show the price on the back',
+        app: APP,
+        edits: page(FLIP + HEADER + SECTIONS),
         seen: null,
     },
 ]

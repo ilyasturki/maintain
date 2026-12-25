@@ -1,0 +1,317 @@
+// Runs beside look.js: how much of the page's text a person cannot read, from its painted pixels.
+
+// Further down is past the picture too.
+const DEEPEST = 8000
+// Under the height of the screen, so what a sticky header covers on one screen is free on another.
+const STEP = 500
+const SECONDS = 20
+
+function collect() {
+    const found = []
+    const all = document.createTreeWalker(
+        document.body ?? document,
+        NodeFilter.SHOW_TEXT,
+    )
+    const skipped = '[aria-hidden="true"], script, style, noscript, option, textarea'
+    while (all.nextNode() && found.length < 20000) {
+        const node = all.currentNode
+        const letters = node.data.match(/[\p{L}\p{N}]/gu)?.length
+        if (letters && node.parentElement && !node.parentElement.closest(skipped))
+            found.push({ node, letters })
+    }
+    window.texts = found
+    window.fixed = [...document.querySelectorAll('body *')].filter(
+        (part) => getComputedStyle(part).position === 'fixed',
+    )
+    const root = document.scrollingElement ?? document.documentElement
+    return {
+        height: root.scrollHeight,
+        screen: innerHeight,
+        dark:
+            /\bdark\b/.test(getComputedStyle(document.documentElement).colorScheme)
+            || !!document.querySelector('meta[name="color-scheme"][content*="dark"]'),
+    }
+}
+
+// Answers nothing: scrollTo gives back a promise that no frame settles while the page is held.
+function scroll(y) {
+    window.scrollTo({ top: y, behavior: 'instant' })
+}
+
+function atScreen(y) {
+    window.scrollTo({ top: y, behavior: 'instant' })
+    const everywhere = { left: 0, top: 0, right: innerWidth, bottom: innerHeight }
+    const within = (a, b) => ({
+        left: Math.max(a.left, b.left),
+        top: Math.max(a.top, b.top),
+        right: Math.min(a.right, b.right),
+        bottom: Math.min(a.bottom, b.bottom),
+    })
+    const root = document.documentElement
+    const clips = (part) =>
+        part !== document.body
+        && part !== root
+        && getComputedStyle(part).overflow !== 'visible'
+    const regions = new Map()
+    const regionOf = (part) => {
+        let region = regions.get(part)
+        if (region) return region
+        const { position } = getComputedStyle(part)
+        const holder =
+            position === 'fixed' ? null
+            : position === 'absolute' ? part.offsetParent
+            : part.parentElement
+        region = holder ? regionOf(holder) : everywhere
+        if (clips(part)) region = within(region, part.getBoundingClientRect())
+        regions.set(part, region)
+        return region
+    }
+    const opacities = new Map()
+    const opacityOf = (part) => {
+        if (!part) return 1
+        let opacity = opacities.get(part)
+        if (opacity === undefined) {
+            opacity = getComputedStyle(part).opacity * opacityOf(part.parentElement)
+            opacities.set(part, opacity)
+        }
+        return opacity
+    }
+    // The back of a card that flips is another slide, not a hidden text.
+    const turned = (element) => {
+        let matrix = new DOMMatrix()
+        let oneSided = false
+        for (let part = element; part; part = part.parentElement) {
+            const { transform, backfaceVisibility } = getComputedStyle(part)
+            oneSided ||= backfaceVisibility === 'hidden'
+            if (transform !== 'none')
+                matrix = new DOMMatrix(transform).multiply(matrix)
+        }
+        return oneSided && matrix.m33 < 0
+    }
+    const opaque = (part) => {
+        const color = getComputedStyle(part).backgroundColor
+        const alpha =
+            color.includes('/') ? color.split('/')[1]
+            : color.startsWith('rgba') ? color.split(',')[3]
+            : color === 'transparent' ? 0
+            : 1
+        return parseFloat(alpha) >= 0.95 && opacityOf(part) >= 0.9
+    }
+    const coveredAt = (element, x, y) => {
+        const top = document.elementFromPoint(x, y)
+        if (!top || element.contains(top) || top.contains(element)) return false
+        for (const over of document.elementsFromPoint(x, y)) {
+            if (element.contains(over)) return false
+            if (!over.contains(element) && opaque(over)) return true
+        }
+        return false
+    }
+    // A banner or a bubble at the foot of the screen is closed or read around.
+    const banners = window.fixed
+        .filter((part) => part.checkVisibility({ visibilityProperty: true }))
+        .map((part) => ({ part, box: part.getBoundingClientRect() }))
+        .filter(
+            ({ box }) =>
+                box.top > innerHeight / 2 && box.height < innerHeight / 3,
+        )
+    const units = []
+    const range = document.createRange()
+    window.texts.forEach(({ node, letters }, at) => {
+        const element = node.parentElement
+        if (!element?.checkVisibility({ visibilityProperty: true })) return
+        if (opacityOf(element) < 0.1 || turned(element)) return
+        range.selectNodeContents(node)
+        const lines = [...range.getClientRects()]
+        const across = lines.reduce((sum, { width }) => sum + width, 0)
+        if (!across) return
+        const region = regionOf(element)
+        lines.forEach((line, row) => {
+            if (line.top < 0 || line.bottom > innerHeight) return
+            const seen = within(line, region)
+            const width = Math.floor(seen.right) - Math.ceil(seen.left)
+            const height = Math.floor(seen.bottom) - Math.ceil(seen.top)
+            if (width < 2 || height < 2) return
+            if (width * height < (line.width * line.height) / 2) return
+            const x = Math.ceil(seen.left)
+            const y = Math.ceil(seen.top)
+            const behind = banners.some(
+                ({ part, box }) =>
+                    !part.contains(element)
+                    && box.left < x + width
+                    && box.right > x
+                    && box.top < y + height
+                    && box.bottom > y,
+            )
+            if (behind) return
+            units.push({
+                key: `${at}:${row}`,
+                at,
+                box: [x, y, width, height],
+                letters: (letters * line.width) / across,
+                covered: [0.2, 0.5, 0.8].every((share) =>
+                    coveredAt(element, x + width * share, y + height / 2),
+                ),
+            })
+        })
+    })
+    // Text laid over other text, with nothing opaque between, leaves neither readable.
+    const pairs = []
+    const rows = new Map()
+    units.forEach(({ box, at, covered }, i) => {
+        if (covered) return
+        const [x, y, width, height] = box
+        const met = new Set()
+        for (let row = y >> 5; row <= (y + height) >> 5; row++) {
+            const here = rows.get(row) ?? []
+            rows.set(row, here)
+            for (const j of here) {
+                if (met.has(j) || units[j].at === at) continue
+                met.add(j)
+                const [left, top, wide, high] = units[j].box
+                // A title over a huge number set behind it is read all the same.
+                if (Math.max(height, high) > 1.8 * Math.min(height, high))
+                    continue
+                const shared =
+                    Math.max(0, Math.min(x + width, left + wide) - Math.max(x, left))
+                    * Math.max(0, Math.min(y + height, top + high) - Math.max(y, top))
+                if (shared > 0.4 * Math.min(width * height, wide * high))
+                    pairs.push([i, j])
+            }
+            here.push(i)
+        }
+    })
+    return { units, pairs }
+}
+
+// Only the glyphs go: what takes the colour of the text, a border or an icon, stays as it was.
+function hide() {
+    const before = new Map()
+    const set = (part, styles) => {
+        if (!before.has(part)) before.set(part, part.getAttribute('style'))
+        for (const [name, value] of styles)
+            part.style.setProperty(name, value, 'important')
+    }
+    const clear = [
+        ['-webkit-text-fill-color', 'transparent'],
+        ['-webkit-text-stroke-color', 'transparent'],
+        ['text-shadow', 'none'],
+        ['text-decoration-color', 'transparent'],
+    ]
+    const clipped = new Set()
+    for (const { node } of window.texts) {
+        const element = node.parentElement
+        if (!element) continue
+        set(element, clear)
+        if (element instanceof SVGElement)
+            set(element, [
+                ['fill', 'transparent'],
+                ['stroke', 'transparent'],
+            ])
+        for (let part = element; part && !clipped.has(part); part = part.parentElement) {
+            clipped.add(part)
+            if (getComputedStyle(part).backgroundClip.includes('text'))
+                set(part, [
+                    ['background-image', 'none'],
+                    ['background-color', 'transparent'],
+                ])
+        }
+    }
+    window.hidden = before
+}
+
+function show() {
+    for (const [part, style] of window.hidden)
+        if (style === null) part.removeAttribute('style')
+        else part.setAttribute('style', style)
+}
+
+// In a blank tab of its own: which boxes hold something that the text alone paints and the eye can tell.
+async function told(shown, bare, boxes) {
+    const pixels = async (data) => {
+        const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
+        const image = await createImageBitmap(
+            new Blob([bytes], { type: 'image/png' }),
+        )
+        const canvas = new OffscreenCanvas(image.width, image.height)
+        const pen = canvas.getContext('2d', { willReadFrequently: true })
+        pen.drawImage(image, 0, 0)
+        return pen.getImageData(0, 0, image.width, image.height)
+    }
+    const [a, b] = await Promise.all([pixels(shown), pixels(bare)])
+    const linear = Array.from({ length: 256 }, (_, value) => {
+        const c = value / 255
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+    })
+    const light = (data, i) =>
+        0.2126 * linear[data[i]]
+        + 0.7152 * linear[data[i + 1]]
+        + 0.0722 * linear[data[i + 2]]
+        + 0.05
+    // Under it, a person cannot make the letters out: grey captions are well above.
+    const APART = 1.35
+    return boxes.map(([x, y, width, height]) => {
+        const need = Math.max(3, width * height * 0.02)
+        let count = 0
+        for (let row = y; row < Math.min(y + height, a.height); row++)
+            for (let col = x; col < Math.min(x + width, a.width); col++) {
+                const i = (row * a.width + col) * 4
+                const [one, other] = [light(a.data, i), light(b.data, i)]
+                if (Math.max(one, other) / Math.min(one, other) < APART)
+                    continue
+                if (++count >= need) return true
+            }
+        return false
+    })
+}
+
+export async function reading({ run, judge, shoot }) {
+    const end = Date.now() + SECONDS * 1000
+    const { height, screen, dark } = await run(collect)
+    const furthest = Math.max(0, Math.min(height, DEEPEST) - screen)
+    const stops = []
+    for (let y = 0; y < furthest; y += STEP) stops.push(y)
+    stops.push(furthest)
+    const screens = []
+    const within = () => {
+        if (Date.now() > end) throw new Error('too long')
+    }
+    for (const y of stops) {
+        within()
+        const there = await run(atScreen, y)
+        screens.push({ y, ...there, shown: await shoot() })
+    }
+    await run(hide)
+    for (const one of screens) {
+        within()
+        await run(scroll, one.y)
+        one.bare = await shoot()
+    }
+    await run(show)
+    await run(scroll, 0)
+    const texts = new Map()
+    for (const { units, pairs, shown, bare } of screens) {
+        within()
+        const painted = await judge(
+            told,
+            shown,
+            bare,
+            units.map(({ box }) => box),
+        )
+        const piled = new Set(
+            pairs.filter(([i, j]) => painted[i] && painted[j]).flat(),
+        )
+        units.forEach(({ key, letters, covered }, i) => {
+            const text = texts.get(key) ?? { letters, read: false }
+            text.read ||= painted[i] && !covered && !piled.has(i)
+            texts.set(key, text)
+        })
+    }
+    const all = [...texts.values()]
+    const count = (list) =>
+        Math.round(list.reduce((sum, { letters }) => sum + letters, 0))
+    return {
+        dark,
+        letters: count(all),
+        unread: count(all.filter(({ read }) => !read)),
+    }
+}

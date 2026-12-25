@@ -3,12 +3,23 @@ import type { Proof } from '../core/attempts.ts'
 // What there is to see of a page: its words, and how many pictures, buttons and fields it has.
 export type Sight = { text: string; parts: number }
 
+// Letters of the text the eye should see, and of those the ones a person cannot read.
+export type Read = { letters: number; unread: number }
+export type Reading = { light: Read; dark: Read | null }
+
 export type Sighted = {
     status: number | null
     opens: boolean
     served: Sight
     // As a browser shows it, with the errors its scripts raised and the files of its own it did not find; null when none did.
-    shown: (Sight & { errors: string[]; missing: string[] }) | null
+    shown:
+        | (Sight & {
+              errors: string[]
+              missing: string[]
+              // null when it could not be measured.
+              read?: Reading | null
+          })
+        | null
 }
 
 const SHOWS_ERROR =
@@ -45,6 +56,32 @@ function lostFile(was: Sighted | null, now: Sighted): string | null {
         : lost.length === 2 ? ' and another file'
         : ` and ${lost.length - 1} other files`
     return `asks for ${file}${more}, not found in the app`
+}
+
+// A word or a button's label.
+const WORD = 4
+
+// What can no longer be read, or with nothing to compare with, what mostly cannot.
+function unreadable(
+    was: Reading | null | undefined,
+    now: Reading,
+    page: string,
+    before: boolean,
+): string | null {
+    const text = `text on ${page.charAt(0).toLowerCase()}${page.slice(1)}`
+    for (const [side, mode] of [
+        [now.light, ''],
+        [now.dark, ' in dark mode'],
+    ] as const) {
+        if (!side) continue
+        const old = mode ? (was?.dark ?? was?.light) : was?.light
+        if (!before) {
+            if (side.unread >= WORD && side.unread * 2 > side.letters)
+                return `Most of the ${text} cannot be read${mode}.`
+        } else if (old && side.unread - old.unread >= WORD)
+            return `Some of the ${text} can no longer be read${mode}.`
+    }
+    return null
 }
 
 // In a sentence, what makes the page after the change less than the one before; the name of a lost file is all it holds of the app.
@@ -92,6 +129,10 @@ function unlikeToSee(
         if (had >= ENOUGH && size < had / 2)
             return `${page} lost most of its text.`
     }
+    const read = inBrowser ? now.shown?.read : null
+    const lost =
+        read && unreadable(before?.shown?.read, read, page, before !== null)
+    if (lost) return lost
     const known = new Set((inBrowser && before?.shown?.errors) || [])
     if (inBrowser && now.shown?.errors.some((error) => !known.has(error)))
         return `Something in ${page.charAt(0).toLowerCase()}${page.slice(1)} fails as it opens${before ? ', which did not happen before' : ''}.`

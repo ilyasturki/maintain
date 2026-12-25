@@ -347,7 +347,10 @@ export async function openingOf(
             ),
         )
         const blind =
-            after.shown === null || (before?.opens && before.shown === null)
+            after.shown === null
+            || after.shown.read === null
+            || (before?.opens
+                && (before.shown === null || before.shown.read === null))
         return (
             seen !== null ? { name: LOOK, ok: false, detail: seen }
             : blind ?

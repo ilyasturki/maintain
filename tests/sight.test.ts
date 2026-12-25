@@ -74,6 +74,46 @@ test('a page that shows less than before is told from one that says something el
     expect(seen(page(''), page(''))).toBeNull()
 })
 
+const read = (
+    unread: number,
+    dark: number | null = null,
+    more: Partial<Sighted> = {},
+): Sighted =>
+    page(MENU, {
+        shown: {
+            text: MENU,
+            parts: 0,
+            errors: [],
+            missing: [],
+            read: {
+                light: { letters: 100, unread },
+                dark: dark === null ? null : { letters: 100, unread: dark },
+            },
+        },
+        ...more,
+    })
+
+test('only the text that can no longer be read is told, and with nothing before only a page mostly unreadable', () => {
+    const some = 'Some of the text on its first page can no longer be read'
+    expect(seen(read(30), read(30))).toBeNull()
+    expect(seen(read(33), read(30))).toBeNull()
+    expect(seen(read(34), read(30))).toBe(`${some}.`)
+    expect(seen(read(0), read(30))).toBeNull()
+
+    expect(seen(read(0, 40), read(0))).toBe(`${some} in dark mode.`)
+    expect(seen(read(0, 40), read(0, 40))).toBeNull()
+    expect(seen(read(20, 20), read(20))).toBeNull()
+    expect(seen(read(0), read(0, 40))).toBeNull()
+
+    expect(seen(read(50), null)).toBeNull()
+    expect(seen(read(60), null)).toBe(
+        'Most of the text on its first page cannot be read.',
+    )
+    expect(seen(read(0, 60), null)).toContain('cannot be read in dark mode')
+    expect(seen(read(60), page(MENU, { opens: false }))).toContain('Most of')
+    expect(seen(read(60), page(MENU))).toBeNull()
+})
+
 const asking = (...missing: string[]) =>
     page(MENU, { shown: { text: MENU, parts: 0, errors: [], missing } })
 
