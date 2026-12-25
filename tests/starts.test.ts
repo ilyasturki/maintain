@@ -12,7 +12,7 @@ import type { Freedom } from '../src/core/types.ts'
 import { lookAtChecks } from '../src/fix/checks.ts'
 import { attemptFix, processIntent } from '../src/fix/index.ts'
 import { setIntent } from '../src/core/finding.ts'
-import { findBrowser, startOf } from '../src/fix/look.ts'
+import { findBrowser, look, startOf } from '../src/fix/look.ts'
 import type { FixEnv } from '../src/fix/env.ts'
 import { sandboxAvailable } from '../src/fix/sandbox.ts'
 import { START_DETECTOR, checkStarts } from '../src/fix/starts.ts'
@@ -318,4 +318,19 @@ sandboxed.skipIf(!findBrowser({} as FixEnv))(
         expect((await ask('everything', 'Three')).status).not.toBe('merged')
     },
     60_000,
+)
+
+// Ubuntu 24.04 photographed the browser's refusal, and called the page unchanged.
+sandboxed.skipIf(!findBrowser({} as FixEnv))(
+    'the browser’s own error page is not pictured as the app’s',
+    async () => {
+        const w =
+            await shop(`Bun.serve({ port: Number(process.env.PORT ?? 3000),
+  fetch: (request) => request.headers.get('user-agent').includes('Chrome')
+    ? Response.redirect('http://127.0.0.1:1/')
+    : new Response('<h1>Shop</h1>', { headers: { 'content-type': 'text/html' } }) })`)
+        const start = await startOf(realCtx({ quiet: true }), w.repo.path)
+        const seen = await look(w.env, { dir: w.repo.path, start, page: '/' })
+        expect(seen).toMatchObject({ opens: true, picture: null })
+    },
 )

@@ -208,6 +208,7 @@ export function cloneCtx(
         handling?: Handling
         // Programs outside the system that this command needs, the browser for one.
         programs?: string[]
+        binds?: string[]
         files?: string[]
         // The folder a copy was made from: its history and its tools serve the copy too.
         copyOf?: string
@@ -266,6 +267,7 @@ export function cloneCtx(
                             file,
                             file,
                         ]),
+                        ...(options.binds ?? []),
                         ...way.binds,
                     ],
                     filter: filter !== undefined,

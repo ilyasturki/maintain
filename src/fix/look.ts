@@ -31,7 +31,7 @@ import {
 import { cloneCtx, openScratch, scratchDir } from './sandbox.ts'
 import { type Settings, settingsOf } from './settings.ts'
 import { namesAsked, notOpened, troubleOf } from './trouble.ts'
-import { openMade } from './view.ts'
+import { openMade, runFrom } from './view.ts'
 
 export type Start = { ways: string[]; folder: string }
 
@@ -213,11 +213,13 @@ export async function look(
             })
         :   undefined
     const browser = findBrowser(env)
+    const run = browser ? runFrom(browser) : null
     const ctx = cloneCtx(env, {
         network: true,
         sandbox: true,
         scratch,
         ...(browser ? { programs: [browser] } : {}),
+        ...(run ? { binds: run.binds } : {}),
         ...(outside ? { outside } : {}),
         ...(closed || options.of ? { copyOf: options.of ?? options.dir } : {}),
     })
@@ -232,7 +234,7 @@ export async function look(
                     ...(start ?? { ways: [], folder: '' }),
                     page,
                     picture,
-                    chrome: browser,
+                    chrome: run?.chrome ?? null,
                     proxyPort: INSIDE_PORT,
                     seconds: LOOK_SECONDS,
                     tallest: options.screen ? 0 : TALLEST,

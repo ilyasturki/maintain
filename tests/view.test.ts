@@ -17,6 +17,7 @@ import {
     openMade,
     systemBinds,
     toolBinds,
+    runFrom,
     toolsOn,
 } from '../src/fix/view.ts'
 
@@ -202,6 +203,20 @@ test('a browser outside the system is shown with its folder, never with the home
         toolsOn({ HOME: home, PATH: '' }, [join(home, program)]).show
     expect(show('loose-chrome')).toEqual([join(home, 'loose-chrome')])
     expect(show('chrome-dir/chrome')).toEqual([join(home, 'chrome-dir')])
+})
+
+test('a browser with its folder runs from another path than its own, where no rule tied to that one applies', () => {
+    plant(['chrome-dir/chrome', 'chrome-dir/resources.pak', 'loose-chrome'])
+    const moved = runFrom(join(home, 'chrome-dir/chrome'))
+    expect(moved.chrome).not.toStartWith(home)
+    expect(moved.binds).toEqual([
+        '--ro-bind-try',
+        join(home, 'chrome-dir'),
+        dirname(moved.chrome),
+    ])
+    const loose = join(home, 'loose-chrome')
+    expect(runFrom(loose)).toEqual({ chrome: loose, binds: [] })
+    expect(runFrom('/usr/lib/chromium/chromium').binds).toEqual([])
 })
 
 test('a certificate file the owner names is shown alone', () => {

@@ -201,6 +201,18 @@ const withParts = (browser: string): string =>
         dirname(browser)
     :   browser
 
+// Ubuntu 24.04's AppArmor rule for Chrome goes by its path, and cuts its network in the sandbox: it runs from another.
+export function runFrom(browser: string): { chrome: string; binds: string[] } {
+    const dir = withParts(browser)
+    if (inSystem(browser) || dir === browser)
+        return { chrome: browser, binds: [] }
+    const shown = '/tmp/.maintain-browser'
+    return {
+        chrome: join(shown, basename(browser)),
+        binds: ['--ro-bind-try', dir, shown],
+    }
+}
+
 // mise starts every tool through one program that reads settings of the home: the tool itself is shown instead.
 function behindMise(shims: string, name: string): string[] {
     const installs = join(dirname(shims), 'installs')
