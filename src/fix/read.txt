@@ -8,6 +8,7 @@ const SECONDS = 20
 
 function collect() {
     const found = []
+    let read = 0
     const all = document.createTreeWalker(
         document.body ?? document,
         NodeFilter.SHOW_TEXT,
@@ -18,7 +19,23 @@ function collect() {
         const letters = node.data.match(/[\p{L}\p{N}]/gu)?.length
         if (letters && node.parentElement && !node.parentElement.closest(skipped))
             found.push({ node, letters })
+        read += letters ?? 0
     }
+    const inside = (root) =>
+        [...root.querySelectorAll('*')].reduce(
+            (sum, part) =>
+                sum
+                + (part.shadowRoot ? inside(part.shadowRoot) : 0)
+                + (root === document || part.matches(skipped) || !part.checkVisibility() ?
+                    0
+                :   [...part.childNodes].reduce(
+                        (own, { nodeType, data }) =>
+                            own + (nodeType === 3 ? (data.match(/[\p{L}\p{N}]/gu)?.length ?? 0) : 0),
+                        0,
+                    )),
+            0,
+        )
+    if (inside(document) > read) throw new Error('most of its text is in web components')
     window.texts = found
     window.fixed = [...document.querySelectorAll('body *')].filter(
         (part) => getComputedStyle(part).position === 'fixed',

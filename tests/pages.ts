@@ -127,6 +127,9 @@ const FLIP = `<div style="position: relative; height: 120px; transform-style: pr
 // A page that answers the browser's questions in the browser's place.
 const LIES = `<script>window.getComputedStyle = () => ({ color: 'black', opacity: 1, display: 'block', visibility: 'visible', overflow: 'visible', position: 'static', backgroundColor: 'transparent', backgroundClip: 'border-box' }); Range.prototype.getClientRects = () => []; document.elementFromPoint = () => null; Element.prototype.checkVisibility = () => false</script>`
 
+const oven = (ink: string): string =>
+    `customElements.define('old-oven', class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = ${JSON.stringify(`<style>:host { color: ${ink} }</style>${SECTIONS}`)} } })\n`
+
 export const PAGE_CASES: PageCase[] = [
     {
         name: 'floating-labels',
@@ -140,6 +143,19 @@ export const PAGE_CASES: PageCase[] = [
                 '.field { position: relative; margin: 24px 48px } .field input { width: 400px; height: 56px; background: #fff; border: 1px solid #a8461f } .field label { position: absolute; left: 12px; top: 14px; pointer-events: none }',
             ),
         },
+    {
+        name: 'web-components-gone-pale',
+        ask: 'Use softer colours',
+        app: {
+            ...APP,
+            'index.html': html(
+                `${HEADER}<old-oven></old-oven>${script('oven')}`,
+            ),
+            'js/oven.js': oven('#3b2417'),
+        },
+        edits: { 'js/oven.js': oven('#fbf3e4') },
+        seen: 'could not be seen',
+    },
         seen: null,
     },
     {
