@@ -130,6 +130,8 @@ export async function deliver(
     app: App,
     branch: string,
     attempt: Attempt,
+    // Throws when the owner took it back while it was being proven again.
+    checkWanted: () => void,
 ): Promise<Delivered> {
     let last = ''
     let from = attempt.baseSha
@@ -224,6 +226,7 @@ export async function deliver(
             }
         }
         const sha = await gitOut(env, dir, ['rev-parse', branch])
+        checkWanted()
         const pushed = await pushHome(env, app, dir, baseRef, sha)
         if (pushed.ok) return { ok: true, sha, place: pushed.place }
         last = pushed.error

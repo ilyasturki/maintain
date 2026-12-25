@@ -18,7 +18,7 @@ import { scan } from '../src/core/scan.ts'
 import type { Intent } from '../src/core/types.ts'
 import { startRunner } from '../src/daemon/runner.ts'
 import { ENDINGS } from '../src/fix/endings.ts'
-import { attemptFix, processQueue } from '../src/fix/index.ts'
+import { attemptFix, giveUpIntent, processQueue } from '../src/fix/index.ts'
 import { sandboxAvailable } from '../src/fix/sandbox.ts'
 import { NOT_AS_SHOWN } from '../src/fix/verdict.ts'
 import {
@@ -525,6 +525,47 @@ test('dismissed from the command line while it is made again, it stays offline',
     expect(kept?.dismissReason).toBe('not now')
     expect(kept?.dismissUntil).not.toBeNull()
 })
+
+test.each([
+    ['its checks run and pass', 'checks', ok('[{"bucket":"pass"}]')],
+    [
+        'it clashes with what is online',
+        'merge',
+        fail('the merge commit cannot be cleanly created'),
+    ],
+] as const)(
+    'a no said while %s is kept, and nothing goes online',
+    async (_, moment, answer) => {
+        const app = await ready('npm', ...TWO, {
+            remote: true,
+            files: {
+                '.github/workflows/ci.yml':
+                    'on: push\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: sh test.sh\n',
+            },
+        })
+        const { w, registry } = app
+        const beta = app.ids.beta as string
+        const hub = w.gh.handler
+        w.gh.handler = (call) => {
+            if (call.args[0] !== 'pr' || call.args[1] !== moment)
+                return hub(call)
+            press(w, beta, 'reject')
+            return answer
+        }
+        press(w, beta, 'approve')
+        for (const result of (await pass(app)).intents)
+            giveUpIntent(w.env, result)
+        w.gh.handler = hub
+        await pass(app)
+        await pass(app)
+        expect(app.online()).toEqual(TWO[0])
+        expect(registry.ran).toEqual([])
+        expect(await page(w, beta)).toMatchObject({
+            state: 'refused',
+            failure: null,
+        })
+    },
+)
 
 const start = ({ w }: App): (() => Promise<void>) => {
     const controller = new AbortController()

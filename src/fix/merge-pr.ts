@@ -334,6 +334,7 @@ export async function approveBotPr(
     env: FixEnv,
     finding: Finding,
     app: App,
+    checkWanted: () => void,
 ): Promise<
     | { ok: true; sha: string | null }
     | { ok: false; reason: string; stuck?: Stuck }
@@ -381,6 +382,7 @@ export async function approveBotPr(
         }
     }
     if (a.action === 'close') {
+        checkWanted()
         const closed = await gh(env, [
             'pr',
             'close',
@@ -400,6 +402,7 @@ export async function approveBotPr(
         readPull(env, app, finding, a),
     )
     if (stuck) return { ok: false, reason: stuck.reason, stuck }
+    checkWanted()
     const merged = await mergePullRequest(env, a.pull.url, a.pull.sha)
     if ('error' in merged)
         return {

@@ -74,6 +74,8 @@ export type RevertOutcome =
     | { ok: true; sha: string; url: string | null; place: Place }
     | { ok: false; reason: string; ending?: Ending }
 
+class TakenBack extends Error {}
+
 const LATER = 'another attempt is running on this app'
 
 const done = (f: Finding, intent: string): IntentResult => ({
@@ -127,12 +129,21 @@ export async function approve(
 ): Promise<IntentResult> {
     const branch = finding.branch
     if (!branch) return skipped(finding, 'approve', 'the finding has no branch')
+    const checkWanted = (): void => {
+        if (getFinding(env.db, finding.id)?.intent !== finding.intent)
+            throw new TakenBack('you took your yes back')
+    }
     const outcome = await withLock(
         env,
         app,
         async (): Promise<IntentResult> => {
             if (finding.fix === 'merge-pr') {
-                const result = await approveBotPr(env, finding, app)
+                const result = await approveBotPr(
+                    env,
+                    finding,
+                    app,
+                    checkWanted,
+                )
                 if (!result.ok) {
                     if (result.stuck)
                         await settleStuck(
@@ -346,6 +357,7 @@ export async function approve(
                         reason: checksWords(checks),
                     })
                 }
+                checkWanted()
                 const merged = await mergePullRequest(env, finding.prUrl, tip)
                 if ('error' in merged)
                     return stop(
@@ -359,6 +371,7 @@ export async function approve(
                     app,
                     branch,
                     proven,
+                    checkWanted,
                 )
                 if (!delivered.ok) return stop(stuckDelivery(delivered))
                 sha = delivered.sha
@@ -380,7 +393,11 @@ export async function approve(
             })
             return done(finding, 'approve')
         },
-    )
+    ).catch((error: unknown) => {
+        if (error instanceof TakenBack)
+            return skipped(finding, 'approve', error.message)
+        throw error
+    })
     return outcome ?? skipped(finding, 'approve', LATER)
 }
 
@@ -697,10 +714,11 @@ export async function processIntent(
     env: FixEnv,
     findingId: string,
 ): Promise<IntentResult> {
+    const intent = getFinding(env.db, findingId)?.intent ?? 'none'
     const result = await runIntent(env, findingId).catch(
         (error: unknown): IntentResult => ({
             findingId,
-            intent: getFinding(env.db, findingId)?.intent ?? 'none',
+            intent,
             status: 'skipped',
             reason: error instanceof Error ? error.message : String(error),
             ...(error instanceof FixError && error.ending ?
@@ -792,6 +810,8 @@ export function giveUpIntent(env: FixEnv, result: IntentResult): void {
     const intent = finding?.intent
     const unable = intent && UNABLE[intent]
     if (!finding || !unable || result.status === 'done') return
+    // The owner asked for something else while it was tried.
+    if (result.intent !== intent) return
     // An idea approved from the command line is still to be built.
     if (
         intent === 'approve'

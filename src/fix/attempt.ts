@@ -1812,6 +1812,7 @@ async function runLocked(
                 app,
                 branch,
                 listAttempts(db, finding.id).at(-1) as Attempt,
+                checkPause,
             )
             if (!delivered.ok) {
                 // The delivery may have stored what the page shows now, which concluding would write over.

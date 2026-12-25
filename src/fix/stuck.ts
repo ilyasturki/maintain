@@ -1,5 +1,10 @@
 import { patchChange, recordState } from '../core/changes.ts'
-import { type Finding, setIntent, transition } from '../core/finding.ts'
+import {
+    type Finding,
+    getFinding,
+    setIntent,
+    transition,
+} from '../core/finding.ts'
 import type { App } from '../core/registry.ts'
 import { type Shown, keepYes } from '../core/yes.ts'
 import type { Delivered } from './deliver.ts'
@@ -111,6 +116,8 @@ export async function settleStuck(
     // A stop cuts the checks short: what they said then means nothing.
     if (env.signal?.aborted) return
     const { db } = env
+    const current = getFinding(db, finding.id)
+    if (current?.state !== 'proposed' || current.intent === 'reject') return
     const now = env.ctx.now()
     const stop = (ending: Ending, patch: { branch?: null; prUrl?: null }) => {
         transition(db, finding.id, 'needs_you', {
