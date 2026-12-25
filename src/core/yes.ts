@@ -7,6 +7,8 @@ export type MovedPackage = {
     name: string
     from: string | null
     to: string | null
+    // Every version that arrived, `to` being the newest.
+    came?: string[]
 }
 
 // What the owner was shown of an update made by its recipe alone.

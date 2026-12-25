@@ -238,6 +238,23 @@ test.each([
         asked('It now brings beta 2.0.1 instead of 2.0.0.'),
     ],
     [
+        'a second version of a package',
+        (registry: Registry) => {
+            registry.writes = {
+                'package-lock.json': JSON.stringify({
+                    packages: {
+                        'node_modules/alpha': { version: '1.2.0' },
+                        'node_modules/beta': { version: '2.0.0' },
+                        'node_modules/alpha/node_modules/beta': {
+                            version: '1.5.0',
+                        },
+                    },
+                }),
+            }
+        },
+        asked('It now also brings beta 1.5.0.'),
+    ],
+    [
         'more packages than a sentence holds',
         (registry: Registry) => {
             registry.brings = {

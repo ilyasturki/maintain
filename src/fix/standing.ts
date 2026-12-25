@@ -179,6 +179,9 @@ const listed = (items: string[]): string => {
 const bare = (version: string | null | undefined): string | null =>
     version?.replace(/^[\^~=>v]+/, '') ?? null
 
+const cameIn = ({ to, came }: MovedPackage): string[] =>
+    came ?? (to === null ? [] : [to])
+
 // The packages and versions that were not on the page the owner said yes to.
 function unseenWords(
     shown: readonly MovedPackage[],
@@ -187,14 +190,22 @@ function unseenWords(
     const changed = new Set<string>()
     const added = new Set<string>()
     const removed = new Set<string>()
-    for (const { name, to } of moved) {
-        const before = shown.filter((one) => plain(one.name) === plain(name))
-        const now = bare(to)
-        if (before.some((one) => bare(one.to) === now)) continue
-        const was = bare(before.find((one) => one.to !== null)?.to)
-        if (now === null) removed.add(name)
-        else if (was) changed.add(`${name} ${now} instead of ${was}`)
-        else added.add(`${name} ${now}`)
+    for (const one of moved) {
+        const { name, to } = one
+        const before = shown.filter((each) => plain(each.name) === plain(name))
+        if (to === null) {
+            if (!before.some((each) => each.to === null)) removed.add(name)
+            continue
+        }
+        const seen = new Set(before.flatMap(cameIn).map(bare))
+        const was = bare(before.find((each) => each.to !== null)?.to)
+        for (const version of cameIn(one)) {
+            const now = bare(version)
+            if (seen.has(now)) continue
+            if (was && version === to)
+                changed.add(`${name} ${now} instead of ${was}`)
+            else added.add(`${name} ${now}`)
+        }
     }
     const brought = [...changed, ...added]
     const words = [
@@ -224,8 +235,13 @@ export async function beyondYes(
     const moved = await movedByFile(env, dir, base, diff)
     const isShown = (one: MovedPackage): boolean =>
         yes.moved.some(
-            ({ path, name, to }) =>
-                path === one.path && name === one.name && to === one.to,
+            (each) =>
+                each.path === one.path
+                && each.name === one.name
+                && each.to === one.to
+                && cameIn(one).every((version) =>
+                    cameIn(each).includes(version),
+                ),
         )
     const readable = await Promise.all(
         diff.changes

@@ -168,6 +168,9 @@ export async function movedByFile(
                 name,
                 from,
                 to,
+                came: (after.get(name) ?? []).filter(
+                    (version) => !before.get(name)?.includes(version),
+                ),
             })),
     )
 }
