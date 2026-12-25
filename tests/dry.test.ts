@@ -450,6 +450,37 @@ test('beside a live one, a dry run says that nothing is worked on', async () => 
     expect(await next(dryCtx(w.ctx))).toBe(
         'In line. Nothing is worked on in a dry run.',
     )
+test('a dry run reads a signed commit without the program its repo names for signatures', async () => {
+    const { w } = await ready(false)
+    const { repo } = w
+    const ran = join(w.home.path, 'signature.log')
+    const program = join(w.home.path, 'checks-signatures')
+    writeFileSync(program, `#!/bin/sh\ntouch ${ran}\n`, { mode: 0o755 })
+    repo.git('config', 'log.showSignature', 'true')
+    repo.git('config', 'gpg.program', program)
+    const file = join(w.home.path, 'commit')
+    writeFileSync(
+        file,
+        `${repo.git('cat-file', 'commit', 'HEAD').split('\n\n')[0]}
+gpgsig -----BEGIN PGP SIGNATURE-----
+ 
+ TEST
+ -----END PGP SIGNATURE-----
+
+feat: signed
+`,
+    )
+    const signed = repo.git('hash-object', '-t', 'commit', '-w', file).trim()
+    const read = (ctx: QueryEnv['ctx'], verb: string) =>
+        ctx.exec('git', ['-C', repo.path, verb, '-1', signed])
+    const real = realCtx({ quiet: true })
+    for (const verb of ['log', 'show']) {
+        const { code, stdout } = await read(dryCtx(real), verb)
+        expect([code, stdout.includes('feat: signed')]).toEqual([0, true])
+    }
+    expect(existsSync(ran)).toBe(false)
+    await read(real, 'log')
+    expect(existsSync(ran)).toBe(true)
 })
 
 const COMMANDS: Record<string, (world: Ready) => string[][]> = {

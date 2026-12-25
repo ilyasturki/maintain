@@ -37,7 +37,12 @@ const READS: Record<string, Allowed> = {
         && !args.some((arg) => /^(-d|--delete|-m)$/.test(arg)),
 }
 
-const RUNS_PROGRAMS = new Set(['diff', 'log', 'show'])
+const SIGNED = ['--no-ext-diff', '--no-textconv', '--no-show-signature']
+const RUNS_PROGRAMS: Record<string, string[]> = {
+    diff: ['--no-ext-diff', '--no-textconv'],
+    log: SIGNED,
+    show: SIGNED,
+}
 
 // Without the settings of the owner, nor a sign-in, which another program would have to give.
 const GIT_ENV = {
@@ -53,12 +58,7 @@ function readingGit(args: readonly string[]): string[] | null {
     const [verb = '', ...rest] = args.slice(at)
     if (!Object.hasOwn(READS, verb) || !READS[verb]?.(rest)) return null
     if (rest.some((arg) => arg.startsWith('--outp'))) return null
-    return [
-        ...args.slice(0, at),
-        verb,
-        ...(RUNS_PROGRAMS.has(verb) ? ['--no-ext-diff', '--no-textconv'] : []),
-        ...rest,
-    ]
+    return [...args.slice(0, at), verb, ...(RUNS_PROGRAMS[verb] ?? []), ...rest]
 }
 
 const opensPage: Allowed = ([address = '', ...more]) =>
