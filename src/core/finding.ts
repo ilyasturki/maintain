@@ -422,6 +422,13 @@ export function upsertDetected(
     // A repair that was made does not count as a try against the next one; an undone one stays held.
     const repaired = returns && existing.mergedSha !== null && !existing.hold
     if (repaired) keepRepair(db, id)
+    // The owner reads what was made: it keeps its name until they answer. A bot's pull request is what it says online.
+    if (existing.state === 'proposed' && existing.fix !== 'merge-pr') {
+        db.query(
+            'UPDATE findings SET severity = ?, last_seen = ? WHERE id = ?',
+        ).run(raw.severity, ts, id)
+        return { id, outcome: 'touched' }
+    }
     db.query(
         `UPDATE findings SET severity = $severity, title = $title, detail = $detail,
             evidence = $evidence, fix = $fix, recipe = $recipe, last_seen = $ts WHERE id = $id`,

@@ -203,6 +203,22 @@ test('a version published since the yes is not the one that goes online', async 
     expect(app.online()).toEqual(TWO[1])
 })
 
+test('an update that waits keeps the name of what was made when a newer version is found', async () => {
+    const app = await ready('npm', ...TWO)
+    const beta = app.ids.beta as string
+    const packages = () =>
+        (getFinding(app.w.db, beta)?.evidence as { packages: unknown }).packages
+    const shown = packages()
+    app.registry.latest = { alpha: '1.2.0', beta: '2.7.0' }
+    await app.w.scanAll()
+    expect(packages()).toEqual(shown)
+    press(app.w, beta, 'approve')
+    await pass(app)
+    expect(app.online().beta).toBe('2.0.0')
+    await app.w.scanAll()
+    expect(JSON.stringify(packages())).toContain('2.7.0')
+})
+
 test('what is online in a newer version already stays, and nothing is asked', async () => {
     const app = await ready('npm', ...TWO)
     const beta = app.ids.beta as string
