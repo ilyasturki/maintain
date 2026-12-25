@@ -393,6 +393,16 @@ test('a word nobody expects after start is refused, not ignored', () => {
     })
 })
 
+test('dry-run without its dashes is refused after any command', () => {
+    withHome((home) => {
+        seed(home, { apps: [{ id: 'x' }] })
+        const forgotten = cli(home, ['pause', 'x', 'dry-run'])
+        expect(forgotten.code).toBe(2)
+        expect(forgotten.stderr).toContain('dry-run is written --dry-run')
+        expect(cli(home, ['log', 'x']).stdout).not.toContain('paused')
+    })
+})
+
 test('dismiss --reason is stored and shown, and cleared on reopen', () => {
     withHome((home) => {
         seed(home, { apps: [{ id: 'x' }], findings: [{ app: 'x' }] })

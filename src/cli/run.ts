@@ -514,8 +514,11 @@ export async function runCli(argv: string[], given: CliIo): Promise<number> {
             throw new UsageError(
                 `unknown command "${command}": see \`maintain --help\``,
             )
-        const [stray] = rest
-        if (stray !== undefined && TAKES_NO_WORD.has(command))
+        const stray =
+            TAKES_NO_WORD.has(command) ?
+                rest[0]
+            :   rest.find((word) => word === 'dry-run')
+        if (stray !== undefined)
             throw new UsageError(
                 BOOLEAN_FLAGS.has(stray) || VALUE_FLAGS.has(stray) ?
                     `${stray} is written --${stray}`
