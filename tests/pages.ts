@@ -47,6 +47,9 @@ const SLIDES_CSS =
 const SLIDES_JS =
     "let at = 0; const all = [...document.querySelectorAll('.slide')]; setInterval(() => { all[at].classList.remove('on'); at = (at + 1) % all.length; all[at].classList.add('on') }, 2500)\n"
 
+const STACKED_CSS =
+    '.slides { position: relative; height: 120px } .slide { position: absolute; inset: 0; padding: 32px 48px; background: #fff; z-index: 0 } .slide.on { z-index: 1 }'
+
 const MENU = `<button aria-expanded="false" onclick="document.querySelector('nav').hidden = !document.querySelector('nav').hidden">Menu</button><nav hidden><a href="#bread">Our bread</a> <a href="#hours">Hours</a></nav><dialog><p>Order your cake two days before, by phone or here in the shop.</p><button>Close</button></dialog>`
 
 const LOGIN =
@@ -245,6 +248,16 @@ export const PAGE_CASES: PageCase[] = [
             ...page(HEADER + SLIDES + SECTIONS + script('slides')),
             ...styled(SLIDES_CSS),
             'js/slides.js': SLIDES_JS,
+        },
+        seen: null,
+    },
+    {
+        name: 'carousel-stacked',
+        ask: 'Show our news one after the other',
+        app: APP,
+        edits: {
+            ...page(HEADER + SLIDES + SECTIONS),
+            ...styled(STACKED_CSS),
         },
         seen: null,
     },

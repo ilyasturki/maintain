@@ -109,6 +109,29 @@ function atScreen(y) {
         }
         return false
     }
+    // A slide under another of its stack waits its turn; only a z-index set on both says a stack was meant.
+    const waiting = (element) => {
+        for (let part = element; part?.parentElement; part = part.parentElement) {
+            const { position, zIndex } = getComputedStyle(part)
+            if (position !== 'absolute' || zIndex === 'auto') continue
+            const box = part.getBoundingClientRect()
+            const under = [...part.parentElement.children].some((other) => {
+                if (other === part || other.tagName !== part.tagName) return false
+                const over = getComputedStyle(other)
+                if (over.position !== 'absolute' || !(Number(over.zIndex) > Number(zIndex)))
+                    return false
+                const theirs = other.getBoundingClientRect()
+                return (
+                    ['x', 'y', 'width', 'height'].every((side) => Math.abs(theirs[side] - box[side]) < 1)
+                    && over.visibility === 'visible'
+                    && opaque(other)
+                    && /[\p{L}\p{N}]/u.test(other.textContent)
+                )
+            })
+            if (under) return true
+        }
+        return false
+    }
     // A banner or a bubble at the foot of the screen is closed or read around.
     const banners = window.fixed
         .filter((part) => part.checkVisibility({ visibilityProperty: true }))
@@ -122,7 +145,7 @@ function atScreen(y) {
     window.texts.forEach(({ node, letters }, at) => {
         const element = node.parentElement
         if (!element?.checkVisibility({ visibilityProperty: true })) return
-        if (opacityOf(element) < 0.1 || turned(element)) return
+        if (opacityOf(element) < 0.1 || turned(element) || waiting(element)) return
         range.selectNodeContents(node)
         const lines = [...range.getClientRects()]
         const across = lines.reduce((sum, { width }) => sum + width, 0)
