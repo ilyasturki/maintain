@@ -17,6 +17,7 @@ import { realCtx } from '../src/core/ctx.ts'
 import { getFinding, setIntent } from '../src/core/finding.ts'
 import { setFocus, setFreedom, setRules } from '../src/core/registry.ts'
 import { keepRefusal, refusedBy } from '../src/fix/judge.ts'
+import { lookAtChecks } from '../src/fix/checks.ts'
 import { attemptFix, processIntent, processQueue } from '../src/fix/index.ts'
 import { recoverInterrupted } from '../src/fix/recover.ts'
 import { sandboxAvailable } from '../src/fix/sandbox.ts'
@@ -317,6 +318,26 @@ test('an app whose checks already fail has them repaired before an update', asyn
         'Get its own checks to pass again',
     )
 })
+
+sandboxed(
+    'checks whose program is not here are not called the app’s failure',
+    async () => {
+        const w = (world = await makeWorld({
+            detectors: [],
+            files: { 'test.sh': 'nope-runner test\n' },
+        }))
+        w.env.sandbox = undefined
+        w.env.allowUnsandboxed = undefined
+        await lookAtChecks(w.env)
+        const id = checksId(w.app.id)
+        expect(getFinding(w.db, id)?.state).toBe('needs_you')
+        expect(getChange(w.db, id)).toMatchObject({
+            what: 'Get its own checks to run here',
+            failure: expect.stringContaining('nope-runner'),
+        })
+    },
+    60_000,
+)
 
 const SERVER = `const page = await Bun.file('page.html').text()
 Bun.serve({ port: Number(process.env.PORT ?? 3000), fetch: () => new Response(page, { headers: { 'content-type': 'text/html' } }) })

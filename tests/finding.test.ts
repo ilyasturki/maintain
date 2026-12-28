@@ -38,6 +38,7 @@ const ALLOWED: [FindingState, FindingState][] = [
     ['reverted', 'open'],
     ['dismissed', 'open'],
     ['resolved', 'open'],
+    ['open', 'needs_you'],
     ...(
         [
             'open',

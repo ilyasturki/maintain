@@ -96,7 +96,7 @@ const ANY_BUT_DISMISSED: FindingState[] = [
 const NON_FINAL: FindingState[] = [...ACTIVE_STATES]
 
 const TRANSITIONS: Record<FindingState, Set<FindingState>> = {
-    open: new Set(['queued']),
+    open: new Set(['queued', 'needs_you']),
     queued: new Set(['fixing']),
     fixing: new Set(['proposed', 'merged', 'needs_you', 'gave_up', 'open']),
     proposed: new Set(['merged', 'open', 'needs_you']),

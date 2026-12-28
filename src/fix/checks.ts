@@ -80,10 +80,19 @@ export function checksFail(
         now,
         new Set([id]),
     )
-    patchChange(db, id, {
-        what: 'Get its own checks to pass again',
-        why: "The app's own checks fail as it is now, so no change can be proven until they pass.",
-    })
+    patchChange(
+        db,
+        id,
+        seen.ending ?
+            {
+                what: 'Get its own checks to run here',
+                why: "The app's own checks could not be run here, so no change can be proven until they can.",
+            }
+        :   {
+                what: 'Get its own checks to pass again',
+                why: "The app's own checks fail as it is now, so no change can be proven until they pass.",
+            },
+    )
     if (known?.state === 'resolved') {
         db.query('UPDATE findings SET attempts = 0 WHERE id = ?').run(id)
         patchChange(db, id, { failure: null, failureNext: null })
@@ -130,6 +139,9 @@ async function look(env: FixEnv, app: App): Promise<void> {
     const { baseRef } = await syncClone(env, app, dir, { look: true })
     const sha = await commitOf(env, dir, baseRef)
     if (!sha || isKnown(env, app.id, sha)) return
+    const last = JSON.parse(
+        getMeta(db, stateKey(app.id)) ?? 'null',
+    ) as Looked | null
     const done = (missing = false): void =>
         setMeta(
             db,
@@ -172,6 +184,12 @@ async function look(env: FixEnv, app: App): Promise<void> {
     if (strong && run.ok) noteOwnChecks(db, app.id, run.passed !== 0)
     if (strong && !missing && !(run.ok && run.passed === 0))
         noteTried(db, app.id, 'checks', run.ok, ctx.now())
+    // The program is here now: what still fails is the app's to repair.
+    const found = getFinding(db, checksId(app.id))
+    if (last?.missing && !missing && !run.ok && found?.state === 'needs_you') {
+        transition(db, found.id, 'open', { actor: 'runner', now: ctx.now() })
+        patchChange(db, found.id, { failure: null, failureNext: null })
+    }
     if (run.ok) checksPass(db, app.id, ctx.now())
     else if (!checksRepair(db, app.id))
         checksFail(db, app.id, ctx.now(), {
