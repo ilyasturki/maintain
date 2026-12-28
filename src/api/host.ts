@@ -3,12 +3,21 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mkdirSync, mkdtempSync, cp, rm } from '../core/disk.ts'
 import { openDatabase } from '../core/sqlite.ts'
+import { loadGlobalSettings } from '../daemon/global.ts'
+import { summaryAt } from '../notify/phase.ts'
 import { workAhead } from './home.ts'
 import type { Idle } from './product.ts'
 import type { QueryEnv } from './queries.ts'
 
 export async function idleOf(env: QueryEnv): Promise<Idle> {
-    const { busy, nextAt } = await workAhead(env)
+    const ahead = await workAhead(env)
+    const settings = await loadGlobalSettings(env.ctx, env.configDir)
+    const summary = summaryAt(env.db, settings, env.ctx.now())
+    const { busy } = ahead
+    const nextAt =
+        [ahead.nextAt, summary]
+            .filter((at): at is string => at !== null)
+            .toSorted()[0] ?? null
     return {
         idle:
             !busy && (!nextAt || Date.parse(nextAt) > env.ctx.now().getTime()),

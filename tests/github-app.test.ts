@@ -18,6 +18,8 @@ import { dueRows } from '../src/daemon/scan-phase.ts'
 import { DETECTORS } from '../src/detectors/index.ts'
 import { dryCtx } from '../src/core/dry.ts'
 import { listApps } from '../src/core/registry.ts'
+import { setMeta } from '../src/core/meta.ts'
+import { startState } from '../src/fix/starts.ts'
 import { DEFAULT_INTERVAL_MS, MINUTE_MS } from '../src/core/settings.ts'
 import { WATCHERS } from '../src/core/types.ts'
 import {
@@ -651,6 +653,29 @@ test('a look GitHub asked for is work due, even while the AI waits for its next 
     })
     expect(await it.idle()).toEqual({ idle: true, nextWorkAt: resetsAt })
     it.advance(1000)
+    const checked = { at: new Date(NOW).toISOString(), key: '', trouble: null }
+    setMeta(it.db, 'start:shop', JSON.stringify(checked))
     await it.deliver('push', push())
     expect((await it.idle()).idle).toBe(false)
+    // Whether it still starts is seen again now, not within the hour.
+    expect(startState(it.db, 'shop')?.at).toBe(new Date(0).toISOString())
+})
+
+test('the morning summary is work due, so a machine asleep wakes to send it', async () => {
+    const it = open({
+        config: '[notify]\nheartbeat = true\n[notify.webhook]\nurl = "http://127.0.0.1:9/"\n',
+    })
+    await it.connect(SHOP)
+    const resetsAt = new Date(NOW + 48 * 60 * MINUTE_MS).toISOString()
+    seedDb(it.db, {
+        allowance: [
+            { span: 'week', usedPercent: 99, spentUsd: null, resetsAt },
+        ],
+    })
+    expect((await it.idle()).idle).toBe(false)
+    setMeta(it.db, 'digest_day', '2026-03-10')
+    expect(await it.idle()).toEqual({
+        idle: true,
+        nextWorkAt: '2026-03-11T09:00:00.000Z',
+    })
 })

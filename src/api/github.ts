@@ -20,6 +20,7 @@ import { listApps } from '../core/registry.ts'
 import { loadGlobalSettings } from '../daemon/global.ts'
 import { askLooks, setToldOf } from '../daemon/woken.ts'
 import { githubRepo } from '../detectors/ci/gh.ts'
+import { checkAgain } from '../fix/starts.ts'
 import { escaped, html } from './plain-page.ts'
 import type { GitHub } from './product.ts'
 import type { QueryEnv } from './queries.ts'
@@ -105,8 +106,11 @@ function settle(env: QueryEnv, app: GithubApp, found: Installation): void {
 }
 
 function lookAt(env: QueryEnv, repositories: string[]): void {
-    for (const id of askLooks(env.db, repositories, env.ctx.now()))
+    for (const id of askLooks(env.db, repositories, env.ctx.now())) {
+        // What moved may no longer start: seen now, not at the next hourly check.
+        checkAgain(env.db, id)
         env.runner?.nudge(id)
+    }
 }
 
 async function isCovered(

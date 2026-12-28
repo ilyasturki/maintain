@@ -101,6 +101,25 @@ export function queueDigest(
     return 'nothing'
 }
 
+// When the next summary leaves, or null when there is nothing to tell.
+export function summaryAt(
+    db: Db,
+    settings: GlobalSettings,
+    now: Date,
+): string | null {
+    if (channelNames(settings.notify).length === 0) return null
+    const at = new Date(now)
+    if (getMeta(db, 'digest_day') === localDay(now))
+        at.setDate(at.getDate() + 1)
+    at.setHours(settings.notify.digestHour, 0, 0, 0)
+    const lastPush = getMeta(db, 'last_push_at')
+    const beats =
+        settings.notify.heartbeat
+        && (!lastPush
+            || at.getTime() - Date.parse(lastPush) >= HEARTBEAT_EVERY_MS)
+    return beats || digestFromState(db, settings) ? at.toISOString() : null
+}
+
 async function tiers(
     db: Db,
     ctx: Ctx,

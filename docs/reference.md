@@ -244,7 +244,7 @@ On a plan, no new work starts on any app once 60 % of its week is used, your own
 
 A missed slot (machine off) runs once on return. A failed run backs off: the interval doubles per consecutive failure, capped at one day. Archived apps run only security. `maintain due` shows the schedule and the reason for each row.
 
-Once a [GitHub App](#a-github-app) has told of a change, `ci` runs once a day for the apps of the account it is installed on, and each time GitHub tells of another in one of them; `ci` under `[schedule]` in `config.toml` keeps its own pace. `GET /api/idle` counts a look that GitHub asked for as work due now, and otherwise gives the time of the next look of any kind. On a machine that sleeps until then, what looks most often decides how long: once `ci` is slowed, that is `prod` for an app that is online, then `security`. To sleep most of the day:
+Once a [GitHub App](#a-github-app) has told of a change, `ci` runs once a day for the apps of the account it is installed on, and each time GitHub tells of another in one of them; `ci` under `[schedule]` in `config.toml` keeps its own pace. `GET /api/idle` counts a look that GitHub asked for as work due now, and otherwise gives the time of the next look of any kind, or of the morning summary when there is one to send. On a machine that sleeps until then, what looks most often decides how long: once `ci` is slowed, that is `prod` for an app that is online, then `security`. To sleep most of the day:
 
 ```toml
 # config.toml
