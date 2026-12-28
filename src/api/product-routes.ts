@@ -24,6 +24,7 @@ import { liveResponse } from './live.ts'
 import type { QueryEnv } from './queries.ts'
 import { isPlain } from './sentences.ts'
 import { repositoriesOf } from './repositories.ts'
+import { say, startSaid } from './say.ts'
 import { addProject, chooseApp, setupOf, startSetup } from './setup.ts'
 import { CLOCK_HEADER, readClock } from './when.ts'
 
@@ -144,6 +145,10 @@ export const ROUTES: readonly Route[] = [
     changes('ai/daily', ({ env, body }) => setDaily(env, body)),
     changes('ai/engine', ({ env, body }) => pickEngine(env, body)),
     changes('projects/:id/remove', ({ env, id }) => removeProject(env, id)),
+    changes('projects/:id/say', ({ env, id, body }) => say(env, id, body)),
+    changes('projects/:id/say/start', ({ env, id, body }) =>
+        startSaid(env, id, body),
+    ),
     ...PROJECT_ACTIONS.map((action) =>
         changes(`projects/:id/${action}`, ({ env, id, body }) =>
             actOnProject(env, id, action, body),

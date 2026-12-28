@@ -411,6 +411,7 @@ const PURPOSE: Record<string, string> = {
     fix: 'Repairing',
     build: 'Making it',
     rules: 'Reading your rules',
+    say: 'Answering you',
     'review:security': 'Looking for security problems',
     'review:ideas': 'Looking for ideas',
     'review:health': 'Looking for what could break',

@@ -232,6 +232,24 @@ export type Technical = {
     runs: AgentRun[]
 }
 
+// What a change means for the person, in one or two short sentences a field.
+export type Says = {
+    // What it means for the people who use the app.
+    title: string
+    body: string
+    // Set only while it waits for a yes.
+    advice: 'yes' | 'no' | null
+    // Answers « What is this? ».
+    what: string
+    // Empty once there is nothing left to say yes or no to.
+    ifNo: string
+}
+
+// The reply to what the person wrote. Only `repeat` can lead to work, through `say/start`.
+export type Said =
+    | { kind: 'answer' | 'refused'; text: string }
+    | { kind: 'repeat'; text: string; token: string }
+
 export type Change = ChangeSummary & {
     // Names what is shown, for a yes to cover that and nothing made since; null when nothing is made.
     made: string | null
@@ -418,6 +436,12 @@ export type PostRoutes = {
     '/api/projects/:id/pause': { body: null; answer: Project }
     '/api/projects/:id/resume': { body: null; answer: Project }
     '/api/projects/:id/ask': { body: { text: string }; answer: Change }
+    // Refused with a plain sentence while the AI cannot be asked: the person keeps their text.
+    '/api/projects/:id/say': {
+        body: { text: string; about?: string }
+        answer: Said
+    }
+    '/api/projects/:id/say/start': { body: { token: string }; answer: Change }
     // One yes for the same change on several apps.
     // `made` holds, by change, what the page showed of it.
     '/api/together': {

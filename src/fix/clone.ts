@@ -189,6 +189,25 @@ async function lookOnline(
     app.path = now.path
 }
 
+// The app as this computer holds it, without looking online: returns its head.
+export async function copyHeld(
+    env: FixEnv,
+    app: App,
+    dir: string,
+): Promise<string> {
+    await openVault(env, app, dir)
+    await gitOut(env, dir, [
+        ...FETCH,
+        app.path,
+        '+refs/heads/*:refs/remotes/origin/*',
+    ])
+    return gitOut(env, dir, [
+        'rev-parse',
+        '--verify',
+        `refs/remotes/origin/${app.defaultBranch}^{commit}`,
+    ])
+}
+
 export async function syncClone(
     env: FixEnv,
     app: App,
