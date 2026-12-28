@@ -16,7 +16,7 @@ bun install && bun run build && ./dist/maintain start
 
 ```sh
 docker build -f Containerfile -t maintain .
-docker run -d --name maintain --restart unless-stopped -p 127.0.0.1:4680:4680 -v maintain-data:/data --security-opt seccomp=seccomp.json --security-opt systempaths=unconfined --security-opt no-new-privileges --cap-drop ALL maintain
+docker run -d --init --name maintain --restart unless-stopped -p 127.0.0.1:4680:4680 -v maintain-data:/data --security-opt seccomp=seccomp.json --security-opt systempaths=unconfined --security-opt no-new-privileges --cap-drop ALL maintain
 docker logs maintain    # the link is in there
 ```
 
@@ -88,6 +88,8 @@ The sandbox of the apps is made inside the container, and Docker refuses that by
 
 - `seccomp=seccomp.json` is Docker's own list of allowed system calls plus the six the sandbox starts with (`clone`, `mount`, `pivot_root`, `sethostname`, `umount2`, `unshare`). The file is in this repository, and the path is the one on the computer where you type the command.
 - `systempaths=unconfined` shows the container the parts of `/proc` and `/sys` that Docker hides. The tool runs there as an ordinary user, who cannot change them.
+
+`--init` is needed: without it, a program that outlives the one that started it is never cleared away, and they pile up in the container.
 
 `no-new-privileges` and `--cap-drop ALL` are not needed: they take away rights the tool never uses.
 

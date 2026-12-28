@@ -48,3 +48,20 @@ test('the tick is described with every phase it runs', () => {
         for (const word of ['scan', 'production', 'fix', 'review', 'notify'])
             expect(text.toLowerCase()).toContain(word)
 })
+
+// Docker itself is not in the suite: each option here was seen to be needed in a real container.
+test('the README starts the container with every option it needs', () => {
+    const readme = readFileSync(
+        join(import.meta.dirname, '../README.md'),
+        'utf8',
+    )
+    const run = readme.split('\n').find((line) => line.startsWith('docker run'))
+    for (const option of [
+        '--init',
+        '--security-opt seccomp=seccomp.json',
+        '--security-opt systempaths=unconfined',
+        '-v maintain-data:/data',
+        '--restart unless-stopped',
+    ])
+        expect(run).toContain(option)
+})
