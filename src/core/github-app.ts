@@ -10,6 +10,9 @@ export type GithubApp = {
     slug: string
     pem: string
     webhookSecret: string | null
+    // Kept for a public App only, to sign people in.
+    clientId?: string
+    clientSecret?: string
     // Anyone on GitHub may install it, not only the account that made it.
     public: boolean
     installationId: number | null
@@ -18,8 +21,9 @@ export type GithubApp = {
 
 const fileOf = (home: string): string => join(home, 'github-app.json')
 
-function remember({ pem, webhookSecret }: GithubApp): void {
+function remember({ pem, webhookSecret, clientSecret }: GithubApp): void {
     rememberSecret(webhookSecret)
+    rememberSecret(clientSecret)
     // By line, so it is known whichever way its line ends are written.
     for (const line of pem.split('\n'))
         if (!line.startsWith('-----')) rememberSecret(line.trim())
@@ -69,10 +73,46 @@ export function appJwt(app: GithubApp, now: Date): string {
 
 export type Answer = { status: number; body: unknown }
 
+// '' when GitHub refuses the code, null when it does not answer.
+export async function userToken(
+    ctx: Ctx,
+    { clientId, clientSecret }: GithubApp,
+    code: string,
+): Promise<string | null> {
+    try {
+        const response = await ctx.fetch(
+            'https://github.com/login/oauth/access_token',
+            {
+                method: 'POST',
+                headers: {
+                    accept: 'application/json',
+                    'content-type': 'application/json',
+                    'user-agent': 'maintain',
+                },
+                body: JSON.stringify({
+                    client_id: clientId,
+                    client_secret: clientSecret,
+                    code,
+                }),
+                signal: AbortSignal.timeout(20_000),
+            },
+        )
+        if (!response.ok) return null
+        const { access_token: token = '' } = (await response.json()) as {
+            access_token?: string
+        }
+        rememberSecret(token)
+        return token
+    } catch {
+        return null
+    }
+}
+
 // Resolves to null when GitHub gives no answer that can be relied on.
 export async function askGithub(
     ctx: Ctx,
-    app: GithubApp | null,
+    // The App itself, or the token of a person signed in to it.
+    by: GithubApp | string | null,
     path: string,
     method: 'GET' | 'POST' = 'GET',
 ): Promise<Answer | null> {
@@ -84,8 +124,8 @@ export async function askGithub(
                 headers: {
                     accept: 'application/vnd.github+json',
                     'user-agent': 'maintain',
-                    ...(app && {
-                        authorization: `Bearer ${appJwt(app, ctx.now())}`,
+                    ...(by && {
+                        authorization: `Bearer ${typeof by === 'string' ? by : appJwt(by, ctx.now())}`,
                     }),
                 },
                 signal: AbortSignal.timeout(20_000),

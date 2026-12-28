@@ -12,6 +12,7 @@ import {
     type GithubApp,
     askGithub,
     readGithubApp,
+    userToken,
     writeGithubApp,
 } from '../core/github-app.ts'
 import { getMeta, setMeta } from '../core/meta.ts'
@@ -31,12 +32,13 @@ const MOST_STATES = 20
 const OUTCOME = 'github_outcome'
 const MOST_BYTES = 5 * 1024 * 1024
 
-type Purpose = 'create' | 'install'
+type Purpose = 'create' | 'install' | 'prove'
 type State = {
     hash: string
     purpose: Purpose
     until: number
     public?: boolean
+    installation?: number
 }
 
 const hashOf = (text: string): string =>
@@ -48,12 +50,16 @@ function statesOf(env: QueryEnv): State[] {
     return kept.filter(({ until }) => until > now)
 }
 
-function newState(env: QueryEnv, purpose: Purpose, isPublic = false): string {
+function newState(
+    env: QueryEnv,
+    purpose: Purpose,
+    kept: Pick<State, 'public' | 'installation'> = {},
+): string {
     const state = randomBytes(24).toString('hex')
     const until = env.ctx.now().getTime() + STATE_MS
     const states = [
         ...statesOf(env),
-        { hash: hashOf(state), purpose, until, public: isPublic },
+        { hash: hashOf(state), purpose, until, ...kept },
     ].slice(-MOST_STATES)
     setMeta(env.db, STATES, JSON.stringify(states))
     return state
@@ -261,6 +267,52 @@ const goOn = (title: string): Response =>
         '<meta http-equiv="refresh" content="1;url=/">',
     )
 
+const noAnswer = (): Response =>
+    html(
+        `<h1>GitHub did not answer.</h1><p>Connect it again in a moment.</p>${HOME}`,
+        502,
+    )
+
+function notTaken(env: QueryEnv): Response {
+    setMeta(env.db, OUTCOME, 'refused')
+    return goOn('GitHub was not connected.')
+}
+
+// Anyone may install a public App, so the person signs in to show which are theirs.
+function prove(env: QueryEnv, app: GithubApp, installation: number): Response {
+    const query = new URLSearchParams({
+        client_id: app.clientId ?? '',
+        state: newState(env, 'prove', { installation }),
+    })
+    return new Response(null, {
+        status: 303,
+        headers: {
+            location: `https://github.com/login/oauth/authorize?${query}`,
+        },
+    })
+}
+
+export async function authorized(env: QueryEnv, url: URL): Promise<Response> {
+    const app = await readGithubApp(env.ctx, env.home)
+    const state = app && useState(env, url, 'prove')
+    if (!app || !state) return notAsked()
+    const code = url.searchParams.get('code') ?? ''
+    const token = await userToken(env.ctx, app, code)
+    const theirs =
+        token
+        && (await askGithub(env.ctx, token, 'user/installations?per_page=100'))
+    if (token === null || theirs === null) return noAnswer()
+    const found =
+        theirs && theirs.status === 200 ?
+            (
+                theirs.body as { installations: Installation[] }
+            ).installations.find(({ id }) => id === state.installation)
+        :   undefined
+    if (!found) return notTaken(env)
+    settle(env, app, found)
+    return goOn('GitHub is connected.')
+}
+
 export async function connected(env: QueryEnv, url: URL): Promise<Response> {
     const app = await readGithubApp(env.ctx, env.home)
     if (!app || !useState(env, url, 'install')) return notAsked()
@@ -274,17 +326,11 @@ export async function connected(env: QueryEnv, url: URL): Promise<Response> {
         /^\d+$/.test(id) ?
             await askGithub(env.ctx, app, `app/installations/${id}`)
         :   { status: 404, body: null }
-    if (!found)
-        return html(
-            `<h1>GitHub did not answer.</h1><p>Connect it again in a moment.</p>${HOME}`,
-            502,
-        )
-    if (found.status === 200) {
-        settle(env, app, found.body as Installation)
-        return goOn('GitHub is connected.')
-    }
-    setMeta(env.db, OUTCOME, 'refused')
-    return goOn('GitHub was not connected.')
+    if (!found) return noAnswer()
+    if (found.status !== 200) return notTaken(env)
+    if (app.public) return prove(env, app, Number(id))
+    settle(env, app, found.body as Installation)
+    return goOn('GitHub is connected.')
 }
 
 const PERMISSIONS = {
@@ -320,6 +366,7 @@ export async function setupPage(
         setup_url: `${base}/github/connected`,
         setup_on_update: true,
         public: isPublic,
+        ...(isPublic && { callback_urls: [`${base}/github/authorized`] }),
         default_permissions: PERMISSIONS,
         // GitHub only delivers to an address it can reach.
         ...(baseUrl?.startsWith('https:') && {
@@ -327,7 +374,7 @@ export async function setupPage(
             default_events: EVENTS,
         }),
     }
-    const to = `https://github.com/${organization ? `organizations/${organization}/` : ''}settings/apps/new?state=${newState(env, 'create', isPublic)}`
+    const to = `https://github.com/${organization ? `organizations/${organization}/` : ''}settings/apps/new?state=${newState(env, 'create', { public: isPublic })}`
     const already = await readGithubApp(env.ctx, env.home)
     const response = html(
         `<h1>Set GitHub up.</h1><p>GitHub asks you to confirm a new App named ${manifest.name}, then brings you back here.${already ? ` It takes the place of ${escaped(already.slug)}.` : ''}${manifest.hook_attributes ? '' : ' It will not tell when something changes: that takes an https address, given as baseUrl under [web] in config.toml.'}</p><form method="post" action="${to}"><input type="hidden" name="manifest" value="${escaped(JSON.stringify(manifest))}"><button class="btn main" type="submit">Go to GitHub</button></form>`,
@@ -359,6 +406,8 @@ export async function created(env: QueryEnv, url: URL): Promise<Response> {
         slug: string
         pem: string
         webhook_secret: string | null
+        client_id: string
+        client_secret: string
     } | null
     if (!given?.id || !given.slug || !given.pem)
         return html(
@@ -370,6 +419,10 @@ export async function created(env: QueryEnv, url: URL): Promise<Response> {
         slug: given.slug,
         pem: given.pem,
         webhookSecret: given.webhook_secret,
+        ...(state.public && {
+            clientId: given.client_id,
+            clientSecret: given.client_secret,
+        }),
         public: state.public ?? false,
         installationId: null,
         account: null,

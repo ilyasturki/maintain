@@ -6,7 +6,13 @@ import { UsageError, UserError } from '../core/errors.ts'
 import type { Db } from '../core/db.ts'
 import { TransitionError } from '../core/finding.ts'
 import { getMeta, setMeta } from '../core/meta.ts'
-import { connected, created, delivered, setupPage } from './github.ts'
+import {
+    authorized,
+    connected,
+    created,
+    delivered,
+    setupPage,
+} from './github.ts'
 import { escaped, html } from './plain-page.ts'
 import { productApi } from './product-routes.ts'
 import type { QueryEnv } from './queries.ts'
@@ -339,6 +345,8 @@ export function startServer(options: ServerOptions): Bun.Server<undefined> {
                     return await created(options.env, url)
                 if (url.pathname === '/github/connected')
                     return await connected(options.env, url)
+                if (url.pathname === '/github/authorized')
+                    return await authorized(options.env, url)
             }
             if (gate && url.pathname === '/login')
                 return await gate.login(request, url)

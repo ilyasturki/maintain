@@ -283,11 +283,11 @@ The host makes the App once, signed in to the web app: open `/github/setup`, pre
 
 - With `[web] baseUrl` set to an `https` address, GitHub also tells that address about pushes, pull requests and finished checks. Without it, the App works and GitHub is asked on the usual schedule.
 - `/github/setup?organization=<name>` makes it under an organization.
-- `/github/setup?public` lets an account other than the one that made it install it.
+- `/github/setup?public` lets an account other than the one that made it install it. On the way back the person then signs in to GitHub once more, and only an installation they can reach there is taken.
 
 After that, `GET /api/github` says how GitHub is connected (`connected`, `refused`, `waiting` for someone else's yes, `removed`, `none`), with a sentence to show and the apps it may not see, and `POST /api/github/connect` gives the address to send the person to, or `null` when that was enough.
 
-The key and the secret of the App are in `$MAINTAIN_HOME/github-app.json` (mode 600), which is left out of the export and which the sandbox cannot see. To stop using the App, delete that file, restart, then delete the App on GitHub. Two addresses answer without a session: the way back from GitHub, which opens once, within the hour, with what it was given on leaving; and `/github/webhook`, which takes only what the secret has signed.
+The key and the secret of the App are in `$MAINTAIN_HOME/github-app.json` (mode 600), which is left out of the export and which the sandbox cannot see. To stop using the App, delete that file, restart, then delete the App on GitHub. Two kinds of address answer without a session: the ways back from GitHub, which each open once, within the hour, with what they were given on leaving; and `/github/webhook`, which takes only what the secret has signed.
 
 ## Production
 

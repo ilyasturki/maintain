@@ -408,6 +408,50 @@ test('an App anyone may install never takes an installation the person did not c
     expect((await it.github()).state).toBe('none')
 })
 
+test('on an App anyone may install, a number typed by hand connects nobody else', async () => {
+    const it = open()
+    await it.setUp('?public')
+    it.hub.installations = [
+        SHOP,
+        { id: 13, repositories: ['eve/x'], account: 'eve' },
+    ]
+    it.hub.theirs = [42]
+    const comeBack = async (installation: number, code: string) => {
+        const { said } = await it.post('/api/github/connect')
+        const back = await fetch(
+            it.at(
+                `/github/connected?installation_id=${installation}&state=${stateIn(said.url)}`,
+            ),
+            { redirect: 'manual' },
+        )
+        expect(back.status).toBe(303)
+        const signIn = new URL(back.headers.get('location') ?? '')
+        expect(signIn.origin + signIn.pathname).toBe(
+            'https://github.com/login/oauth/authorize',
+        )
+        expect(signIn.searchParams.get('client_id')).toBe('TEST-client')
+        expect((await it.github()).state).not.toBe('connected')
+        return it.visit(
+            `/github/authorized?code=${code}&state=${signIn.searchParams.get('state')}`,
+        )
+    }
+    expect((await comeBack(13, 'TEST-user-code')).text).toContain(
+        'GitHub was not connected',
+    )
+    expect((await comeBack(42, 'guessed')).text).toContain(
+        'GitHub was not connected',
+    )
+    expect((await it.github()).state).toBe('refused')
+    expect(
+        (await it.visit('/github/authorized?code=TEST-user-code&state=guessed'))
+            .status,
+    ).toBe(403)
+    expect((await comeBack(42, 'TEST-user-code')).text).toContain(
+        'GitHub is connected',
+    )
+    expect((await it.github()).state).toBe('connected')
+})
+
 test('a project GitHub does not show is named, and cannot be added', async () => {
     const it = open({ remotes: ['sam/shop', 'sam/blog'] })
     await it.connect(SHOP)

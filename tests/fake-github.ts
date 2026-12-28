@@ -33,12 +33,14 @@ export function claimsOf(jwt: string): Record<string, unknown> {
 export function fakeGithub() {
     const hub = {
         installations: [] as Installed[],
+        // Those the person who signs in can reach.
+        theirs: [] as number[],
         appGone: false,
         down: null as null | (() => Response),
         code: 'TEST-code',
         secret: SECRET as string | null,
         asked: [] as string[],
-        answer(request: Request): Response {
+        answer(request: Request): Response | Promise<Response> {
             const path = new URL(request.url).pathname.slice(1)
             hub.asked.push(`${request.method} ${path}`)
             if (hub.down) return hub.down()
@@ -61,7 +63,32 @@ export function fakeGithub() {
                     201,
                 )
             }
+            if (path === 'login/oauth/access_token')
+                return request.json().then((body) => {
+                    const given = body as Record<string, string>
+                    return say(
+                        (
+                            given.client_secret === 'TEST-client-secret'
+                                && given.code === 'TEST-user-code'
+                        ) ?
+                            { access_token: 'TEST-user-token' }
+                        :   { error: 'bad_verification_code' },
+                    )
+                })
             const jwt = request.headers.get('authorization')?.slice(7) ?? ''
+            if (path === 'user/installations')
+                return jwt === 'TEST-user-token' ?
+                        say({
+                            installations: hub.installations
+                                .filter(({ id }) => hub.theirs.includes(id))
+                                .map(({ id, account }) => ({
+                                    id,
+                                    account: { login: account ?? 'sam' },
+                                    html_url: `https://github.com/settings/installations/${id}`,
+                                    suspended_at: null,
+                                })),
+                        })
+                    :   say({ message: 'Bad credentials' }, 401)
             if (hub.appGone || claimsOf(jwt).iss !== '7')
                 return say({ message: 'Integration not found' }, 401)
             const shown = (found: Installed) =>
