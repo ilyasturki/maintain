@@ -151,6 +151,12 @@ test('what does not hold is replaced by sentences of the program, all of them', 
         { body: 'Confirm at 203.0.113.5/pay.' },
         { body: 'Confirm at пример.рф today.' },
         { body: 'We will update three packages.' },
+        { body: 'Payment works again.' },
+        { body: 'La recherche est en ligne.' },
+        { title: 'Le bouton est réparé.' },
+        {
+            body: 'Vos clients reçoivent de nouveau, le menu fonctionne à nouveau.',
+        },
     ]
     for (const bad of refused) {
         const says = said({ written: { ...GOOD, ...bad } })

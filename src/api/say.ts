@@ -28,7 +28,7 @@ import { fixEnv } from './now.ts'
 import { type Outlook, loadOutlook, whenIn } from './outlook.ts'
 import type { Change, Said } from './product.ts'
 import type { QueryEnv } from './queries.ts'
-import { SAYS_DONE } from './says.ts'
+import { saysDone } from './says.ts'
 import { isPlain, linksIn } from './sentences.ts'
 
 const MOST_WRITTEN = 4000
@@ -302,7 +302,7 @@ export async function say(
     return {
         kind: 'repeat',
         text:
-            back && !SAYS_DONE.test(back) ?
+            back && !saysDone(back) ?
                 back
             :   `You want this done: “${text.slice(0, MOST_BACK)}”`,
         token: hold(env, app.id, {

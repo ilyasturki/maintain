@@ -31,10 +31,17 @@ const UNLIKE = 'Something on your page looks different.'
 const TRADE =
     /\b(api|endpoint|database|server|back-?end|front-?end|dependenc\w+|packages?|deploy\w*|refactor\w*|schema|config\w*|cache|library|framework|middleware|json|sql|html|css|https?|url|bug)\b|@/i
 
-export const SAYS_DONE =
+const SAYS_DONE =
     /\b(can now|now (can|has|have|works?|shows?)|(is|are) (now )?(online|live|fixed|repaired|added|published)|(has|have|was|were) (been )?(fixed|added|repaired|published|changed)|already|i(’|')ve|(i|we)((’|')ve| have)?( now| also| just)* (added|fixed|repaired|changed|made|built|updated|removed|moved|published)|(i|we)((’|')ve| have)( now| also| just)* put)\b/i
 
+const SAYS_DONE_TOO =
+    /\bworks? again\b|\b(est|sont) (maintenant |désormais |de nouveau )?(en ligne|réparée?s?|corrigée?s?|ajoutée?s?|publiée?s?)(?!\p{L})|\b(fonctionne|marche)(nt)? (à|de) nouveau\b/iu
+
 const SAYS_TO_COME = /\b(will|would|once|not yet|waits?|if you)\b|(’|')ll\b/i
+
+export const saysDone = (text: string): boolean =>
+    SAYS_DONE.test(text)
+    || (SAYS_DONE_TOO.test(text) && !SAYS_TO_COME.test(text))
 
 const sentences = (text: string): number => text.split(/(?<=[.!?])\s+/).length
 
@@ -52,7 +59,9 @@ function checked(
                 && !TRADE.test(text)
                 && linksIn(text).length === 0
                 && redact(text) === text
-                && !(state === 'online' ? SAYS_TO_COME : SAYS_DONE).test(text)
+                && !(state === 'online' ?
+                    SAYS_TO_COME.test(text)
+                :   saysDone(text))
         ) ?
             ended(text)
         :   null
