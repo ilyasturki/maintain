@@ -6,6 +6,7 @@ import { isRemade } from '../core/events.ts'
 import type { Finding } from '../core/finding.ts'
 import { type Lane, laneOf } from '../core/focus.ts'
 import type { ChangeState, Outcome } from '../core/types.ts'
+import type { Shown } from '../core/yes.ts'
 import { doubtIn } from '../fix/sight.ts'
 import { REDO } from '../fix/stuck.ts'
 import {
@@ -101,6 +102,80 @@ function redone(cause: string, state: ChangeState, made: boolean): string {
         : state === 'failed' || state === 'tried' ? 'it was tried again'
         : 'it is being done again'
     return `${cause}, so ${again}.`
+}
+
+type Moved = {
+    name: string
+    from: string | null
+    to: string | null
+    where: string
+}
+
+const folderOf = (path = ''): string => path.split('/').slice(0, -1).join('/')
+
+function movedIn(finding: Finding, shown: Shown | null): Moved[] {
+    const evidence = (finding.evidence ?? {}) as {
+        lockfile?: string
+        input?: string
+        lastModified?: string
+        updates?: { name: string; from: string | null; to: string | null }[]
+        packages?: {
+            name: string
+            manifest?: string
+            current?: string
+            target?: string
+            coveredBy?: string | null
+            installed?: string
+            fixedIn?: string | null
+        }[]
+    }
+    if (finding.kind === 'flake-input-stale')
+        return [
+            {
+                name: evidence.input ?? '',
+                from: evidence.lastModified?.slice(0, 10) ?? null,
+                to: 'the newest',
+                where: folderOf(evidence.lockfile),
+            },
+        ]
+    const meant: Moved[] =
+        evidence.updates?.map((each) => ({ ...each, where: '' }))
+        ?? (evidence.packages ?? [])
+            .filter((each) => !each.coveredBy)
+            .map((each) => ({
+                name: each.name,
+                from: each.current ?? each.installed ?? null,
+                to: each.target ?? each.fixedIn ?? null,
+                where: folderOf(each.manifest ?? evidence.lockfile),
+            }))
+    if (!shown) return meant
+    // What was made may have moved less than was meant, or to another version.
+    const made = meant.flatMap((each) => {
+        const found = shown.moved.find(({ name }) => name === each.name)
+        return found ? [{ ...each, from: found.from, to: found.to }] : []
+    })
+    return made.length > 0 ?
+            made
+        :   shown.moved.map((each) => ({ ...each, where: folderOf(each.path) }))
+}
+
+const MOST_NAMED = 3
+
+// What tells one update from another of the same name; null for a change that is none.
+export function versionsOf(
+    finding: Finding,
+    shown: Shown | null,
+): string | null {
+    const moved = movedIn(finding, shown).filter(({ to }) => to)
+    if (moved.length === 0) return null
+    const named = moved
+        .slice(0, MOST_NAMED)
+        .map(({ name, from, to, where }) => {
+            const versions = from ? `from ${from} to ${to}` : `to ${to}`
+            return `${name} ${versions}${where ? ` in ${where}` : ''}`
+        })
+    const more = moved.length - named.length
+    return `${named.join(', ')}${more > 0 ? ` and ${more} more` : ''}`
 }
 
 export function whyOf(

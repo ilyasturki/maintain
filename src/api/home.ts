@@ -53,7 +53,7 @@ import type {
 import { type QueryEnv, startWith } from './queries.ts'
 import { pictureUrl } from './pictures.ts'
 import { hasOwnChecks } from '../core/checks.ts'
-import { HAS_YES } from '../core/yes.ts'
+import { HAS_YES, shownOf } from '../core/yes.ts'
 import {
     ASK_CHECKS,
     isMadeAnew,
@@ -63,6 +63,7 @@ import {
     noSecretScanner,
     purposeWords,
     whatOf,
+    versionsOf,
 } from './sentences.ts'
 import { HINDERED, type Lagging, laggingOf, wordsFor } from '../fix/bring.ts'
 import { settingsOf } from '../fix/settings.ts'
@@ -200,6 +201,7 @@ function askedOf(env: QueryEnv, outlook: Outlook): Asked[] {
                     why: summary.why,
                     madeAnew,
                     made: madeOf(env.db, finding.id),
+                    versions: versionsOf(finding, shownOf(env.db, finding.id)),
                     since: question?.askedAt ?? summary.at,
                     question: type === 'question' ? toQuestion(question) : null,
                     failure,
@@ -233,10 +235,11 @@ const needOf = (
         :   []
     return {
         ...need,
-        same: others.map(({ projectId, changeId, made }) => ({
+        same: others.map(({ projectId, changeId, made, versions }) => ({
             projectId,
             changeId,
             made,
+            versions,
         })),
     }
 }

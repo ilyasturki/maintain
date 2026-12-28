@@ -103,6 +103,8 @@ export type NeedsYou = {
     madeAnew: boolean
     // As in `Change`.
     made: string | null
+    // What is updated and between which versions, to tell alike changes apart; null for no update.
+    versions: string | null
     since: Iso
     question: Question | null
     failure: Failure | null
@@ -110,7 +112,12 @@ export type NeedsYou = {
     noticed: boolean
     costShare: number | null
     // The other apps the same change is ready for: one yes can answer them all.
-    same: { projectId: string; changeId: string; made: string | null }[]
+    same: {
+        projectId: string
+        changeId: string
+        made: string | null
+        versions: string | null
+    }[]
 }
 
 export type ProjectCard = {

@@ -24,6 +24,7 @@ import { type Db, openDb } from '../src/core/db.ts'
 import type { Detector } from '../src/core/detector.ts'
 import { type RawFinding, getFinding } from '../src/core/finding.ts'
 import { noteOwnChecks } from '../src/core/checks.ts'
+import { keepShown } from '../src/core/yes.ts'
 import { getMeta } from '../src/core/meta.ts'
 import { ENDINGS } from '../src/fix/endings.ts'
 import { acquireLock } from '../src/fix/lock.ts'
@@ -194,6 +195,92 @@ test('home: what is happening, who needs you, each app and what was done', async
         { id: s.ids[2], state: 'online', kind: 'update', canUndo: true },
     ])
     expect(sentences(home).filter((text) => !isPlain(text))).toEqual([])
+})
+
+const reactIn = (manifest: string, current: string, target: string) => ({
+    packages: [{ name: 'react', manifest, current, target }],
+})
+
+test('two updates of one app are told apart by what moves, and from which version to which', async () => {
+    const ready = (
+        subject: string,
+        evidence: SeedFinding['evidence'],
+        more: Partial<SeedFinding> = {},
+    ): SeedFinding => ({
+        ...update,
+        detector: 'deps/outdated',
+        kind: 'outdated',
+        title: 'Update the building blocks',
+        state: 'proposed',
+        branch: 'b',
+        subject,
+        evidence,
+        ...more,
+    })
+    const s = setup([
+        ready('root', reactIn('package.json', '18.2.0', '18.3.1')),
+        ready('web', reactIn('web/package.json', '18.2.0', '19.0.0')),
+        ready('many', {
+            packages: ['a', 'b', 'c', 'd', 'e'].map((name) => ({
+                name,
+                current: '1.0.0',
+                target: '1.0.1',
+            })),
+        }),
+        ready('made', reactIn('package.json', '17.0.0', '18.3.1')),
+        ready(
+            'flake',
+            { input: 'nixpkgs', lastModified: '2025-10-01T08:00:00.000Z' },
+            { kind: 'flake-input-stale' },
+        ),
+        ready(
+            'bot',
+            { updates: [{ name: 'zod', from: '3.22.0', to: '3.23.8' }] },
+            { kind: 'bot-pr', fix: 'merge-pr' },
+        ),
+        ready('hole', {
+            lockfile: 'bun.lock',
+            packages: [
+                { name: 'qs', installed: '6.5.2', fixedIn: '6.5.3' },
+                { name: 'request', installed: '2.88.2', fixedIn: null },
+            ],
+        }),
+        ready('other', { class: 'patch' }),
+    ])
+    // What was made stopped short of the newest.
+    keepShown(s.db, s.ids[3] as string, {
+        attempt: 1,
+        headSha: 'abc',
+        files: ['package.json'],
+        moved: [
+            {
+                path: 'package.json',
+                name: 'react',
+                from: '17.0.0',
+                to: '17.0.2',
+            },
+        ],
+        strength: 'strong',
+        plan: { title: '', detail: '', evidence: null },
+    })
+    const home = await s.get<Home>('/home')
+    const said = new Map(
+        home.needsYou.flatMap((need) =>
+            [need, ...need.same].map(
+                (each) => [each.changeId, each.versions] as const,
+            ),
+        ),
+    )
+    expect(s.ids.map((id) => said.get(id))).toEqual([
+        'react from 18.2.0 to 18.3.1',
+        'react from 18.2.0 to 19.0.0 in web',
+        'a from 1.0.0 to 1.0.1, b from 1.0.0 to 1.0.1, c from 1.0.0 to 1.0.1 and 2 more',
+        'react from 17.0.0 to 17.0.2',
+        'nixpkgs from 2025-10-01 to the newest',
+        'zod from 3.22.0 to 3.23.8',
+        'qs from 6.5.2 to 6.5.3',
+        null,
+    ])
 })
 
 test('the same change on several apps is one question, answered for all or for some', async () => {
