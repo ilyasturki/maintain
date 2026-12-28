@@ -177,7 +177,7 @@ export async function approve(
                             action: 'withdrawn',
                             detail: { reason: result.reason },
                             // It comes back if the robot opens it again.
-                            patch: { dismissUntil: now.toISOString() },
+                            until: now.toISOString(),
                         })
                         patchChange(env.db, finding.id, {
                             why: WITHDRAWN,

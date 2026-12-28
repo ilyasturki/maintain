@@ -482,10 +482,7 @@ export async function assessAll(
 }
 
 // What the open robot updates move that are offered, or will be once they settle.
-export async function robotMoves(
-    ctx: Ctx,
-    app: App,
-): Promise<PackageChange[]> {
+export async function robotMoves(ctx: Ctx, app: App): Promise<PackageChange[]> {
     const settings = await botSettings(ctx, app)
     if (settings.allowed === 'report') return []
     const now = ctx.now().getTime()
@@ -496,7 +493,11 @@ export async function robotMoves(
                 now - Date.parse(pull.updatedAt) < STALE_DAYS * 24 * HOUR_MS,
         )
         .slice(0, MAX_BOT_PULLS)
-    const unasked = { name: 'the default branch is green', ok: true, detail: '' }
+    const unasked = {
+        name: 'the default branch is green',
+        ok: true,
+        detail: '',
+    }
     const moves: PackageChange[] = []
     for (const pull of pulls) {
         const a = await assessPull(ctx, app, settings, pull, unasked)

@@ -159,8 +159,7 @@ export const ciBotPr: Detector = {
                     ...base,
                     severity: 'low',
                     title:
-                        safe ?
-                            titles.updateReady(a.packages.map((p) => p.name))
+                        safe ? titles.updateReady(a.packages.map((p) => p.name))
                         : a.action !== 'ask' || !major?.to ? titles.updateHeld()
                         : others.length === 0 ?
                             titles.newVersion(major.name, major.to)

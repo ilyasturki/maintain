@@ -588,15 +588,19 @@ test('a yes on an update the robot has withdrawn leaves nothing to clear away', 
     const id = ids[1] as string
     await attemptFix(w.env, id)
     hub.state.pulls = []
-    const handler = w.gh.handler
+    const handler = w.gh.handler!
     w.gh.handler = (call: GhCall) =>
         call.args[0] === 'pr' && call.args[1] === 'view' ?
             ok(JSON.stringify({ mergeCommit: null, state: 'CLOSED' }))
-        :   handler?.(call)!
+        :   handler(call)
     setIntent(w.db, id, 'approve', { actor: 'user', now: w.clock.at })
     await processIntent(w.env, id)
     expect(hub.merged).toEqual([])
-    expect(getFinding(w.db, id)?.state).toBe('dismissed')
+    expect(getFinding(w.db, id)).toMatchObject({
+        state: 'dismissed',
+        // Not for good: the robot may open it again.
+        dismissUntil: expect.any(String),
+    })
     expect(getChange(w.db, id)).toMatchObject({
         failure: null,
         why: 'The robot that proposed it took it back, so there is nothing to do.',

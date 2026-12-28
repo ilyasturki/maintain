@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test'
 import { fakeCtx } from '../src/core/ctx.ts'
-import { LS_FILES_ARGS } from '../src/detectors/deps/files.ts'
 import { outdated } from '../src/detectors/deps/outdated.ts'
 import { type GhWorld, ghCtx } from './gh-kit.ts'
 import { makeRepo } from './kit.ts'
@@ -101,8 +100,9 @@ async function offered(world: GhWorld): Promise<string[]> {
     )
     repo.cleanup()
     return findings.flatMap((f) =>
-        (f.evidence as { packages: { name: string; target: string }[] })
-            .packages.map(({ name, target }) => `${name} ${target}`),
+        (
+            f.evidence as { packages: { name: string; target: string }[] }
+        ).packages.map(({ name, target }) => `${name} ${target}`),
     )
 }
 
