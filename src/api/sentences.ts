@@ -20,7 +20,7 @@ import {
 import type { Delivery, Failure, Technical } from './product.ts'
 
 const TECHNICAL =
-    /\b(branch(es)?|pull requests?|PRs?|merg(e|es|ed|ing)|commit(s|ted)?|lockfiles?|CI|test suites?|findings?|watchers?|detectors?|tiers?|polic(y|ies)|sandbox(ed)?|repositor(y|ies)|repos?|workflows?|stderr|exit code)\b|\.lockb?\b|-lock\.(json|yaml)\b|(^|\s)[~.]?\/\S+|\w+\/\w+\/|`/i
+    /\b(branch(es)?|pull requests?|PRs?|merg(e|es|ed|ing)|commit(s|ted)?|lockfiles?|CI|test suites?|findings?|watchers?|detectors?|tiers?|policy mode|sandbox(ed)?|repositor(y|ies)|repos?|workflows?|stderr|exit code)\b|\.lockb?\b|-lock\.(json|yaml)\b|(^|\s)[~.]?\/\S+|\w+\/\w+\/|`/i
 
 // What only a program says: an option, how it ended, or its own name as typed (a sentence quotes or capitalises it).
 const OPTION_OR_EXIT =
