@@ -89,12 +89,18 @@
         : (
             status.paused
             || (!status.running && !status.dry)
-            || ['blocked', 'no-ai', 'limit', 'spent'].includes(
+            || ['blocked', 'no-ai', 'limit'].includes(
                 status.stoppedBecause ?? '',
             )
         ) ?
             status
         :   null,
+    )
+    // Nothing a yes would start could go on.
+    let halted = $derived(
+        status.paused
+            || status.stoppedBecause === 'blocked'
+            || (!status.running && !status.dry),
     )
 
     // The change last answered here, watched until it ends.
@@ -107,10 +113,18 @@
     let moving = $derived(follow ?? project?.now?.changeId ?? null)
     $effect(() => (moving ? wantChange(moving) : undefined))
     let followed = $derived(moving ? (store.changes[moving] ?? null) : null)
-    let note = $state.raw<{ text: string; undo: string | null } | null>(null)
+    let note = $state.raw<{
+        text: string
+        change: string | null
+        undo: boolean
+    } | null>(null)
     let noteTimer: ReturnType<typeof setTimeout> | undefined
-    function tell(text: string, undo: string | null = null): void {
-        note = { text, undo }
+    function tell(
+        text: string,
+        change: string | null = null,
+        undo = false,
+    ): void {
+        note = { text, change, undo }
         clearTimeout(noteTimer)
         noteTimer = setTimeout(() => (note = null), NOTE_MS)
     }
@@ -127,15 +141,19 @@
             if (change.state === 'online')
                 tell(
                     change.kind === 'repair' ? 'Repaired.' : 'It is online.',
-                    change.canUndo ? change.id : null,
+                    change.id,
+                    change.canUndo,
                 )
-            else if (change.state === 'undone') tell('Put back as it was.')
-            else if (change.state === 'refused') tell('Nothing was changed.')
-            else if (change.state === 'ready' && later[change.id] !== undefined)
-                tell('Stopped. Nothing changed.')
+            else if (change.state === 'undone')
+                tell('Put back as it was.', change.id)
+            else if (change.id === stopped)
+                tell('Stopped. Nothing changed.', change.id)
+            else if (change.state === 'refused')
+                tell('Nothing was changed.', change.id)
         })
     })
 
+    let stopped = ''
     let resting = $state(false)
     let restTimer: ReturnType<typeof setTimeout> | undefined
     function rest(): void {
@@ -167,9 +185,8 @@
             asked === shut ?
                 null
             :   asked
-        : store.lost || wrong === status || paused || resting || stoppable ?
-            null
-        :   (next?.changeId ?? broken?.id ?? null),
+        : store.lost || halted || paused || resting || stoppable ? null
+        : (next?.changeId ?? broken?.id ?? null),
     )
     // Nothing opens behind a sheet.
     let opened = $state<string | null>(null)
@@ -251,6 +268,7 @@
         void act.run(async () => {
             putOff(change.id, change.made)
             watchOver(change.id)
+            stopped = change.id
             await tellChange(change.id, 'stop', null)
         })
     const start = (): void =>
@@ -337,16 +355,12 @@
                 press: { label: 'Start', act: sheet('job') },
             }
         if (note) {
-            const { undo } = note
+            const { text, change, undo } = note
+            const to = change ? () => go(`#/changes/${on(change)}`) : undefined
             return {
-                text: note.text,
-                press:
-                    undo ?
-                        {
-                            label: 'Undo',
-                            act: () => go(`#/changes/${on(undo)}`),
-                        }
-                    :   undefined,
+                text,
+                to,
+                press: undo && to ? { label: 'Undo', act: to } : undefined,
             }
         }
         if (follow && followed) return motion(followed)
@@ -373,6 +387,8 @@
                 text: 'Dry run. Nothing here changes anything.',
                 to: sheet('done'),
             }
+        if (status.stoppedBecause === 'spent')
+            return { text: stop(status.line ?? ''), to: sheet('done') }
         const tried = project?.tried
         return {
             text:
@@ -575,6 +591,7 @@
         font-weight: 500;
         line-height: 1.2;
         padding-top: 3px;
+        text-wrap: balance;
     }
     .said .tap {
         display: -webkit-box;

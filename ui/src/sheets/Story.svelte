@@ -1,11 +1,12 @@
 <script lang="ts">
     import { on } from '../lib/api.ts'
     import { runKey, store, wantRun } from '../lib/store.svelte.ts'
-    import { count, engineName, lasting, moment } from '../lib/words.ts'
+    import { count, engineName, lasting, moment, stop } from '../lib/words.ts'
 
     let { id, run }: { id: string; run: string } = $props()
 
     $effect(() => wantRun(id, run))
+    let missing = $derived(store.missing[runKey(id, run)])
     let story = $derived(store.runs[runKey(id, run)] ?? null)
     // It writes with marks meant for a terminal; the words are what is read.
     const bare = (text: string): string =>
@@ -57,7 +58,7 @@
     </ol>
 {:else}
     <h1 id="sheet-title" class="big" tabindex="-1">
-        {store.missing[runKey(id, run)] ?? 'Opening…'}
+        {missing ? stop(missing) : 'Opening…'}
     </h1>
 {/if}
 

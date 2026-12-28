@@ -169,8 +169,8 @@ h1:focus-visible {
     margin-top: 20px;
 }
 .tap {
-    padding: 8px 0;
-    margin: -8px 0;
+    padding: 11px 0;
+    margin: -11px 0;
     text-decoration: underline;
     text-decoration-thickness: 1.5px;
     text-underline-offset: 4px;

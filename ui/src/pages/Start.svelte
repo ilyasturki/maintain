@@ -98,7 +98,9 @@
 </script>
 
 <main class="wide">
-    <a class="name" href="#/"><i class="mark"></i>{BRAND}</a>
+    <a class="name" href="#/">
+        <i class="mark"></i>{BRAND}{home.status.dry ? ', dry run' : ''}
+    </a>
     <nav aria-label="Steps">
         {#each START_STEPS as each, i (each)}
             {#if i <= reach}

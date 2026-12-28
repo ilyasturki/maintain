@@ -144,6 +144,8 @@
 
     function leave(node: Element): { duration: number } {
         node.classList.add('ghost')
+        node.setAttribute('aria-hidden', 'true')
+        node.toggleAttribute('inert', true)
         return { duration: reduced.matches || band ? 0 : OPENING }
     }
 </script>

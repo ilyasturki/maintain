@@ -35,6 +35,7 @@
         : away ? `${count(away, 'day')} away, and all is well.`
         : needs.length > 0 ?
             `${count(needs.length, 'thing')} ${needs.length === 1 ? 'waits' : 'wait'} for you.`
+        : project?.trouble ? 'It does not work.'
         : tried?.ok ? 'Everything works.'
         : tried ? 'Something did not open.'
         : 'Nothing needs you.',
@@ -49,6 +50,9 @@
     {#if wrong?.command}<Command command={wrong.command} />{/if}
     {#if !store.lost && home.status.running && home.status.paused}
         <div class="btns"><Resume /></div>
+    {/if}
+    {#if !wrong && home.status.stoppedBecause === 'spent'}
+        <p>{stop(home.status.line ?? '')}</p>
     {/if}
     {#if !wrong && !away && !tried && project?.says}<p>{project.says}</p>{/if}
     {#if !away}

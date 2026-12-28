@@ -74,14 +74,17 @@
                 return stop(says?.title ?? change.what)
         }
     })
+    let failed = $derived(
+        failure ? `${stop(failure.sentence)} ${failure.next}` : '',
+    )
     let body = $derived.by((): string[] => {
         const what = stop(change.what)
         switch (stage) {
             case 'question':
-                return [says?.body ?? what]
+                return [says?.body ?? what, failed]
             case 'failed':
             case 'tried':
-                return failure ? [failure.sentence, failure.next] : []
+                return [failed]
             case 'going-online':
             case 'undoing':
                 return [what]
@@ -92,9 +95,10 @@
             case 'online':
                 return [
                     says?.body ?? change.why,
-                    change.delivery?.sentence
-                        ?? `Online ${since(change.at, store.now)}`,
-                    change.delivery?.note ?? '',
+                    failed
+                        || (change.delivery?.sentence
+                            ?? `Online ${since(change.at, store.now)}`),
+                    failed ? '' : (change.delivery?.note ?? ''),
                     change.canUndo ?
                         `You can undo this until ${day(new Date(Date.parse(went) + WEEK).toISOString(), store.now)}`
                     :   '',
@@ -103,6 +107,7 @@
                 return idea ?
                         [
                             says?.body ?? change.why,
+                            failed,
                             need?.noticed ?
                                 'It was seen while doing something else'
                             :   '',
@@ -112,7 +117,7 @@
                 return [
                     says?.body ?? change.why,
                     group.length > 0 ? onApps() : '',
-                    failure ? `${stop(failure.sentence)} ${failure.next}` : '',
+                    failed,
                     change.seen ?? '',
                     change.proof ? '' : (
                         'No check could prove this one, so look at it before you say yes'

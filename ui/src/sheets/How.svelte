@@ -19,7 +19,7 @@
         ],
         [
             'How to undo',
-            'Within a week, open the change under “Done before” and press “Put this back”. The app goes back to how it was before that change, and keeps the later ones. When they need it, nothing is undone and the page says why.',
+            'Within a week, open the change under “Done before” and press “Undo” or “Put this back”. The app goes back to how it was before that change, and keeps the later ones. When they need it, nothing is undone and the page says why.',
         ],
     ])
 </script>
