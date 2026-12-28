@@ -36,24 +36,26 @@ function keptBeside<Held>(
     }
 }
 
-const shown = (piece: Piece | null): Piece | null =>
-    piece && {
-        before: { ...piece.before, image: pictureUrl(piece.before.image)! },
-        after: { ...piece.after, image: pictureUrl(piece.after.image)! },
-    }
+const shown = (piece: Piece | null | undefined): Piece | null =>
+    piece?.before && piece.after ?
+        {
+            before: {
+                ...piece.before,
+                image: pictureUrl(piece.before.image)!,
+            },
+            after: { ...piece.after, image: pictureUrl(piece.after.image)! },
+        }
+    :   null
 
 export function placeOf(
     home: string,
     afterName: string | null | undefined,
 ): Change['place'] {
     const kept = keptBeside<Place>(home, afterName)
-    return (
-        kept && {
-            route: kept.route,
-            phone: shown(kept.phone),
-            computer: shown(kept.computer),
-        }
-    )
+    const [phone, computer] = [shown(kept?.phone), shown(kept?.computer)]
+    return kept && (phone || computer) ?
+            { route: kept.route, phone, computer }
+        :   null
 }
 
 // Null once the app has another address than the one pictured.

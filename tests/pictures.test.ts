@@ -9,12 +9,12 @@ import {
 import { join } from 'node:path'
 import { changeOf } from '../src/api/change.ts'
 import { projectOf } from '../src/api/home.ts'
-import { createRequest, getChange } from '../src/core/changes.ts'
+import { createRequest, getChange, patchChange } from '../src/core/changes.ts'
 import { realCtx } from '../src/core/ctx.ts'
 import { listApps, setFocus, setUrl, typeUrl } from '../src/core/registry.ts'
 import type { FixEnv } from '../src/fix/env.ts'
 import { attemptFix } from '../src/fix/index.ts'
-import { findBrowser } from '../src/fix/look.ts'
+import { findBrowser, keepPicture, stemOf } from '../src/fix/look.ts'
 import { sandboxAvailable } from '../src/fix/sandbox.ts'
 import { pictureApps } from '../src/fix/pictures.ts'
 import { seeApps } from '../src/fix/starts.ts'
@@ -385,3 +385,20 @@ sandboxed.skipIf(!findBrowser({} as FixEnv))(
     },
     240_000,
 )
+
+test('a change pictured before places were kept has no place', async () => {
+    const w = await shop()
+    const api = { ...w.env, version: '' } as Parameters<typeof changeOf>[0]
+    const id = createRequest(w.db, w.app.id, 'Change it', w.clock.at)
+    const picture = () => keepPicture(w.env.home, Buffer.from('page'), true)
+    const [beforePicture, afterPicture] = [picture(), picture()]
+    patchChange(w.db, id, { beforePicture, afterPicture })
+    expect((await changeOf(api, id)).place).toBeNull()
+
+    // A record beside the picture that holds no piece.
+    writeFileSync(
+        join(w.env.home, 'pictures', `${stemOf(afterPicture)}.json`),
+        JSON.stringify({ phone: 'a.png', computer: 'b.png', address: 'c' }),
+    )
+    expect((await changeOf(api, id)).place).toBeNull()
+})
