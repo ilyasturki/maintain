@@ -446,7 +446,7 @@ async function shootWhole(url) {
         await page('Emulation.setVirtualTimePolicy', { policy: 'pause' })
         const { errorText } = await page('Page.navigate', { url })
         // The browser's own error page must not pass for the app's.
-        if (errorText) return { drawn: false, whole: false }
+        if (errorText) return { drawn: false, whole: false, refused: true }
         await pass(6000)
         await page('Emulation.setVirtualTimePolicy', { policy: 'advance' })
         // A world of its own: what the page puts in place of the browser's functions is not asked.

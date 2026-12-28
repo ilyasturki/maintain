@@ -31,6 +31,8 @@ export type Sighted = {
               read?: Reading | null
           })
         | null
+    // The browser showed its own error page instead.
+    refused?: boolean
 }
 
 const SHOWS_ERROR =
@@ -145,6 +147,8 @@ function unlikeToSee(
     const before = was?.opens ? was : null
     if (before && (before.status ?? 0) < 400 && (now.status ?? 0) >= 400)
         return `${page} now asks for a login, which it did not before.`
+    if (before?.shown && now.refused)
+        return `${page} no longer opens in a browser.`
     const inBrowser = now.shown !== null && (!before || before.shown !== null)
     const old = before && (inBrowser ? before.shown : before.served)
     const seen = (inBrowser ? now.shown : null) ?? now.served

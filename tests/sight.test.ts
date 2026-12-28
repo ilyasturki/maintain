@@ -685,3 +685,26 @@ inBrowser(
     },
     120_000,
 )
+
+inBrowser(
+    'a page the browser can no longer load waits when the checks of the app pass too',
+    async () => {
+        const w = await bakery({
+            ...NO_CHECKS,
+            'package.json':
+                '{"name":"shop","scripts":{"start":"bun server.js","test":"node --test"}}',
+            'menu.test.js': "require('node:test').test('menu', () => {})\n",
+            'server.js': SERVER,
+            'page.html': html(SHOP),
+        })
+        const { status, told } = await change(w, {
+            'server.js': SERVER.replace(
+                'fetch: async (r) => {',
+                "fetch: async (r) => { if (r.headers.get('user-agent').includes('Chrome')) return Response.redirect('http://127.0.0.1:1/');",
+            ),
+        })
+        expect(told.seen).toContain('no longer opens in a browser')
+        expect(status).toBe('proposed')
+    },
+    60_000,
+)

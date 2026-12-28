@@ -262,6 +262,7 @@ export async function look(
         crashed: boolean
         whole?: boolean
         darkWhole?: boolean
+        refused?: boolean
         served?: Sight
         shown?: Sighted['shown']
         output: string
@@ -284,6 +285,7 @@ export async function look(
         darkWhole: said.darkWhole === true,
         served: said.served ?? { text: '', parts: 0 },
         shown: said.shown ?? null,
+        refused: said.refused === true,
         output: carried ? '' : said.output,
         asked: namesAsked(said.output).filter((name) => !(name in settings)),
     }
