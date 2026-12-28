@@ -99,6 +99,25 @@ test('in a container Ubuntu still holds back with AppArmor’s option, the host 
     const told = await said(contained)
     expect(told).toContain('--security-opt apparmor=unconfined')
     expect(told).toContain('seccomp=seccomp.json')
+    expect(told).toContain('Create the container again')
     expect(told).toEndWith(`terminal of that computer: ${host}`)
     expect(await allowCommand(contained)).toBeNull()
+})
+
+test('another bubblewrap found before Ubuntu’s own is named, as the rule does not cover it', async () => {
+    const own = machine(true, { [SYSCTL]: RESTRICTED })
+    const other: Ctx = {
+        ...own,
+        exec: async (cmd) =>
+            ({
+                code: 0,
+                stdout:
+                    cmd === 'sh' ? '/home/sam/.nix-profile/bin/bwrap\n' : '',
+                stderr: '',
+            }) as never,
+    }
+    const told = await said(other)
+    expect(told).toContain('/home/sam/.nix-profile/bin/bwrap')
+    expect(told).toContain('Remove that one')
+    expect(told).toEndWith(`: ${await allowCommand(own)}`)
 })

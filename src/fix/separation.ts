@@ -9,8 +9,8 @@ const APPARMOR = '--security-opt apparmor=unconfined'
 
 // Ubuntu's own rule for bubblewrap alone: 24.04 ships it switched off, in apparmor-profiles.
 const RULE = '/etc/apparmor.d/bwrap-userns-restrict'
-const ADD_RULE =
-    'sudo apt install -y bubblewrap apparmor-profiles && sudo ln -sf /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/ && sudo systemctl reload apparmor'
+// 26.04 has the rule as a file of its own, with nothing to link to: a link forced over it would break it.
+const ADD_RULE = `sudo apt install -y bubblewrap apparmor-profiles && { [ -e ${RULE} ] || sudo ln -s /usr/share/apparmor/extra-profiles/bwrap-userns-restrict ${RULE}; } && sudo systemctl reload apparmor`
 const LOAD_RULE =
     'sudo apt install -y bubblewrap && sudo systemctl reload apparmor'
 
@@ -53,7 +53,7 @@ export async function separationTrouble(ctx: Ctx): Promise<Separation> {
         // Ubuntu holds unconfined programs back too: only its own rule, on the host, lets bubblewrap through.
         if (confinement.startsWith('unconfined') && (await restricted(ctx)))
             return {
-                now: `this container is not allowed to keep the work away from your files: Ubuntu, on the computer that runs it, has to allow it too. Keep ${DOCKER} ${APPARMOR} in its docker run, and type this in a terminal of that computer: ${ADD_RULE}`,
+                now: `this container is not allowed to keep the work away from your files: Ubuntu, on the computer that runs it, has to allow it too. Create the container again if its docker run lacks one of these options: ${DOCKER} ${APPARMOR}. Then type this in a terminal of that computer: ${ADD_RULE}`,
                 waits: 'the computer that runs its container lets bubblewrap work',
             }
         const armored = /docker-default|containers-default/.test(confinement)
@@ -62,6 +62,24 @@ export async function separationTrouble(ctx: Ctx): Promise<Separation> {
             waits: 'its container is created again with the options it needs',
         }
     }
+    // Ubuntu's rule is tied to /usr/bin/bwrap: another bubblewrap found first stays refused.
+    const other =
+        command
+        && (
+            await ctx.exec(
+                'sh',
+                [
+                    '-c',
+                    'p=$(command -v bwrap) && [ "$(readlink -f "$p")" != /usr/bin/bwrap ] && echo "$p"',
+                ],
+                { timeoutMs: 10_000 },
+            )
+        ).stdout.trim()
+    if (other)
+        return {
+            now: `this computer does not let the bubblewrap at ${other} keep the work away from your files: Ubuntu only lets its own through. Remove that one, then type: ${command}`,
+            waits: 'this computer lets bubblewrap work',
+        }
     return {
         now: `this computer does not let bubblewrap keep the work away from your files. ${
             command ?

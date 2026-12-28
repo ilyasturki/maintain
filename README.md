@@ -52,7 +52,7 @@ curl -fsSL https://bun.sh/install | bash    # then open a new terminal
 Ubuntu stops programs from making the separate space your apps' code runs in, so nothing can be changed until it is told to let bubblewrap do it. This installs bubblewrap and turns on Ubuntu's own rule for it. The protection stays on for every other program, and the rule is still there after a restart:
 
 ```sh
-sudo apt install -y bubblewrap apparmor-profiles && sudo ln -sf /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/ && sudo systemctl reload apparmor
+sudo apt install -y bubblewrap apparmor-profiles && { [ -e /etc/apparmor.d/bwrap-userns-restrict ] || sudo ln -s /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/bwrap-userns-restrict; } && sudo systemctl reload apparmor
 ```
 
 Ubuntu 26.04 has the rule on already: there, `sudo apt install -y bubblewrap` is enough. The page notices within a minute, without a restart.
