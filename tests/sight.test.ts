@@ -722,3 +722,30 @@ test('a page the change adds that the browser cannot open waits for a yes, unles
     ])
         expect(added({ ...shut, sentTo })).not.toContain('does not open')
 })
+
+inBrowser(
+    'a change adding a page the browser cannot open does not go online alone',
+    async () => {
+        // A shop that has no page at /new before the change.
+        const before = SERVER.replace(
+            'const file',
+            "if (new URL(r.url).pathname === '/new') return new Response('no', { status: 404 })\n  const file",
+        )
+        const w = await shop({ ...NO_CHECKS, 'server.js': before })
+        const kept = w.online('server.js')
+        const { status, told } = await change(
+            w,
+            {
+                'server.js': before.replace(
+                    "return new Response('no', { status: 404 })",
+                    "return Response.redirect('http://127.0.0.1:1/')",
+                ),
+            },
+            '/new',
+        )
+        expect(status).toBe('proposed')
+        expect(told.seen).toContain('does not open in a browser')
+        expect(w.online('server.js')).toBe(kept)
+    },
+    120_000,
+)
