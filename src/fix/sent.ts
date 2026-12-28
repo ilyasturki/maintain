@@ -21,6 +21,7 @@ export function startSending(
     env: FixEnv,
     { id, appId }: Named,
     sending: Sending,
+    sentence = 'Sending it online',
 ): void {
     keepSending(env.db, id, sending)
     recordRunEvent(env.db, {
@@ -28,7 +29,7 @@ export function startSending(
         appId,
         changeId: id,
         kind: 'state',
-        sentence: 'Sending it online',
+        sentence,
     })
 }
 
@@ -49,7 +50,7 @@ export async function closeKept(
     sending: Sending & { prUrl: string },
     comment: string,
 ): ReturnType<typeof gh> {
-    startSending(env, finding, sending)
+    startSending(env, finding, sending, 'Clearing it away')
     const closed = await gh(env, [
         'pr',
         'close',

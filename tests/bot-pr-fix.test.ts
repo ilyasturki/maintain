@@ -8,6 +8,7 @@ import { REDO } from '../src/fix/stuck.ts'
 import { listAttempts } from '../src/core/attempts.ts'
 import { getChange } from '../src/core/changes.ts'
 import { getFinding, setIntent } from '../src/core/finding.ts'
+import { runEventsAfter } from '../src/core/live.ts'
 import { setRules } from '../src/core/registry.ts'
 import type { Detector } from '../src/core/detector.ts'
 import { ciBotPr } from '../src/detectors/ci/pulls.ts'
@@ -426,6 +427,9 @@ test('in propose mode a dead pull request waits for approval and approve closes 
     await processIntent(w.env, id)
     expect(hub.closed).toHaveLength(1)
     expect(getFinding(w.db, id)?.state).toBe('resolved')
+    const told = runEventsAfter(w.db, 0, id).map((event) => event.sentence)
+    expect(told).toContain('Clearing it away')
+    expect(told).not.toContain('Sending it online')
 })
 
 test('reject keeps the robot pull request open and holds the finding', async () => {
