@@ -6,12 +6,6 @@ import { house, layOut } from '../tests/world.ts'
 
 const root = resolve(import.meta.dirname, '..')
 
-const built = spawnSync('bun', ['run', '--silent', 'build:ui'], {
-    cwd: root,
-    stdio: ['ignore', 'ignore', 'inherit'],
-})
-if (built.status !== 0) process.exit(built.status ?? 1)
-
 let child: ChildProcess | null = null
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const)
     process.on(signal, () => child?.kill('SIGTERM'))
@@ -20,6 +14,14 @@ process.env.TMPDIR = mkdtempSync(join(tmpdir(), 'maintain-dev-'))
 process.on('exit', () =>
     rmSync(process.env.TMPDIR as string, { recursive: true, force: true }),
 )
+// Its own build: the project's ui/dist is left as it is.
+const ui = join(process.env.TMPDIR, 'ui')
+const built = spawnSync(
+    'bun',
+    ['run', '--silent', 'build:ui', '--outDir', ui, '--emptyOutDir'],
+    { cwd: root, stdio: ['ignore', 'ignore', 'inherit'] },
+)
+if (built.status !== 0) process.exit(built.status ?? 1)
 const { home } = layOut(house())
 const inherited = Object.entries(process.env).filter(
     ([name]) => !name.startsWith('MAINTAIN_'),
@@ -40,6 +42,7 @@ child = spawn(
             ...Object.fromEntries(inherited),
             ...home.env,
             MAINTAIN_SAMPLE: '1',
+            MAINTAIN_UI: ui,
         },
         stdio: 'inherit',
     },

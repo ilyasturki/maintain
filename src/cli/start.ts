@@ -242,7 +242,7 @@ export async function startProgram(
                 port: options.port,
                 host: options.host,
                 token: web.token,
-                uiDir: embeddedUiDir(io.sourceDir),
+                uiDir: io.env.MAINTAIN_UI ?? embeddedUiDir(io.sourceDir),
                 onLink: (path) => {
                     link = path
                 },

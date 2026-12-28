@@ -12,6 +12,7 @@ import {
     rmSync,
     symlinkSync,
     writeFileSync,
+    statSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -713,6 +714,10 @@ test('the command for working on it opens invented apps, dry, and leaves nothing
         writeFileSync(join(bin, name), `#!/bin/sh\ntouch ${opened}\n`, {
             mode: 0o755,
         })
+    const kept = resolve(import.meta.dirname, '../ui/dist/index.html')
+    const writtenAt = (): number | null =>
+        existsSync(kept) ? statSync(kept).mtimeMs : null
+    const before = writtenAt()
     let printed = ''
     // Only in a terminal would it open a browser.
     const child = Bun.spawn(
@@ -751,6 +756,9 @@ test('the command for working on it opens invented apps, dry, and leaves nothing
     expect(status.dry).toBe(true)
     expect(apps.length).toBeGreaterThan(2)
     expect(needsYou.length).toBeGreaterThan(1)
+    const page = await fetch(new URL('/', link), { headers: { cookie } })
+    expect(await page.text()).toContain('<script type="module"')
+    expect(writtenAt()).toBe(before)
 
     child.kill('SIGINT')
     child.kill('SIGINT')
