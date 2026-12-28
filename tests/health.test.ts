@@ -118,6 +118,31 @@ test('doctor: gh present but not logged in, claude not logged in', async () => {
     expect(row(result, 'claude').fix).toContain('claude auth login')
 })
 
+test('doctor: signed in by the GitHub App, the App is what is tried', async () => {
+    const asApp = (answer: FakeExecHandler) =>
+        runDoctor({
+            db,
+            ctx: {
+                ...fakeCtx({
+                    now: NOW,
+                    exec: {
+                        ...TOOLS,
+                        'gh auth status': { code: 1 },
+                        'gh api installation/repositories?per_page=1': answer,
+                    },
+                }),
+                signIn: async () => ({ by: 'app', login: 'x[bot]' }),
+            },
+            home: dir,
+            env: {},
+            diskFreeBytes: () => 50 * 1024 ** 3,
+        })
+    expect(row(await asApp({}), 'gh').ok).toBe(true)
+    const removed = row(await asApp({ code: 1 }), 'gh')
+    expect(removed.ok).toBe(false)
+    expect(removed.fix).toBe('connect GitHub again')
+})
+
 test('doctor: an API key reaches the agent and is said to be what pays', async () => {
     const result = await doctor(TOOLS, { ANTHROPIC_API_KEY: 'sk-x' })
     const claude = row(result, 'claude')

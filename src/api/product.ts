@@ -319,6 +319,21 @@ export type Repository = {
     projectId: string | null
 }
 
+export type GitHub = {
+    // `refused`: the person came back without saying yes. `waiting`: someone above them has to.
+    // `removed`: it was connected, and GitHub no longer lets it in.
+    state: 'connected' | 'refused' | 'waiting' | 'removed' | 'none'
+    through: 'app' | 'token' | 'computer'
+    // Whether a « Connect GitHub » button leads somewhere.
+    canConnect: boolean
+    account: string | null
+    // The page of GitHub where the apps it may see are chosen.
+    manage: string | null
+    // Those looked after, and the one asked about, that it may not see: `owner/name`.
+    uncovered: string[]
+    sentence: string | null
+}
+
 export type Repositories = {
     connected: boolean
     problem: { sentence: string; command: string | null } | null
@@ -338,12 +353,16 @@ export type GetRoutes = {
     '/api/setup': Setup
     '/api/ai': EngineChoice[]
     '/api/repositories': Repositories
+    // `?repository=owner/name` asks about one more.
+    '/api/github': GitHub
     '/api/idle': Idle
     '/api/live': LiveEvent
     '/api/changes/:id/live': LiveEvent
 }
 
 export type PostRoutes = {
+    // The address to lead the person to, or null when that was enough to connect.
+    '/api/github/connect': { body: null; answer: { url: string | null } }
     '/api/ai/engine': { body: { engine: EngineChoice['engine'] }; answer: Ai }
     '/api/setup/start': {
         body: {

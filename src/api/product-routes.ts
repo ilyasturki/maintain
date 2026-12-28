@@ -17,6 +17,7 @@ import {
 } from './actions.ts'
 import { enginesOf, pickEngine } from './ai.ts'
 import { changeOf, requireChange, runOf } from './change.ts'
+import { connect, githubOf } from './github.ts'
 import { homeOf, projectOf } from './home.ts'
 import { exportData, idleOf } from './host.ts'
 import { liveResponse } from './live.ts'
@@ -114,6 +115,10 @@ export const ROUTES: readonly Route[] = [
     reads('repositories', ({ env, url }) =>
         repositoriesOf(env, url.searchParams.get('q') ?? ''),
     ),
+    reads('github', ({ env, url }) =>
+        githubOf(env, url.searchParams.get('repository')),
+    ),
+    changes('github/connect', ({ env }) => connect(env)),
     reads('idle', ({ env }) => idleOf(env)),
     reads('export', async ({ env }) => archive(await exportData(env))),
     reads('projects/:id', ({ env, id }) => projectOf(env, id)),

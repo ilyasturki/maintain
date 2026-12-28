@@ -315,17 +315,21 @@ const waitsFor = (queue: Queued[], what: 'sign-in' | 'sandbox'): boolean =>
 const runs = (queue: Queued[]): Queued | undefined =>
     queue.find(({ next }) => next.will === 'run')
 
-async function nextLooks(env: QueryEnv): Promise<Map<string, string>> {
+type Looks = { looks: Map<string, string>; asked: string[] }
+
+async function nextLooks(env: QueryEnv): Promise<Looks> {
     const looks = new Map<string, string>()
+    const asked: string[] = []
     const now = env.ctx.now().toISOString()
     const { rows } = await dueRows(env.db, env.ctx, env.configDir, DETECTORS)
-    for (const { appId, nextRun } of rows) {
+    for (const { appId, nextRun, reason } of rows) {
         if (!nextRun) continue
+        if (reason === 'asked') asked.push(appId)
         const at = nextRun < now ? now : nextRun
         const known = looks.get(appId)
         if (!known || at < known) looks.set(appId, at)
     }
-    return looks
+    return { looks, asked }
 }
 
 const isPausedNow = (env: QueryEnv, app: App): boolean =>
@@ -830,7 +834,7 @@ function statusOf(
 export async function workAhead(
     env: QueryEnv,
 ): Promise<{ busy: boolean; nextAt: string | null }> {
-    const [outlook, looks] = await Promise.all([
+    const [outlook, { looks, asked }] = await Promise.all([
         loadOutlook(env),
         nextLooks(env),
     ])
@@ -842,6 +846,7 @@ export async function workAhead(
     )
     const busy =
         now.length > 0
+        || env.runner?.looking?.() === true
         || runningAgents(env.db).some((run) =>
             env.runner?.working().includes(run.appId ?? ''),
         )
@@ -853,7 +858,9 @@ export async function workAhead(
             "SELECT 1 FROM findings f JOIN apps a ON a.id = f.app_id WHERE f.watch = 'open' AND a.paused = 0",
         )
         .get()
-    if (watching || (next && next.at === null)) return { busy, nextAt: at }
+    const looksNow = asked.some((id) => !outlook.reach(id))
+    if (watching || looksNow || (next && next.at === null))
+        return { busy, nextAt: at }
     const retry = env.db
         .query<{ at: string | null }, [string]>(
             'SELECT min(retry_at) AS at FROM changes WHERE retry_at > ?',
@@ -888,7 +895,7 @@ function visit(env: QueryEnv): string {
 }
 
 export async function homeOf(env: QueryEnv): Promise<Home> {
-    const [outlook, looks] = await Promise.all([
+    const [outlook, { looks }] = await Promise.all([
         loadOutlook(env),
         nextLooks(env),
     ])
@@ -980,7 +987,7 @@ function unprovenOf(env: QueryEnv, app: App): Project['unproven'] {
 
 export async function projectOf(env: QueryEnv, id: string): Promise<Project> {
     const app = requireProject(env, id)
-    const [outlook, looks] = await Promise.all([
+    const [outlook, { looks }] = await Promise.all([
         loadOutlook(env),
         nextLooks(env),
     ])

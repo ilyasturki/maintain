@@ -1,4 +1,5 @@
 import type { Db } from '../core/db.ts'
+import { readGithubApp } from '../core/github-app.ts'
 import { listApps } from '../core/registry.ts'
 import type { Repositories, Repository } from './product.ts'
 import type { QueryEnv } from './queries.ts'
@@ -20,6 +21,8 @@ type Raw = {
 }
 
 const cache = new WeakMap<Db, { at: number; read: Promise<Read> }>()
+
+export const forgetRepositories = (db: Db): void => void cache.delete(db)
 
 const problem = (sentence: string, command: string | null): Read => ({
     connected: false,
@@ -50,15 +53,19 @@ async function pages(env: QueryEnv, installed: boolean): Promise<Read> {
             )
                 return pages(env, true)
             env.ctx.log('warn', `GitHub list: ${result.stderr.trim()}`)
-            return /gh auth login|HTTP 401/i.test(result.stderr) ?
-                    problem(
-                        'GitHub is not connected on this computer',
-                        'gh auth login',
-                    )
+            return (
+                /gh auth login|not logged in|HTTP 401/i.test(result.stderr) ?
+                    (await readGithubApp(env.ctx, env.home)) ?
+                        problem('GitHub is not connected', null)
+                    :   problem(
+                            'GitHub is not connected on this computer',
+                            'gh auth login',
+                        )
                 :   problem(
                         'GitHub did not answer. Try again in a moment',
                         null,
                     )
+            )
         }
         const body = JSON.parse(result.stdout) as
             Raw[] | { repositories: Raw[] }

@@ -40,6 +40,7 @@ export type RunnerOptions = {
 export type Runner = {
     nudge(appId?: string): void
     working(): string[]
+    looking(): boolean
     workNow(): void
     stopped: Promise<void>
 }
@@ -91,6 +92,7 @@ export function startRunner(options: RunnerOptions): Runner {
     const scans = waiter(signal)
     const sights = waiter(signal)
     let asked = false
+    let looking = false
 
     const hasOrders = (appId: string): boolean =>
         db
@@ -252,6 +254,7 @@ export function startRunner(options: RunnerOptions): Runner {
                 )
                 const lookNow = asked && !held
                 if (lookNow) asked = false
+                looking = true
                 const report = await runTick(
                     {
                         ...env,
@@ -274,6 +277,8 @@ export function startRunner(options: RunnerOptions): Runner {
                 }
             } catch (error) {
                 log('error', `scan: ${message(error)}`)
+            } finally {
+                looking = false
             }
             await scans.wait(intervalMs)
         }
@@ -329,6 +334,7 @@ export function startRunner(options: RunnerOptions): Runner {
             scans.wake()
         },
         working: () => [...working.keys()],
+        looking: () => looking,
         stopped: run(),
     }
 }

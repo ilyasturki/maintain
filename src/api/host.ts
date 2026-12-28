@@ -34,7 +34,9 @@ export async function exportData(env: QueryEnv): Promise<Uint8Array> {
         const snapshot = join(data, 'maintain.db')
         env.db.query('VACUUM INTO ?').run(snapshot)
         const db = openDatabase(snapshot)
-        db.query("DELETE FROM meta WHERE key = 'web_sessions'").run()
+        db.query(
+            "DELETE FROM meta WHERE key = 'web_sessions' OR key GLOB 'github_*'",
+        ).run()
         db.close()
         const files: Record<string, Uint8Array> = {}
         for (const path of new Bun.Glob('**').scanSync({

@@ -12,7 +12,11 @@ const recorded = (name: string): string =>
 const LIST = 'gh api user/repos?sort=pushed&per_page=100&page=1'
 
 const env = (exec: FakeCtxOptions['exec']): QueryEnv =>
-    ({ db: openDb(':memory:'), ctx: fakeCtx({ exec }) }) as unknown as QueryEnv
+    ({
+        db: openDb(':memory:'),
+        ctx: fakeCtx({ exec }),
+        home: '/home',
+    }) as unknown as QueryEnv
 
 test('the list is what GitHub answers, most recent first, searchable', async () => {
     const listed = env({ [LIST]: { stdout: recorded('repos.json') } })

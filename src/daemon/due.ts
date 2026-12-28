@@ -17,11 +17,16 @@ export type DueApp = {
     configError: string | null
     settings: Effective | null
     watchers: Watcher[]
+    // When GitHub last said that something moved.
+    askedAt?: string | null
+    // How soon a failed look at GitHub is tried again, when it is looked at less often.
+    retryMs?: number
 }
 
 export type DueReason =
     | 'never run'
     | 'due'
+    | 'asked'
     | 'scheduled'
     | 'backing off'
     | 'app paused'
@@ -108,8 +113,11 @@ export function computeDue(input: {
             else if (!app.settings?.watcherOn[watcher])
                 rows.push(blocked('watcher off', `${watcher} is switched off`))
             else {
+                const every = app.settings.intervalMs[watcher]
                 const interval = backoffMs(
-                    app.settings.intervalMs[watcher],
+                    failures > 0 && watcher === 'ci' ?
+                        (app.retryMs ?? every)
+                    :   every,
                     failures,
                 )
                 if (!last) {
@@ -119,6 +127,20 @@ export function computeDue(input: {
                         due: true,
                         reason: 'never run',
                         detail: 'has not run yet',
+                    })
+                    continue
+                }
+                if (
+                    watcher === 'ci'
+                    && app.askedAt
+                    && Date.parse(app.askedAt) > last.startedAt
+                ) {
+                    rows.push({
+                        ...base,
+                        nextRun: app.askedAt,
+                        due: true,
+                        reason: 'asked',
+                        detail: 'GitHub said that something changed',
                     })
                     continue
                 }
@@ -138,7 +160,7 @@ export function computeDue(input: {
                     detail:
                         backing ?
                             `${failures} failed run${failures === 1 ? '' : 's'} in a row, retry every ${Math.round(interval / 60_000)} min`
-                        :   `every ${Math.round(app.settings.intervalMs[watcher] / 60_000)} min`,
+                        :   `every ${Math.round(every / 60_000)} min`,
                 })
             }
         }

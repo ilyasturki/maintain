@@ -244,6 +244,15 @@ On a plan, no new work starts on any app once 60 % of its week is used, your own
 
 A missed slot (machine off) runs once on return. A failed run backs off: the interval doubles per consecutive failure, capped at one day. Archived apps run only security. `maintain due` shows the schedule and the reason for each row.
 
+Once a [GitHub App](#a-github-app) has told of a change, `ci` runs once a day, and each time GitHub tells of another in that app; `ci` under `[schedule]` in `config.toml` keeps its own pace. `GET /api/idle` counts a look that GitHub asked for as work due now, and otherwise gives the time of the next look of any kind. On a machine that sleeps until then, what looks most often decides how long: once `ci` is slowed, that is `prod` for an app that is online, then `security`. To sleep most of the day:
+
+```toml
+# config.toml
+[schedule]
+prod = "24h"             # the site is then checked once a day, so an outage can last that long unseen
+security = "24h"
+```
+
 ```toml
 # config.toml, and the same tables in a repo's .maintain.toml (a repo can only slow a watcher or switch things off)
 [schedule]
@@ -265,6 +274,20 @@ maintain start            # prints the address to open, http://127.0.0.1:4680, w
 ```
 
 The web app and the JSON API in [The API](#the-api) are one server. The server always asks for a token, on loopback too, so a reverse proxy to `127.0.0.1` gets no free pass. The token is `MAINTAIN_TOKEN`, then `[web] token` (the path of a file holding it), then one generated on first start and kept in `$MAINTAIN_HOME/web-token` (mode 600; code run in the sandbox cannot see that folder). `maintain start` prints a one-time login link and opens your browser (`--no-open` keeps it closed): open it and you are in, once; the link dies when used or when the program stops, and running `maintain start` again gives a new one. Otherwise open `/login` and submit the token (`POST /login`; `/login?token=` does not work), or send `Authorization: Bearer <token>` from a script. The browser then holds a random session id in an `HttpOnly`, `SameSite=Strict` cookie (30 days, never the token itself) and every response carries `nosniff`, `no-referrer` and a strict `Content-Security-Policy`. Login is limited to 5 attempts a minute; the 6th gets 429.
+
+### A GitHub App
+
+GitHub is reached with, in this order: the token of a [setting](../README.md), a GitHub App once it is connected, the `gh` sign-in of the computer. An App suits a machine you host: it sees only the repositories chosen on GitHub, its tokens last an hour, and its pull requests carry its own name.
+
+The host makes the App once, signed in to the web app: open `/github/setup`, press the button and confirm on GitHub.
+
+- With `[web] baseUrl` set to an `https` address, GitHub also tells that address about pushes, pull requests and finished checks. Without it, the App works and GitHub is asked on the usual schedule.
+- `/github/setup?organization=<name>` makes it under an organization.
+- `/github/setup?public` lets an account other than the one that made it install it.
+
+After that, `GET /api/github` says how GitHub is connected (`connected`, `refused`, `waiting` for someone else's yes, `removed`, `none`), with a sentence to show and the apps it may not see, and `POST /api/github/connect` gives the address to send the person to, or `null` when that was enough.
+
+The key and the secret of the App are in `$MAINTAIN_HOME/github-app.json` (mode 600), which is left out of the export and which the sandbox cannot see. To stop using the App, delete that file, restart, then delete the App on GitHub. Two addresses answer without a session: the way back from GitHub, which opens once, within the hour, with what it was given on leaving; and `/github/webhook`, which takes only what the secret has signed.
 
 ## Production
 
@@ -436,6 +459,8 @@ Then it proposes or merges, failing closed:
 The tool never: modifies your checkout without your press on that button, puts a change online alone on an app with no checks of its own, unless its freedom is `everything` and it is seen to install, start and open, puts something new online alone unless the app's freedom is `everything`, merges on a red default-branch CI, kills or restarts a process it did not start, binds a port in your dev range, opens a GUI or plays a sound, deletes or skips a test to make a fix pass, retries a rejected or reverted fix by itself, or acts while paused. `maintain scan <app>` still works on a paused app.
 
 ## Robot pull requests
+
+Those opened by the tool's own [GitHub App](#a-github-app) are not robot pull requests.
 
 A pull request from `dependabot[bot]`, `renovate[bot]`, `github-actions[bot]` or an account in `[policy] botAuthors` is judged by plain code, never by a model, except that the AI reads it against your rules when the app has some. It is safe to merge only when every gate holds, and each gate is shown on the finding in plain words:
 
@@ -617,7 +642,7 @@ minReleaseAgeDays = 5
 
 ### The API
 
-`maintain start` answers JSON under `/api`: `GET /home`, `/projects/:id`, `/changes/:id`, `/changes/:id/runs/:run`, `/setup`, `/ai`, `/repositories`, `/pictures/:name`, `/idle`, `/export`, and the event streams `/live` and `/changes/:id/live`; `POST` routes do what a button of the web app does, `/together` the same yes on several changes at once. Their shapes are the types of `src/api/product.ts` (`GetRoutes`, `PostRoutes`).
+`maintain start` answers JSON under `/api`: `GET /home`, `/projects/:id`, `/changes/:id`, `/changes/:id/runs/:run`, `/setup`, `/ai`, `/repositories`, `/github`, `/pictures/:name`, `/idle`, `/export`, and the event streams `/live` and `/changes/:id/live`; `POST` routes do what a button of the web app does, `/together` the same yes on several changes at once. Their shapes are the types of `src/api/product.ts` (`GetRoutes`, `PostRoutes`).
 A POST needs the header `x-maintain: 1` and an `Origin` that matches the host, so another site open in the browser cannot trigger one.
 A request whose `Host` is not loopback is refused while the server is bound to loopback, which stops DNS rebinding.
 Errors are `{ "error": "..." }` with 400, 403, 404 or 409.
@@ -655,7 +680,7 @@ What it never does: it never reads the content of `.env` files (`secret-file` lo
 
 ### The CI watcher
 
-Reads GitHub only through `gh` (`gh api` read calls) and skips an app whose `origin` is not on github.com. A `gh` that is missing or logged out makes the run fail with `gh is not installed` or `gh is not logged in: run \`gh auth login\``.
+Reads GitHub only through `gh` (`gh api` read calls) and skips an app whose `origin` is not on github.com. A `gh` that is missing or logged out makes the run fail with `gh is not installed` or `gh is not logged in: run \`gh auth login\`, or connect GitHub again`.
 
 | Detector                | Reports                                                                                                                                                                                                                                                                                                                                                                                   | Fix                                                                               |
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |

@@ -91,6 +91,7 @@ export function dryCtx(ctx: Ctx): Ctx {
     return {
         dry: true,
         ...(ctx.configDir ? { configDir: ctx.configDir } : {}),
+        ...(ctx.signIn ? { signIn: ctx.signIn } : {}),
         now: ctx.now,
         load: ctx.load,
         readFile: ctx.readFile,

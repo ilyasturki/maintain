@@ -1,6 +1,9 @@
 import { expect, test } from 'bun:test'
 import { withGitAccess } from '../src/core/access.ts'
 import { GITHUB_HELPER_KEY } from '../src/core/git.ts'
+import type { GithubApp } from '../src/core/github-app.ts'
+import { PEM, claimsOf } from './fake-github.ts'
+import { type FakeFetchFixture } from '../src/core/ctx.ts'
 import { fakeCtx } from './kit.ts'
 
 const gitEnv = {
@@ -70,4 +73,121 @@ test('without a token source, git gets the sign-in the user already set up', asy
     )
     const result = await access.exec('git', ['fetch'], { env: gitEnv })
     expect(result.stdout).toBe('credential.helper=store')
+})
+
+const APP: GithubApp = {
+    appId: 7,
+    slug: 'maintain-test',
+    pem: PEM,
+    webhookSecret: null,
+    public: false,
+    installationId: 42,
+    account: 'sam',
+}
+
+function withApp(
+    app: Partial<GithubApp> = {},
+    env: Record<string, string> = {},
+    stderr = '',
+) {
+    const answer: FakeFetchFixture = {
+        status: 201,
+        json: {
+            token: 'TEST-app-token',
+            expires_at: '2026-03-10T13:00:00.000Z',
+        },
+    }
+    const ctx = fakeCtx({
+        now: '2026-03-10T12:00:00.000Z',
+        files: { '/home/github-app.json': JSON.stringify({ ...APP, ...app }) },
+        fetch: {
+            'https://api.github.com/app/installations/42/access_tokens': answer,
+        },
+        exec: {
+            'sh -c give-token': { stdout: 'TEST-setting' },
+            'gh api user': (_args, opts) => ({
+                code: stderr ? 1 : 0,
+                stdout: Buffer.from(opts?.env?.GH_TOKEN ?? 'none').toString(
+                    'hex',
+                ),
+                stderr,
+            }),
+        },
+    })
+    const access = withGitAccess(ctx, {
+        configDir: '/config',
+        home: '/home',
+        env,
+    })
+    return {
+        ctx,
+        access,
+        answer,
+        asked: () => ctx.calls.flatMap((c) => (c.kind === 'fetch' ? c : [])),
+        async seen() {
+            const { stdout } = await access.exec('gh', ['api', 'user'])
+            return Buffer.from(stdout, 'hex').toString()
+        },
+    }
+}
+
+test('the App signs in with a token of its installation, asked again before it ends', async () => {
+    const { ctx, access, asked, seen } = withApp()
+    expect(await Promise.all([seen(), seen()])).toEqual([
+        'TEST-app-token',
+        'TEST-app-token',
+    ])
+    const [call, ...more] = asked()
+    expect(more).toEqual([])
+    expect(call?.init?.method).toBe('POST')
+    const headers = new Headers(call?.init?.headers)
+    const at = Date.parse('2026-03-10T12:00:00.000Z') / 1000
+    expect(
+        claimsOf(headers.get('authorization')?.slice('Bearer '.length) ?? ''),
+    ).toEqual({ iss: '7', iat: at - 60, exp: at + 540 })
+    ctx.advance(58 * 60_000)
+    await seen()
+    expect(asked()).toHaveLength(1)
+    ctx.advance(60_000)
+    await seen()
+    expect(asked()).toHaveLength(2)
+    expect(await access.signIn?.()).toEqual({
+        by: 'app',
+        login: 'maintain-test[bot]',
+    })
+})
+
+test('a token GitHub took back is asked for again', async () => {
+    const { asked, seen } = withApp({}, {}, 'gh: Bad credentials (HTTP 401)')
+    await seen()
+    await seen()
+    expect(asked()).toHaveLength(2)
+})
+
+test('a setting wins over the App, and an App not installed leaves the sign-in of the computer', async () => {
+    const set = withApp({}, { MAINTAIN_GIT_TOKEN_COMMAND: 'give-token' })
+    expect(await set.seen()).toBe('TEST-setting')
+    expect(set.asked()).toEqual([])
+    const bare = withApp({ installationId: null })
+    expect(await bare.seen()).toBe('none')
+    expect((await bare.access.signIn?.())?.by).toBe('computer')
+})
+
+test('a removed App stops the call, and never falls back on the sign-in of the computer', async () => {
+    const { ctx, access, answer } = withApp()
+    answer.status = 404
+    const refused = await access.exec('gh', ['api', 'user'])
+    expect(refused.code).toBe(1)
+    expect(refused.stderr).toContain('connect GitHub again')
+    answer.status = 502
+    const silent = await access.exec('gh', ['api', 'user'])
+    expect(silent.stderr).toContain('did not answer')
+    expect(ctx.calls.filter((c) => c.kind === 'exec')).toEqual([])
+})
+
+test('the App connected while the program runs is used at once', async () => {
+    const { ctx, seen } = withApp({ installationId: null })
+    expect(await seen()).toBe('none')
+    ctx.files['/home/github-app.json'] = JSON.stringify(APP)
+    expect(await seen()).toBe('TEST-app-token')
 })

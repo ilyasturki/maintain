@@ -331,7 +331,19 @@ async function sandboxCheck(env: DoctorEnv): Promise<HealthCheck> {
 export async function runDoctor(env: DoctorEnv): Promise<HealthResponse> {
     const { ctx } = env
     const gh = await probe(ctx, 'gh', ['--version'])
-    const ghAuth = gh.present ? await probe(ctx, 'gh', ['auth', 'status']) : gh
+    const by = (await ctx.signIn?.())?.by
+    const from =
+        by === 'app' ? 'its GitHub App' : `read from ${ghConfigDir(env.env)}`
+    const ghAuth =
+        gh.present ?
+            await probe(
+                ctx,
+                'gh',
+                by === 'app' ?
+                    ['api', 'installation/repositories?per_page=1']
+                :   ['auth', 'status'],
+            )
+        :   gh
     const checks: HealthCheck[] = [
         tool(
             'git',
@@ -348,15 +360,21 @@ export async function runDoctor(env: DoctorEnv): Promise<HealthResponse> {
                 label: 'gh',
                 ok: false,
                 required: false,
-                detail: `installed but not logged in (looked in ${ghConfigDir(env.env)})`,
-                fix: 'run `gh auth login`',
+                detail:
+                    by === 'app' ?
+                        'installed but GitHub does not let its App in'
+                    :   `installed but not logged in (looked in ${ghConfigDir(env.env)})`,
+                fix:
+                    by === 'app' ?
+                        'connect GitHub again'
+                    :   'run `gh auth login`',
             }
         :   {
                 id: 'gh',
                 label: 'gh',
                 ok: true,
                 required: false,
-                detail: `${gh.stdout.split('\n')[0]}, logged in (read from ${ghConfigDir(env.env)})`,
+                detail: `${gh.stdout.split('\n')[0]}, logged in (${from})`,
                 fix: null,
             },
         tool(

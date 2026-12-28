@@ -7,6 +7,7 @@ import { ACTIVE_STATES, WATCHERS, type Watcher } from '../core/types.ts'
 import { REVIEW_KINDS } from '../review/types.ts'
 import { loadGlobalSettings } from './global.ts'
 import { planApp } from './scan-phase.ts'
+import { paced } from './woken.ts'
 
 export type WatcherRow = {
     watcher: Watcher
@@ -73,7 +74,13 @@ export async function listWatchers(
     const apps = only ? [only] : listApps(db)
     const plans = []
     for (const app of apps)
-        plans.push(await planApp(ctx, app, configDir, global, detectors))
+        plans.push(
+            paced(
+                db,
+                global,
+                await planApp(ctx, app, configDir, global, detectors),
+            ),
+        )
     const settings = plans.flatMap((p) => (p.settings ? [p.settings] : []))
     const appId = only?.id
     const reviewRun = (kind?: string): string | null =>

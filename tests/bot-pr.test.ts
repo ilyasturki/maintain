@@ -451,3 +451,17 @@ test('a zero cooldown judges a pull request that is minutes old', async () => {
     const [f] = await run(young, {}, { botPrMinAgeHours: 0 })
     expect(f).toMatchObject({ fix: 'merge-pr' })
 })
+
+test('a pull request opened by its own GitHub App is not a robot’s, even when that name is trusted', async () => {
+    const world = scenario({ author: 'maintain-test[bot]' })
+    const app = appOf(repo(), {
+        policy: { botAuthors: ['maintain-test[bot]'] },
+    })
+    const look = (login: string) =>
+        ciBotPr.run(app, {
+            ...ghCtx(NOW, world),
+            signIn: async () => ({ by: 'app', login }),
+        })
+    expect(await look('maintain-test[bot]')).toEqual([])
+    expect(await look('someone-else[bot]')).toHaveLength(1)
+})

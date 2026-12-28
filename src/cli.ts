@@ -21,7 +21,11 @@ const code = await runCli(process.argv.slice(2), {
                     () => ({ load1: 0, cpus: 4 })
                 :   undefined,
         }),
-        { configDir: configDir(process.env), env: process.env },
+        {
+            configDir: configDir(process.env),
+            env: process.env,
+            home: homeDir(process.env),
+        },
     ),
     out: (text) => process.stdout.write(forTerminal(text)),
     err: (text) => process.stderr.write(forTerminal(text)),

@@ -44,7 +44,8 @@ export type QueryEnv = {
     home: string
     engine?: Engine
     runner?:
-        | (Pick<Runner, 'nudge' | 'working'> & Partial<Pick<Runner, 'workNow'>>)
+        | (Pick<Runner, 'nudge' | 'working'>
+              & Partial<Pick<Runner, 'workNow' | 'looking'>>)
         | null
     detectors?: Detector[]
     erase?: () => void

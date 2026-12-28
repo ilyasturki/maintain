@@ -43,8 +43,15 @@ export type TlsPeer = {
     authError: string | null
 }
 
+export type SignIn = {
+    by: 'token' | 'app' | 'computer'
+    // What GitHub signs the App's own pull requests with.
+    login: string | null
+}
+
 export type Ctx = {
     configDir?: string
+    signIn?(): Promise<SignIn>
     scheduled?: boolean
     // Nothing outside may change, and nothing is asked of anyone: see `dryCtx`.
     dry?: boolean

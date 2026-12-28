@@ -6,6 +6,8 @@ import { UsageError, UserError } from '../core/errors.ts'
 import type { Db } from '../core/db.ts'
 import { TransitionError } from '../core/finding.ts'
 import { getMeta, setMeta } from '../core/meta.ts'
+import { connected, created, delivered, setupPage } from './github.ts'
+import { escaped, html } from './plain-page.ts'
 import { productApi } from './product-routes.ts'
 import type { QueryEnv } from './queries.ts'
 
@@ -67,29 +69,13 @@ const SECURITY_HEADERS: Record<string, string> = {
 function secured(response: Response): Response {
     const headers = new Headers(response.headers)
     for (const [name, value] of Object.entries(SECURITY_HEADERS))
-        headers.set(name, value)
+        if (!headers.has(name)) headers.set(name, value)
     return new Response(response.body, {
         status: response.status,
         statusText: response.statusText,
         headers,
     })
 }
-
-function html(body: string, status = 200): Response {
-    return new Response(
-        `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${BRAND}</title><link rel="stylesheet" href="/look/look.css"></head><body><header class="top"><a class="brand" href="/"><i></i>${BRAND}</a></header><main class="gate">${body}</main></body></html>`,
-        {
-            status,
-            headers: {
-                'content-type': 'text/html; charset=utf-8',
-                'cache-control': 'no-store',
-            },
-        },
-    )
-}
-
-const escaped = (text: string): string =>
-    text.replace(/[&<>"]/g, (sign) => `&#${sign.charCodeAt(0)};`)
 
 const loginForm = (env: QueryEnv, title: string, said = ''): string =>
     `<h1>${title}</h1>${said ? `<p class="q" role="alert">${said}</p>` : ''}<p class="q">Type the password you set for ${BRAND}, or run <code>${escaped(env.signInWith ?? `${BRAND} start`)}</code> on its computer and open the link it gives.</p><form method="post" action="/login"><label>Password <input class="input" type="password" name="token" autocomplete="current-password" autofocus required></label><button class="btn solid" type="submit">Open</button></form>`
@@ -345,6 +331,15 @@ export function startServer(options: ServerOptions): Bun.Server<undefined> {
                 options.env.db.query('SELECT 1').get()
                 return json({ ok: true })
             }
+            // GitHub leads here without the session, and each checks what it brings.
+            if (url.pathname === '/github/webhook')
+                return await delivered(options.env, request)
+            if (request.method === 'GET') {
+                if (url.pathname === '/github/created')
+                    return await created(options.env, url)
+                if (url.pathname === '/github/connected')
+                    return await connected(options.env, url)
+            }
             if (gate && url.pathname === '/login')
                 return await gate.login(request, url)
             if (
@@ -387,6 +382,8 @@ export function startServer(options: ServerOptions): Bun.Server<undefined> {
             }
             if (request.method !== 'GET' && request.method !== 'HEAD')
                 return new Response('Method not allowed', { status: 405 })
+            if (url.pathname === '/github/setup')
+                return await setupPage(options.env, url)
             return serveUi(options.uiDir, url.pathname)
         } catch (error) {
             if (error instanceof TransitionError)

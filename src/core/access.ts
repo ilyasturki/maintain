@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import type { Ctx, ExecOptions, ExecResult } from './ctx.ts'
 import { ConfigError } from './errors.ts'
 import { GITHUB_HELPER_KEY } from './git.ts'
+import { type GithubApp, askGithub, readGithubApp } from './github-app.ts'
 import { rememberSecret } from './scrub.ts'
 import { isTable, parseToml } from './toml.ts'
 
@@ -9,6 +10,12 @@ const TOKEN_VAR = 'MAINTAIN_GIT_TOKEN'
 const TOKEN_HELPER = `!f() { test "$1" = get && printf 'username=x-access-token\\npassword=%s\\n' "$${TOKEN_VAR}"; }; f`
 const PLAIN_TOKEN_MS = 5 * 60_000
 const EARLY_MS = 60_000
+
+const UNREADABLE =
+    'the git token could not be read from the configured file or command'
+const APP_REFUSED =
+    'not logged in: GitHub no longer lets its App in, so connect GitHub again'
+const NO_ANSWER = 'GitHub did not answer when its App asked for a token'
 
 type Source = { file: string } | { command: string }
 
@@ -51,34 +58,59 @@ function readToken(text: string, now: number): Token {
     }
 }
 
-function tokenReader(ctx: Ctx, source: Source): () => Promise<string | null> {
-    let kept: Token | null = null
-    let pending: Promise<Token | null> | null = null
-    const ask = async (): Promise<Token | null> => {
+type Given = { token: string } | { error: string }
+type Reader = { read(): Promise<Given>; forget(): void }
+
+async function appToken(ctx: Ctx, app: GithubApp): Promise<Token | string> {
+    const answer = await askGithub(
+        ctx,
+        app,
+        `app/installations/${app.installationId}/access_tokens`,
+        'POST',
+    )
+    if (!answer) return NO_ANSWER
+    if (answer.status !== 201) return APP_REFUSED
+    return readToken(JSON.stringify(answer.body), ctx.now().getTime())
+}
+
+function tokenReader(ctx: Ctx, source: Source | GithubApp): Reader {
+    let kept: Token | string = UNREADABLE
+    let pending: Promise<Token | string> | null = null
+    const ask = async (): Promise<Token | string> => {
         const now = ctx.now().getTime()
         try {
+            if ('appId' in source) return await appToken(ctx, source)
             if ('file' in source) {
                 const text = await ctx.readFile(source.file)
-                return text === null ? null : (
+                return text === null ? UNREADABLE : (
                         { ...readToken(text, now), until: now }
                     )
             }
             const result = await ctx.exec('sh', ['-c', source.command], {
                 timeoutMs: 30_000,
             })
-            return result.code === 0 ? readToken(result.stdout, now) : null
+            return result.code === 0 ?
+                    readToken(result.stdout, now)
+                :   UNREADABLE
         } catch {
-            return null
+            return UNREADABLE
         }
     }
-    return async () => {
-        if (kept && kept.until > ctx.now().getTime()) return kept.token
-        pending ??= ask().finally(() => {
-            pending = null
-        })
-        kept = await pending
-        rememberSecret(kept?.token)
-        return kept?.token || null
+    return {
+        async read() {
+            if (typeof kept !== 'string' && kept.until > ctx.now().getTime())
+                return kept
+            pending ??= ask().finally(() => {
+                pending = null
+            })
+            kept = await pending
+            if (typeof kept === 'string') return { error: kept }
+            rememberSecret(kept.token)
+            return kept.token ? kept : { error: UNREADABLE }
+        },
+        forget() {
+            kept = UNREADABLE
+        },
     }
 }
 
@@ -116,14 +148,26 @@ export function withGitAccess(
     options: {
         configDir: string
         env: Record<string, string | undefined>
+        home?: string
     },
 ): Ctx {
-    let reader: Promise<(() => Promise<string | null>) | null> | null = null
+    let setting: Promise<Reader | null> | null = null
+    let app: { id: string; reader: Reader } | null = null
     let own: Promise<[string, string][]> | null = null
-    const tokens = () =>
-        (reader ??= sourceOf(ctx, options.configDir, options.env).then(
+    const fromSetting = () =>
+        (setting ??= sourceOf(ctx, options.configDir, options.env).then(
             (source) => (source ? tokenReader(ctx, source) : null),
         ))
+    const readApp = async () =>
+        options.home ? await readGithubApp(ctx, options.home) : null
+    // Read each time: it is connected, or connected again, while this runs.
+    const fromApp = async (): Promise<Reader | null> => {
+        const found = await readApp()
+        if (!found?.installationId) return null
+        const id = `${found.appId}/${found.installationId}`
+        if (app?.id !== id) app = { id, reader: tokenReader(ctx, found) }
+        return app.reader
+    }
     // Git runs without the user's global config here, so their credential helpers are carried over.
     const ownHelpers = () =>
         (own ??= ctx
@@ -148,11 +192,21 @@ export function withGitAccess(
 
     return {
         ...ctx,
+        async signIn() {
+            const found = await readApp()
+            return {
+                by:
+                    (await fromSetting()) ? 'token'
+                    : found?.installationId ? 'app'
+                    : 'computer',
+                login: found && `${found.slug}[bot]`,
+            }
+        },
         async exec(cmd, args, opts) {
             const index = cmd === 'git' ? helperIndex(opts) : null
             if (cmd !== 'gh' && index === null) return ctx.exec(cmd, args, opts)
-            const read = await tokens()
-            if (!read)
+            const reader = (await fromSetting()) ?? (await fromApp())
+            if (!reader)
                 return ctx.exec(
                     cmd,
                     args,
@@ -163,14 +217,15 @@ export function withGitAccess(
                         }
                     ),
                 )
-            const token = await read()
-            if (!token)
+            const given = await reader.read()
+            if ('error' in given)
                 return {
                     code: 1,
                     stdout: '',
-                    stderr: 'the git token could not be read from the configured file or command',
+                    stderr: given.error,
                     timedOut: false,
                 }
+            const { token } = given
             const env: Record<string, string | undefined> = {
                 ...opts?.env,
                 ...(index === null ?
@@ -180,7 +235,11 @@ export function withGitAccess(
                         [`GIT_CONFIG_VALUE_${index}`]: TOKEN_HELPER,
                     }),
             }
-            return scrub(await ctx.exec(cmd, args, { ...opts, env }), token)
+            const result = await ctx.exec(cmd, args, { ...opts, env })
+            // Taken back before its time: the next call asks for another.
+            if (result.code !== 0 && /HTTP 401/.test(result.stderr))
+                reader.forget()
+            return scrub(result, token)
         },
     }
 }

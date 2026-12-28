@@ -36,6 +36,8 @@ tokenCommand = "get-a-token"   # or tokenFile
 
 The command prints a token, or `{"token": "...", "expires_at": "..."}`, and is asked again when it expires. The token is for github.com, and is never written into a copy or a log.
 
+On a machine you host, GitHub can also be reached through [a GitHub App of your own](docs/reference.md#a-github-app), which stands in for the sign-in of the machine and says when something changes.
+
 An app that does not start is said so, and repaired when its job allows it. One that only lacks a setting (an environment variable) is named with it: give the value on the app's page. It stays on your machine and is never shown to the AI.
 
 ## Your AI, and who pays

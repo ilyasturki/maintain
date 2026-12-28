@@ -42,6 +42,7 @@ import { DETECTORS } from '../detectors/index.ts'
 import { type Body, focusOf, freedomOf, mustOpen, textOf } from './actions.ts'
 import { aiOf, enginesOf } from './ai.ts'
 import { ended } from './headline.ts'
+import { mustBeCovered } from './github.ts'
 import { projectOf, requireProject } from './home.ts'
 import { aiHold, holdWords, loadOutlook } from './outlook.ts'
 import type {
@@ -348,6 +349,7 @@ export async function chooseApp(env: QueryEnv, body: Body): Promise<Chosen> {
     const address = fromHome(
         textOf(body, 'address', 'Paste the address of your app'),
     )
+    if (isAddress(address)) await mustBeCovered(env, address)
     const url = urlOf(body)
     if (url && body.sure !== true) await mustOpen(ctx, url)
     if (isAddress(address))
@@ -380,8 +382,10 @@ export async function addProject(env: QueryEnv, body: Body): Promise<Project> {
     if (rule.length > 300)
         throw new UsageError('Keep the rule under 300 characters')
     let app: App
-    if (isAddress(address)) app = (await addCopy(db, ctx, home, address)).app
-    else {
+    if (isAddress(address)) {
+        await mustBeCovered(env, address)
+        app = (await addCopy(db, ctx, home, address)).app
+    } else {
         const added = await addApp(db, ctx, appFolder(address)).catch(
             (error: unknown) => {
                 throw error instanceof UserError ?

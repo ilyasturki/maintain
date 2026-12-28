@@ -33,6 +33,7 @@ export type GhPull = {
     title: string
     author: string
     authorType: string
+    own: boolean
     draft: boolean
     createdAt: string
     updatedAt: string
@@ -71,7 +72,9 @@ export async function gh(ctx: Ctx, args: string[]): Promise<string> {
             stderr,
         )
     )
-        throw new GhError('gh is not logged in: run `gh auth login`')
+        throw new GhError(
+            'gh is not logged in: run `gh auth login`, or connect GitHub again',
+        )
     const failure = `gh ${args.slice(0, 2).join(' ')} failed: ${stderr || `exit ${result.code}`}`
     if (/HTTP 404|Not Found/i.test(stderr))
         throw new GhError(`${GH_NO_ANSWER}\n${failure}`)
@@ -180,6 +183,7 @@ export async function listJobs(
 }
 
 export async function listPulls(ctx: Ctx, repo: string): Promise<GhPull[]> {
+    const own = (await ctx.signIn?.())?.login
     const pulls = await ghJson<
         {
             number: number
@@ -197,6 +201,7 @@ export async function listPulls(ctx: Ctx, repo: string): Promise<GhPull[]> {
         title: pull.title,
         author: pull.user?.login ?? 'unknown',
         authorType: pull.user?.type ?? 'User',
+        own: Boolean(own) && pull.user?.login === own,
         draft: pull.draft,
         createdAt: pull.created_at,
         updatedAt: pull.updated_at,
@@ -245,6 +250,8 @@ export function ageDays(now: Date, iso: string): number {
 
 export function isBot(pull: GhPull): boolean {
     return (
-        pull.authorType === 'Bot' || /\[bot\]$|^dependabot/i.test(pull.author)
+        !pull.own
+        && (pull.authorType === 'Bot'
+            || /\[bot\]$|^dependabot/i.test(pull.author))
     )
 }

@@ -19,6 +19,7 @@ import { recordConfigState, recordOverreach } from './config-check.ts'
 import { loadGlobalSettings } from './global.ts'
 import { type DueApp, type DueRow, type RunRow, computeDue } from './due.ts'
 import type { Phase } from './types.ts'
+import { paced } from './woken.ts'
 
 export function withoutNix(ctx: Ctx): Ctx {
     return {
@@ -153,7 +154,11 @@ export async function dueRows(
     const plans: AppPlan[] = []
     const rows: DueRow[] = []
     for (const app of listApps(db)) {
-        const plan = await planApp(ctx, app, configDir, global, detectors)
+        const plan = paced(
+            db,
+            global,
+            await planApp(ctx, app, configDir, global, detectors),
+        )
         plans.push(plan)
         rows.push(
             ...computeDue({
@@ -179,7 +184,11 @@ export const scanPhase: Phase = {
             const app = await adopt(db, ctx, home, listed)
             if (!app) continue
             if (onlineState(db, app.id)?.problem) await refreshApp(db, ctx, app)
-            const plan = await planApp(ctx, app, configDir, global, detectors)
+            const plan = paced(
+                db,
+                global,
+                await planApp(ctx, app, configDir, global, detectors),
+            )
             await recordConfigState(db, ctx, app, plan.due.configError)
             await recordOverreach(db, ctx, app, plan.overreach)
             if (plan.due.configError) {

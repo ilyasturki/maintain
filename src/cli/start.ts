@@ -12,6 +12,7 @@ import { loadToken } from '../api/token.ts'
 import { BRAND } from '../core/brand.ts'
 import { discard } from '../core/discard.ts'
 import { UserError } from '../core/errors.ts'
+import { readGithubApp } from '../core/github-app.ts'
 import {
     type LockInfo,
     acquireLock,
@@ -20,6 +21,7 @@ import {
 } from '../daemon/lock.ts'
 import { lowerPriority } from '../daemon/priority.ts'
 import { type Level, type Runner, startRunner } from '../daemon/runner.ts'
+import { setDelivered } from '../daemon/woken.ts'
 import { DETECTORS } from '../detectors/index.ts'
 import { alwaysDry, fromSource, isService } from './mode.ts'
 import type { CliIo } from './run.ts'
@@ -198,6 +200,9 @@ export async function startProgram(
         lock = acquireLock(daemonLockPath(home), ctx.now())
         if (!lock) throw new UserError('another one is starting: try again')
     }
+
+    // Without the App nothing is told any more, so GitHub is asked as often as before.
+    if (works && !(await readGithubApp(ctx, home))) setDelivered(db, null)
 
     const controller = new AbortController()
     const stop = (): void => controller.abort()

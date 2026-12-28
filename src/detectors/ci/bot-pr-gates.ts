@@ -104,7 +104,7 @@ export async function botSettings(
 }
 
 export function isRobot(pull: GhPull, settings: BotSettings): boolean {
-    return isBot(pull) || settings.authors.includes(pull.author)
+    return isBot(pull) || (!pull.own && settings.authors.includes(pull.author))
 }
 
 export async function ghRaw(

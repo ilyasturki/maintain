@@ -153,8 +153,10 @@ sandboxed(
         const database = readdirSync(w.env.home).find((f) => f.endsWith('.db'))
         expect(database).toBeDefined()
         writeFileSync(join(w.env.home, 'web-token'), 'secret-token')
+        writeFileSync(join(w.env.home, 'github-app.json'), 'secret-key')
         const targets = [
             join(w.env.home, 'web-token'),
+            join(w.env.home, 'github-app.json'),
             join(fake, '.config/gh/hosts.yml'),
             join(fake, '.npmrc'),
             join(fake, '.local/state/other-app/state.db'),
