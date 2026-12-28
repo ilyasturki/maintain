@@ -1,4 +1,4 @@
-import type { Written } from '../core/says.ts'
+import type { Written } from '../core/types.ts'
 
 export type JsonSchema = {
     type?: 'object' | 'array' | 'string' | 'number' | 'boolean' | 'null'

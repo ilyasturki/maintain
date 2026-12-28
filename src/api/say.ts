@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import template from '../agent/prompts/say.md' with { type: 'text' }
 import { runRecorded } from '../agent/record.ts'
@@ -14,6 +13,7 @@ import { TransitionError, getFinding } from '../core/finding.ts'
 import { getMeta, isGloballyPaused, setMeta } from '../core/meta.ts'
 import type { App } from '../core/registry.ts'
 import { inTurn } from '../core/copies.ts'
+import { mkdirSync, rmSync } from '../core/disk.ts'
 import { isSecretFile, redact } from '../core/secrets.ts'
 import type { ChangeState } from '../core/types.ts'
 import { AGENT_MODEL } from '../fix/agent-step.ts'

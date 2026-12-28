@@ -128,3 +128,11 @@ export const CHANGE_STATES = [
     'tried',
 ] as const
 export type ChangeState = (typeof CHANGE_STATES)[number]
+
+export type Written = {
+    title?: string
+    body?: string
+    what?: string
+    ifNo?: string
+    advice?: string
+}

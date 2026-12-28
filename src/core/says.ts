@@ -1,13 +1,6 @@
 import type { Db } from './db.ts'
 import { getMeta, setMeta } from './meta.ts'
-
-export type Written = {
-    title?: string
-    body?: string
-    what?: string
-    ifNo?: string
-    advice?: string
-}
+import type { Written } from './types.ts'
 
 const key = (changeId: string): string => `says:${changeId}`
 
