@@ -160,9 +160,13 @@ export function withGitAccess(
     let app: { id: string; reader: Reader } | null = null
     let own: Promise<[string, string][]> | null = null
     const fromSetting = () =>
-        (setting ??= sourceOf(ctx, options.configDir, options.env).then(
-            (source) => (source ? tokenReader(ctx, source) : null),
-        ))
+        (setting ??= sourceOf(ctx, options.configDir, options.env)
+            .then((source) => (source ? tokenReader(ctx, source) : null))
+            // A file that could not be read is read again, once it is corrected.
+            .catch((error: unknown) => {
+                setting = null
+                throw error
+            }))
     const readApp = async () =>
         options.home ? await readGithubApp(ctx, options.home) : null
     // Read each time: it is connected, or connected again, while this runs.

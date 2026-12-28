@@ -256,3 +256,21 @@ test('the App connected while the program runs is used at once', async () => {
     ctx.files['/home/github-app.json'] = JSON.stringify(APP)
     expect(await seen()).toBe('TEST-app-token')
 })
+
+test('a [git] table that was corrected is read again, without a restart', async () => {
+    const ctx = fakeCtx({
+        files: {
+            '/config/config.toml': '[git]\ntoken = 1\n',
+            '/token': 'TEST-token',
+        },
+        exec: {
+            'gh api user': (_args, opts) => ({
+                stdout: `as ${opts?.env?.GH_TOKEN}`,
+            }),
+        },
+    })
+    const access = withGitAccess(ctx, { configDir: '/config', env: {} })
+    await expect(access.exec('gh', ['api', 'user'])).rejects.toThrow('[git]')
+    ctx.files['/config/config.toml'] = '[git]\ntokenFile = "/token"\n'
+    expect((await access.exec('gh', ['api', 'user'])).stdout).toBe('as ***')
+})
