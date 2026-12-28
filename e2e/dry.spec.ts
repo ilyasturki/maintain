@@ -15,7 +15,7 @@ import {
 const REFUSED = 'This is a dry run, so nothing was changed'
 
 const PRESSED =
-    ':is(button, input[type=radio], input[type=checkbox]):visible:enabled'
+    ':is(button, input[type=radio], input[type=checkbox]):not([inert] *):visible:enabled'
 
 async function fillIn(page: Page): Promise<void> {
     for (const field of await page
@@ -106,6 +106,7 @@ test('every button of a dry run answers that nothing was changed', async ({
     for (const place of places) {
         const open = async (): Promise<number> => {
             await page.goto('about:blank')
+            waited.clear()
             await page.goto(`${served.url}/${place}`)
             await expect(title(page).last()).toBeVisible()
             if (place.includes('?open='))
@@ -113,28 +114,25 @@ test('every button of a dry run answers that nothing was changed', async ({
             await settled()
             return page.locator(PRESSED).count()
         }
-        const count = await open()
-        for (let at = 0; at < count; at++) {
-            if (at > 0) await open()
+        const press = async (at: number): Promise<void> => {
+            await open()
             await fillIn(page)
             await settled()
             await refused()
             const button = page.locator(PRESSED).nth(at)
-            // Behind an open sheet nothing can be pressed.
-            if (!(await button.count())) continue
-            const sheet = page.getByRole('dialog')
-            if (
-                (await sheet.count())
-                && !(await button.evaluate((el) => el.closest('[role=dialog]')))
-            )
-                continue
-            // A choice is drawn over its own input.
-            await button.click({
-                force: (await button.getAttribute('type')) === 'radio',
+            if (!(await button.count())) return
+            // A choice is pressed on its words.
+            const choice = (await button.getAttribute('type')) === 'radio'
+            await (choice ? button.locator('..') : button).click({
+                timeout: 3000,
             })
             await settled()
             await refused()
         }
+        const count = await open()
+        // A question may open while its page is read: what it hides is read again.
+        for (let at = 0; at < count; at++)
+            await expect(() => press(at)).toPass({ timeout: 60_000 })
     }
     expect([...pressed]).toEqual(
         expect.arrayContaining([
