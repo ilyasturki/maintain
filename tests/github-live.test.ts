@@ -139,8 +139,11 @@ esac
     await until('the first look', () => looks() > 0)
     expect(asked().every((line) => line.startsWith(`${TOKEN} `))).toBe(true)
 
+    let pushes = 0
     const deliver = async () => {
         const body = JSON.stringify({
+            // Each push moves the branch to another commit.
+            after: String(++pushes),
             installation: { id: 42 },
             repository: { full_name: 'sam/shop' },
         })

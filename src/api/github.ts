@@ -31,6 +31,8 @@ const STATE_MS = 3600_000
 const MOST_STATES = 20
 const OUTCOME = 'github_outcome'
 const MOST_BYTES = 5 * 1024 * 1024
+const SEEN = 'github_deliveries'
+const MOST_SEEN = 200
 
 type Purpose = 'create' | 'install' | 'prove'
 type State = {
@@ -455,6 +457,15 @@ function isSigned(body: Buffer, secret: string, given: string | null): boolean {
     return got.length === wanted.length && timingSafeEqual(got, wanted)
 }
 
+// GitHub signs the body alone, so the same body again is the same delivery sent again.
+function isNew(env: QueryEnv, body: Buffer): boolean {
+    const hash = hashOf(body.toString())
+    const seen = JSON.parse(getMeta(env.db, SEEN) ?? '[]') as string[]
+    if (seen.includes(hash)) return false
+    setMeta(env.db, SEEN, JSON.stringify([...seen, hash].slice(-MOST_SEEN)))
+    return true
+}
+
 type Named = { full_name: string }
 type Delivery = {
     action?: string
@@ -499,7 +510,7 @@ export async function delivered(
     const isEarly =
         /^(workflow_run|check_suite)$/.test(event)
         && said.action !== 'completed'
-    if (!isEarly)
+    if (!isEarly && isNew(env, body))
         lookAt(
             env,
             [said.repository, ...(said.repositories_added ?? [])].flatMap(

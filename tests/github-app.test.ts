@@ -605,6 +605,11 @@ test('a delivery wakes the look at its app, then the machine sleeps for a day', 
     looked()
     expect(await sleeps()).toEqual({ idle: true, minutes: 1440 })
 
+    // The same signed delivery, sent again.
+    expect((await it.deliver('workflow_run', done)).status).toBe(202)
+    expect(it.nudged).toEqual(['shop'])
+    expect((await it.idle()).idle).toBe(true)
+
     looked(false)
     expect((await sleeps()).minutes).toBe(30)
     looked()
