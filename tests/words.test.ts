@@ -36,7 +36,7 @@ const SAMPLES: {
     nothingChecks: [[]],
     checksSilent: [[30]],
     updatesStuck: [[3]],
-    updateReady: [[]],
+    updateReady: [[['ms']], [['react', 'react-dom']]],
     updateHeld: [[]],
     updateFailing: [[]],
     updateDead: [[]],

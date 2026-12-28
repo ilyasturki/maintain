@@ -1,4 +1,6 @@
 import { afterEach, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { actTogether } from '../src/api/actions.ts'
 import { homeOf } from '../src/api/home.ts'
 import type { QueryEnv } from '../src/api/queries.ts'
@@ -521,4 +523,37 @@ test('a pull request with a full page of files is never judged only dependency f
     expect(result.status).toBe('failed_gate')
     expect(result.reason).toContain('only dependency files change')
     expect(hub.merged).toEqual([])
+})
+
+// What GitHub answered about three pull requests Dependabot opened, trimmed to what is read.
+const REAL = join(import.meta.dirname, 'fixtures/gh/dependabot.json')
+
+test('two real Dependabot updates are two offers, never one yes for both', async () => {
+    const w = await makeWorld({
+        detectors: [bot()],
+        config: `${VERIFY}[policy]\nmode = "propose"\n`,
+        remote: true,
+    })
+    world = w
+    w.clock.at = new Date('2026-12-30T20:00:00Z')
+    const github: GhWorld = {
+        ...(JSON.parse(readFileSync(REAL, 'utf8')) as GhWorld),
+        repo: 'TEST/app',
+    }
+    w.gh.handler = (call: GhCall) =>
+        ghCtx(w.clock.at.toISOString(), github).exec('gh', call.args)
+    await w.scanAll()
+    for (const { id } of w.db
+        .query<{ id: string }, []>(
+            "SELECT id FROM findings WHERE detector = 'ci/bot-pr'",
+        )
+        .all())
+        if (getFinding(w.db, id)?.fix === 'merge-pr')
+            await attemptFix(w.env, id)
+    const page = { ...w.env, version: '1' } as unknown as QueryEnv
+    const offers = (await homeOf(page)).needsYou
+    expect(offers.map((n) => [n.what, n.same.length]).toSorted()).toEqual([
+        ['Bring in the ready update of ms', 0],
+        ['Bring in the ready update of picocolors', 0],
+    ])
 })

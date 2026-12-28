@@ -146,7 +146,10 @@ export const ciBotPr: Detector = {
                 out.push({
                     ...base,
                     severity: 'low',
-                    title: safe ? titles.updateReady() : titles.updateHeld(),
+                    title:
+                        safe ?
+                            titles.updateReady(a.packages.map((p) => p.name))
+                        :   titles.updateHeld(),
                     detail:
                         safe ?
                             `${pull.author} opened #${pull.number} "${pull.title}" ${age} days ago: ${summaryOf(a)}. Every check is green and only dependency files change.`

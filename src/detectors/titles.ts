@@ -74,7 +74,8 @@ export const titles = {
         `Your app changed, but its checks have not run in ${days} days`,
     updatesStuck: (times: number) =>
         `Automatic updates have failed ${times} times in a row`,
-    updateReady: () => 'Bring in an update that is ready and passes the checks',
+    updateReady: (names: string[]) =>
+        `Bring in the ready update of ${some(names)}`,
     updateHeld: () => 'An update passes the checks but waits for your decision',
     updateFailing: () => "A ready-made update does not pass your app's checks",
     updateDead: () => 'Clear away an old update that is no longer needed',

@@ -130,9 +130,7 @@ test('a green robot lockfile bump of two packages is safe to merge alone, with e
     const [f, ...rest] = await run(scenario({}))
     expect(rest).toEqual([])
     expect(f).toMatchObject({ kind: 'bot-pr', subject: '#1', fix: 'merge-pr' })
-    expect(f?.title).toBe(
-        'Bring in an update that is ready and passes the checks',
-    )
+    expect(f?.title).toBe('Bring in the ready update of cart, shop')
     expect(f?.detail).toContain('patch update of 2 packages')
     expect(f?.evidence).toMatchObject({
         action: 'merge',
