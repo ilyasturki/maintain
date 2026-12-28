@@ -1,5 +1,6 @@
 import type {
     Ai,
+    Change,
     ChangeState,
     Focus,
     Freedom,
@@ -36,6 +37,10 @@ export const capital = (text: string): string =>
 
 export const stop = (text: string): string =>
     /[.!?…]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`
+
+// The program's own words for a repair or a new thing are the same for all of them.
+export const headline = ({ kind, what, says }: Change): string =>
+    stop(kind !== 'update' && says.what === stop(what) ? what : says.title)
 
 export const count = (n: number, one: string, many = `${one}s`): string =>
     `${n} ${n === 1 ? one : many}`

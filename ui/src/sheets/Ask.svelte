@@ -1,5 +1,6 @@
 <script lang="ts">
-    import type { FullProject, Reply } from '../lib/contract.ts'
+    import type { Said } from '../../../src/api/product.ts'
+    import type { FullProject } from '../lib/contract.ts'
     import { recall, remember } from '../lib/kept.ts'
     import { openSheet } from '../lib/router.svelte.ts'
     import { begin, sayTo } from '../lib/say.ts'
@@ -8,8 +9,7 @@
 
     type Props = {
         project: FullProject
-        // A change was started, or nothing could name it.
-        begun: (changeId: string | null) => void
+        begun: (changeId: string) => void
     }
     let { project, begun }: Props = $props()
 
@@ -17,7 +17,7 @@
     let key = $derived(`draft:${project.id}`)
     // svelte-ignore state_referenced_locally
     let words = $state(recall(key, ''))
-    let reply = $state.raw<Reply | null>(null)
+    let reply = $state.raw<Said | null>(null)
     let title = $state<HTMLElement>()
     $effect(() => remember(key, words))
     $effect(() => {
@@ -35,7 +35,7 @@
     const make = (): void =>
         void act.run(async () => {
             if (reply?.kind !== 'repeat') return
-            const id = await begin(project.id, words.trim(), reply.token)
+            const id = await begin(project.id, { token: reply.token })
             words = ''
             reply = null
             begun(id)

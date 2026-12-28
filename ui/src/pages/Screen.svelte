@@ -18,7 +18,7 @@
         wantChange,
         wantProject,
     } from '../lib/store.svelte.ts'
-    import { count, moment, stop } from '../lib/words.ts'
+    import { count, headline, moment, stop } from '../lib/words.ts'
     import Page from '../parts/Page.svelte'
     import Strip from '../parts/Strip.svelte'
     import Address from '../sheets/Address.svelte'
@@ -326,13 +326,15 @@
                 { label: 'Stop', act: () => halt(change), off: act.busy }
             :   undefined,
     })
-    const waitingFor = (all: typeof needs): string =>
-        all.length > 1 ? `${count(all.length, 'thing')} wait for you.`
-        : all[0]?.question ? 'A question waits for you.'
-        : stop(
-                store.changes[all[0]?.changeId ?? '']?.says?.title
-                    ?? 'One thing waits for you',
-            )
+    const waitingFor = (all: typeof needs): string => {
+        const first = store.changes[all[0]?.changeId ?? '']
+        return (
+            all.length > 1 ? `${count(all.length, 'thing')} wait for you.`
+            : all[0]?.question ? 'A question waits for you.'
+            : first ? headline(first)
+            : 'One thing waits for you.'
+        )
+    }
     let said = $derived.by((): Said => {
         if (act.error) return { text: stop(act.error) }
         if (wrong)
@@ -508,8 +510,7 @@
         <Ask
             {project}
             begun={(change) => {
-                if (change) watchOver(change)
-                else tell('It will be made soon.')
+                watchOver(change)
                 rest()
                 lower()
             }}

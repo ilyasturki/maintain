@@ -1,47 +1,30 @@
-import { Refused, get, on, post } from './api.ts'
-import type { Reply } from './contract.ts'
+import type { Said } from '../../../src/api/product.ts'
+import { get, on, post } from './api.ts'
 import { loadHome, put } from './store.svelte.ts'
 
 const THINKING = 120
 
-async function tell<T>(path: string, body: object): Promise<T> {
-    const told: unknown = await post(
-        path as '/api/work',
-        body as never,
-        THINKING,
-    )
-    return told as T
-}
-
-// Until the API answers in words, what was typed is repeated as it is.
-export async function sayTo(
+export const sayTo = (
     project: string,
     text: string,
     about?: string,
-): Promise<Reply> {
-    try {
-        return await tell<Reply>(`/api/projects/${on(project)}/say`, {
-            text,
-            about,
-        })
-    } catch (error) {
-        if (!(error instanceof Refused) || error.status !== 404) throw error
-        return { kind: 'repeat', text: `“${text}”`, token: '' }
-    }
-}
+): Promise<Said> =>
+    post<'/api/projects/:id/say'>(
+        `/api/projects/${on(project)}/say`,
+        { text, about },
+        THINKING,
+    )
 
-// The change that was started, when the answer names it.
 export async function begin(
     project: string,
-    text: string,
-    token: string,
-): Promise<string | null> {
+    sent: { token: string } | { text: string },
+): Promise<string> {
     const path = `/api/projects/${on(project)}` as const
     const made =
-        token ?
-            await tell<{ id?: string }>(`${path}/say/start`, { token })
-        :   await post<'/api/projects/:id/ask'>(`${path}/ask`, { text })
+        'token' in sent ?
+            await post<'/api/projects/:id/say/start'>(`${path}/say/start`, sent)
+        :   await post<'/api/projects/:id/ask'>(`${path}/ask`, sent)
     put('projects', project, await get(path))
     await loadHome()
-    return made.id ?? null
+    return made.id
 }

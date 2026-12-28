@@ -6,7 +6,15 @@
     import type { Slice } from '../lib/shots.svelte.ts'
     import { Action, reload, sayYes, store } from '../lib/store.svelte.ts'
     import { openSheet } from '../lib/router.svelte.ts'
-    import { STEPS, day, lasting, moment, since, stop } from '../lib/words.ts'
+    import {
+        STEPS,
+        day,
+        headline,
+        lasting,
+        moment,
+        since,
+        stop,
+    } from '../lib/words.ts'
     import About from '../parts/About.svelte'
     import Band from '../parts/Band.svelte'
     import Live from '../parts/Live.svelte'
@@ -71,7 +79,7 @@
             case 'online':
                 return stop(change.what)
             default:
-                return stop(says?.title ?? change.what)
+                return headline(change)
         }
     })
     let failed = $derived(
@@ -81,7 +89,7 @@
         const what = stop(change.what)
         switch (stage) {
             case 'question':
-                return [says?.body ?? what, failed]
+                return [what, failed]
             case 'failed':
             case 'tried':
                 return [failed]
@@ -94,7 +102,7 @@
                 return [what, `${name} has not changed.`]
             case 'online':
                 return [
-                    says?.body ?? change.why,
+                    says.body,
                     failed
                         || (change.delivery?.sentence
                             ?? `Online ${since(change.at, store.now)}`),
@@ -106,7 +114,7 @@
             case 'planned':
                 return idea ?
                         [
-                            says?.body ?? change.why,
+                            says.body,
                             failed,
                             need?.noticed ?
                                 'It was seen while doing something else'
@@ -115,7 +123,7 @@
                     :   [change.why, change.next ?? '']
             case 'ready':
                 return [
-                    says?.body ?? change.why,
+                    says.body,
                     group.length > 0 ? onApps() : '',
                     failed,
                     change.seen ?? '',
@@ -138,7 +146,7 @@
             :   `${group.length + 1} updates like it are ready`
     }
     let advice = $derived(
-        stage !== 'ready' || !says?.advice ? null
+        stage !== 'ready' || !says.advice ? null
         : says.advice === 'yes' ?
             `Our advice: ${group.length > 0 ? 'say yes' : does.toLowerCase()}.`
         :   'Our advice: leave it as it is.',

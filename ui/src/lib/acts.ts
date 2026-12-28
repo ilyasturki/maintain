@@ -21,7 +21,7 @@ export async function tellChange<V extends Verb>(
     await reload()
 }
 
-type OnProject = Exclude<Asking, 'ask' | 'remove'>
+type OnProject = Exclude<Asking, 'ask' | 'say' | 'say/start' | 'remove'>
 
 export async function tellProject<V extends OnProject>(
     id: string,

@@ -18,8 +18,8 @@
     let { says } = $derived(change)
     let lines = $derived(
         [
-            says?.what ?? change.why,
-            says?.ifNo,
+            says.what,
+            says.ifNo,
             change.proof && `Checked: ${uncapital(change.proof)}`,
             ...change.kept,
             ...change.whys.map((line) => `You said: “${line}”.`),
@@ -51,7 +51,7 @@
 {:else}
     {#each lines as line (line)}<p>{stop(capital(line))}</p>{/each}
 {/if}
-{#if says && !store.lost}
+{#if !store.lost}
     <form onsubmit={ask}>
         <input
             class="field"

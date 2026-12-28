@@ -67,7 +67,7 @@
                 <button
                     class="btn"
                     disabled={act.busy}
-                    onclick={() => act.run(() => begin(id, ask, ''))}
+                    onclick={() => act.run(() => begin(id, { text: ask }))}
                 >
                     Add checks first
                 </button>
