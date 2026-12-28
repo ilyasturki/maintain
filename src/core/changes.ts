@@ -256,6 +256,7 @@ export function createRequest(
     appId: string,
     text: string,
     now: Date,
+    about?: string,
 ): string {
     const asked = text.trim()
     if (!asked) throw new TransitionError('Write what you would like first')
@@ -267,6 +268,9 @@ export function createRequest(
     const id = fingerprint(appId, REQUEST_DETECTOR, 'request', subject)
     const ts = now.toISOString()
     const line = asked.replace(/\s+/g, ' ')
+    // The work reads `about` after the request, the title does not.
+    const both = about ? `${asked}\n\n${about}` : asked
+    const told = both.length > MAX_REQUEST ? asked : both
     db.transaction(() => {
         db.query(
             `INSERT INTO findings (id, app_id, watcher, detector, kind, subject, severity, title, detail, evidence, fix, state, first_seen, last_seen)
@@ -277,10 +281,10 @@ export function createRequest(
             detector: REQUEST_DETECTOR,
             subject,
             title: line.length > 120 ? `${line.slice(0, 117)}...` : line,
-            detail: asked,
+            detail: told,
             ts,
         })
-        patchChange(db, id, { asked, acceptedAt: ts })
+        patchChange(db, id, { asked: told, acceptedAt: ts })
         recordEvent(db, {
             ts,
             appId,

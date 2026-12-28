@@ -13,6 +13,7 @@ import { UsageError, UserError } from '../core/errors.ts'
 import { TransitionError, getFinding } from '../core/finding.ts'
 import { getMeta, isGloballyPaused, setMeta } from '../core/meta.ts'
 import type { App } from '../core/registry.ts'
+import { inTurn } from '../core/copies.ts'
 import { isSecretFile, redact } from '../core/secrets.ts'
 import type { ChangeState } from '../core/types.ts'
 import { AGENT_MODEL } from '../fix/agent-step.ts'
@@ -20,14 +21,14 @@ import { copyHeld, detachAt } from '../fix/clone.ts'
 import type { FixEnv } from '../fix/env.ts'
 import { layStill } from '../fix/folder.ts'
 import { gitOut } from '../fix/git.ts'
-import { type Body, actOnProject, textOf } from './actions.ts'
+import { type Body, askFor, textOf } from './actions.ts'
 import { changeOf, summaryOf } from './change.ts'
 import { requireProject } from './home.ts'
 import { fixEnv } from './now.ts'
 import { type Outlook, loadOutlook, whenIn } from './outlook.ts'
 import type { Change, Said } from './product.ts'
 import type { QueryEnv } from './queries.ts'
-import { isPlain } from './sentences.ts'
+import { LINK, isPlain } from './sentences.ts'
 
 const MOST_WRITTEN = 4000
 const MOST_BACK = 500
@@ -61,8 +62,6 @@ type Sorted = {
     text: string
     harm: Harm
 }
-
-const LINK = /https?:\/\/\S+|www\.\S+|[\w.+-]+@[\w-]+\.\w+/gi
 
 // What the AI wrote, when it may be shown to the person as it is.
 function shown(said: string, written: string): string | null {
@@ -128,6 +127,20 @@ async function knownOf(
     return [
         `Now: ${env.ctx.now().toISOString()}`,
         `App: ${app.name}`,
+        ...(about ?
+            [
+                'The message is about this change, which the owner is looking at:',
+                `- ${STATES[about.state]}: ${about.what} | ${about.why} | ${about.proof ?? 'nothing was checked'} | ${about.ifItGoesWrong}`,
+                ...(about.question && !about.question.answeredAt ?
+                    [
+                        `- It asks the owner: ${about.question.text} (${about.question.options.join(' / ')})`,
+                    ]
+                :   []),
+                ...(about.warning ? [`- ${about.warning}`] : []),
+                ...(about.seen ? [`- ${about.seen}`] : []),
+                ...about.kept.map((line) => `- ${line}`),
+            ]
+        :   []),
         `Job chosen for it: ${app.focus ?? 'none yet, so nothing is worked on'}`,
         `Paused: ${isGloballyPaused(env.db) || app.paused ? 'yes' : 'no'}`,
         ...(app.rules?.length ?
@@ -140,49 +153,32 @@ async function knownOf(
         `Price of ${BRAND}: it gives no price for itself yet`,
         'Changes, newest first:',
         ...(changes.length > 0 ? changes : ['- none yet']),
-        ...(about ?
-            [
-                'The message is about this change, which the owner is looking at:',
-                `- ${STATES[about.state]}: ${about.what} | ${about.why} | ${about.proof ?? 'nothing was checked'} | ${about.ifItGoesWrong}`,
-                ...(about.warning ? [`- ${about.warning}`] : []),
-                ...(about.seen ? [`- ${about.seen}`] : []),
-                ...about.kept.map((line) => `- ${line}`),
-            ]
-        :   []),
     ].join('\n')
 }
 
-const laying = new Map<string, Promise<string>>()
-
-async function laid(env: FixEnv, app: App, dir: string): Promise<string> {
-    const head = await copyHeld(env, app, dir)
-    await detachAt(env, dir, head)
-    const still = await layStill(env, dir, head)
-    const files = await gitOut(env, dir, [
-        'ls-tree',
-        '-r',
-        '-z',
-        '--name-only',
-        head,
-    ])
-    for (const file of files.split('\0'))
-        if (file && isSecretFile(file))
-            rmSync(join(still, file), { recursive: true, force: true })
-    return still
-}
-
 // A folder with the app's code and none of its secret files, empty when it cannot be laid.
-function codeOf(env: FixEnv, app: App): Promise<string> {
+async function codeOf(env: FixEnv, app: App): Promise<string> {
     const dir = join(env.home, 'say', app.id)
-    const turn = (laying.get(dir) ?? Promise.resolve(''))
-        .then(() => laid(env, app, dir))
-        .catch((error: unknown) => {
-            env.ctx.log('warn', `the code could not be read: ${String(error)}`)
-            mkdirSync(`${dir}.none`, { recursive: true })
-            return `${dir}.none`
-        })
-    laying.set(dir, turn)
-    return turn
+    try {
+        const head = await copyHeld(env, app, dir)
+        await detachAt(env, dir, head)
+        const still = await layStill(env, dir, head)
+        const files = await gitOut(env, dir, [
+            'ls-tree',
+            '-r',
+            '-z',
+            '--name-only',
+            head,
+        ])
+        for (const file of files.split('\0'))
+            if (file && isSecretFile(file))
+                rmSync(join(still, file), { recursive: true, force: true })
+        return still
+    } catch (error) {
+        env.ctx.log('warn', `the code could not be read: ${String(error)}`)
+        mkdirSync(`${dir}.none`, { recursive: true })
+        return `${dir}.none`
+    }
 }
 
 const NOT_LOST = 'Your words are not lost: send them again'
@@ -209,29 +205,29 @@ async function sort(
     const stop = aiStop(db, ctx.now())
     if (stop) limited(stop.guessed ? null : stop.until)
     if (!(await engineReady(asked))) signedOut()
-    const [known, cwd] = await Promise.all([
-        knownOf(env, app, about),
-        codeOf(asked, app),
-    ])
-    const result = await runRecorded<Sorted>(
-        asked,
-        {
-            appId: app.id,
-            ...(about ? { changeId: about.id } : {}),
-            purpose: 'say',
-        },
-        {
-            cwd,
-            prompt: render(template, {
-                known: untrusted(known, 20_000),
-                message: untrusted(text, MOST_WRITTEN),
-            }),
-            schema: SCHEMA,
-            budgetUsd: SAY_USD,
-            timeoutMs: asked.agentTimeoutMs ?? SAY_MS,
-            access: 'read',
-            model: AGENT_MODEL,
-        },
+    const known = await knownOf(env, app, about)
+    // In turn: laying the code puts its secret files back until they are removed.
+    const result = await inTurn(`say:${app.id}`, async () =>
+        runRecorded<Sorted>(
+            asked,
+            {
+                appId: app.id,
+                ...(about ? { changeId: about.id } : {}),
+                purpose: 'say',
+            },
+            {
+                cwd: await codeOf(asked, app),
+                prompt: render(template, {
+                    known: untrusted(known, 20_000),
+                    message: untrusted(text, MOST_WRITTEN),
+                }),
+                schema: SCHEMA,
+                budgetUsd: SAY_USD,
+                timeoutMs: asked.agentTimeoutMs ?? SAY_MS,
+                access: 'read',
+                model: AGENT_MODEL,
+            },
+        ),
     )
     if (result.limited) {
         const until = parkAi(db, result.limitResetAt, ctx.now())
@@ -252,27 +248,23 @@ async function sort(
     return sorted
 }
 
-type Held = { token: string; text: string }
+type Held = { token: string; text: string; about?: string }
 
 const heldKey = (appId: string): string => `said:${appId}`
 
 const heldOf = (env: QueryEnv, appId: string): Held[] =>
     JSON.parse(getMeta(env.db, heldKey(appId)) ?? '[]') as Held[]
 
-function hold(env: QueryEnv, appId: string, text: string): string {
+function hold(env: QueryEnv, appId: string, said: Omit<Held, 'token'>): string {
     const token = randomUUID()
     setMeta(
         env.db,
         heldKey(appId),
-        JSON.stringify([...heldOf(env, appId), { token, text }].slice(-KEPT)),
+        JSON.stringify(
+            [...heldOf(env, appId), { token, ...said }].slice(-KEPT),
+        ),
     )
     return token
-}
-
-// The work is told which change was in front of them, when there is room.
-function asAsked(text: string, about: Change | null): string {
-    const told = about ? `${text}\n\nAbout: “${about.what}”` : text
-    return told.length > MOST_WRITTEN ? text : told
 }
 
 export async function say(
@@ -307,7 +299,10 @@ export async function say(
     return {
         kind: 'repeat',
         text: back ?? `You want this done: “${text.slice(0, MOST_BACK)}”`,
-        token: hold(env, app.id, asAsked(text, about)),
+        token: hold(env, app.id, {
+            text,
+            ...(about ? { about: `About: “${about.what}”` } : {}),
+        }),
     }
 }
 
@@ -331,7 +326,5 @@ export async function startSaid(
             heldKey(app.id),
             JSON.stringify(held.filter((each) => each !== said)),
         )
-    return (await actOnProject(env, app.id, 'ask', {
-        text: said.text,
-    })) as Change
+    return askFor(env, app, said.text, said.about)
 }

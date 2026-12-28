@@ -138,6 +138,9 @@ test('what does not hold is replaced by sentences of the program, all of them', 
         { body: 'It has been repaired.' },
         { body: 'It is now online.' },
         { title: '' },
+        { body: 'Confirm at evil.example/pay.' },
+        { body: 'We added a search box.' },
+        { what: 'I fixed the order button.' },
     ]
     for (const bad of refused) {
         const says = said({ written: { ...GOOD, ...bad } })

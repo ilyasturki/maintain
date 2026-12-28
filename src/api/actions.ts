@@ -164,6 +164,19 @@ const tell = (env: QueryEnv, appId: string | null, sentence: string): void =>
 
 export const PROJECT_ACTIONS = ['ask', ...Object.keys(PROJECT)]
 
+export async function askFor(
+    env: QueryEnv,
+    app: App,
+    text: string,
+    about?: string,
+): Promise<Change> {
+    if (!app.focus) throw new TransitionError('Choose a job for this app first')
+    const change = createRequest(env.db, app.id, text, env.ctx.now(), about)
+    const asked = await changeOf(env, change)
+    env.runner?.nudge(app.id)
+    return asked
+}
+
 export async function actOnProject(
     env: QueryEnv,
     id: string,
@@ -171,15 +184,12 @@ export async function actOnProject(
     body: Body,
 ): Promise<Project | Change> {
     const app = requireProject(env, id)
-    if (action === 'ask') {
-        if (!app.focus)
-            throw new TransitionError('Choose a job for this app first')
-        const text = textOf(body, 'text', 'Write what you would like first')
-        const change = createRequest(env.db, app.id, text, env.ctx.now())
-        const asked = await changeOf(env, change)
-        env.runner?.nudge(app.id)
-        return asked
-    }
+    if (action === 'ask')
+        return askFor(
+            env,
+            app,
+            textOf(body, 'text', 'Write what you would like first'),
+        )
     await PROJECT[action]?.(env, app, body)
     tell(env, app.id, 'Changed by you')
     env.runner?.nudge(app.id)

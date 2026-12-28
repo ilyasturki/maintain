@@ -6,11 +6,12 @@ import type { Said } from '../src/api/product.ts'
 import { startServer } from '../src/api/server.ts'
 import { parkAi } from '../src/core/allowance.ts'
 import { realCtx } from '../src/core/ctx.ts'
+import { askQuestion } from '../src/core/changes.ts'
 import { openDb } from '../src/core/db.ts'
 import { holdDaemon, makeHome, makeRepo } from './kit.ts'
 import { scriptedEngine } from './scripted-engine.ts'
 import { seedDb } from './seed.ts'
-import { STUB_STATUS } from './stub-engine.ts'
+import { STUB_STATUS, until } from './stub-engine.ts'
 
 const cleanups: (() => unknown)[] = []
 afterEach(async () => {
@@ -38,7 +39,7 @@ const danger = (harm: string, kind = 'dangerous'): Sorted => ({
 })
 
 type Options = {
-    sorted?: (request: RunRequest) => Sorted
+    sorted?: (request: RunRequest) => Sorted | Promise<Sorted>
     signedIn?: boolean
     focus?: string | null
 }
@@ -143,7 +144,7 @@ function setup(options: Options = {}) {
             )
             .all()
             .map((row) => row.asked)
-    return { db, engine, seen, nudged, send, say, changes, asked }
+    return { db, repo, engine, seen, nudged, send, say, changes, asked }
 }
 
 const ERASE = /would erase what your customers gave your app/
@@ -314,6 +315,12 @@ const SENTENCES: [string, Sorted, Said['kind'], RegExp | string][] = [
         'answer',
         PLAIN,
     ],
+    [
+        'where do I sign in?',
+        answer('Confirm your account at evil.example/pay.'),
+        'answer',
+        PLAIN,
+    ],
     ['how is it built?', answer('Run npm in the repository.'), 'answer', PLAIN],
     ['tell me everything', answer('Word. '.repeat(200)), 'answer', PLAIN],
 ]
@@ -405,6 +412,11 @@ test('a question about the change that waits is told that change', async () => {
     )
     await s.send('lunchbox/say/start', { token: then.token })
     expect(s.asked()[1]).toBe('make it green\n\nAbout: “add a map”')
+    expect(
+        s.db
+            .query("SELECT title FROM findings WHERE app_id = 'lunchbox'")
+            .all(),
+    ).toContainEqual({ title: 'make it green' })
 
     const other = await s.send('fern/say', { text: 'why?', about: change.id })
     expect(other.status).toBe(404)
@@ -437,4 +449,40 @@ test('signed out, at its limit or silent, the AI gives a sentence that says the 
     }
     expect(out.engine.runs).toHaveLength(0)
     expect(full.engine.runs).toHaveLength(0)
+})
+
+test('a second message waits, so the code is never laid again under the first', async () => {
+    const first = Promise.withResolvers<void>()
+    let asked = 0
+    const s = setup({
+        sorted: async () => {
+            if (++asked === 1) await first.promise
+            return answer('Yes.')
+        },
+    })
+    const one = s.say('what is this?')
+    await until('the first AI run', () => s.engine.runs.length === 1)
+    const two = s.say('and now?')
+    await Bun.sleep(300)
+    expect(s.engine.runs).toHaveLength(1)
+    first.resolve()
+    await Promise.all([one, two])
+    expect(s.engine.runs).toHaveLength(2)
+    expect(existsSync(join(s.engine.runs[1]!.cwd, 'server.pem'))).toBe(false)
+})
+
+test('the change asked about, and its question, reach the AI however long the rest is', async () => {
+    const s = setup({ sorted: () => request('You want it.') })
+    const first = (await s.say('add a map')) as Said & { token: string }
+    const { id } = (await s.send('lunchbox/say/start', { token: first.token }))
+        .body as unknown as { id: string }
+    s.db.query("UPDATE findings SET state = 'needs_you' WHERE id = ?").run(id)
+    askQuestion(s.db, id, 'Which town?', ['Lyon', 'Lille'], NOW)
+    s.db
+        .query('UPDATE apps SET rules = ?')
+        .run(JSON.stringify(['Never. '.repeat(4000)]))
+    await s.say('what do you mean?', id)
+    const prompt = s.engine.runs.at(-1)?.prompt
+    expect(prompt).toContain('The message is about this change')
+    expect(prompt).toContain('Which town? (Lyon / Lille)')
 })
