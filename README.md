@@ -139,6 +139,10 @@ For a host that manages the machine, with `Authorization: Bearer <token>` on all
 | `GET /api/export`  | downloads this install's data, without sign-ins or copies of apps                              |
 | `POST /api/delete` | with `{"confirm": "delete everything"}`, erases all of it and stops                            |
 
+## The public page
+
+`bun run site` writes it into `site/dist`, a folder any web host can serve. Give the address it will have, as `SITE_ADDRESS=https://example.com bun run site`, or the previews of its links show no picture. Its name is the program's (`src/core/brand.ts`); `site/settings.ts` says where its visitors get the code, and turns its address field into the way into a hosted app.
+
 ## More
 
 [Reference](docs/reference.md): the command line, settings, schedules, your own jobs, production checks, notifications, and how it is built.

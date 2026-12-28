@@ -22,6 +22,7 @@
         "tests",
         "e2e",
         "scripts",
+        "site",
         "playwright.config.ts",
         "prettier.config.ts"
     ],

@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta
+            name="viewport"
+            content="width=device-width,initial-scale=1,viewport-fit=cover"
+        />
+        <meta
+            name="theme-color"
+            content="#ffdf4a"
+            media="(prefers-color-scheme:light)"
+        />
+        <meta
+            name="theme-color"
+            content="#dcb226"
+            media="(prefers-color-scheme:dark)"
+        />
+        <title>%NAME%: your app, looked after</title>
+        <meta
+            name="description"
+            content="Repairs the web app you made, with your own Claude or ChatGPT. New things wait for your yes, and you can undo a change for 7 days."
+        />
+        <meta property="og:type" content="website" />
+        <meta property="og:site_name" content="%NAME%" />
+        <meta property="og:title" content="%NAME%: your app, looked after" />
+        <meta
+            property="og:description"
+            content="An AI repairs the app you made."
+        />
+        <meta property="og:image" content="%ADDRESS%img/preview.png" />
+        <meta property="og:image:width" content="1200" />
+        <meta property="og:image:height" content="630" />
+        <meta
+            property="og:image:alt"
+            content="A booking page where paying failed, repaired"
+        />
+        <meta name="twitter:card" content="summary_large_image" />
+        <link
+            rel="icon"
+            href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23ffdf4a'/%3E%3Cpath d='M3 3h10v4H3zM3 10h10v3H3z' fill='%231f1a04'/%3E%3C/svg%3E"
+        />
+        <link
+            rel="preload"
+            href="fonts/anek.woff2"
+            as="font"
+            type="font/woff2"
+            crossorigin
+        />
+        <link rel="stylesheet" href="look.css" />
+    </head>
+    <body>
+        <main>
+            <section class="scene hero parted" data-swap>
+                <div class="sheet app kiln over" inert>
+                    <div class="place top">
+                        <div class="wide">
+                            <h2>Kiln Lane<br />pottery evenings</h2>
+                        </div>
+                    </div>
+                    <div class="place row dead hot">
+                        <div class="wide">
+                            <h3>Beginners’ wheel</h3>
+                            <span class="when">Thu 21 January, 18:30</span
+                            ><span class="cost">£38</span
+                            ><span class="go">Book and pay</span
+                            ><span class="err"
+                                >Payment failed. Please try again.</span
+                            >
+                        </div>
+                    </div>
+                </div>
+                <div class="gap has">
+                    <div class="wide">
+                        <div class="first">
+                            <span class="name"><i class="mark"></i>%NAME%</span
+                            >%SIGNIN%
+                        </div>
+                    </div>
+                    <p class="sr">
+                        On a booking page, paying fails: “Payment failed. Please
+                        try again.” The repair goes into the page, and “Book and
+                        pay” works again.
+                    </p>
+                    <div class="offer">
+                        <div class="app kiln" inert>
+                            <div class="place row">
+                                <div class="wide">
+                                    <h3>Beginners’ wheel</h3>
+                                    <span class="when"
+                                        >Thu 21 January, 18:30</span
+                                    ><span class="cost">£38</span
+                                    ><span class="go">Book and pay</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="pad"></div>
+                    <div class="wide words">
+                        <h1 class="big">
+                            An AI repairs<br />the app you made.
+                        </h1>
+                        <div class="say">
+                            <p>
+                                It looks for what is broken, and checks each
+                                repair before it goes online.
+                            </p>
+                        </div>
+                        <form action="%ACTION%">
+                            <label for="a1">Your app’s address</label>
+                            <div class="line">
+                                <input
+                                    id="a1"
+                                    class="field"
+                                    %FIELD%
+                                    inputmode="url"
+                                    autocomplete="url"
+                                    autocapitalize="off"
+                                    spellcheck="false"
+                                    enterkeyhint="go"
+                                /><button class="btn main">%BUTTON%</button>
+                            </div>
+                            <p class="note" role="status">%NOTE%</p>
+                        </form>
+                    </div>
+                </div>
+                <div class="sheet app kiln under" inert>
+                    <div class="place row">
+                        <div class="wide">
+                            <h3>Glazing evening</h3>
+                            <span class="when">Fri 22 January, 19:00</span
+                            ><span class="cost">£24</span
+                            ><span class="go">Book and pay</span>
+                        </div>
+                    </div>
+                    <div class="place row">
+                        <div class="wide">
+                            <h3>A jug by hand</h3>
+                            <span class="when">Sun 24 January, 14:00</span
+                            ><span class="cost">£42</span
+                            ><span class="go">Book and pay</span>
+                        </div>
+                    </div>
+                    <div class="place gift">
+                        <div class="wide">
+                            <div class="pic"></div>
+                            <div>
+                                <h3>Give an evening</h3>
+                                <p>A voucher for any class, sent by mail.</p>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="place foot">
+                        <div class="wide">
+                            6 Kiln Lane, behind the old station. Aprons are
+                            lent.
+                        </div>
+                    </div>
+                </div>
+            </section>
+            <section class="scene parted">
+                <div class="sheet app loaf over" inert>
+                    <div class="place top">
+                        <div class="wide"><h2>Bread on Fridays</h2></div>
+                    </div>
+                    <div class="place loaves">
+                        <div class="wide three">
+                            <div>
+                                <i></i>
+                                <h3>Country</h3>
+                                <p>£5.20</p>
+                            </div>
+                            <div>
+                                <i></i>
+                                <h3>Seeded rye</h3>
+                                <p>£5.80</p>
+                            </div>
+                            <div>
+                                <i></i>
+                                <h3>Tin loaf</h3>
+                                <p>£4.50</p>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="place get hot">
+                        <div class="wide">
+                            <div>
+                                <h3>Collect on Friday</h3>
+                                <p>14 Orchard Row</p>
+                            </div>
+                            <span class="go">Order</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="gap has">
+                    <div class="wide">
+                        <div class="first">
+                            <span class="name"><i class="mark"></i>%NAME%</span>
+                        </div>
+                        <div class="say">
+                            <h2 class="big">New things wait for your yes.</h2>
+                            <p>
+                                Say what you’d like, and see your app before and
+                                after. You can also let it go ahead without
+                                asking.
+                            </p>
+                        </div>
+                    </div>
+                    <p class="sr">
+                        On a bakery’s page, a new choice of collection times is
+                        offered below the order button.
+                    </p>
+                    <div class="offer">
+                        <div class="app loaf" inert>
+                            <div class="place get">
+                                <div class="wide">
+                                    <div>
+                                        <h3>Collect on Friday</h3>
+                                        <p>14 Orchard Row</p>
+                                    </div>
+                                    <div class="times">
+                                        <span>16:00</span><span>17:00</span
+                                        ><span>18:00</span>
+                                    </div>
+                                    <span class="go">Order</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="pad"></div>
+                </div>
+                <div class="sheet app loaf under" inert>
+                    <div class="place foot">
+                        <div class="wide">Order before Thursday noon.</div>
+                    </div>
+                </div>
+            </section>
+            <section class="scene parted" data-swap>
+                <div class="sheet app tern over" inert>
+                    <div class="place top">
+                        <div class="wide">
+                            <h2>Tern Bay<br />Swimmers</h2>
+                        </div>
+                    </div>
+                    <div class="place next odd hot">
+                        <div class="wide">
+                            <div>
+                                <h3>Sunday NaN, undefined</h3>
+                                <p>High water 8:24, sea at 7 °C</p>
+                            </div>
+                            <span class="go">I’m coming</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="gap has">
+                    <div class="wide">
+                        <div class="first">
+                            <span class="name"><i class="mark"></i>%NAME%</span>
+                        </div>
+                        <div class="say">
+                            <h2 class="big">
+                                When it gets one wrong, you can go back.
+                            </h2>
+                            <p>
+                                You have 7 days to undo a change. A repair that
+                                fails its checks never goes online.
+                            </p>
+                        </div>
+                    </div>
+                    <p class="sr">
+                        On a swimming club’s page, a change broke the date of
+                        the next swim. Undoing it brings the date back.
+                    </p>
+                    <div class="offer">
+                        <div class="app tern" inert>
+                            <div class="place next">
+                                <div class="wide">
+                                    <div>
+                                        <h3>Sunday 10 Jan, 8:00</h3>
+                                        <p>High water 8:24, sea at 7 °C</p>
+                                    </div>
+                                    <span class="go">I’m coming</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="pad"></div>
+                </div>
+                <div class="sheet app tern under" inert>
+                    <div class="place who safe">
+                        <div class="wide">
+                            <div>
+                                <h3>14 are coming</h3>
+                                <p>Members can see who.</p>
+                            </div>
+                            <span class="link">Sign in</span>
+                        </div>
+                    </div>
+                    <div class="place foot">
+                        <div class="wide">
+                            Never swim alone. Hot tea at the slipway from 8:40.
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </main>
+        <footer class="wide end">
+            <h2 class="big">Your own Claude or ChatGPT does the work.</h2>
+            <p class="how">
+                It works on the account you already pay for. If you have
+                neither, you’ll need one.
+            </p>
+            <form action="%ACTION%">
+                <label for="a2">Your app’s address</label>
+                <div class="line">
+                    <input
+                        id="a2"
+                        class="field"
+                        %FIELD%
+                        inputmode="url"
+                        autocomplete="url"
+                        autocapitalize="off"
+                        spellcheck="false"
+                        enterkeyhint="go"
+                    /><button class="btn main">%BUTTON%</button>
+                </div>
+                <p class="note" role="status">%NOTE%</p>
+            </form>
+        </footer>
+        <script src="page.js"></script>
+    </body>
+</html>

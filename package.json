@@ -10,6 +10,7 @@
     },
     "scripts": {
         "dev": "bun scripts/dev.ts",
+        "site": "bun site/build.ts",
         "dev:ui": "bun --bun vite --config ui/vite.config.ts",
         "build:ui": "bun --bun node_modules/vite/bin/vite.js build --config ui/vite.config.ts",
         "build": "bun scripts/build.ts",
