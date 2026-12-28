@@ -267,7 +267,7 @@ review = false           # switch a watcher off
 
 ## The web app and its token
 
-The first visit asks one question at a time: which AI, which app, which job, then shows what it will do first. Nothing starts before Start. After that, the home page says whether it runs and shows the one decision that matters most. Each app is a window: bright while it is being worked on, dimmed at rest, framed in amber when it waits for you, shutter down when paused. Pages follow the work by themselves, and the tab counts what waits.
+The first visit asks one question at a time: which AI, which app, which job, then shows what it will do first. Nothing starts before Start. After that, the screen is the app itself: its last picture, which opens the real one. When something needs you, the page opens at that place, with one question at a time and the change ready to go up into it; a change nobody can see is told in words. The strip at the bottom says how the app is and leads to what was done, your other apps and Ask. Pages follow the work by themselves, and the tab counts what waits.
 
 ```sh
 maintain start            # prints the address to open, http://127.0.0.1:4680, with a login that works once
@@ -582,7 +582,7 @@ resolved -> open          (it came back: same id, first_seen kept, event "reappe
 `dismissed` holds while detectors keep reporting the finding, and also when they stop.
 
 The owner's wishes are an `intent` on the finding (`approve`, `reject` on `proposed`; `undo` on `merged`; `fix` on `open` or `needs_you`), set by `setIntent()` from the CLI or the API. The fix runner reads and clears it; setting it does not change `state`.
-`attempts` has one row per fix attempt (outcome, proofs, diff, cost), written by the fix runner; the change's page shows the last one under Technical details.
+`attempts` has one row per fix attempt (outcome, proofs, diff, cost), written by the fix runner; the change's page shows the last one under Details for someone who builds apps.
 A finding may carry a `recipe` (`src/core/recipe.ts`): the deterministic fix a detector proposes, as commands and the paths they may touch.
 
 Tables: `apps`, `findings`, `events` (append-only: triggers refuse update and delete), `attempts`, `runs`, `meta` (`paused` is the global pause, `shown:<finding>` what you were shown of an update, `yes:<finding>` a yes that still stands).
