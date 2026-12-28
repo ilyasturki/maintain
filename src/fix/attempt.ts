@@ -1,5 +1,6 @@
 import { whatOf } from '../api/sentences.ts'
 import { isNoticed, keepNoticed } from '../core/noticed.ts'
+import { keepSays } from '../core/says.ts'
 import { scrub } from '../core/scrub.ts'
 import { knownFor } from '../core/scan.ts'
 import { basename } from 'node:path'
@@ -1056,6 +1057,7 @@ async function runLocked(
             const verdict = result.structured as FixVerdict
             summary = verdict.summary
             page = pageOf(verdict.page)
+            keepSays(db, finding.id, n, verdict.says)
             keepNoticed(
                 db,
                 finding,

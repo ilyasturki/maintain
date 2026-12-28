@@ -39,6 +39,7 @@ import type {
 } from './product.ts'
 import { doubtIn } from '../fix/sight.ts'
 import { seenOf } from './pictures.ts'
+import { saysAbout } from './says.ts'
 import type { QueryEnv } from './queries.ts'
 import {
     checksOf,
@@ -410,8 +411,22 @@ export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
     )
     const proven = ['merged', 'proposed'].includes(last?.outcome ?? '')
     const stoppable = canStop(db, finding, summary.state)
+    const doubt =
+        (proven
+            && (last?.proofs.find(({ name }) => name === 'start:unopened')
+                ?.detail
+                ?? doubtIn(last?.proofs ?? [], true)))
+        || null
+    const planted = attempts.some((attempt) =>
+        attempt.proofs.some((proof) => proof.name === 'planted'),
+    )
     return {
         ...summary,
+        says: saysAbout(db, finding, summary, {
+            attempt: proven ? (last?.n ?? null) : null,
+            told: seen.told,
+            doubted: doubt !== null || planted,
+        }),
         made: madeOf(db, id),
         why: glossed(summary),
         idea:
@@ -436,20 +451,8 @@ export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
                 :   `Your rule “${rule}” kept ${names} out of it.`,
             ),
         whys,
-        seen:
-            (proven
-                && (last?.proofs.find(({ name }) => name === 'start:unopened')
-                    ?.detail
-                    ?? doubtIn(last?.proofs ?? [], true)))
-            || null,
-        warning:
-            (
-                attempts.some((attempt) =>
-                    attempt.proofs.some((proof) => proof.name === 'planted'),
-                )
-            ) ?
-                PLANTED
-            :   null,
+        seen: doubt,
+        warning: planted ? PLANTED : null,
         before: seen.before,
         after: seen.after,
         spot: seen.spot,

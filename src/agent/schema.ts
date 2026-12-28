@@ -1,3 +1,5 @@
+import type { Written } from '../core/says.ts'
+
 export type JsonSchema = {
     type?: 'object' | 'array' | 'string' | 'number' | 'boolean' | 'null'
     anyOf?: readonly JsonSchema[]
@@ -50,6 +52,7 @@ export type FixVerdict = {
     page?: string
     planted?: string
     noticed?: string[]
+    says?: Written
 }
 
 export const FIX_SCHEMA: JsonSchema = {
@@ -70,5 +73,17 @@ export const FIX_SCHEMA: JsonSchema = {
         page: { type: 'string' },
         planted: { type: 'string' },
         noticed: { type: 'array', items: { type: 'string' } },
+        // Nothing in it is required or listed, so a clumsy one never fails the change.
+        says: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+                title: { type: 'string' },
+                body: { type: 'string' },
+                what: { type: 'string' },
+                ifNo: { type: 'string' },
+                advice: { type: 'string' },
+            },
+        },
     },
 }

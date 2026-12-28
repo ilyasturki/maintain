@@ -56,7 +56,7 @@ function screenOf(
     return { x: 0, y: y / width, width: 1, ratio: SCREEN }
 }
 
-const SAME = 'Nothing you can see has changed.'
+export const SAME = 'Nothing you can see has changed.'
 const UNSEEN =
     'The pictures show no change: the page holds more than they can show.'
 const MORE = 'The page may hold more than the pictures show.'

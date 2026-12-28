@@ -251,6 +251,8 @@ export type Said =
     | { kind: 'repeat'; text: string; token: string }
 
 export type Change = ChangeSummary & {
+    // Never empty: built by the program when the AI wrote nothing that holds.
+    says: Says
     // Names what is shown, for a yes to cover that and nothing made since; null when nothing is made.
     made: string | null
     idea: boolean
