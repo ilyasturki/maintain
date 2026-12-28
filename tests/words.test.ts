@@ -39,7 +39,10 @@ const SAMPLES: {
     updateReady: [[['ms']], [['react', 'react-dom']]],
     updateHeld: [[]],
     updateFailing: [[]],
-    updateDead: [[]],
+    updateDead: [
+        [['react to 19.0.0'], 3],
+        [[], 3],
+    ],
     changeWaiting: [[30]],
 }
 

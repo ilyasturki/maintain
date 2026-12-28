@@ -78,7 +78,10 @@ export const titles = {
         `Bring in the ready update of ${some(names)}`,
     updateHeld: () => 'An update passes the checks but waits for your decision',
     updateFailing: () => "A ready-made update does not pass your app's checks",
-    updateDead: () => 'Clear away an old update that is no longer needed',
+    updateDead: (moves: string[], number: number) =>
+        moves.length > 0 ?
+            `Clear away the old update of ${some(moves)}, no longer needed`
+        :   `Clear away old update number ${number}, no longer needed`,
     changeWaiting: (days: number) =>
         `A proposed change has been waiting for ${days} days`,
 }

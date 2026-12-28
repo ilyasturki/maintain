@@ -163,17 +163,33 @@ test('the class comes from the versions, never from the title', async () => {
     const world = scenario({ after: { shop: '2.0.0', cart: '2.3.4' } })
     ;(world.pulls as { title: string }[])[0]!.title = 'chore: bump shop patch'
     const [f] = await run(world)
-    expect(f).toMatchObject({ fix: 'none' })
+    expect(f?.title).toBe('Move shop to its new version 2.0.0')
     expect(reasonOf(f as never)).toBe('major update of shop (1.0.0 to 2.0.0)')
 })
 
-test('a major update is reported with its reason and never merged alone', async () => {
+test('a major update is reported with its reason and offered for a yes, never merged alone', async () => {
     const [f] = await run(scenario({ after: { shop: '2.0.0', cart: '2.3.4' } }))
-    expect(f).toMatchObject({ fix: 'none' })
-    expect(f?.title).toBe(
-        'An update passes the checks but waits for your decision',
+    expect(f).toMatchObject({ fix: 'merge-pr' })
+    expect(f?.title).toBe('Move shop to its new version 2.0.0')
+    expect(evidenceOf(f).action).toBe('ask')
+})
+
+test('two old updates to clear away are each named', async () => {
+    const found = await run(
+        scenario(
+            { n: 1, created: days(5), after: { shop: '1.0.1', cart: '2.3.4' } },
+            { n: 2, created: days(4), after: { shop: '1.0.0', cart: '2.3.5' } },
+            { n: 3, created: days(3), after: { shop: '1.0.2', cart: '2.3.4' } },
+            { n: 4, created: days(3), after: { shop: '1.0.0', cart: '2.3.6' } },
+        ),
     )
-    expect(evidenceOf(f).action).toBe('none')
+    const titles = found
+        .filter((f) => evidenceOf(f).action === 'close')
+        .map((f) => f.title)
+    expect(titles).toEqual([
+        'Clear away the old update of shop to 1.0.1, no longer needed',
+        'Clear away the old update of cart to 2.3.5, no longer needed',
+    ])
 })
 
 test('a zero-major minor bump counts as breaking', async () => {
@@ -354,7 +370,9 @@ test('a robot pull request replaced by a newer one for the same packages is clos
         class: 'close',
         replacedBy: 2,
     })
-    expect(old?.title).toBe('Clear away an old update that is no longer needed')
+    expect(old?.title).toBe(
+        'Clear away the old update of shop to 1.0.1, no longer needed',
+    )
     expect(found.find((f) => f.subject === '#2')?.evidence).toMatchObject({
         action: 'merge',
     })

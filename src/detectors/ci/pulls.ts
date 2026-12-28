@@ -2,7 +2,12 @@ import type { Ctx } from '../../core/ctx.ts'
 import type { Detector } from '../../core/detector.ts'
 import type { RawFinding } from '../../core/finding.ts'
 import type { Json } from '../../core/types.ts'
-import { assessAll, botSettings, summaryOf } from './bot-pr-gates.ts'
+import {
+    STALE_DAYS,
+    assessAll,
+    botSettings,
+    summaryOf,
+} from './bot-pr-gates.ts'
 import {
     type GhPull,
     ageDays,
@@ -13,7 +18,6 @@ import {
 } from './gh.ts'
 import { titles } from '../titles.ts'
 
-export const STALE_DAYS = 14
 export const BOT_GREEN_DAYS = 1
 export const BOT_RED_DAYS = 3
 export const BOT_RED_MEDIUM_DAYS = 7
@@ -129,7 +133,12 @@ export const ciBotPr: Detector = {
                 out.push({
                     ...base,
                     severity: 'low',
-                    title: titles.updateDead(),
+                    title: titles.updateDead(
+                        a.packages.flatMap(({ name, to }) =>
+                            to ? [`${name} to ${to}`] : [],
+                        ),
+                        pull.number,
+                    ),
                     detail: `${pull.author} opened #${pull.number} "${pull.title}" and ${a.reason}. Closing it needs a one-line comment saying why.`,
                     fix: 'merge-pr',
                 })
@@ -143,18 +152,24 @@ export const ciBotPr: Detector = {
                 )
                     continue
                 const safe = a.action === 'merge'
+                const [major, ...others] = a.packages.filter(
+                    (p) => p.class === 'major',
+                )
                 out.push({
                     ...base,
                     severity: 'low',
                     title:
                         safe ?
                             titles.updateReady(a.packages.map((p) => p.name))
-                        :   titles.updateHeld(),
+                        : a.action !== 'ask' || !major?.to ? titles.updateHeld()
+                        : others.length === 0 ?
+                            titles.newVersion(major.name, major.to)
+                        :   titles.newVersions(others.length + 1),
                     detail:
                         safe ?
                             `${pull.author} opened #${pull.number} "${pull.title}" ${age} days ago: ${summaryOf(a)}. Every check is green and only dependency files change.`
                         :   `${pull.author} opened #${pull.number} "${pull.title}" ${age} days ago and every check is green, but it is not merged alone: ${a.reason}.`,
-                    fix: safe ? 'merge-pr' : 'none',
+                    fix: safe || a.action === 'ask' ? 'merge-pr' : 'none',
                 })
                 continue
             }

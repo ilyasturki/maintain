@@ -46,7 +46,8 @@ export type BotSettings = {
 
 export type Assessment = {
     pull: GhPull
-    action: 'merge' | 'close' | 'none'
+    // `ask`: nothing but a new major version keeps it from going online alone.
+    action: 'merge' | 'ask' | 'close' | 'none'
     class: UpdateClass | 'close' | null
     packages: PackageChange[]
     gates: Gate[]
@@ -57,6 +58,7 @@ export type Assessment = {
     missingFile: string | null
     ageHours: number
     checks: Awaited<ReturnType<typeof checksState>>
+    major: boolean
     files: { path: string; status: string; patch?: string }[]
 }
 
@@ -245,6 +247,16 @@ async function readChanges(
 }
 
 const PAGE = 100
+export const STALE_DAYS = 14
+const CLASS_GATE = 'patch or minor updates only'
+
+export const holdsAsMajor = (a: Assessment, gate: Gate): boolean =>
+    gate.name === CLASS_GATE && a.major
+
+export const holdsForNow = (a: Assessment, gate: Gate): boolean =>
+    gate.name === 'old enough'
+    || (gate.name === 'every check is green' && a.checks.state === 'pending')
+    || (gate.name === 'can be merged' && a.mergeable === null)
 
 export async function assessPull(
     ctx: Ctx,
@@ -322,7 +334,7 @@ export async function assessPull(
     const safeClass = kind === 'patch' || kind === 'minor'
     const risky = read.packages.find((c) => c.class === 'major')
     gate(
-        'patch or minor updates only',
+        CLASS_GATE,
         read.unreadable.length === 0 && safeClass,
         `${summaryOf({ class: kind, packages: read.packages })}`,
         read.unreadable.length > 0 ?
@@ -379,6 +391,10 @@ export async function assessPull(
         missingFile: null,
         ageHours,
         checks,
+        major:
+            read.unreadable.length === 0
+            && kind === 'major'
+            && read.packages.every((c) => c.class !== 'major' || c.to !== null),
         files: files.map(({ filename, status, patch }) => ({
             path: filename,
             status,
@@ -458,7 +474,38 @@ export async function assessAll(
             mine.reason = `safe to merge: ${summaryOf(mine)}`
         } else {
             mine.reason = mine.gates.find((g) => !g.ok)?.detail ?? ''
+            if (mine.gates.every((g) => g.ok || holdsAsMajor(mine, g)))
+                mine.action = 'ask'
         }
     }
     return out
+}
+
+// What the open robot updates move that are offered, or will be once they settle.
+export async function robotMoves(
+    ctx: Ctx,
+    app: App,
+): Promise<PackageChange[]> {
+    const settings = await botSettings(ctx, app)
+    if (settings.allowed === 'report') return []
+    const now = ctx.now().getTime()
+    const pulls = (await listPulls(ctx, app.remote as string))
+        .filter((pull) => !pull.draft && isRobot(pull, settings))
+        .filter(
+            (pull) =>
+                now - Date.parse(pull.updatedAt) < STALE_DAYS * 24 * HOUR_MS,
+        )
+        .slice(0, MAX_BOT_PULLS)
+    const unasked = { name: 'the default branch is green', ok: true, detail: '' }
+    const moves: PackageChange[] = []
+    for (const pull of pulls) {
+        const a = await assessPull(ctx, app, settings, pull, unasked)
+        if (
+            a.gates.every(
+                (g) => g.ok || holdsForNow(a, g) || holdsAsMajor(a, g),
+            )
+        )
+            moves.push(...a.packages)
+    }
+    return moves
 }

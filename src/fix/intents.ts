@@ -80,6 +80,8 @@ class TakenBack extends Error {}
 const BY_OWNER = { alone: false, watch: false }
 
 const LATER = 'another attempt is running on this app'
+const WITHDRAWN =
+    'The robot that proposed it took it back, so there is nothing to do.'
 
 const done = (f: Finding, intent: string): IntentResult => ({
     findingId: f.id,
@@ -167,6 +169,22 @@ export async function approve(
                     checkWanted,
                 )
                 if (!result.ok) {
+                    if (result.withdrawn) {
+                        const now = env.ctx.now()
+                        transition(env.db, finding.id, 'dismissed', {
+                            actor: 'runner',
+                            now,
+                            action: 'withdrawn',
+                            detail: { reason: result.reason },
+                            // It comes back if the robot opens it again.
+                            patch: { dismissUntil: now.toISOString() },
+                        })
+                        patchChange(env.db, finding.id, {
+                            why: WITHDRAWN,
+                            failure: null,
+                            failureNext: null,
+                        })
+                    }
                     if (result.stuck)
                         await settleStuck(
                             env,

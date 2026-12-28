@@ -527,7 +527,7 @@ test('a pull request with a full page of files is never judged only dependency f
 
 const GITHUB_ANSWERS = join(import.meta.dirname, 'fixtures/gh/dependabot.json')
 
-test('two real Dependabot updates are two offers, never one yes for both', async () => {
+test('real Dependabot updates are each their own offer, never one yes for two', async () => {
     const w = await makeWorld({
         detectors: [bot()],
         config: `${VERIFY}[policy]\nmode = "propose"\n`,
@@ -554,5 +554,47 @@ test('two real Dependabot updates are two offers, never one yes for both', async
     expect(offers.map((n) => [n.what, n.same.length]).toSorted()).toEqual([
         ['Bring in the ready update of ms', 0],
         ['Bring in the ready update of picocolors', 0],
+        ['Move nanoid to its new version 6.0.2', 0],
     ])
+})
+
+const MAJOR: Pr = { n: 1, ageDays: 3, after: { shop: '2.0.0' } }
+
+test('a major robot update waits on the home page and goes online on a yes', async () => {
+    const { w, hub, ids } = await setup([MAJOR])
+    const id = ids[1] as string
+    expect((await attemptFix(w.env, id)).status).toBe('proposed')
+    expect(hub.merged).toEqual([])
+    const home = await homeOf({ ...w.env } as unknown as QueryEnv)
+    expect(home.needsYou).toMatchObject([
+        {
+            type: 'ready',
+            changeId: id,
+            what: 'Move shop to its new version 2.0.0',
+        },
+    ])
+    setIntent(w.db, id, 'approve', { actor: 'user', now: w.clock.at })
+    await processIntent(w.env, id)
+    expect(hub.merged).toHaveLength(1)
+    expect(getFinding(w.db, id)?.state).toBe('merged')
+})
+
+test('a yes on an update the robot has withdrawn leaves nothing to clear away', async () => {
+    const { w, hub, ids } = await setup([MAJOR])
+    const id = ids[1] as string
+    await attemptFix(w.env, id)
+    hub.state.pulls = []
+    const handler = w.gh.handler
+    w.gh.handler = (call: GhCall) =>
+        call.args[0] === 'pr' && call.args[1] === 'view' ?
+            ok(JSON.stringify({ mergeCommit: null, state: 'CLOSED' }))
+        :   handler?.(call)!
+    setIntent(w.db, id, 'approve', { actor: 'user', now: w.clock.at })
+    await processIntent(w.env, id)
+    expect(hub.merged).toEqual([])
+    expect(getFinding(w.db, id)?.state).toBe('dismissed')
+    expect(getChange(w.db, id)).toMatchObject({
+        failure: null,
+        why: 'The robot that proposed it took it back, so there is nothing to do.',
+    })
 })

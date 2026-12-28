@@ -2,6 +2,7 @@ import type { Json } from '../../core/types.ts'
 import type { Ctx } from '../../core/ctx.ts'
 import type { Detector, Known } from '../../core/detector.ts'
 import type { RawFinding } from '../../core/finding.ts'
+import type { App } from '../../core/registry.ts'
 import type { Recipe } from '../../core/recipe.ts'
 import { resolveDepsConfig } from '../../core/policy.ts'
 import { isCooledDown, waitingNote } from './cooldown.ts'
@@ -13,6 +14,8 @@ import type { Collector, Entry, Manifest, Pkg, Release } from './types.ts'
 import { repoFiles } from './files.ts'
 import { refreshingNixHash } from './nix-hash.ts'
 import { newerWords, titles } from '../titles.ts'
+import { robotMoves } from '../ci/bot-pr-gates.ts'
+import { githubRepo } from '../ci/gh.ts'
 import {
     compareVersions,
     parseVersion,
@@ -273,11 +276,31 @@ function updateFinding(
     }
 }
 
+type Taken = (name: string, cls: UpdateClass) => boolean
+
+// What a robot already offers to move is left to it: the same change is asked once.
+async function takenByRobots(app: App, ctx: Ctx): Promise<Taken> {
+    try {
+        if (!(await githubRepo(app, ctx))) return () => false
+        const moves = await robotMoves(ctx, app)
+        return (name, cls) =>
+            moves.some(
+                (move) =>
+                    move.name === name
+                    && (move.class === 'major') === (cls === 'major'),
+            )
+    } catch (error) {
+        ctx.log('warn', `${app.id}: ${(error as Error).message.slice(0, 200)}`)
+        return () => false
+    }
+}
+
 export async function outdatedFindings(
     manifests: Manifest[],
     ctx: Ctx,
     minReleaseAgeDays: number,
     known?: Known,
+    taken: Taken = () => false,
 ): Promise<RawFinding[]> {
     const now = ctx.now()
     const small: Part[] = []
@@ -285,6 +308,10 @@ export async function outdatedFindings(
     let minor = false
     for (const manifest of manifests) {
         const classified = classify(manifest.packages, now, minReleaseAgeDays)
+        for (const cls of CLASSES)
+            classified.entries[cls] = classified.entries[cls].filter(
+                ({ name }) => !taken(name, cls),
+            )
         for (const item of CLASSES.flatMap((cls) => classified.waiting[cls]))
             ctx.log(
                 'info',
@@ -333,6 +360,7 @@ export const outdated: Detector = {
                 ctx,
                 config.minReleaseAgeDays,
                 known,
+                await takenByRobots(app, ctx),
             ),
         )
     },

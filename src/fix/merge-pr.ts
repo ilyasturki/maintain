@@ -4,6 +4,8 @@ import {
     allowedBy,
     assessAll,
     botSettings,
+    holdsAsMajor,
+    holdsForNow,
     summaryOf,
 } from '../detectors/ci/bot-pr-gates.ts'
 import { insertAttempt, listAttempts, updateAttempt } from '../core/attempts.ts'
@@ -26,6 +28,7 @@ import {
 import { ruleProof } from './rules.ts'
 import type { FixEnv } from './env.ts'
 import { closeKept, mergeKept } from './sent.ts'
+import { gh } from './publish.ts'
 import { REDO, type Stuck, stuckMerge } from './stuck.ts'
 import { DOUBTED, decide, refusedOnce } from './verdict.ts'
 
@@ -103,17 +106,8 @@ export function holdReasons(
 
 function stillSettling(a: Assessment | null): boolean {
     if (!a || a.action !== 'none') return false
-    const failed = a.gates.filter((g) => !g.ok)
-    return (
-        failed.length > 0
-        && failed.every(
-            (g) =>
-                g.name === 'old enough'
-                || (g.name === 'every check is green'
-                    && a.checks.state === 'pending')
-                || (g.name === 'can be merged' && a.mergeable === null),
-        )
-    )
+    const failed = a.gates.filter((g) => !g.ok && !holdsAsMajor(a, g))
+    return failed.length > 0 && failed.every((g) => holdsForNow(a, g))
 }
 
 function failedWords(a: Assessment | null): string {
@@ -231,11 +225,12 @@ export async function runMergePr(
                     })
                 :   null
         }
-        const stopped = a.action === 'merge' ? await broken() : null
+        const stopped = a.action === 'close' ? null : await broken()
         if (stopped) return stopped
         const refused = refusedBy(db, app, finding.id)
         const reasons = [
             ...holdReasons(finding, policy, true),
+            ...(a.action === 'ask' ? [a.reason] : []),
             ...(isDoubted(db, finding.id) ? [DOUBTED] : []),
             ...(refused === null ? [] : [refusedOnce(refused)]),
         ]
@@ -341,13 +336,37 @@ export async function approveBotPr(
     checkWanted: () => void,
 ): Promise<
     | { ok: true; sha: string | null }
-    | { ok: false; reason: string; stuck?: Stuck }
+    | { ok: false; reason: string; stuck?: Stuck; withdrawn?: boolean }
 > {
     const wanted = evidenceOf(finding)
     const proven = listAttempts(env.db, finding.id).findLast(
         (a) => a.outcome === 'proposed',
     )
     const a = await assess(env, app, Number(wanted.number))
+    if (!a && finding.prUrl) {
+        const view = await gh(env, [
+            'pr',
+            'view',
+            finding.prUrl,
+            '--json',
+            'mergeCommit,state',
+        ])
+        const found =
+            view.code === 0 ?
+                (JSON.parse(view.stdout) as {
+                    state?: string
+                    mergeCommit?: { oid?: string } | null
+                })
+            :   null
+        if (found?.mergeCommit?.oid)
+            return { ok: true, sha: found.mergeCommit.oid }
+        if (found?.state === 'CLOSED')
+            return {
+                ok: false,
+                reason: 'the pull request was closed',
+                withdrawn: true,
+            }
+    }
     if (!a || a.action !== wanted.action) {
         const reason =
             a ?
