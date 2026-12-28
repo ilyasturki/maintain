@@ -81,7 +81,6 @@ export function shownState(env: QueryEnv, finding: Finding): ChangeState {
         :   state
 }
 
-// Whether it can still be kept from going online: not once it is being sent.
 export const canStop = (
     db: Db,
     finding: Finding,
@@ -410,6 +409,7 @@ export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
         finding.kind,
     )
     const proven = ['merged', 'proposed'].includes(last?.outcome ?? '')
+    const stoppable = canStop(db, finding, summary.state)
     return {
         ...summary,
         made: madeOf(db, id),
@@ -419,8 +419,8 @@ export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
             && requireApp(db, finding.appId).focus === 'build',
         step: moving ? change.step : null,
         stepStartedAt: moving ? change.stepStartedAt : null,
-        canStop: canStop(db, finding, summary.state),
-        stopping: canStop(db, finding, summary.state) && isStopping(db, id),
+        canStop: stoppable,
+        stopping: stoppable && isStopping(db, id),
         proof:
             proven && last ?
                 proofOf(last.proofs, seen.told, isPlainUpdate)

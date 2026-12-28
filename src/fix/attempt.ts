@@ -1846,9 +1846,12 @@ async function runLocked(
         let mergedSha: string
         let place: Place = 'sent'
         if (prUrl) {
-            const checks = await pullRequestChecks(env, prUrl, workflow, () => {
-                if (isStopping(db, finding.id)) checkPause()
-            })
+            const checks = await pullRequestChecks(
+                env,
+                prUrl,
+                workflow,
+                checkPause,
+            )
             add({
                 name: 'pr-checks',
                 ok: checks.state === 'green' || checks.state === 'none',

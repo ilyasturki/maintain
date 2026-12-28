@@ -148,15 +148,12 @@ function movedIn(finding: Finding, shown: Shown | null): Moved[] {
                 to: each.target ?? each.fixedIn ?? null,
                 where: folderOf(each.manifest ?? evidence.lockfile),
             }))
-    if (!shown) return meant
+    if (!shown?.moved.length) return meant
     // What was made may have moved less than was meant, or to another version.
-    const made = meant.flatMap((each) => {
+    return meant.flatMap((each) => {
         const found = shown.moved.find(({ name }) => name === each.name)
         return found ? [{ ...each, from: found.from, to: found.to }] : []
     })
-    return made.length > 0 ?
-            made
-        :   shown.moved.map((each) => ({ ...each, where: folderOf(each.path) }))
 }
 
 const MOST_NAMED = 3
