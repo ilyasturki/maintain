@@ -30,6 +30,12 @@ const restricted = async (ctx: Ctx): Promise<boolean> =>
         )
     )?.trim() === '1'
 
+// Ubuntu's rule covers the system's bubblewrap alone, and the Nix package puts its own first on PATH.
+export const bwrapOf = async (ctx: Ctx): Promise<string> =>
+    (await restricted(ctx)) && (await textOf(ctx, RULE)) !== null ?
+        '/usr/bin/bwrap'
+    :   'bwrap'
+
 // The command to paste here where AppArmor stands in the way: a container has nothing to run it with.
 export async function allowCommand(ctx: Ctx): Promise<string | null> {
     if ((await inContainer(ctx)) || !(await restricted(ctx))) return null
@@ -38,7 +44,7 @@ export async function allowCommand(ctx: Ctx): Promise<string | null> {
 
 export async function separationTrouble(ctx: Ctx): Promise<Separation> {
     const installed = await ctx
-        .exec('bwrap', ['--version'], { timeoutMs: 10_000 })
+        .exec(await bwrapOf(ctx), ['--version'], { timeoutMs: 10_000 })
         .then((result) => result.code === 0)
         .catch(() => false)
     const contained = await inContainer(ctx)
@@ -62,24 +68,6 @@ export async function separationTrouble(ctx: Ctx): Promise<Separation> {
             waits: 'its container is created again with the options it needs',
         }
     }
-    // Ubuntu's rule is tied to /usr/bin/bwrap: another bubblewrap found first stays refused.
-    const other =
-        command
-        && (
-            await ctx.exec(
-                'sh',
-                [
-                    '-c',
-                    'p=$(command -v bwrap) && [ "$(readlink -f "$p")" != /usr/bin/bwrap ] && echo "$p"',
-                ],
-                { timeoutMs: 10_000 },
-            )
-        ).stdout.trim()
-    if (other)
-        return {
-            now: `this computer does not let the bubblewrap at ${other} keep the work away from your files: Ubuntu only lets its own through. Remove that one, then type: ${command}`,
-            waits: 'this computer lets bubblewrap work',
-        }
     return {
         now: `this computer does not let bubblewrap keep the work away from your files. ${
             command ?

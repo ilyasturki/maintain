@@ -13,6 +13,7 @@ import {
     throughOutside,
 } from './outside.ts'
 import { programOf } from './proof.ts'
+import { bwrapOf } from './separation.ts'
 import {
     type Flake,
     type Tools,
@@ -84,8 +85,10 @@ export function sandboxAvailable(ctx: Ctx): Promise<boolean> {
     let result = probed.get(ctx)
     if (!result) {
         result = Promise.resolve()
-            .then(() =>
-                ctx.exec('bwrap', sandboxProbeArgv(), { timeoutMs: 10_000 }),
+            .then(async () =>
+                ctx.exec(await bwrapOf(ctx), sandboxProbeArgv(), {
+                    timeoutMs: 10_000,
+                }),
             )
             .then((r) => r.code === 0)
             .catch(() => false)
@@ -255,7 +258,7 @@ export function cloneCtx(
                 if (!flakeApps?.includes(basename(known))) flake = null
             }
             return ctx.exec(
-                'bwrap',
+                await bwrapOf(ctx),
                 bwrapArgv(way.cmd, way.args, {
                     cwd: opts.cwd,
                     scratch,

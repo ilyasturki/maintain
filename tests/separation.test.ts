@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type Ctx, realCtx } from '../src/core/ctx.ts'
+import { sandboxAvailable } from '../src/fix/sandbox.ts'
 import { allowCommand, separationTrouble } from '../src/fix/separation.ts'
 
 const machine = (bwrap: boolean, files: Record<string, string> = {}): Ctx => ({
@@ -104,20 +105,22 @@ test('in a container Ubuntu still holds back with AppArmor’s option, the host 
     expect(await allowCommand(contained)).toBeNull()
 })
 
-test('another bubblewrap found before Ubuntu’s own is named, as the rule does not cover it', async () => {
-    const own = machine(true, { [SYSCTL]: RESTRICTED })
-    const other: Ctx = {
-        ...own,
+test('where Ubuntu’s rule is on, the system’s bubblewrap is the one run, whatever PATH puts first', async () => {
+    const onlySystemWorks = (files: Record<string, string>): Ctx => ({
+        ...machine(true, files),
         exec: async (cmd) =>
             ({
-                code: 0,
-                stdout:
-                    cmd === 'sh' ? '/home/sam/.nix-profile/bin/bwrap\n' : '',
+                code: cmd === '/usr/bin/bwrap' ? 0 : 1,
+                stdout: '',
                 stderr: '',
             }) as never,
-    }
-    const told = await said(other)
-    expect(told).toContain('/home/sam/.nix-profile/bin/bwrap')
-    expect(told).toContain('Remove that one')
-    expect(told).toEndWith(`: ${await allowCommand(own)}`)
+    })
+    const ruled = { [SYSCTL]: RESTRICTED, [RULE]: 'profile bwrap' }
+    expect(await sandboxAvailable(onlySystemWorks(ruled))).toBe(true)
+    const half: Record<string, string>[] = [
+        { [SYSCTL]: RESTRICTED },
+        { [RULE]: 'profile bwrap' },
+    ]
+    for (const files of half)
+        expect(await sandboxAvailable(onlySystemWorks(files))).toBe(false)
 })
