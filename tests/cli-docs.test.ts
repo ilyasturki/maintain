@@ -77,3 +77,18 @@ test('the hosting guide starts the README container, plus what Debian asks', () 
     )
     expect(runLines('../docs/hosting.md')).toEqual([debian!, debian!])
 })
+
+test('removing a hosted person copies their data off the server before anything is erased', () => {
+    const guide = readFileSync(
+        join(import.meta.dirname, '../docs/hosting.md'),
+        'utf8',
+    )
+    const removal = guide.split('\n## Removal\n')[1] ?? ''
+    const at = (command: RegExp) => removal.search(command)
+    const saved = /-o (\S+)\n/.exec(removal)?.[1] ?? ''
+    expect(saved).toEndWith('.tar.gz')
+    expect(removal).toContain(`scp root@SERVER:${saved} `)
+    expect(at(/^scp root@SERVER:/m)).toBeGreaterThan(at(/\/api\/export/))
+    expect(at(/^tar tzf /m)).toBeGreaterThan(at(/^scp root@SERVER:/m))
+    expect(at(/^docker volume rm /m)).toBeGreaterThan(at(/^tar tzf /m))
+})

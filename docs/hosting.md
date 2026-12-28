@@ -148,8 +148,17 @@ then the `docker run -d` line of step 2.
 Give the person their data first. It holds the history, the settings and the pictures of their apps, but no sign-in and no copy of their code:
 
 ```sh
-curl -sS -H "Authorization: Bearer $(docker exec maintain cat /data/state/web-token)" http://127.0.0.1:4680/api/export -o export.tar
+curl -fsS -H "Authorization: Bearer $(docker exec maintain cat /data/state/web-token)" http://127.0.0.1:4680/api/export -o maintain-export.tar.gz
 ```
+
+It is written on the server, which you are about to delete. Copy it off and check it, on your computer:
+
+```sh
+scp root@SERVER:maintain-export.tar.gz anna-export.tar.gz
+tar tzf anna-export.tar.gz
+```
+
+The second command must list `maintain.db`. Send the person that file.
 
 Then erase. These two commands cannot be undone:
 
