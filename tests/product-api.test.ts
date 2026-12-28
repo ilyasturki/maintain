@@ -201,6 +201,67 @@ const reactIn = (manifest: string, current: string, target: string) => ({
     packages: [{ name: 'react', manifest, current, target }],
 })
 
+test('a name that moves in two folders, or as a range, is read from the right file', async () => {
+    const made = (path: string, from: string, to: string) => ({
+        path,
+        name: 'react',
+        from,
+        to,
+    })
+    const ready = (subject: string, packages: unknown[]): SeedFinding => ({
+        ...update,
+        detector: 'deps/outdated',
+        kind: 'outdated',
+        title: 'Update the building blocks',
+        state: 'proposed',
+        branch: 'b',
+        subject,
+        evidence: { packages } as SeedFinding['evidence'],
+    })
+    const at = (manifest: string, current: string, target: string) => ({
+        name: 'react',
+        manifest,
+        current,
+        target,
+    })
+    const s = setup([
+        ready('two', [
+            at('package.json', '18.2.0', '18.3.1'),
+            at('web/package.json', '17.0.0', '17.0.2'),
+        ]),
+        ready('yarn', [at('package.json', '18.2.0', '18.3.1')]),
+    ])
+    const keep = (id: string, moved: ReturnType<typeof made>[]) =>
+        keepShown(s.db, id, {
+            attempt: 1,
+            headSha: 'abc',
+            files: [],
+            moved,
+            strength: 'strong',
+            plan: { title: '', detail: '', evidence: null },
+        })
+    keep(s.ids[0] as string, [
+        made('package.json', '^18.2.0', '^18.3.1'),
+        made('web/package.json', '~17.0.0', '~17.0.2'),
+    ])
+    keep(s.ids[1] as string, [
+        made('package.json', '^18.2.0', '^18.3.1'),
+        made('yarn.lock', '18.2.0', '18.3.1'),
+    ])
+    const home = await s.get<Home>('/home')
+    const said = new Map(
+        home.needsYou.flatMap((need) =>
+            [need, ...need.same].map(
+                (each) => [each.changeId, each.versions] as const,
+            ),
+        ),
+    )
+    expect(s.ids.map((id) => said.get(id))).toEqual([
+        'react from 18.2.0 to 18.3.1, react from 17.0.0 to 17.0.2 in web',
+        'react from 18.2.0 to 18.3.1',
+    ])
+})
+
 test('two updates of one app are told apart by what moves, and from which version to which', async () => {
     const ready = (
         subject: string,

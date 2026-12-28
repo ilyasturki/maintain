@@ -7,6 +7,7 @@ import type { Finding } from '../core/finding.ts'
 import { type Lane, laneOf } from '../core/focus.ts'
 import type { ChangeState, Outcome } from '../core/types.ts'
 import type { Shown } from '../core/yes.ts'
+import { isLockfile } from '../fix/paths.ts'
 import { doubtIn } from '../fix/sight.ts'
 import { REDO } from '../fix/stuck.ts'
 import {
@@ -159,9 +160,26 @@ function movedIn(finding: Finding, shown: Shown | null): Moved[] {
     if (!shown?.moved.length) return meant
     // What was made may have moved less than was meant, or to another version.
     return meant.flatMap((each) => {
-        const found = shown.moved.find(({ name }) => name === each.name)
-        return found ? [{ ...each, from: found.from, to: found.to }] : []
+        const found = shownFor(each, meant, shown.moved)
+        return found ?
+                [{ ...each, from: bare(found.from), to: bare(found.to) }]
+            :   []
     })
+}
+
+const bare = (version: string | null): string | null =>
+    version?.replace(/^[\s^~=<>v]+/, '') ?? null
+
+// The same name may move in two folders; a lockfile holds exact versions, a manifest may not.
+function shownFor(
+    each: Moved,
+    meant: Moved[],
+    moved: Shown['moved'],
+): Shown['moved'][number] | undefined {
+    const named = moved.filter(({ name }) => name === each.name)
+    return meant.filter(({ name }) => name === each.name).length > 1 ?
+            named.find(({ path }) => folderOf(path) === each.where)
+        :   (named.find(({ path }) => isLockfile(path)) ?? named[0])
 }
 
 const MOST_NAMED = 3
