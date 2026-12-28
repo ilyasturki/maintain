@@ -13,6 +13,7 @@ import { BRAND } from '../core/brand.ts'
 import { discard } from '../core/discard.ts'
 import { UserError } from '../core/errors.ts'
 import { readGithubApp } from '../core/github-app.ts'
+import { loadGlobalSettings } from '../daemon/global.ts'
 import {
     type LockInfo,
     acquireLock,
@@ -91,12 +92,28 @@ async function announce(
     address: string,
     configDir: string,
 ): Promise<void> {
+    // A dry run is not what the public address leads to.
+    const told = io.ctx.dry ? address : await atBaseUrl(io, configDir, address)
     io.out(
         io.ctx.dry ?
             `${BRAND} is running dry: nothing will change, whatever you press. Open ${address}\n${await realLine(io, options, configDir)}`
-        :   `${BRAND} is running. Open ${address}\n`,
+        :   `${BRAND} is running. Open ${told}\n`,
     )
     if (options.open && hasBrowser(io)) openBrowser(io, address)
+}
+
+// Behind a proxy or in a container, the address here is not the one a person opens.
+async function atBaseUrl(
+    io: CliIo,
+    configDir: string,
+    address: string,
+): Promise<string> {
+    const settings = await loadGlobalSettings(io.ctx, configDir).catch(
+        () => null,
+    )
+    return settings?.baseUrl ?
+            `${settings.baseUrl}${new URL(address).pathname}`
+        :   address
 }
 
 // The option that starts it again the way it runs now, when it needs one.

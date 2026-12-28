@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { afterEach, expect, test } from 'bun:test'
 import type { Home } from '../src/api/product.ts'
@@ -84,6 +84,20 @@ test('start opens the page and the work in one program, and a second start says 
     expect(await first.stop()).toBe(0)
     const lock = join(home.env.MAINTAIN_HOME as string, 'daemon.lock')
     expect(existsSync(lock)).toBe(false)
+}, 60_000)
+
+test('with a public address set, the link is that address’s', async () => {
+    const home = folder()
+    const config = join(home.env.XDG_CONFIG_HOME as string, 'maintain')
+    mkdirSync(config, { recursive: true })
+    writeFileSync(
+        join(config, 'config.toml'),
+        '[web]\nbaseUrl = "https://anna.example.com"\n',
+    )
+    const first = await start(home, 'start', '--no-open')
+    expect(first.address).toStartWith('https://anna.example.com/login/')
+    const second = cli(home, ['start', '--no-open'])
+    expect(second.stdout).toContain('Open https://anna.example.com/login/')
 }, 60_000)
 
 test('the page alone does no work and says so', async () => {

@@ -127,7 +127,7 @@ docker exec -it maintain claude auth login      # or: codex login --device-auth
 docker exec -it maintain gh auth login
 ```
 
-The page is protected by a token, kept in `/data` or given as `MAINTAIN_TOKEN`; the link printed at start signs you in, once. For another one (a second device, a lost sign-in), run `maintain start` again while it runs (in the container, `docker exec maintain maintain start`). A dry run has its own sign-in: its link comes from `maintain start --dry-run`. Behind a proxy, keep the `Host` header and serve over HTTPS.
+The page is protected by a token, kept in `/data` or given as `MAINTAIN_TOKEN`; the link printed at start signs you in, once. For another one (a second device, a lost sign-in), run `maintain start` again while it runs (in the container, `docker exec maintain maintain start`). A dry run has its own sign-in: its link comes from `maintain start --dry-run`. Behind a proxy, keep the `Host` header and serve over HTTPS. The link is printed with `127.0.0.1:4680`; `baseUrl = "https://…"` under `[web]` in `config.toml` prints it with your address instead.
 
 For a host that manages the machine, with `Authorization: Bearer <token>` on all but the first:
 
