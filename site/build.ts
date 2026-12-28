@@ -19,6 +19,7 @@ export async function buildSite({
         NOTE: hosted ? '' : 'For now it runs on your own computer.',
         SIGNIN: hosted ? `<a class="plain" href="${hosted}">Sign in</a>` : '',
         SOURCE,
+        CLONE: SOURCE.replace(/\/(?=[^/]+$)/, '/<wbr />'),
         FOLDER: basename(SOURCE),
     }
     await rm(out, { recursive: true, force: true })
