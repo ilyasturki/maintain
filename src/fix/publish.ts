@@ -220,6 +220,8 @@ export async function pullRequestChecks(
     env: FixEnv,
     url: string,
     workflow: boolean,
+    // Throws to end the wait.
+    stillWanted?: () => void,
 ): Promise<ChecksResult> {
     if (!workflow) return { state: 'none', failing: [] }
     const sleep =
@@ -235,6 +237,7 @@ export async function pullRequestChecks(
             '--json',
             'name,bucket,state',
         ])
+        stillWanted?.()
         let checks: Check[] = []
         try {
             checks = JSON.parse(result.stdout) as Check[]

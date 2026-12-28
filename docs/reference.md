@@ -646,6 +646,7 @@ minReleaseAgeDays = 5
 A POST needs the header `x-maintain: 1` and an `Origin` that matches the host, so another site open in the browser cannot trigger one.
 A request whose `Host` is not loopback is refused while the server is bound to loopback, which stops DNS rebinding.
 Errors are `{ "error": "..." }` with 400, 403, 404 or 409.
+`canStop` on a change says whether `POST /changes/:id/stop` can still keep it off your app; read it again on each event of `/live`. It is true while it is being made, and on its way online until it is being sent. A stop then ends as a no, which also closes what was opened on GitHub, after a restart too. While `canStop` is true and the work is ending, `stopping` says so. From the moment it is sent, `stop` and `refuse` answer 409; once online, `canUndo` says whether `undo` can take it back.
 
 ### The test kit
 

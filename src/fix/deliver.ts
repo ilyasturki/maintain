@@ -6,6 +6,7 @@ import { isCopy } from '../core/copies.ts'
 import type { Finding } from '../core/finding.ts'
 import { DEFAULT_NETWORK_PROBE } from '../core/prod-config.ts'
 import { refreshApp } from '../core/online.ts'
+import { dropSending } from '../core/sending.ts'
 import {
     type App,
     listApps,
@@ -231,6 +232,8 @@ export async function deliver(
         if (pushed.ok) return { ok: true, sha, place: pushed.place }
         last = pushed.error
         if (!isBehind(last)) break
+        // Turned away, so nothing was sent: it can be stopped again.
+        dropSending(env.db, finding.id)
     }
     return { ok: false, reason: `push failed: ${last}`, ending: refusal(last) }
 }

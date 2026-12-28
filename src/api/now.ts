@@ -55,6 +55,9 @@ async function step(
     }
     if (outcome.status === 'skipped')
         giveUpIntent(fixEnv(env), { ...result, intent, status: 'skipped' })
+    // A stop asked meanwhile was turned away by this very work: it is carried out now.
+    if (intent !== 'reject' && getFinding(env.db, id)?.intent === 'reject')
+        await step(env, id, 'reject')
     return outcome
 }
 

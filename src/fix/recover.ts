@@ -1,6 +1,12 @@
 import { listAttempts, updateAttempt } from '../core/attempts.ts'
 import type { Db } from '../core/db.ts'
-import { patchChange, recordState, settleStop } from '../core/changes.ts'
+import {
+    isStopping,
+    patchChange,
+    recordState,
+    settleStop,
+} from '../core/changes.ts'
+import { sendingOf } from '../core/sending.ts'
 import { getFinding, transition } from '../core/finding.ts'
 import { endAgentRun, runningAgents } from '../agent/record.ts'
 import { keepRetry } from './attempt.ts'
@@ -14,6 +20,14 @@ const startedByRetry = (db: Db, id: string, attempt: number): boolean =>
         .query(
             `SELECT 1 FROM events WHERE finding_id = ? AND action = 'fix_started'
              AND json_extract(detail, '$.attempt') = ? AND json_extract(detail, '$.intent') = 'fix'`,
+        )
+        .get(id, attempt) !== null
+
+const committed = (db: Db, id: string, attempt: number): boolean =>
+    db
+        .query(
+            `SELECT 1 FROM events WHERE finding_id = ? AND action = 'committed'
+             AND json_extract(detail, '$.attempt') = ?`,
         )
         .get(id, attempt) !== null
 
@@ -54,13 +68,21 @@ function recover(env: FixEnv, id: string, now: Date, at: string): void {
     const { db } = env
     if (getFinding(db, id)?.state === 'queued')
         transition(db, id, 'fixing', { actor: 'runner', now })
-    transition(db, id, 'open', {
+    const unfinished = listAttempts(db, id).filter((a) => !a.finishedAt)
+    // Stopped, and it may have been pushed: the no to a proposal takes it down.
+    const pushed =
+        isStopping(db, id) && !sendingOf(db, id) ?
+            unfinished.findLast((a) => committed(db, id, a.n))
+        :   undefined
+    transition(db, id, pushed ? 'proposed' : 'open', {
         actor: 'runner',
         now,
         action: 'fix_parked',
         detail: { reason: REASON },
+        ...(pushed ?
+            { patch: { branch: pushed.branch, prUrl: pushed.prUrl } }
+        :   {}),
     })
-    const unfinished = listAttempts(db, id).filter((a) => !a.finishedAt)
     for (const attempt of unfinished)
         updateAttempt(db, id, attempt.n, {
             finishedAt: at,

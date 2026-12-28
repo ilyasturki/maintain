@@ -25,8 +25,7 @@ import {
 } from './judge.ts'
 import { ruleProof } from './rules.ts'
 import type { FixEnv } from './env.ts'
-import { gh } from './publish.ts'
-import { mergeKept } from './sent.ts'
+import { closeKept, mergeKept } from './sent.ts'
 import { REDO, type Stuck, stuckMerge } from './stuck.ts'
 import { DOUBTED, decide, refusedOnce } from './verdict.ts'
 
@@ -257,13 +256,12 @@ export async function runMergePr(
         if (a.action === 'close') {
             const taken = stoppedByOwner()
             if (taken) return taken
-            const closed = await gh(env, [
-                'pr',
-                'close',
-                a.pull.url,
-                '--comment',
+            const closed = await closeKept(
+                env,
+                finding,
+                { sha, prUrl: a.pull.url, alone: true, watch: false },
                 commentFor(a, app),
-            ])
+            )
             if (closed.code !== 0)
                 return conclude('proposed', 'proposed', {
                     reason: `the pull request could not be closed: ${(closed.stderr || closed.stdout).trim().slice(0, 200)}`,
@@ -281,7 +279,7 @@ export async function runMergePr(
         }
         const late = (await broken()) ?? stoppedByOwner()
         if (late) return late
-        const merged = await mergeKept(env, finding.id, {
+        const merged = await mergeKept(env, finding, {
             sha,
             prUrl: a.pull.url,
             alone: true,
@@ -390,13 +388,12 @@ export async function approveBotPr(
     }
     if (a.action === 'close') {
         checkWanted()
-        const closed = await gh(env, [
-            'pr',
-            'close',
-            a.pull.url,
-            '--comment',
+        const closed = await closeKept(
+            env,
+            finding,
+            { sha: a.pull.sha, prUrl: a.pull.url, alone: false, watch: false },
             commentFor(a, app),
-        ])
+        )
         if (closed.code !== 0)
             return {
                 ok: false,
@@ -410,7 +407,7 @@ export async function approveBotPr(
     )
     if (stuck) return { ok: false, reason: stuck.reason, stuck }
     checkWanted()
-    const merged = await mergeKept(env, finding.id, {
+    const merged = await mergeKept(env, finding, {
         sha: a.pull.sha,
         prUrl: a.pull.url,
         alone: false,

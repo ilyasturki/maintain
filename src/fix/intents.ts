@@ -8,7 +8,6 @@ import {
     setIntent,
     transition,
 } from '../core/finding.ts'
-import { keepSending } from '../core/sending.ts'
 import { liveIdOf } from '../core/past.ts'
 import type { Intent } from '../core/types.ts'
 import { getChange, patchChange, recordState } from '../core/changes.ts'
@@ -47,7 +46,7 @@ import {
     stuckDelivery,
     stuckMerge,
 } from './stuck.ts'
-import { mergeKept, sentBefore } from './sent.ts'
+import { mergeKept, sentBefore, startSending } from './sent.ts'
 import { agreedTo } from './standing.ts'
 import { ALREADY_RED } from './verdict.ts'
 import {
@@ -358,6 +357,7 @@ export async function approve(
                     env,
                     finding.prUrl,
                     workflow,
+                    checkWanted,
                 )
                 // Checks that already failed without it say nothing about this change.
                 const broken =
@@ -381,7 +381,7 @@ export async function approve(
                     })
                 }
                 checkWanted()
-                const merged = await mergeKept(env, finding.id, {
+                const merged = await mergeKept(env, finding, {
                     sha: tip,
                     prUrl: finding.prUrl,
                     ...BY_OWNER,
@@ -400,7 +400,7 @@ export async function approve(
                     proven,
                     (commit) => {
                         checkWanted()
-                        keepSending(env.db, finding.id, {
+                        startSending(env, finding, {
                             sha: commit,
                             prUrl: null,
                             ...BY_OWNER,

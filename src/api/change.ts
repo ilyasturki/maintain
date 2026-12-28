@@ -15,6 +15,7 @@ import { type Finding, getFinding, mergeStillLive } from '../core/finding.ts'
 import { kindOf } from '../core/focus.ts'
 import { isGloballyPaused } from '../core/meta.ts'
 import { onlineState } from '../core/online.ts'
+import { sendingOf } from '../core/sending.ts'
 import { isNoticed } from '../core/noticed.ts'
 import { type RunEvent, runEventsOf } from '../core/live.ts'
 import { requireApp } from '../core/registry.ts'
@@ -80,9 +81,16 @@ export function shownState(env: QueryEnv, finding: Finding): ChangeState {
         :   state
 }
 
-export const canStop = (finding: Finding, state: ChangeState): boolean =>
-    state === 'working'
-    || (state === 'going-online' && finding.state === 'fixing')
+// Whether it can still be kept from going online: not once it is being sent.
+export const canStop = (
+    db: Db,
+    finding: Finding,
+    state: ChangeState,
+): boolean =>
+    !sendingOf(db, finding.id)
+    && (state === 'working'
+        || (state === 'going-online'
+            && ['fixing', 'proposed'].includes(finding.state)))
 
 const UNDO_MS = 7 * 24 * 60 * 60_000
 
@@ -411,8 +419,8 @@ export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
             && requireApp(db, finding.appId).focus === 'build',
         step: moving ? change.step : null,
         stepStartedAt: moving ? change.stepStartedAt : null,
-        canStop: canStop(finding, summary.state),
-        stopping: canStop(finding, summary.state) && isStopping(db, id),
+        canStop: canStop(db, finding, summary.state),
+        stopping: canStop(db, finding, summary.state) && isStopping(db, id),
         proof:
             proven && last ?
                 proofOf(last.proofs, seen.told, isPlainUpdate)

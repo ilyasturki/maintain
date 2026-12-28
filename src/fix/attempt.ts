@@ -32,7 +32,7 @@ import {
 import type { Db } from '../core/db.ts'
 import { ConfigError } from '../core/errors.ts'
 import { isRemade, recordEvent } from '../core/events.ts'
-import { keepSending } from '../core/sending.ts'
+import { sendingOf } from '../core/sending.ts'
 import {
     type Finding,
     getFinding,
@@ -193,7 +193,7 @@ import {
     refusedBy,
 } from './judge.ts'
 import { without } from './narrow.ts'
-import { type Sent, mergeKept, sentBefore } from './sent.ts'
+import { type Sent, mergeKept, sentBefore, startSending } from './sent.ts'
 import { beyondYes, planWithin, rememberShown, unshown } from './standing.ts'
 import {
     type Broken,
@@ -575,6 +575,9 @@ async function runLocked(
         return run
     }
 
+    // What of this attempt may be online beside the app, for a stop to take down.
+    let pushed = false
+    let prUrl: string | null = null
     let onlineRed = false
     let doubt: string | null = null
     let strength: string | null = null
@@ -1723,6 +1726,7 @@ async function runLocked(
         })
         checkPause()
 
+        pushed = true
         const sent = await pushBranch(env, app, dir, branch)
         if ('error' in sent) {
             const pushError = sent.error
@@ -1747,7 +1751,6 @@ async function runLocked(
 
         if (waitsForOwner(finding))
             note(env, finding, 'proposal_body', { attempt: n, body })
-        let prUrl: string | null = null
         if (github) {
             const pr = await openPullRequest(
                 env,
@@ -1756,6 +1759,8 @@ async function runLocked(
                 commitMessage(told),
                 body,
             )
+            if ('url' in pr) prUrl = pr.url
+            if (isStopping(db, finding.id)) checkPause()
             if ('error' in pr) {
                 add({
                     name: 'publish',
@@ -1773,7 +1778,6 @@ async function runLocked(
                 })
             }
             if ('url' in pr) {
-                prUrl = pr.url
                 note(env, finding, 'pr_opened', { attempt: n, url: prUrl })
                 updateAttempt(db, finding.id, n, { prUrl })
             }
@@ -1819,7 +1823,7 @@ async function runLocked(
         }
 
         const waits = async (stuck: Stuck): Promise<AttemptResult> => {
-            if (isCovered) checkPause()
+            if (isCovered || isStopping(db, finding.id)) checkPause()
             const waiting = await conclude('proposed', 'proposed', {
                 reason: stuck.reason,
                 patch: { branch, prUrl },
@@ -1842,7 +1846,9 @@ async function runLocked(
         let mergedSha: string
         let place: Place = 'sent'
         if (prUrl) {
-            const checks = await pullRequestChecks(env, prUrl, workflow)
+            const checks = await pullRequestChecks(env, prUrl, workflow, () => {
+                if (isStopping(db, finding.id)) checkPause()
+            })
             add({
                 name: 'pr-checks',
                 ok: checks.state === 'green' || checks.state === 'none',
@@ -1858,7 +1864,7 @@ async function runLocked(
             const against = await stoppedNow()
             if (against) return await waits(against)
             checkPause()
-            const merged = await mergeKept(env, finding.id, {
+            const merged = await mergeKept(env, finding, {
                 sha: headSha,
                 prUrl,
                 alone: !isCovered,
@@ -1880,7 +1886,7 @@ async function runLocked(
                 listAttempts(db, finding.id).at(-1) as Attempt,
                 (commit) => {
                     checkPause()
-                    keepSending(db, finding.id, {
+                    startSending(env, finding, {
                         sha: commit,
                         prUrl: null,
                         alone: !isCovered,
@@ -1923,6 +1929,12 @@ async function runLocked(
         })
     } catch (error) {
         if (error instanceof Concluded) throw error
+        // Stopped with something pushed: it ends as a no to a proposal, which takes it down.
+        if (pushed && isStopping(db, finding.id) && !sendingOf(db, finding.id))
+            return await conclude('parked', 'proposed', {
+                reason: 'you stopped it',
+                patch: { branch, prUrl },
+            })
         // The place online did not answer: it is waited for, and that is no try.
         const lost =
             error instanceof FixError
