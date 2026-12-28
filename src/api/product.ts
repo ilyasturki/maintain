@@ -324,7 +324,6 @@ export type GitHub = {
     // `removed`: it was connected, and GitHub no longer lets it in.
     state: 'connected' | 'refused' | 'waiting' | 'removed' | 'none'
     through: 'app' | 'token' | 'computer'
-    // Whether a « Connect GitHub » button leads somewhere.
     canConnect: boolean
     account: string | null
     // The page of GitHub where the apps it may see are chosen.

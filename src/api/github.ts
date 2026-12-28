@@ -398,7 +398,6 @@ type Delivery = {
 
 const refused = (status: number): Response => new Response(null, { status })
 
-// A delivery only means "look again", so one sent twice does no harm.
 export async function delivered(
     env: QueryEnv,
     request: Request,

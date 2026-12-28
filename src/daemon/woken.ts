@@ -7,7 +7,6 @@ import type { AppPlan } from './scan-phase.ts'
 const DELIVERED = 'github_delivered_at'
 const askedKey = (appId: string): string => `github_asked:${appId}`
 
-// Resolves to the apps kept in these repositories.
 export function askLooks(db: Db, repositories: string[], now: Date): string[] {
     const names = new Set(repositories.map((name) => name.toLowerCase()))
     const ids = listApps(db)
@@ -20,7 +19,6 @@ export function askLooks(db: Db, repositories: string[], now: Date): string[] {
 export const setDelivered = (db: Db, at: Date | null): void =>
     setMeta(db, DELIVERED, at && at.toISOString())
 
-// GitHub says when something moved, so asking it every few minutes finds nothing more.
 export function paced(db: Db, global: GlobalSettings, plan: AppPlan): AppPlan {
     const slow = (settings: AppPlan['settings']) =>
         settings && getMeta(db, DELIVERED) && global.schedule.ci === undefined ?

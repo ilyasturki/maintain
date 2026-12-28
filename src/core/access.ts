@@ -236,7 +236,6 @@ export function withGitAccess(
                     }),
             }
             const result = await ctx.exec(cmd, args, { ...opts, env })
-            // Taken back before its time: the next call asks for another.
             if (result.code !== 0 && /HTTP 401/.test(result.stderr))
                 reader.forget()
             return scrub(result, token)
