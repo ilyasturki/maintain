@@ -1,0 +1,167 @@
+# Hosting five people by hand
+
+One small server per person, set up by you, until sign-up and payment exist. Every step here is for you, the host. One machine per person is not optional: the options the sandbox needs make a container no wall between two people ([why](../README.md#hosting-it-yourself)).
+
+Tried on 2026-12-28 on a fresh Debian 13 virtual machine with 2 processors and 4 GB, unless a step says otherwise. [What was not tried](#not-tried) is listed at the end.
+
+## What it costs
+
+| For five people                                          | A month, without VAT                                      |
+| -------------------------------------------------------- | --------------------------------------------------------- |
+| OVHcloud VPS-1 (2 processors, 4 GB, 40 GB), five of them | €22.45, or €24.20 if its backup option cannot be left out |
+| Hetzner CX23 (same size), five of them                   | €29.95, and often sold out                                |
+
+These prices were read on 2026-12-28 from comparison sites (OVHcloud) and Hetzner's price list, not from an order page. A domain name comes on top (price not checked).
+
+The AI is paid by each person on their own account, not by you. With an API key, the program starts no new work once a day has cost $5 (`dailyUsd` in step 4 changes the amount), so about $150 a month each at most.
+
+## What you need
+
+- A server per person with Debian 13, reached by SSH with your key.
+- A domain of yours. For each person, a name such as `anna.example.com` whose DNS `A` record is their server's address.
+- A copy of this repository on your computer.
+
+In the commands below, `anna.example.com` is the person's name, `SERVER` their server, and the commands run as `root` on it unless they say "on your computer".
+
+## 1. The server
+
+Keep SSH by key only. In the provider's firewall, let in ports 22, 80 and 443 and nothing else.
+
+```sh
+apt update && apt upgrade -y
+apt install -y docker.io docker-cli docker-buildx caddy unattended-upgrades
+```
+
+On Debian 13 this leaves Docker, Caddy (the web server that gets the HTTPS certificate) and the automatic security updates switched on.
+
+## 2. The program
+
+The repository is not published, so send it from your computer:
+
+```sh
+git archive --format=tar.gz -o maintain.tar.gz HEAD     # on your computer, in the repository
+scp maintain.tar.gz root@SERVER:                        # on your computer
+```
+
+```sh
+mkdir -p /opt/maintain && tar xzf maintain.tar.gz -C /opt/maintain && cd /opt/maintain
+docker build -f Containerfile -t maintain .
+docker run -d --init --name maintain --restart unless-stopped -p 127.0.0.1:4680:4680 -v maintain-data:/data --security-opt seccomp=seccomp.json --security-opt systempaths=unconfined --security-opt apparmor=unconfined --security-opt no-new-privileges --cap-drop ALL maintain
+docker exec maintain maintain doctor
+```
+
+The build took under two minutes and the image is 2.5 GB. In the last command's answer, the line `sandbox` must start with `ok`. Without `apparmor=unconfined`, Debian refuses the sandbox and nothing can be changed.
+
+## 3. HTTPS
+
+```sh
+printf 'anna.example.com {\n\treverse_proxy 127.0.0.1:4680\n}\n' > /etc/caddy/Caddyfile
+systemctl reload caddy
+```
+
+Tried with a certificate Caddy made itself (`tls internal`): signing in, pausing and resuming the work, and the secure cookie work behind it. A real certificate for a real name was not tried.
+
+## 4. The sign-ins
+
+The program's own port is only reachable from the server, and everything in the container is in the volume `maintain-data`.
+
+### The AI: the person's API key
+
+Use a key. As read on 2026-12-28, Anthropic does not let a host collect or pass along a customer's Claude plan sign-in, so do not run `claude auth login` for them and do not use `claude setup-token`; OpenAI had not cleared ChatGPT plans for a hosted service.
+
+The person makes a key in their own Anthropic console and gets it to you by a channel you trust. Paste it after this command, press Enter, then Ctrl-D. It is read from the keyboard, so it stays out of the shell's history:
+
+```sh
+docker exec -i maintain sh -c 'umask 077; mkdir -p /data/config/maintain && cat > /data/config/maintain/anthropic-key'
+printf '[ai]\nengine = "claude"\ndailyUsd = 5\n\n[ai.claude]\napiKeyFile = "/data/config/maintain/anthropic-key"\n' | docker exec -i maintain sh -c 'cat > /data/config/maintain/config.toml'
+docker restart maintain
+```
+
+Tried with a made-up key: the program sees it and says a key pays. Nothing was asked of the AI with it. For Codex, the same with `engine = "codex"` and `[ai.codex]` (not tried).
+
+### GitHub
+
+```sh
+docker exec -it maintain gh auth login
+```
+
+Choose `GitHub.com`, `HTTPS`, `Login with a web browser`, then keep `Set up gh as your Git credential helper`. It shows a code and `https://github.com/login/device`: the person opens that address, signed in to their own GitHub account, and types the code. Tried up to the code; finishing it was not.
+
+## 5. The link
+
+```sh
+docker exec maintain maintain start | sed 's|http://127.0.0.1:4680|https://anna.example.com|'
+```
+
+Send the person the `https://anna.example.com/login/…` address it prints.
+
+- It signs in once, then that browser stays signed in for 30 days. After that, or on a second device, make another.
+- It stops working when the program restarts.
+- An app that previews links may open it first and use it up. If the person sees "This link has already been used", make another.
+
+## Updates
+
+Debian's security updates install themselves. After a new kernel, `reboot`: the program and Caddy come back by themselves, and the person stays signed in.
+
+For a new version of the program, first wait until it is not working (`"idle":true`), then take a [backup](#backup):
+
+```sh
+curl -sS -H "Authorization: Bearer $(docker exec maintain cat /data/state/web-token)" http://127.0.0.1:4680/api/idle
+```
+
+Send the new `maintain.tar.gz` as in step 2, then:
+
+```sh
+rm -rf /opt/maintain && mkdir /opt/maintain && tar xzf maintain.tar.gz -C /opt/maintain && cd /opt/maintain
+docker tag maintain maintain:previous
+docker build -f Containerfile -t maintain .
+docker rm -f maintain
+docker run -d --init --name maintain --restart unless-stopped -p 127.0.0.1:4680:4680 -v maintain-data:/data --security-opt seccomp=seccomp.json --security-opt systempaths=unconfined --security-opt apparmor=unconfined --security-opt no-new-privileges --cap-drop ALL maintain
+```
+
+To go back, run `docker rm -f maintain` again, then the last command with `maintain:previous` in place of the final `maintain`. If the new version changed the database, restore the backup too (going back was not tried). The versions of Claude Code and Codex are written in `Containerfile`: they move only when the program does.
+
+## Backup
+
+The backup holds everything, the person's key and sign-ins included: keep it as private as a password.
+
+```sh
+docker stop maintain
+( umask 077; docker run --rm --entrypoint tar -v maintain-data:/data:ro maintain czf - -C /data . > /root/maintain-backup.tgz )
+docker start maintain
+```
+
+Copy it off the server (on your computer: `scp root@SERVER:maintain-backup.tgz anna-backup.tgz`). To restore, on a server that has done steps 1 to 3, with the file back in `/root`:
+
+```sh
+docker rm -f maintain
+docker volume rm maintain-data
+docker run --rm -i --entrypoint tar -v maintain-data:/data maintain xzf - -C /data < /root/maintain-backup.tgz
+```
+
+then the `docker run -d` line of step 2.
+
+## Removal
+
+Give the person their data first. It holds the history, the settings and the pictures of their apps, but no sign-in and no copy of their code:
+
+```sh
+curl -sS -H "Authorization: Bearer $(docker exec maintain cat /data/state/web-token)" http://127.0.0.1:4680/api/export -o export.tar
+```
+
+Then erase. These two commands cannot be undone:
+
+```sh
+docker rm -f maintain
+docker volume rm maintain-data
+```
+
+Then delete the server at the provider, the DNS name, and your backups. Ask the person to delete their API key in their Anthropic console and to remove GitHub CLI under `github.com/settings/applications`.
+
+## Not tried
+
+- A rented server: OVHcloud, Hetzner or any other. Everything ran in a virtual machine on one computer.
+- A real domain and certificate, and the provider's firewall.
+- A real AI key or sign-in, and a finished GitHub sign-in.
+- Weeks of running, and whether 4 GB is enough to build a large app.
+- An Arm server.
