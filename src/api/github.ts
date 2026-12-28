@@ -274,7 +274,11 @@ export async function connected(env: QueryEnv, url: URL): Promise<Response> {
         /^\d+$/.test(id) ?
             await askGithub(env.ctx, app, `app/installations/${id}`)
         :   { status: 404, body: null }
-    if (!found) return goOn('GitHub did not answer. Connect it again.')
+    if (!found)
+        return html(
+            `<h1>GitHub did not answer.</h1><p class="q">Connect it again in a moment.</p>${HOME}`,
+            502,
+        )
     if (found.status === 200) {
         settle(env, app, found.body as Installation)
         return goOn('GitHub is connected.')

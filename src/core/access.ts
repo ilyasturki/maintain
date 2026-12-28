@@ -8,6 +8,10 @@ import { isTable, parseToml } from './toml.ts'
 
 const TOKEN_VAR = 'MAINTAIN_GIT_TOKEN'
 const TOKEN_HELPER = `!f() { test "$1" = get && printf 'username=x-access-token\\npassword=%s\\n' "$${TOKEN_VAR}"; }; f`
+// Over https, where it finds no sign-in, rather than with an SSH key of the computer.
+const NO_GITHUB_KEY = ['git@github.com:', 'ssh://git@github.com/'].map(
+    (from): [string, string] => ['url.https://github.com/.insteadOf', from],
+)
 const PLAIN_TOKEN_MS = 5 * 60_000
 const EARLY_MS = 60_000
 
@@ -220,11 +224,19 @@ export function withGitAccess(
                     ),
                 )
             const given = await reader.read()
+            // Other hosts keep the sign-in of the computer. The empty helper keeps it from GitHub.
+            const besideApp = async (
+                pairs: [string, string][],
+            ): Promise<Record<string, string | undefined>> =>
+                withPairs(opts?.env ?? {}, [
+                    ...(await ownHelpers()),
+                    [GITHUB_HELPER_KEY, ''],
+                    ...pairs,
+                ])
             if ('error' in given && !set && index !== null) {
-                // Git may be asking another host, which has nothing to do with the App.
                 const alone = await ctx.exec(cmd, args, {
                     ...opts,
-                    env: { ...opts?.env, [`GIT_CONFIG_VALUE_${index}`]: '' },
+                    env: await besideApp(NO_GITHUB_KEY),
                 })
                 return alone.code !== 0 && alone.stderr.includes('github.com') ?
                         { ...alone, stderr: `${given.error}\n${alone.stderr}` }
@@ -238,15 +250,20 @@ export function withGitAccess(
                     timedOut: false,
                 }
             const { token } = given
-            const env: Record<string, string | undefined> = {
-                ...opts?.env,
-                ...(index === null ?
-                    { GH_TOKEN: token, GITHUB_TOKEN: token }
+            const env: Record<string, string | undefined> =
+                index === null ?
+                    { ...opts?.env, GH_TOKEN: token, GITHUB_TOKEN: token }
                 :   {
+                        ...(set ?
+                            {
+                                ...opts?.env,
+                                [`GIT_CONFIG_VALUE_${index}`]: TOKEN_HELPER,
+                            }
+                        :   await besideApp([
+                                [GITHUB_HELPER_KEY, TOKEN_HELPER],
+                            ])),
                         [TOKEN_VAR]: token,
-                        [`GIT_CONFIG_VALUE_${index}`]: TOKEN_HELPER,
-                    }),
-            }
+                    }
             const result = await ctx.exec(cmd, args, { ...opts, env })
             if (result.code !== 0 && /HTTP 401/.test(result.stderr))
                 reader.forget()

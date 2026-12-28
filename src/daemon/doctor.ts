@@ -331,8 +331,12 @@ async function sandboxCheck(env: DoctorEnv): Promise<HealthCheck> {
 export async function runDoctor(env: DoctorEnv): Promise<HealthResponse> {
     const { ctx } = env
     const gh = await probe(ctx, 'gh', ['--version'])
-    // Settings that cannot be read are told by a check of their own.
-    const by = (await ctx.signIn?.().catch(() => null))?.by
+    let unread: string | null = null
+    const signedIn = await ctx.signIn?.().catch((error: unknown) => {
+        unread = error instanceof Error ? error.message : String(error)
+        return null
+    })
+    const by = signedIn?.by
     const from =
         by === 'app' ? 'its GitHub App' : `read from ${ghConfigDir(env.env)}`
     const ghAuth =
@@ -353,7 +357,16 @@ export async function runDoctor(env: DoctorEnv): Promise<HealthResponse> {
             await probe(ctx, 'git', ['--version']),
             'install git',
         ),
-        !gh.present || gh.code !== 0 ?
+        unread !== null ?
+            {
+                id: 'gh',
+                label: 'gh',
+                ok: false,
+                required: false,
+                detail: unread,
+                fix: 'correct that file, then start again',
+            }
+        : !gh.present || gh.code !== 0 ?
             missing('gh', 'gh', false, 'install the GitHub CLI (`gh`)')
         : ghAuth.code !== 0 ?
             {

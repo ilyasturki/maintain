@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { withGitAccess } from '../src/core/access.ts'
 import { execKey, realCtx } from '../src/core/ctx.ts'
 import { sandboxProbeArgv } from '../src/fix/sandbox.ts'
 import { type Db, openDb } from '../src/core/db.ts'
@@ -146,14 +147,19 @@ test('doctor: signed in by the GitHub App, the App is what is tried', async () =
 test('doctor: settings that cannot be read are told, not thrown', async () => {
     const result = await runDoctor({
         db,
-        ctx: {
-            ...fakeCtx({ now: NOW, exec: TOOLS }),
-            signIn: () => Promise.reject(new Error('config.toml is broken')),
-        },
+        ctx: withGitAccess(
+            fakeCtx({
+                now: NOW,
+                exec: TOOLS,
+                files: { '/config/config.toml': '[git]\ntokenfile = "x"\n' },
+            }),
+            { configDir: '/config', env: {} },
+        ),
         home: dir,
         env: {},
         diskFreeBytes: () => 50 * 1024 ** 3,
     })
+    expect(row(result, 'gh').detail).toContain('tokenFile or tokenCommand')
     expect(row(result, 'git').ok).toBe(true)
 })
 

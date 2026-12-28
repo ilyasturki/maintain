@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test'
 import { withGitAccess } from '../src/core/access.ts'
-import { GITHUB_HELPER_KEY } from '../src/core/git.ts'
+import { GITHUB_HELPER_KEY, safeGitEnv } from '../src/core/git.ts'
 import type { GithubApp } from '../src/core/github-app.ts'
 import { PEM, claimsOf } from './fake-github.ts'
-import { type FakeFetchFixture } from '../src/core/ctx.ts'
+import { type FakeFetchFixture, realCtx } from '../src/core/ctx.ts'
 import { fakeCtx } from './kit.ts'
 
 const gitEnv = {
@@ -198,36 +198,58 @@ test('a removed App stops the call, and never falls back on the sign-in of the c
     expect(ctx.calls.filter((c) => c.kind === 'exec')).toEqual([])
 })
 
-test('a removed App holds back no app kept elsewhere than on GitHub', async () => {
-    const { ctx, answer } = withApp()
-    answer.status = 404
-    const helpers: unknown[] = []
-    const git = (stderr: string) => {
+const OWN_HELPER =
+    '!f() { test "$1" = get && printf "username=me\\npassword=TEST-own\\n"; }; f'
+
+for (const [state, status, github] of [
+    ['works', 201, 'password=***'],
+    ['is removed', 404, 'connect GitHub again'],
+] as const)
+    test(`while the App ${state}, git signs in to GitHub by it alone, and elsewhere as the computer does`, async () => {
+        const { ctx, answer } = withApp()
+        answer.status = status
+        const real = realCtx({ quiet: true })
         const access = withGitAccess(
             {
                 ...ctx,
-                exec: async (_cmd, _args, opts) => {
-                    helpers.push(opts?.env?.GIT_CONFIG_VALUE_0)
-                    return {
-                        code: stderr ? 128 : 0,
-                        stdout: '',
-                        stderr,
-                        timedOut: false,
-                    }
-                },
+                exec: async (cmd, args, opts) =>
+                    args.includes('--global') ?
+                        {
+                            code: 0,
+                            stdout: `credential.helper\n${OWN_HELPER}\0credential.https://github.com.helper\n${OWN_HELPER}\0`,
+                            stderr: '',
+                            timedOut: false,
+                        }
+                    :   real.exec(cmd, args, opts),
             },
             { configDir: '/config', home: '/home', env: {} },
         )
-        return access.exec('git', ['fetch'], { env: gitEnv })
-    }
-    expect((await git('')).code).toBe(0)
-    const refused = await git(
-        "could not read Username for 'https://github.com'",
-    )
-    expect(refused.code).toBe(128)
-    expect(refused.stderr).toContain('connect GitHub again')
-    expect(helpers).toEqual(['', ''])
-})
+        const env = safeGitEnv({ credentials: true })
+        const fill = async (host: string) => {
+            const { stdout, stderr } = await access.exec(
+                'git',
+                ['credential', 'fill'],
+                { env, input: `protocol=https\nhost=${host}\n\n` },
+            )
+            return stdout + stderr
+        }
+        expect(await fill('gitlab.com')).toContain('password=TEST-own')
+        const onGithub = await fill('github.com')
+        expect(onGithub).toContain(github)
+        expect(onGithub).not.toContain('TEST-own')
+        if (status === 201) return
+        for (const address of [
+            'git@github.com:sam/shop.git',
+            'ssh://git@github.com/sam/shop.git',
+        ]) {
+            const asked = await access.exec(
+                'git',
+                ['ls-remote', '--get-url', address],
+                { env },
+            )
+            expect(asked.stdout.trim()).toBe('https://github.com/sam/shop.git')
+        }
+    })
 
 test('the App connected while the program runs is used at once', async () => {
     const { ctx, seen } = withApp({ installationId: null })
