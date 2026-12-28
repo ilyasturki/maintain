@@ -143,6 +143,20 @@ test('doctor: signed in by the GitHub App, the App is what is tried', async () =
     expect(removed.fix).toBe('connect GitHub again')
 })
 
+test('doctor: settings that cannot be read are told, not thrown', async () => {
+    const result = await runDoctor({
+        db,
+        ctx: {
+            ...fakeCtx({ now: NOW, exec: TOOLS }),
+            signIn: () => Promise.reject(new Error('config.toml is broken')),
+        },
+        home: dir,
+        env: {},
+        diskFreeBytes: () => 50 * 1024 ** 3,
+    })
+    expect(row(result, 'git').ok).toBe(true)
+})
+
 test('doctor: an API key reaches the agent and is said to be what pays', async () => {
     const result = await doctor(TOOLS, { ANTHROPIC_API_KEY: 'sk-x' })
     const claude = row(result, 'claude')

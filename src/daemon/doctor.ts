@@ -331,7 +331,8 @@ async function sandboxCheck(env: DoctorEnv): Promise<HealthCheck> {
 export async function runDoctor(env: DoctorEnv): Promise<HealthResponse> {
     const { ctx } = env
     const gh = await probe(ctx, 'gh', ['--version'])
-    const by = (await ctx.signIn?.())?.by
+    // Settings that cannot be read are told by a check of their own.
+    const by = (await ctx.signIn?.().catch(() => null))?.by
     const from =
         by === 'app' ? 'its GitHub App' : `read from ${ghConfigDir(env.env)}`
     const ghAuth =

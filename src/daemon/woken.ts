@@ -4,7 +4,7 @@ import { listApps } from '../core/registry.ts'
 import { DAY_MS, type GlobalSettings } from '../core/settings.ts'
 import type { AppPlan } from './scan-phase.ts'
 
-const DELIVERED = 'github_delivered_at'
+const TOLD_OF = 'github_told_of'
 const askedKey = (appId: string): string => `github_asked:${appId}`
 
 export function askLooks(db: Db, repositories: string[], now: Date): string[] {
@@ -16,12 +16,17 @@ export function askLooks(db: Db, repositories: string[], now: Date): string[] {
     return ids
 }
 
-export const setDelivered = (db: Db, at: Date | null): void =>
-    setMeta(db, DELIVERED, at && at.toISOString())
+// The account whose repositories GitHub tells of.
+export const setToldOf = (db: Db, account: string | null): void =>
+    setMeta(db, TOLD_OF, account)
 
 export function paced(db: Db, global: GlobalSettings, plan: AppPlan): AppPlan {
+    const account = getMeta(db, TOLD_OF)?.toLowerCase()
+    const isTold =
+        account !== undefined
+        && plan.app.remote?.toLowerCase().startsWith(`${account}/`)
     const slow = (settings: AppPlan['settings']) =>
-        settings && getMeta(db, DELIVERED) && global.schedule.ci === undefined ?
+        settings && isTold && global.schedule.ci === undefined ?
             {
                 ...settings,
                 intervalMs: {

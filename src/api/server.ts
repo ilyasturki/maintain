@@ -383,7 +383,7 @@ export function startServer(options: ServerOptions): Bun.Server<undefined> {
             if (request.method !== 'GET' && request.method !== 'HEAD')
                 return new Response('Method not allowed', { status: 405 })
             if (url.pathname === '/github/setup')
-                return await setupPage(options.env, url)
+                return await setupPage(options.env, request)
             return serveUi(options.uiDir, url.pathname)
         } catch (error) {
             if (error instanceof TransitionError)

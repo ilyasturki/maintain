@@ -104,9 +104,10 @@ function tokenReader(ctx: Ctx, source: Source | GithubApp): Reader {
                 pending = null
             })
             kept = await pending
+            if (typeof kept !== 'string' && !kept.token) kept = UNREADABLE
             if (typeof kept === 'string') return { error: kept }
             rememberSecret(kept.token)
-            return kept.token ? kept : { error: UNREADABLE }
+            return kept
         },
         forget() {
             kept = UNREADABLE
@@ -205,7 +206,8 @@ export function withGitAccess(
         async exec(cmd, args, opts) {
             const index = cmd === 'git' ? helperIndex(opts) : null
             if (cmd !== 'gh' && index === null) return ctx.exec(cmd, args, opts)
-            const reader = (await fromSetting()) ?? (await fromApp())
+            const set = await fromSetting()
+            const reader = set ?? (await fromApp())
             if (!reader)
                 return ctx.exec(
                     cmd,
@@ -218,6 +220,16 @@ export function withGitAccess(
                     ),
                 )
             const given = await reader.read()
+            if ('error' in given && !set && index !== null) {
+                // Git may be asking another host, which has nothing to do with the App.
+                const alone = await ctx.exec(cmd, args, {
+                    ...opts,
+                    env: { ...opts?.env, [`GIT_CONFIG_VALUE_${index}`]: '' },
+                })
+                return alone.code !== 0 && alone.stderr.includes('github.com') ?
+                        { ...alone, stderr: `${given.error}\n${alone.stderr}` }
+                    :   alone
+            }
             if ('error' in given)
                 return {
                     code: 1,

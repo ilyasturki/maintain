@@ -3,6 +3,7 @@ import {
     existsSync,
     mkdirSync,
     readFileSync,
+    rmSync,
     statSync,
     writeFileSync,
 } from 'node:fs'
@@ -13,6 +14,8 @@ import { startServer } from '../src/api/server.ts'
 import { withGitAccess } from '../src/core/access.ts'
 import { type ExecResult, realCtx } from '../src/core/ctx.ts'
 import { openDb } from '../src/core/db.ts'
+import { dueRows } from '../src/daemon/scan-phase.ts'
+import { DETECTORS } from '../src/detectors/index.ts'
 import { dryCtx } from '../src/core/dry.ts'
 import { listApps } from '../src/core/registry.ts'
 import { DEFAULT_INTERVAL_MS, MINUTE_MS } from '../src/core/settings.ts'
@@ -301,6 +304,12 @@ test('off an https address, the App is made without deliveries', async () => {
         headers: PASSWORD,
     })
     expect(forged.status).toBe(400)
+    const proxied = await fetch(it.at('/github/setup'), {
+        headers: { ...PASSWORD, 'x-forwarded-proto': 'https' },
+    })
+    const page = await proxied.text()
+    expect(page).toContain(it.at('/github/created').replace('http:', 'https:'))
+    expect(page).not.toContain('http://127.0.0.1')
 })
 
 test('the way back from GitHub opens once, within the hour, for what it was given for', async () => {
@@ -367,6 +376,14 @@ test('one button connects GitHub, and each way back is told', async () => {
     expect((await back('')).state).toBe('refused')
     expect((await back('&installation_id=999')).state).toBe('refused')
     expect((await back('&setup_action=request')).state).toBe('waiting')
+    const { said: again } = await it.post('/api/github/connect')
+    it.hub.down = () => new Response(null, { status: 503 })
+    const silent = await it.visit(
+        `/github/connected?state=${stateIn(again.url)}&installation_id=42`,
+    )
+    expect(silent.text).toContain('GitHub did not answer')
+    it.hub.down = null
+    expect((await it.github()).state).toBe('none')
     it.hub.installations = [SHOP]
     const { said } = await it.post('/api/github/connect')
     expect(said).toEqual({ url: null })
@@ -404,6 +421,8 @@ test('a project GitHub does not show is named, and cannot be added', async () =>
     expect(added.status).toBe(400)
     expect(added.said.error).toContain('Choose it on GitHub')
     expect(listApps(it.db)).toHaveLength(2)
+    rmSync(listApps(it.db)[0]?.path as string, { recursive: true })
+    expect((await it.github()).state).toBe('connected')
 })
 
 test('an App removed, suspended or deleted on GitHub is told, and can be connected again', async () => {
@@ -546,9 +565,30 @@ test('a delivery wakes the look at its app, then the machine sleeps for a day', 
     expect((await sleeps()).minutes).toBe(30)
     looked()
 
-    const gone = { installation: { id: 42 }, action: 'deleted' }
-    await it.deliver('installation', gone)
-    expect((await sleeps()).minutes).toBe(15)
+    const gone = { installation: { id: 42 } }
+    for (const action of ['suspend', 'deleted']) {
+        await it.deliver('push', push('sam/other'))
+        expect((await sleeps()).minutes).toBe(1440)
+        await it.deliver('installation', { ...gone, action })
+        expect((await sleeps()).minutes).toBe(15)
+    }
+})
+
+test('an app of an account GitHub does not tell of is still looked at as often', async () => {
+    const it = open({ remotes: ['sam/shop', 'acme/site'] })
+    await it.connect(SHOP)
+    await it.deliver('push', push())
+    const { rows } = await dueRows(
+        it.db,
+        it.env.ctx,
+        it.env.configDir,
+        DETECTORS,
+    )
+    const every = (id: string) =>
+        rows.find((row) => row.appId === id && row.watcher === 'ci')?.nextRun
+    expect(every('site')).toBe(
+        new Date(NOW + DEFAULT_INTERVAL_MS.ci).toISOString(),
+    )
 })
 
 test('a look GitHub asked for is work due, even while the AI waits for its next week', async () => {

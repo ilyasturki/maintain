@@ -57,6 +57,19 @@ test('a token file named in the settings that cannot be read stops the call', as
     expect(result.stderr).toContain('git token')
 })
 
+test('a command that gives no token stops every call, not only the first', async () => {
+    const ctx = fakeCtx({ exec: { 'sh -c give-token': { stdout: '\n' } } })
+    const access = withGitAccess(ctx, {
+        configDir: '/config',
+        env: { MAINTAIN_GIT_TOKEN_COMMAND: 'give-token' },
+    })
+    for (const _ of [1, 2])
+        expect(await access.exec('gh', ['api', 'user'])).toMatchObject({
+            code: 1,
+            stderr: expect.stringContaining('git token'),
+        })
+})
+
 test('without a token source, git gets the sign-in the user already set up', async () => {
     const access = withGitAccess(
         fakeCtx({
@@ -183,6 +196,37 @@ test('a removed App stops the call, and never falls back on the sign-in of the c
     const silent = await access.exec('gh', ['api', 'user'])
     expect(silent.stderr).toContain('did not answer')
     expect(ctx.calls.filter((c) => c.kind === 'exec')).toEqual([])
+})
+
+test('a removed App holds back no app kept elsewhere than on GitHub', async () => {
+    const { ctx, answer } = withApp()
+    answer.status = 404
+    const helpers: unknown[] = []
+    const git = (stderr: string) => {
+        const access = withGitAccess(
+            {
+                ...ctx,
+                exec: async (_cmd, _args, opts) => {
+                    helpers.push(opts?.env?.GIT_CONFIG_VALUE_0)
+                    return {
+                        code: stderr ? 128 : 0,
+                        stdout: '',
+                        stderr,
+                        timedOut: false,
+                    }
+                },
+            },
+            { configDir: '/config', home: '/home', env: {} },
+        )
+        return access.exec('git', ['fetch'], { env: gitEnv })
+    }
+    expect((await git('')).code).toBe(0)
+    const refused = await git(
+        "could not read Username for 'https://github.com'",
+    )
+    expect(refused.code).toBe(128)
+    expect(refused.stderr).toContain('connect GitHub again')
+    expect(helpers).toEqual(['', ''])
 })
 
 test('the App connected while the program runs is used at once', async () => {

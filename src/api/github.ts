@@ -17,7 +17,7 @@ import {
 import { getMeta, setMeta } from '../core/meta.ts'
 import { listApps } from '../core/registry.ts'
 import { loadGlobalSettings } from '../daemon/global.ts'
-import { askLooks, setDelivered } from '../daemon/woken.ts'
+import { askLooks, setToldOf } from '../daemon/woken.ts'
 import { githubRepo } from '../detectors/ci/gh.ts'
 import { escaped, html } from './plain-page.ts'
 import type { GitHub } from './product.ts'
@@ -88,7 +88,7 @@ function settle(env: QueryEnv, app: GithubApp, found: Installation): void {
         account: found.account?.login ?? null,
     })
     setMeta(env.db, OUTCOME, null)
-    setDelivered(env.db, null)
+    setToldOf(env.db, null)
     forgetRepositories(env.db)
     lookAt(
         env,
@@ -198,7 +198,10 @@ export async function githubOf(
             sentence: `${BRAND} was suspended on GitHub. Allow it there again to go on`,
         }
     const repositories = await Promise.all(
-        listApps(env.db).map((known) => githubRepo(known, env.ctx)),
+        listApps(env.db).map((known) =>
+            // Its folder may be gone, which its own page tells.
+            githubRepo(known, env.ctx).catch(() => null),
+        ),
     )
     if (asked) repositories.push(parseAddress(asked).github)
     const uncovered: string[] = []
@@ -270,8 +273,9 @@ export async function connected(env: QueryEnv, url: URL): Promise<Response> {
     const found =
         /^\d+$/.test(id) ?
             await askGithub(env.ctx, app, `app/installations/${id}`)
-        :   null
-    if (found?.status === 200) {
+        :   { status: 404, body: null }
+    if (!found) return goOn('GitHub did not answer. Connect it again.')
+    if (found.status === 200) {
         settle(env, app, found.body as Installation)
         return goOn('GitHub is connected.')
     }
@@ -290,7 +294,13 @@ const PERMISSIONS = {
 }
 const EVENTS = ['push', 'pull_request', 'workflow_run', 'check_suite']
 
-export async function setupPage(env: QueryEnv, url: URL): Promise<Response> {
+export async function setupPage(
+    env: QueryEnv,
+    request: Request,
+): Promise<Response> {
+    const url = new URL(request.url)
+    if (request.headers.get('x-forwarded-proto') === 'https')
+        url.protocol = 'https:'
     if (env.ctx.dry)
         return html('<h1>This is a dry run, so GitHub is left alone.</h1>', 403)
     const organization = url.searchParams.get('organization')
@@ -362,7 +372,7 @@ export async function created(env: QueryEnv, url: URL): Promise<Response> {
     }
     writeGithubApp(env.home, app)
     setMeta(env.db, OUTCOME, null)
-    setDelivered(env.db, null)
+    setToldOf(env.db, null)
     forgetRepositories(env.db)
     return html(
         `<h1>GitHub is set up.</h1><p class="q">What is left is to choose the apps ${BRAND} looks after, on the account that holds them.</p><p><a class="btn solid" href="${escaped(installUrl(env, app))}">Connect GitHub</a></p>`,
@@ -420,11 +430,14 @@ export async function delivered(
         return accepted
     const event = request.headers.get('x-github-event') ?? ''
     if (event.startsWith('installation')) forgetRepositories(env.db)
-    if (event === 'installation' && said.action === 'deleted') {
-        setDelivered(env.db, null)
+    if (
+        event === 'installation'
+        && /^(deleted|suspend)$/.test(said.action ?? '')
+    ) {
+        setToldOf(env.db, null)
         return accepted
     }
-    setDelivered(env.db, env.ctx.now())
+    setToldOf(env.db, app.account)
     // A run of the checks is told three times, and only its end says something.
     const isEarly =
         /^(workflow_run|check_suite)$/.test(event)
