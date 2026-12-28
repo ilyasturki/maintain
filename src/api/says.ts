@@ -15,6 +15,8 @@ type Made = {
     attempt: number | null
     // What the pictures of before and after show.
     told: string | null
+    // The two pictures are not alike.
+    differs: boolean
     // Something seen on it asks for a second look.
     doubted: boolean
 }
@@ -23,6 +25,7 @@ const MOST = { title: 90, body: 220, what: 220, ifNo: 180 }
 
 const SAME_LOOK = 'It looks the same.'
 const LIKE_BEFORE = 'It should look the same.'
+const UNLIKE = 'Something on your page looks different.'
 
 // Words of the trade that `isPlain` lets through.
 const TRADE =
@@ -70,15 +73,17 @@ type Frame = {
     live: boolean
     big: boolean
     told: string | null
+    differs: boolean
 }
 
-function titleOf({ state, kind, live, big, told }: Frame): string {
+function titleOf({ state, kind, live, big, told, differs }: Frame): string {
     if (state === 'undone' || state === 'refused')
         return 'Your app does not have this change.'
     if (state === 'undoing') return 'This change is being taken back.'
     if (state === 'failed' || state === 'tried')
         return live ? 'This change is still online.' : 'Your app is as it was.'
     if (kind === 'update') {
+        if (differs) return UNLIKE
         if (told === SAME) return SAME_LOOK
         if (big) return 'Something may look or work differently.'
         return state === 'online' ? 'Your app is up to date.' : LIKE_BEFORE
@@ -97,6 +102,8 @@ function bodyOf(
     summary: ChangeSummary,
     title: string,
 ): string {
+    if (title === UNLIKE)
+        return 'An update of ready-made parts changed it: compare the two pictures to see where.'
     if (title !== SAME_LOOK && title !== LIKE_BEFORE) return ended(summary.why)
     return laneOf(finding) === 'security' ?
             'It closes a known security hole.'
@@ -117,7 +124,7 @@ export function saysAbout(
     db: Db,
     finding: Finding,
     summary: ChangeSummary,
-    { attempt, told, doubted }: Made,
+    { attempt, told, differs, doubted }: Made,
 ): Says {
     const { state, kind } = summary
     const frame = {
@@ -126,6 +133,7 @@ export function saysAbout(
         live: mergeStillLive(db, finding),
         big: isBigJump(finding),
         told: doubted ? null : told,
+        differs,
     }
     const title = titleOf(frame)
     const plain: Says = {
@@ -153,6 +161,8 @@ export function saysAbout(
     const [head, body, what] = [field('title'), field('body'), field('what')]
     const ifNo = plain.ifNo && field('ifNo')
     if (!head || !body || !what || ifNo === null) return plain
+    // The AI wrote before the pictures were compared.
+    if (title === UNLIKE) return { ...plain, what }
     return {
         title: title === SAME_LOOK ? title : head,
         body,

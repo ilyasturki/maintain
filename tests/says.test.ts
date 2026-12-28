@@ -78,6 +78,7 @@ type Case = {
     kind?: ChangeSummary['kind']
     told?: string | null
     doubted?: boolean
+    differs?: boolean
 }
 type ChangeState = ChangeSummary['state']
 
@@ -87,6 +88,7 @@ function said({
     kind = 'repair',
     told = null,
     doubted = false,
+    differs = false,
 }: Case): Says {
     const db = openDb(':memory:')
     const [id] = seedDb(db, {
@@ -112,6 +114,7 @@ function said({
     return saysAbout(db, getFinding(db, id!) as Finding, summary, {
         attempt: 1,
         told,
+        differs,
         doubted,
     })
 }
@@ -198,4 +201,19 @@ test('an update nobody would notice says it looks the same, and what it avoids',
         'It should look the same.',
     )
     expect(said({ kind: 'new' }).title).toBe('Your app gets something new.')
+})
+
+test('an update that changes what the pictures show never says it looks the same', () => {
+    for (const state of ['ready', 'online'] as const)
+        for (const written of [undefined, GOOD]) {
+            const says = said({
+                kind: 'update',
+                state,
+                differs: true,
+                written,
+            })
+            expect(says.title).toBe('Something on your page looks different.')
+            expect(says.body).toContain('compare the two pictures')
+            expect(says.advice).toBeNull()
+        }
 })

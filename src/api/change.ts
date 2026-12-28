@@ -425,6 +425,7 @@ export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
         says: saysAbout(db, finding, summary, {
             attempt: proven ? (last?.n ?? null) : null,
             told: seen.told,
+            differs: seen.differs ?? false,
             doubted: doubt !== null || planted,
         }),
         made: madeOf(db, id),

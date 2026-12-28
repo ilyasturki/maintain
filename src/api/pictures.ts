@@ -4,7 +4,10 @@ import { type Box, LINE, changedIn } from './png.ts'
 import type { Change, Pages, Piece, Place } from './product.ts'
 import { isWhole, stemOf } from '../fix/look.ts'
 
-type Seen = Pick<Change, 'before' | 'after' | 'spot'> & { told: string | null }
+type Seen = Pick<Change, 'before' | 'after' | 'spot'> & {
+    told: string | null
+    differs?: true
+}
 
 const MARGIN = 32
 // About what a phone shows of a page at its real size.
@@ -129,7 +132,7 @@ export function seenOf(
     const plain: Seen = { before, after, spot: null, told: null }
     if (!beforeName || !afterName) return plain
     const whole = isWhole(beforeName) && isWhole(afterName)
-    const none: Seen = { before: null, after: null, spot: null, told: SAME }
+    const none: Seen = { ...plain, before: null, after: null, told: SAME }
     // Past what the pictures hold, something may have changed: the pair would say otherwise.
     const alike = whole ? none : { ...plain, before: null, told: UNSEEN }
     if (beforeName === afterName) return alike
@@ -147,6 +150,7 @@ export function seenOf(
                 ...plain,
                 spot: spotOf(changed.box, changed),
                 told: whole ? null : MORE,
+                differs: true,
             }
     } catch {
         return plain
