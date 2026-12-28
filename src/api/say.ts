@@ -12,7 +12,7 @@ import { BRAND } from '../core/brand.ts'
 import { UsageError, UserError } from '../core/errors.ts'
 import { TransitionError, getFinding } from '../core/finding.ts'
 import { getMeta, isGloballyPaused, setMeta } from '../core/meta.ts'
-import { type App, requireApp } from '../core/registry.ts'
+import type { App } from '../core/registry.ts'
 import { isSecretFile, redact } from '../core/secrets.ts'
 import type { ChangeState } from '../core/types.ts'
 import { AGENT_MODEL } from '../fix/agent-step.ts'
@@ -21,7 +21,6 @@ import type { FixEnv } from '../fix/env.ts'
 import { layStill } from '../fix/folder.ts'
 import { gitOut } from '../fix/git.ts'
 import { type Body, actOnProject, textOf } from './actions.ts'
-import { aiOf } from './ai.ts'
 import { changeOf, summaryOf } from './change.ts'
 import { requireProject } from './home.ts'
 import { fixEnv } from './now.ts'
@@ -104,7 +103,7 @@ function changesOf(env: QueryEnv, app: App, outlook: Outlook): string[] {
         .map(({ id }) => getFinding(env.db, id)!)
         .filter((found) => found.state !== 'resolved' || found.mergedSha)
         .map((found) => summaryOf(env, found, outlook))
-        .sort((a, b) => b.at.localeCompare(a.at))
+        .toSorted((a, b) => b.at.localeCompare(a.at))
         .slice(0, MOST_CHANGES)
         .map(({ what, why, state, at, failure, next }) =>
             [
@@ -123,7 +122,8 @@ async function knownOf(
     app: App,
     about: Change | null,
 ): Promise<string> {
-    const [outlook, { ai }] = await Promise.all([loadOutlook(env), aiOf(env)])
+    const outlook = await loadOutlook(env)
+    const { ai } = outlook
     const changes = changesOf(env, app, outlook)
     return [
         `Now: ${env.ctx.now().toISOString()}`,
@@ -185,7 +185,7 @@ function codeOf(env: FixEnv, app: App): Promise<string> {
     return turn
 }
 
-const KEPT_BY_YOU = 'Your words are not lost: send them again'
+const NOT_LOST = 'Your words are not lost: send them again'
 
 async function sort(
     env: QueryEnv,
@@ -198,12 +198,12 @@ async function sort(
     const limited = (until: string | null): never => {
         const when = until && whenIn(env).at(until, ctx.now().getTime())
         throw new TransitionError(
-            `The AI has reached its limit, so this was not read. ${KEPT_BY_YOU} ${when ?? 'later'}.`,
+            `The AI has reached its limit, so this was not read. ${NOT_LOST} ${when ?? 'later'}.`,
         )
     }
     const signedOut = (): never => {
         throw new TransitionError(
-            `The AI is signed out, so this was not read. ${KEPT_BY_YOU} once it is signed in.`,
+            `The AI is signed out, so this was not read. ${NOT_LOST} once it is signed in.`,
         )
     }
     const stop = aiStop(db, ctx.now())
@@ -246,7 +246,7 @@ async function sort(
             signedOut()
         ctx.log('warn', `what was written was not sorted: ${result.error}`)
         throw new TransitionError(
-            `The AI did not answer, so this was not read. ${KEPT_BY_YOU}.`,
+            `The AI did not answer, so this was not read. ${NOT_LOST}.`,
         )
     }
     return sorted
@@ -280,8 +280,7 @@ export async function say(
     id: string,
     body: Body,
 ): Promise<Said> {
-    requireProject(env, id)
-    const app = requireApp(env.db, id)
+    const app = requireProject(env, id)
     const text = textOf(body, 'text', 'Write something first')
     if (text.length > MOST_WRITTEN)
         throw new UsageError(
@@ -296,7 +295,7 @@ export async function say(
     }
     const sorted = await sort(env, app, text, about)
     if (sorted.kind === 'dangerous' || sorted.harm !== 'none')
-        return { kind: 'refused', text: REFUSED[sorted.harm] ?? REFUSED.none }
+        return { kind: 'refused', text: REFUSED[sorted.harm] }
     const back = shown(sorted.text, text)
     if (sorted.kind === 'answer')
         return {
@@ -317,8 +316,7 @@ export async function startSaid(
     id: string,
     body: Body,
 ): Promise<Change> {
-    requireProject(env, id)
-    const app = requireApp(env.db, id)
+    const app = requireProject(env, id)
     const token = textOf(body, 'token', 'Write what you would like first')
     const held = heldOf(env, app.id)
     const said = held.find((each) => each.token === token)

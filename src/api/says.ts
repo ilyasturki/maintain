@@ -10,7 +10,7 @@ import { SAME } from './pictures.ts'
 import type { ChangeSummary, Says } from './product.ts'
 import { isPlain } from './sentences.ts'
 
-export type Shown = {
+type Made = {
     // The try that made what is shown, null when none did.
     attempt: number | null
     // What the pictures of before and after show.
@@ -20,6 +20,9 @@ export type Shown = {
 }
 
 const MOST = { title: 90, body: 220, what: 220, ifNo: 180 }
+
+const SAME_LOOK = 'It looks the same.'
+const LIKE_BEFORE = 'It should look the same.'
 
 // Words of the trade that `isPlain` lets through.
 const TRADE =
@@ -75,11 +78,9 @@ function titleOf({ state, kind, live, big, told }: Frame): string {
     if (state === 'failed' || state === 'tried')
         return live ? 'This change is still online.' : 'Your app is as it was.'
     if (kind === 'update') {
-        if (told === SAME) return 'It looks the same.'
+        if (told === SAME) return SAME_LOOK
         if (big) return 'Something may look or work differently.'
-        return state === 'online' ?
-                'Your app is up to date.'
-            :   'It should look the same.'
+        return state === 'online' ? 'Your app is up to date.' : LIKE_BEFORE
     }
     if (kind === 'repair')
         return state === 'online' ?
@@ -95,8 +96,7 @@ function bodyOf(
     summary: ChangeSummary,
     title: string,
 ): string {
-    if (summary.kind !== 'update' || !/looks? the same\./.test(title))
-        return ended(summary.why)
+    if (title !== SAME_LOOK && title !== LIKE_BEFORE) return ended(summary.why)
     return laneOf(finding) === 'security' ?
             'It closes a known security hole.'
         :   'It keeps the ready-made parts of your app up to date, so it does not fall behind on fixes.'
@@ -116,7 +116,7 @@ export function saysAbout(
     db: Db,
     finding: Finding,
     summary: ChangeSummary,
-    { attempt, told, doubted }: Shown,
+    { attempt, told, doubted }: Made,
 ): Says {
     const { state, kind } = summary
     const frame = {
@@ -135,7 +135,7 @@ export function saysAbout(
                 state === 'ready'
                 && attempt !== null
                 && !doubted
-                && title === 'It looks the same.'
+                && title === SAME_LOOK
             ) ?
                 'yes'
             :   null,
@@ -147,18 +147,14 @@ export function saysAbout(
             writtenSays(db, finding.id, attempt)
         :   null
     if (!written) return plain
-    const [head, body, what, ifNo] = (
-        ['title', 'body', 'what', 'ifNo'] as const
-    ).map((field) =>
-        field === 'ifNo' && !plain.ifNo ?
-            ''
-        :   checked(written[field], MOST[field], state),
-    )
-    if (head === null || body === null || what === null || ifNo === null)
-        return plain
+    const field = (name: keyof typeof MOST): string | null =>
+        checked(written[name], MOST[name], state)
+    const [head, body, what] = [field('title'), field('body'), field('what')]
+    const ifNo = plain.ifNo && field('ifNo')
+    if (!head || !body || !what || ifNo === null) return plain
     return {
-        title: title === 'It looks the same.' ? title : head!,
-        body: body!,
+        title: title === SAME_LOOK ? title : head,
+        body,
         advice:
             (
                 state === 'ready'
@@ -167,7 +163,7 @@ export function saysAbout(
             ) ?
                 written.advice
             :   null,
-        what: what!,
-        ifNo: ifNo!,
+        what,
+        ifNo,
     }
 }

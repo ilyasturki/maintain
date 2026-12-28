@@ -375,7 +375,7 @@ test('a yes starts the work once, for its app only', async () => {
         start('lunchbox', said.token),
         start('lunchbox', said.token),
     ])
-    expect([first.status, second.status].sort()).toEqual([200, 409])
+    expect([first.status, second.status].toSorted()).toEqual([200, 409])
     expect((await start('lunchbox', said.token)).status).toBe(409)
     expect(s.asked()).toEqual(['add a search box'])
     expect(s.nudged).toEqual(['lunchbox'])
