@@ -116,6 +116,7 @@ const BROWSERS = [
 
 const isUnmeasured = ({ shown }: Look): boolean =>
     shown === null || shown.read === null || shown.read?.darkMissed === true
+
 // Ubuntu's Chromium is a snap, started through a link to snapd or a script: no snap runs in the sandbox.
 function ofSnap(browser: string): boolean {
     if (/^snapd?$/.test(basename(browser))) return true
