@@ -202,8 +202,10 @@ for (const working of [true, false]) {
             'the stop is taken',
             async () => (await s.change(id)).state === 'refused',
         )
+        const again = s.send(id, 'stop')
         checks.release()
         expect((await stopped).status).toBe(200)
+        expect((await again).status).toBe(200)
         expect((await approved).status).toBe(200)
         await takenDown(w, s, id)
         expect(git(remote(w), 'rev-parse', 'main')).toBe(before)

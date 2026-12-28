@@ -308,6 +308,8 @@ const CHANGE: Record<string, ChangeAction> = {
         env.runner?.nudge(app.id)
     },
     stop(env, finding) {
+        // Stopped already, while the checks under way have yet to end.
+        if (finding.intent === 'reject') return
         const state = shownState(env, finding)
         if (sendingOf(env.db, finding.id)) refuseWith(TOO_LATE)
         if (state === 'online')
