@@ -77,8 +77,6 @@ test('every button of a dry run answers that nothing was changed', async ({
             await expect(page.getByText(REFUSED).first()).toBeVisible()
         for (const [path, status] of sent) {
             pressed.add(path.replace(/(projects|changes)\/[^/]+\//, '$1/:id/'))
-            // Not served yet, it falls back on the words as typed.
-            if (status === 404 && path.endsWith('/say')) continue
             expect([path, status]).toEqual([path, 403])
         }
         sent.clear()

@@ -21,6 +21,16 @@ const CODEX: Record<AiState, string> = {
     absent: '',
 }
 
+export type Sorted = {
+    kind: 'answer' | 'request' | 'dangerous'
+    text: string
+    harm: string
+}
+
+// What the stand-in AI makes of the next thing the person writes.
+export const sortAs = (home: Home, sorted: Sorted): void =>
+    writeFileSync(join(home.path, 'sorted.json'), JSON.stringify(sorted))
+
 function stubAi(home: Home): (state: AiState, engine?: EngineId) => void {
     const at = (name: string) => join(home.path, name)
     const program = (name: string, body: string): string => {
@@ -35,11 +45,13 @@ ${body}
         chmodSync(at(name), 0o755)
         return at(name)
     }
+    sortAs(home, { kind: 'request', text: '', harm: 'none' })
     home.env.MAINTAIN_CLAUDE_BIN = program(
         'claude',
         `case "$1" in
 --version) echo '2.0.0 (Claude Code)' ;;
 auth) echo "$state" ;;
+-p) printf '{"type":"result","subtype":"success","is_error":false,"structured_output":%s}\\n' "$(cat '${at('sorted.json')}')" ;;
 *) exit 1 ;;
 esac`,
     )

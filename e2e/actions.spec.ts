@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import type { Change, Home, Project } from '../src/api/product.ts'
+import { sortAs } from '../tests/world.ts'
 import {
     APPS,
     FINDINGS,
@@ -439,7 +440,9 @@ test('what is asked is said back first, then made and followed', async ({
     await page.reload()
     await expect(box).toHaveValue('Print the week')
     await box.press('Enter')
-    await expect(title(page).last()).toHaveText('“Print the week”')
+    await expect(title(page).last()).toHaveText(
+        'You want this done: “Print the week”',
+    )
     expect((await project(served)).coming).toEqual([])
     await button(page, 'Change the words').click()
     await expect(box).toHaveValue('Print the week')
@@ -465,11 +468,11 @@ test('a question about the app is answered, and nothing is made', async ({
     start,
 }) => {
     const served = await start(house({ findings: {}, working: [] }))
-    await page.route('**/api/projects/lunchbox/say', (route) =>
-        route.fulfill({
-            json: { kind: 'answer', text: 'Eleven people booked this week.' },
-        }),
-    )
+    sortAs(served.home, {
+        kind: 'answer',
+        text: 'Eleven people booked this week.',
+        harm: 'none',
+    })
     await visit(page, served, 'apps/lunchbox?open=ask')
     await page.getByLabel('Your question or change').fill('How many booked?')
     await page.keyboard.press('Enter')
@@ -478,6 +481,35 @@ test('a question about the app is answered, and nothing is made', async ({
     await expect(sheet(page)).toContainText('Eleven people booked this week.')
     await expect(button(page, 'Make it')).toHaveCount(0)
     expect((await project(served)).coming).toEqual([])
+})
+
+test('what would hurt the customers is refused in words, and nothing is made', async ({
+    page,
+    start,
+}) => {
+    const served = await start(house({ findings: {}, working: [] }))
+    sortAs(served.home, { kind: 'dangerous', text: '', harm: 'erases' })
+    await visit(page, served, 'apps/lunchbox?open=ask')
+    await page.getByLabel('Your question or change').fill('Delete everyone')
+    await page.keyboard.press('Enter')
+    await expect(title(page).last()).toHaveText('No, and nothing was changed.')
+    await expect(sheet(page)).toContainText('would erase what your customers')
+    await expect(sheet(page)).toContainText('You asked: “Delete everyone”.')
+    await expect(button(page, 'Make it')).toHaveCount(0)
+    expect((await project(served)).coming).toEqual([])
+})
+
+test('what the AI could not read is kept in the box', async ({
+    page,
+    start,
+}) => {
+    const served = await start(house({ findings: {}, working: [], ai: 'out' }))
+    await visit(page, served, 'apps/lunchbox?open=ask')
+    const box = page.getByLabel('Your question or change')
+    await box.fill('Print the week')
+    await box.press('Enter')
+    await expect(sheet(page).getByRole('alert')).toContainText('signed out')
+    await expect(box).toHaveValue('Print the week')
 })
 
 test('an idea is only made on a yes, and leaves on a no', async ({
