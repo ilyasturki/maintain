@@ -53,7 +53,7 @@ export async function separationTrouble(ctx: Ctx): Promise<Separation> {
         // Ubuntu holds unconfined programs back too: only its own rule, on the host, lets bubblewrap through.
         if (confinement.startsWith('unconfined') && (await restricted(ctx)))
             return {
-                now: `this container is not allowed to keep the work away from your files yet: Ubuntu, on the computer that runs it, has to allow it too. Keep ${DOCKER} ${APPARMOR} in its docker run, and type this in a terminal of that computer: ${ADD_RULE}`,
+                now: `this container is not allowed to keep the work away from your files: Ubuntu, on the computer that runs it, has to allow it too. Keep ${DOCKER} ${APPARMOR} in its docker run, and type this in a terminal of that computer: ${ADD_RULE}`,
                 waits: 'the computer that runs its container lets bubblewrap work',
             }
         const armored = /docker-default|containers-default/.test(confinement)
