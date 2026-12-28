@@ -85,7 +85,12 @@ export function acquireLock(
             writeSync(fd, JSON.stringify(info))
             closeSync(fd)
             return {
-                release: () => rmSync(path, { force: true }),
+                release() {
+                    // A folder swapped meanwhile holds another program's lock.
+                    const kept = readLock(path, alive, startOf)
+                    if (kept.state === 'held' && kept.info.pid !== pid) return
+                    rmSync(path, { force: true })
+                },
                 setUrl(url) {
                     writeFileSync(
                         `${path}.new`,

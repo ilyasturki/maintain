@@ -217,6 +217,19 @@ test('lock: a reused pid with another start time is stale, and the holder is nam
     first.release()
 })
 
+test('lock: a holder on its way out leaves another program its lock', () => {
+    const path = lockPath(dir)
+    const first = acquireLock(path, new Date(START), () => true, 4242)!
+    // The data folder was swapped: the file there is now the second program's.
+    rmSync(path)
+    acquireLock(path, new Date(START), () => true, 4343)
+    first.release()
+    expect(readLock(path, () => true)).toMatchObject({
+        state: 'held',
+        info: { pid: 4343 },
+    })
+})
+
 test('tick: a second tick exits at once and says so', async () => {
     const held = acquireLock(lockPath(dir), new Date(START))!
     const report = await runTick(env())
