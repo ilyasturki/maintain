@@ -1,10 +1,20 @@
-import type { Page } from '@playwright/test'
 import type { Change } from '../src/api/product.ts'
 import type { SeedFinding } from '../tests/seed.ts'
-import { ago, allowance, api, expect, noSideways, test } from './support.ts'
+import {
+    ago,
+    allowance,
+    api,
+    button,
+    expect,
+    noSideways,
+    sheet,
+    strip,
+    test,
+    title,
+    visit,
+} from './support.ts'
 
 const BUTTON = 'The button to write to us leads to a missing page'
-const head = (page: Page) => page.getByRole('heading', { level: 1 })
 
 const app = (id: string, name: string) => ({
     id,
@@ -45,27 +55,22 @@ test('what was seen broken on the way is repaired on a yes', async ({
             },
         },
     })
-    await page.goto(served.url)
-    await expect(head(page)).toContainText('One thing needs you.')
-    await expect(page.getByRole('region', { name: 'Needs you' })).toContainText(
-        'Seen while doing something else, so it waits for your yes.',
+    await visit(page, served)
+    await expect(title(page)).toHaveText(`${BUTTON}.`)
+    await expect(page.getByRole('main')).toContainText(
+        'It was seen while doing something else.',
     )
-    await page.goto(`${served.url}/#/apps/shop`)
-    const need = page.getByRole('region', { name: 'Needs you' })
-    await expect(need).toContainText(BUTTON)
     await noSideways(page)
-    await need.getByRole('button', { name: 'Repair it' }).click()
-    await expect
-        .poll(
-            async () =>
-                (await api<Change>(served, `/api/changes/${served.ids.seen}`))
-                    .next,
-        )
-        .not.toContain('waiting for your yes')
-    await expect(need).toHaveCount(0)
+    await button(page, 'Repair it').click()
+    await expect(strip(page)).toHaveText('It will be made soon.')
+    const { next } = await api<Change>(
+        served,
+        `/api/changes/${served.ids.seen}`,
+    )
+    expect(next).not.toContain('waiting for your yes')
 })
 
-test('home and the app say the tries of the day are used up', async ({
+test('every app says the tries of the day are used up', async ({
     page,
     start,
 }) => {
@@ -87,14 +92,16 @@ test('home and the app say the tries of the day are used up', async ({
         },
     })
     const words = /Today's 60 tries are used up, goes on /
-    await page.goto(served.url)
-    await expect(page.locator('.say')).toContainText(words)
-    await noSideways(page)
-    await page.goto(`${served.url}/#/apps/club`)
-    await expect(page.locator('.now')).toContainText(words)
+    for (const id of ['shop', 'club']) {
+        await visit(page, served, `apps/${id}`)
+        await expect(strip(page)).toHaveText(/tries are used up/)
+        await strip(page).getByRole('button').click()
+        await expect(sheet(page)).toContainText(words)
+        await noSideways(page)
+    }
 })
 
-test('home does not say nothing needs you while a folder is gone', async ({
+test('nothing says that all is well while a folder is gone', async ({
     page,
     start,
 }) => {
@@ -104,12 +111,12 @@ test('home does not say nothing needs you while a folder is gone', async ({
         meta: { 'folder_gone:shop': ago(30) },
         findings: { update: update('shop') },
     })
-    await page.goto(served.url)
-    await expect(page.locator('.say')).toContainText(
-        'The folder of TEST Bakery Shop is no longer on this computer.',
+    await visit(page, served)
+    await expect(strip(page)).toHaveText('It does not work.')
+    await button(page, 'See').click()
+    await expect(sheet(page)).toContainText(
+        /folder of TEST Bakery Shop is no longer on this computer|Put it back/,
     )
-    await expect(head(page)).not.toContainText('Nothing needs you')
-    await page.goto(`${served.url}/#/apps/shop`)
-    await expect(page.locator('.now')).toContainText('Put it back')
+    await expect(sheet(page)).not.toContainText('Nothing needs you')
     await noSideways(page)
 })

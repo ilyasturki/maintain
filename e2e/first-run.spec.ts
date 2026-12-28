@@ -6,11 +6,13 @@ import {
     ago,
     allowance,
     api,
+    button,
     expect,
     makeFolder,
     onGithub,
     noSideways,
     passed,
+    strip,
     test,
 } from './support.ts'
 
@@ -23,10 +25,14 @@ async function tabTo(page: Page, target: Locator): Promise<void> {
     throw new Error('The keyboard never reached it')
 }
 
-async function press(page: Page, target: Locator): Promise<void> {
+async function press(
+    page: Page,
+    target: Locator,
+    key = 'Enter',
+): Promise<void> {
     await expect(target).toBeVisible()
     await tabTo(page, target)
-    await page.keyboard.press('Enter')
+    await page.keyboard.press(key)
 }
 
 const heading = (page: Page, name: string | RegExp) =>
@@ -53,7 +59,11 @@ test('a newcomer goes from nothing to an undone change, first run by keyboard al
     await press(page, page.getByRole('button', { name: 'Use Claude' }))
 
     await expect(heading(page, 'Which app should it look after?')).toBeVisible()
-    await press(page, page.getByRole('button', { name: /^garden-diary/ }))
+    await press(
+        page,
+        page.getByRole('radio', { name: /^garden-diary/ }),
+        'Space',
+    )
     await tabTo(page, page.getByLabel('Its web address, if it has one'))
     await page.keyboard.type('http://localhost:1')
     await noSideways(page)
@@ -68,7 +78,9 @@ test('a newcomer goes from nothing to an undone change, first run by keyboard al
     )
 
     await expect(heading(page, 'What is its job?')).toBeVisible()
-    await press(page, page.getByRole('button', { name: /^Build/ }))
+    await page.getByRole('radio', { name: /^Maintain/ }).focus()
+    for (let i = 0; i < 2; i++) await page.keyboard.press('ArrowDown')
+    await expect(page.getByRole('radio', { name: /^Build/ })).toBeChecked()
     await press(page, page.getByRole('link', { name: 'See the plan' }))
 
     await expect(heading(page, 'Nothing has started yet.')).toBeVisible()
@@ -88,7 +100,8 @@ test('a newcomer goes from nothing to an undone change, first run by keyboard al
         page.getByRole('button', { name: 'Start looking after garden-diary' }),
     )
 
-    await expect(heading(page, /Nothing needs you/)).toBeVisible()
+    await expect(heading(page, 'garden-diary')).toBeVisible()
+    await expect(strip(page)).toBeVisible()
     const [app] = (await api<Home>(served, '/api/home')).apps
     expect(app).toMatchObject({
         name: 'garden-diary',
@@ -97,14 +110,13 @@ test('a newcomer goes from nothing to an undone change, first run by keyboard al
     })
     expect(app?.url).toContain('localhost:1')
 
-    await page.getByRole('link', { name: /^garden-diary/ }).click()
-    await page.getByLabel('Ask for something').fill('A list of what to water')
-    await page.getByRole('button', { name: 'Ask', exact: true }).click()
-    await page.getByRole('link', { name: 'Follow it' }).click()
-    await expect(heading(page, 'A list of what to water')).toBeVisible()
-    await expect(
-        page.getByText(/^In line\.|^It starts in a moment\./),
-    ).toBeVisible()
+    await button(page, 'Ask').click()
+    await page
+        .getByLabel('Your question or change')
+        .fill('A list of what to water')
+    await page.keyboard.press('Enter')
+    await button(page, 'Make it').click()
+    await expect(strip(page)).toHaveText('It will be made soon.')
 
     const project = await api<Project>(served, `/api/projects/${app?.id}`)
     const id = project.coming[0]?.id as string
@@ -113,9 +125,8 @@ test('a newcomer goes from nothing to an undone change, first run by keyboard al
         state: 'fixing',
         change: { step: 'changing', stepStartedAt: ago(3) },
     })
-    await expect(page.locator('[aria-current=step]')).toContainText(
-        'Making the change',
-    )
+    await button(page, 'Being made.').click()
+    await expect(page.getByText('Making the change')).toBeVisible()
     served.move(id, { say: 'Reading the page of the plants' })
     await expect(page.getByText('Reading the page of the plants')).toBeVisible()
 
@@ -124,11 +135,11 @@ test('a newcomer goes from nothing to an undone change, first run by keyboard al
         change: { what: 'A list of what to water today' },
         attempts: [{ how: 'agent', outcome: 'proposed', proofs: passed(7) }],
     })
-    await expect(
-        page.getByText('The app opens and its 7 checks pass.'),
-    ).toBeVisible()
-    await page.getByRole('button', { name: 'Put it online' }).click()
-    await expect(page.getByText('Going online.')).toBeVisible()
+    await expect(heading(page, 'A list of what to water today.')).toBeVisible()
+    await button(page, 'What is this?').click()
+    await expect(page.getByText(/its 7 checks pass/)).toBeVisible()
+    await button(page, 'Add it').click()
+    await expect(strip(page)).toHaveText('Going online.')
 
     served.move(id, {
         state: 'merged',
@@ -136,16 +147,18 @@ test('a newcomer goes from nothing to an undone change, first run by keyboard al
         mergedSha: 'b'.repeat(40),
         mergedAt: ago(0),
     })
-    await expect(page.getByText(/^Online since/)).toBeVisible()
-    await page.getByRole('button', { name: 'Undo' }).click()
-    await expect(page.getByText(/^Being undone\./)).toBeVisible()
+    await expect(strip(page)).toHaveText('It is online.')
+    await button(page, 'Undo').click()
+    await expect(page.getByText(/You can undo this until/)).toBeVisible()
+    await button(page, 'Undo').click()
+    await expect(strip(page)).toHaveText('Being put back.')
 
     served.move(id, {
         state: 'reverted',
         intent: null,
         change: { undoneAt: ago(0) },
     })
-    await expect(page.getByText(/^Undone\. garden-diary/)).toBeVisible()
+    await expect(strip(page)).toHaveText('Put back as it was.')
 })
 
 test('the page sees by itself that the AI is signed in', async ({
@@ -168,13 +181,10 @@ test('either AI can be chosen, and a missing one says how to get it', async ({
 }) => {
     const served = await start({ ai: 'absent' })
     await page.goto(served.url)
-    const list = page.getByRole('group', { name: 'Your AI' })
-    await expect(list.getByRole('button', { name: /^Claude/ })).toHaveAttribute(
-        'aria-pressed',
-        'true',
-    )
+    const list = page.getByRole('radiogroup', { name: 'Your AI' })
+    await expect(list.getByRole('radio', { name: /^Claude/ })).toBeChecked()
     await expect(page.getByText('claude.ai/install.sh')).toBeVisible()
-    await list.getByRole('button', { name: /^Codex/ }).click()
+    await list.getByRole('radio', { name: /^Codex/ }).click()
     await expect(page.getByText('codex/install.sh')).toBeVisible()
     served.ai('out', 'codex')
     await expect(page.getByText('codex login')).toBeVisible()
@@ -189,9 +199,6 @@ test('either AI can be chosen, and a missing one says how to get it', async ({
         engine: 'codex',
         connected: true,
     })
-    await expect(
-        page.getByRole('button', { name: 'Codex, your Plus plan' }),
-    ).toBeVisible()
 })
 
 test('no app found and a wrong folder both say what to do', async ({
@@ -243,18 +250,15 @@ test('an app comes from GitHub, once signed in, and nothing starts before Start'
     await page.getByRole('button', { name: 'GitHub', exact: true }).click()
     await expect(page.getByText('gh auth login')).toBeVisible()
     served.github(true)
-    const apps = page.getByRole('group', { name: 'Your apps' })
-    await expect(apps.getByRole('button')).toHaveText([
-        /^plant-diary/,
-        /^bus-times/,
-    ])
+    const apps = page.getByRole('radiogroup', { name: 'Your apps' })
+    await expect(apps.locator('label')).toHaveText([/plant-diary/, /bus-times/])
     await noSideways(page)
-    await apps.getByRole('button', { name: /^bus-times/ }).click()
+    await apps.getByRole('radio', { name: /^bus-times/ }).click()
     await page.getByRole('button', { name: 'Choose bus-times' }).click()
     await expect(
         page.getByText(/^This app could not be copied\./),
     ).toBeVisible()
-    await apps.getByRole('button', { name: /^plant-diary/ }).click()
+    await apps.getByRole('radio', { name: /^plant-diary/ }).click()
     await expect(page.getByLabel(/^Its web address/)).toHaveValue(
         'https://plants.example',
     )
@@ -263,16 +267,16 @@ test('an app comes from GitHub, once signed in, and nothing starts before Start'
     expect((await api<Home>(served, '/api/home')).apps).toEqual([])
     await page.goto(`${served.url}/#/start/app`)
     await page
-        .getByRole('group', { name: 'Your apps' })
-        .getByRole('button', { name: /^plant-diary/ })
+        .getByRole('radiogroup', { name: 'Your apps' })
+        .getByRole('radio', { name: /^plant-diary/ })
         .click()
     await page.getByRole('button', { name: 'Choose plant-diary' }).click()
-    await page.getByRole('button', { name: /^Fix/ }).click()
+    await page.getByRole('radio', { name: /^Fix/ }).click()
     await page.getByRole('link', { name: 'See the plan' }).click()
     await page
         .getByRole('button', { name: 'Start looking after plant-diary' })
         .click()
-    await expect(heading(page, /Nothing needs you/)).toBeVisible()
+    await expect(heading(page, 'plant-diary')).toBeVisible()
     const [app] = (await api<Home>(served, '/api/home')).apps
     expect(app).toMatchObject({ name: 'plant-diary', focus: 'fix' })
     expect(app?.url).toContain('plants.example')
@@ -296,7 +300,7 @@ test('a pasted GitHub address is copied and chosen', async ({
     await paste.press('Enter')
     await expect(heading(page, 'What is its job?')).toBeVisible()
     await page.reload()
-    await page.getByRole('button', { name: /^Maintain/ }).click()
+    await page.getByRole('radio', { name: /^Maintain/ }).click()
     await page.getByRole('link', { name: 'See the plan' }).click()
     await expect(page.getByRole('listitem').first()).toBeVisible()
 })
@@ -310,13 +314,13 @@ test('without an AI the plan says so, and still starts', async ({
     await page.goto(served.url)
     await expect(page.getByText('Claude Code is not installed')).toBeVisible()
     await page.getByRole('link', { name: 'Go on without it for now' }).click()
-    await page.getByRole('button', { name: /^garden-diary/ }).click()
+    await page.getByRole('radio', { name: /^garden-diary/ }).click()
     await page.getByRole('button', { name: 'Choose garden-diary' }).click()
-    await page.getByRole('button', { name: /^Maintain/ }).click()
+    await page.getByRole('radio', { name: /^Maintain/ }).click()
     await page.getByRole('link', { name: 'See the plan' }).click()
     await expect(page.getByText('Claude is not connected yet')).toBeVisible()
     await page.getByRole('button', { name: /^Start looking after/ }).click()
-    await expect(heading(page, 'Claude is not connected.')).toBeVisible()
+    await expect(strip(page)).toHaveText('Claude is not connected.')
 })
 
 test('a plan that takes long says so, and only the last job chosen counts', async ({
@@ -331,15 +335,15 @@ test('a plan that takes long says so, and only the last job chosen counts', asyn
         await route.continue()
     })
     await page.goto(`${served.url}/#/start/app`)
-    await page.getByRole('button', { name: /^garden-diary/ }).click()
+    await page.getByRole('radio', { name: /^garden-diary/ }).click()
     await page.getByRole('button', { name: 'Choose garden-diary' }).click()
-    await page.getByRole('button', { name: /^Build/ }).click()
+    await page.getByRole('radio', { name: /^Build/ }).click()
     await page.getByRole('link', { name: 'See the plan' }).click()
     await expect(page.getByText(/^Looking at garden-diary/)).toBeVisible()
     const go = page.getByRole('button', { name: /^Start looking after/ })
     await expect(go).toBeDisabled()
     await page.getByRole('link', { name: 'Its job' }).click()
-    await page.getByRole('button', { name: /^Fix/ }).click()
+    await page.getByRole('radio', { name: /^Fix/ }).click()
     await page.getByRole('link', { name: 'See the plan' }).click()
     await expect(
         page.getByText('Repair them, and add nothing new'),
@@ -360,10 +364,10 @@ test('the app to choose is only ever one of the list', async ({
     onGithub(served, 'plant-diary')
     served.github(true)
     await page.goto(`${served.url}/#/start/app`)
-    await page.getByRole('button', { name: /^garden-diary/ }).click()
+    await page.getByRole('radio', { name: /^garden-diary/ }).click()
     const choose = page.getByRole('button', { name: /^Choose/ })
     await expect(choose).toHaveText(/garden-diary/)
     await page.getByRole('button', { name: 'GitHub', exact: true }).click()
-    await expect(page.getByRole('button', { name: /^bus-times/ })).toBeVisible()
+    await expect(page.getByRole('radio', { name: /^bus-times/ })).toBeVisible()
     await expect(choose).toHaveCount(0)
 })

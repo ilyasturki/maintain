@@ -164,13 +164,14 @@ export const test = base.extend<{
     start: (world?: World) => Promise<Served>
     errors: string[]
 }>({
-    start: async ({ browserName: _b }, use) => {
+    start: async ({ page }, use) => {
         const open: Served[] = []
         await use(async (world) => {
             const served = await serve(world)
             open.push(served)
             return served
         })
+        await page.unrouteAll({ behavior: 'ignoreErrors' })
         for (const served of open) await served.close()
     },
     errors: [
@@ -183,6 +184,35 @@ export const test = base.extend<{
         { auto: true },
     ],
 })
+
+export const title = (page: Page) =>
+    page.getByRole('heading', { level: 1 }).and(page.locator(':not([inert] *)'))
+export const strip = (page: Page) =>
+    page.getByRole('status').and(page.locator('.said'))
+export const sheet = (page: Page) => page.getByRole('dialog')
+export const button = (page: Page, name: string | RegExp) =>
+    page.getByRole('button', { name, exact: typeof name === 'string' })
+
+// The answer of `path`, with fields its seed cannot hold.
+export const answering = (page: Page, path: string, more: object) =>
+    page.route(
+        (url) => url.pathname === path,
+        async (route) => {
+            const response = await route.fetch()
+            const body = (await response.json()) as object
+            await route.fulfill({ response, json: { ...body, ...more } })
+        },
+    )
+
+// From nothing, as someone opening the address does.
+export async function visit(
+    page: Page,
+    served: Served,
+    path = '',
+): Promise<void> {
+    await page.goto('about:blank')
+    await page.goto(`${served.url}/#/${path}`)
+}
 
 export const noSideways = async (page: Page): Promise<void> =>
     expect(

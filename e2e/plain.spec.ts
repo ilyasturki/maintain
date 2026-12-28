@@ -1,4 +1,17 @@
-import { FINDINGS, ago, expect, house, noSideways, test } from './support.ts'
+import {
+    FINDINGS,
+    ago,
+    answering,
+    button,
+    expect,
+    house,
+    noSideways,
+    sheet,
+    strip,
+    test,
+    title,
+    visit,
+} from './support.ts'
 
 const failure =
     'The place your app is kept did not answer, so nothing was changed.'
@@ -25,54 +38,51 @@ test('a press that failed says so beside its button, whatever the change is', as
         }),
     )
     for (const id of ['ready', 'online', 'idea', 'question']) {
-        await page.goto(`${served.url}/#/changes/${served.ids[id]}`)
+        await visit(page, served, `changes/${served.ids[id]}`)
         await expect(page.getByText(failure)).toHaveCount(1)
         await expect(page.getByText(failure)).toBeInViewport()
         await expect(page.getByText(failureNext)).toBeInViewport()
         await noSideways(page)
     }
-    await page.goto(`${served.url}/#/changes/${served.ids.ready}`)
-    await expect(page.getByRole('alert')).toContainText(failure)
-    await expect(
-        page.getByRole('button', { name: 'Put it online' }),
-    ).toBeInViewport()
+    await visit(page, served, `changes/${served.ids.ready}`)
+    await expect(button(page, 'Add it')).toBeInViewport()
 })
 
-test('a change below the first screen opens on it, and tapped shows the whole page', async ({
+test('a change far down a long page opens the page there', async ({
     page,
     start,
 }) => {
     const served = await start(
-        house({
-            findings: {
-                low: {
-                    ...FINDINGS.ready,
-                    change: {
-                        ...FINDINGS.ready.change,
-                        beforePicture: 'long-before-whole.png',
-                        afterPicture: 'long-after-whole.png',
-                    },
-                },
-            },
-        }),
+        house({ working: [], findings: { low: FINDINGS.ready } }),
     )
-    await page.goto(`${served.url}/#/changes/${served.ids.low}`)
-    await expect(page.getByText('Nothing you can see')).toHaveCount(0)
-    const pane = page.getByRole('button', { name: /this change After$/ })
-    const picture = pane.getByRole('img')
-    await expect
-        .poll(async () => (await picture.boundingBox())?.height ?? 0)
-        .toBeGreaterThan(200)
-    const shown = await pane.boundingBox()
-    const whole = await picture.boundingBox()
-    const added = (whole?.y ?? 0) + ((whole?.height ?? 0) * 1770) / 1900
-    expect(added).toBeGreaterThan(shown?.y ?? 0)
-    expect(added).toBeLessThan((shown?.y ?? 0) + (shown?.height ?? 0))
+    const at = (image: string, height: number) => ({
+        image: `/api/pictures/${image}`,
+        width: 1280,
+        height,
+        top: 1600,
+        bottom: 1700,
+    })
+    const whole = {
+        before: at('long-before-whole.png', 1700),
+        after: { ...at('long-after-whole.png', 1900), bottom: 1800 },
+    }
+    await answering(page, `/api/changes/${served.ids.low}`, {
+        place: {
+            route: '/',
+            phone: whole,
+            computer: whole,
+        },
+    })
+    await visit(page, served, 'apps/lunchbox')
+    await expect(title(page)).toBeInViewport({ ratio: 1 })
+    const piece = page.getByRole('img', { name: 'Lunchbox, with this change' })
+    await expect(piece).toBeInViewport()
+    await expect(button(page, 'Add it')).toBeInViewport({ ratio: 1 })
+    const { y } = (await page.locator('.over').boundingBox())!
+    expect(y).toBeLessThan(0)
     await noSideways(page)
-    await pane.click()
-    const full = page.getByRole('dialog').getByRole('img').last()
-    const box = await full.boundingBox()
-    expect((box?.height ?? 0) / (box?.width ?? 1)).toBeCloseTo(1900 / 1280, 1)
+    await page.reload()
+    await expect(title(page)).toBeInViewport({ ratio: 1 })
 })
 
 test('a change set aside is found on its app, and brought back from there', async ({
@@ -95,12 +105,14 @@ test('a change set aside is found on its app, and brought back from there', asyn
             working: [],
         }),
     )
-    await page.goto(`${served.url}/#/apps/lunchbox`)
-    await page.getByRole('button', { name: /^What was done/ }).click()
-    const sheet = page.getByRole('dialog')
-    await expect(sheet).toContainText('Sign in with Google')
-    await expect(sheet).toContainText('Set aside.')
+    await visit(page, served, 'apps/lunchbox?open=done')
+    await expect(sheet(page)).toContainText('Set aside.')
     await noSideways(page)
-    await sheet.getByRole('button', { name: 'Bring it back' }).click()
-    await expect(sheet).not.toContainText('Sign in with Google')
+    await sheet(page).getByRole('link', { name: 'Sign in with Google' }).click()
+    await expect(title(page)).toHaveText('You turned this down.')
+    await button(page, 'Bring it back').click()
+    await expect(strip(page)).toBeVisible()
+    await visit(page, served, 'apps/lunchbox?open=done')
+    await expect(sheet(page)).toContainText('Sign in with Google')
+    await expect(sheet(page)).not.toContainText('Set aside.')
 })

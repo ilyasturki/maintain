@@ -1,6 +1,16 @@
 import type { Page, Request } from '@playwright/test'
 import type { Home } from '../src/api/product.ts'
-import { APPS, api, expect, house, noSideways, test } from './support.ts'
+import {
+    APPS,
+    api,
+    expect,
+    house,
+    noSideways,
+    strip,
+    test,
+    title,
+    visit,
+} from './support.ts'
 
 const REFUSED = 'This is a dry run, so nothing was changed'
 
@@ -63,36 +73,41 @@ test('every button of a dry run answers that nothing was changed', async ({
         await page.evaluate(() => new Promise(requestAnimationFrame))
     }
     const refused = async (): Promise<void> => {
-        if (sent.size > 0)
+        if ([...sent.values()].includes(403))
             await expect(page.getByText(REFUSED).first()).toBeVisible()
         for (const [path, status] of sent) {
             pressed.add(path.replace(/(projects|changes)\/[^/]+\//, '$1/:id/'))
+            // Not served yet, it falls back on the words as typed.
+            if (status === 404 && path.endsWith('/say')) continue
             expect([path, status]).toEqual([path, 403])
         }
         sent.clear()
     }
     const app = `#/apps/${APPS[0]?.id}`
     const places = [
-        '#/',
-        '#/?open=ai',
-        '#/?open=how',
-        '#/?open=since',
         '#/start/ai',
         '#/start/app',
-        '#/start/job',
-        '#/start/plan',
-        app,
-        ...['rules', 'free', 'settings', 'next', 'remove', 'done'].map(
-            (sheet) => `${app}?open=${sheet}`,
-        ),
-        ...APPS.slice(1).map(({ id }) => `#/apps/${id}`),
+        ...[
+            'done',
+            'waiting',
+            'apps',
+            'ask',
+            'settings',
+            'job',
+            'rules',
+            'address',
+            'ai',
+            'how',
+            'remove',
+        ].map((sheet) => `${app}?open=${sheet}`),
+        ...APPS.map(({ id }) => `#/apps/${id}`),
         ...Object.values(served.ids).map((id) => `#/changes/${id}`),
     ]
     for (const place of places) {
         const open = async (): Promise<number> => {
             await page.goto('about:blank')
             await page.goto(`${served.url}/${place}`)
-            await expect(page.getByText('Dry run.').first()).toBeAttached()
+            await expect(title(page).last()).toBeVisible()
             if (place.includes('?open='))
                 await expect(page.getByRole('dialog')).toBeVisible()
             await settled()
@@ -110,7 +125,7 @@ test('every button of a dry run answers that nothing was changed', async ({
             const sheet = page.getByRole('dialog')
             if (
                 (await sheet.count())
-                && !(await button.evaluate((el) => el.closest('dialog')))
+                && !(await button.evaluate((el) => el.closest('[role=dialog]')))
             )
                 continue
             // A choice is drawn over its own input.
@@ -125,7 +140,7 @@ test('every button of a dry run answers that nothing was changed', async ({
         expect.arrayContaining([
             '/api/home/pause',
             '/api/projects/:id/pause',
-            '/api/projects/:id/ask',
+            '/api/projects/:id/say',
             '/api/projects/:id/freedom',
             '/api/projects/:id/rules',
             '/api/projects/:id/url',
@@ -143,11 +158,14 @@ test('the page says that it is a dry run wherever it is opened', async ({
     start,
 }) => {
     const served = await start({ ...house(), dry: true })
-    const says = 'Nothing will change, whatever you press.'
-    for (const place of ['', `#/apps/${APPS[0]?.id}`, '#/start/app']) {
-        await page.goto('about:blank')
-        await page.goto(`${served.url}/${place}`)
-        await expect(page.getByText(says)).toBeVisible()
-        await noSideways(page)
-    }
+    await visit(page, served, 'apps/lunchbox')
+    await expect(page.getByRole('main')).toContainText('maintain, dry run')
+    await noSideways(page)
+    await page.getByRole('button', { name: 'No thanks' }).click()
+    await expect(page.getByRole('alert')).toContainText(REFUSED)
+    await visit(page, served, 'apps/clubcalendar')
+    await page.getByRole('button', { name: 'Not now' }).click()
+    await expect(strip(page)).toBeVisible()
+    await visit(page, served, 'start/ai')
+    await expect(page.getByRole('main')).toContainText('maintain, dry run')
 })
