@@ -169,11 +169,13 @@ export function saysAbout(
         checked(written[name], MOST[name], state)
     const [head, body, what] = [field('title'), field('body'), field('what')]
     const ifNo = plain.ifNo && field('ifNo')
-    if (!head || !body || !what || ifNo === null) return plain
+    // A title that is only too long leaves the rest as it was written.
+    const long = !head && checked(written.title, Infinity, state) !== null
+    if ((!head && !long) || !body || !what || ifNo === null) return plain
     // The AI wrote before the pictures were compared.
     if (title === UNLIKE) return { ...plain, what }
     return {
-        title: title === SAME_LOOK ? title : head,
+        title: title === SAME_LOOK ? title : (head ?? title),
         body,
         advice:
             (

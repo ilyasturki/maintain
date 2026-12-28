@@ -169,6 +169,13 @@ test('what does not hold is replaced by sentences of the program, all of them', 
     }
 })
 
+test('a title too long is left out alone, the rest staying as written', () => {
+    const title = `Les gens ne peuvent pas commander ${'aujourd’hui '.repeat(6)}.`
+    const says = said({ written: { ...GOOD, title } })
+    expect(says.title).toBe(BUILT)
+    expect(says).toMatchObject({ body: GOOD.body, ifNo: GOOD.ifNo })
+})
+
 test('what is only said of the future is kept', () => {
     const ifNo = 'If you say no, we put nothing online.'
     expect(said({ written: { ...GOOD, ifNo } }).ifNo).toBe(ifNo)
