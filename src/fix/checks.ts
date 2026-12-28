@@ -18,6 +18,7 @@ import {
 } from '../core/finding.ts'
 import { getMeta, setMeta } from '../core/meta.ts'
 import { loadConfigs, resolveFixLimits } from '../core/policy.ts'
+import { noteTried } from '../core/tried.ts'
 import { type App, listApps } from '../core/registry.ts'
 import { commitOf, detachAt, syncClone } from './clone.ts'
 import { isPaused } from './eligibility.ts'
@@ -169,6 +170,8 @@ async function look(env: FixEnv, app: App): Promise<void> {
     if (env.signal?.aborted) return
     const missing = run.ok ? null : missingIn(run.output)
     if (strong && run.ok) noteOwnChecks(db, app.id, run.passed !== 0)
+    if (strong && !missing && !(run.ok && run.passed === 0))
+        noteTried(db, app.id, 'checks', run.ok, ctx.now())
     if (run.ok) checksPass(db, app.id, ctx.now())
     else if (!checksRepair(db, app.id))
         checksFail(db, app.id, ctx.now(), {

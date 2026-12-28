@@ -299,3 +299,89 @@ sandboxed(
     },
     120_000,
 )
+
+const KILN = (color: string) =>
+    `<!doctype html><meta name="viewport" content="width=device-width"><h1>Kiln Lane</h1><p>Evening classes.</p><button style="background:${color};color:#fff;border:0;padding:12px 24px">Book a class</button>\n`
+
+// The files the addresses of pictures lead to.
+const kept = (w: World, address: string | null | undefined): boolean =>
+    !!address
+    && existsSync(
+        join(w.env.home, 'pictures', address.replace('/api/pictures/', '')),
+    )
+
+sandboxed.skipIf(!findBrowser({} as FixEnv))(
+    'a change says where on its page it happens, and the app what was tried and how it looks online',
+    async () => {
+        const w = await shop(KILN('#27566b'))
+        const api = { ...w.env, version: '' } as Parameters<typeof projectOf>[0]
+        const id = await build(w, edit('page.html', KILN('#a8321a')))
+        const { place, after } = await changeOf(api, id)
+        expect(place?.route).toBe('/')
+        for (const [piece, width] of [
+            [place?.computer, 1280],
+            [place?.phone, 780],
+        ] as const) {
+            expect(piece?.after.width).toBe(width)
+            expect(piece!.after.bottom).toBeGreaterThan(piece!.after.top)
+            expect(piece!.before.image).not.toBe(piece!.after.image)
+            expect(kept(w, piece!.before.image)).toBe(true)
+            expect(kept(w, piece!.after.image)).toBe(true)
+        }
+        expect(place?.computer?.after.image).toBe(after!)
+
+        const about = await build(
+            w,
+            edit('about.html', '<h1>Who we are</h1>\n', '/about'),
+        )
+        expect((await changeOf(api, about)).place?.route).toBe('/about')
+        const unseen = await build(w, edit('notes.txt', 'nothing to see\n'))
+        expect((await changeOf(api, unseen)).place).toBeNull()
+
+        let status = 200
+        const site = Bun.serve({
+            port: 0,
+            hostname: '127.0.0.1',
+            fetch: () =>
+                new Response(KILN('#27566b'), {
+                    status,
+                    headers: { 'content-type': 'text/html' },
+                }),
+        })
+        cleanups.push(() => site.stop(true))
+        const home = `http://127.0.0.1:${site.port}/`
+        setUrl(w.db, w.app, home)
+        typeUrl(w.db, w.app, home)
+        expect((await projectOf(api, w.app.id)).pages).toBeNull()
+        await pictureApps(w.env)
+        const { pages, tried } = await projectOf(api, w.app.id)
+        expect(pages).toMatchObject({
+            address: home,
+            takenAt: w.clock.at.toISOString(),
+        })
+        expect(kept(w, pages?.phone)).toBe(true)
+        expect(kept(w, pages?.computer)).toBe(true)
+        expect(tried).toEqual({
+            at: w.clock.at.toISOString(),
+            ok: true,
+            items: [
+                { text: 'Your first page opened', ok: true },
+                { text: 'The checks your app came with passed', ok: true },
+            ],
+        })
+
+        status = 502
+        w.clock.at = new Date(w.clock.at.getTime() + 25 * 3_600_000)
+        await pictureApps(w.env)
+        expect((await projectOf(api, w.app.id)).tried).toMatchObject({
+            ok: false,
+            items: [{ text: 'Your first page did not open', ok: false }],
+        })
+        // The last picture that was taken stays.
+        expect((await projectOf(api, w.app.id)).pages).toEqual(pages)
+
+        setUrl(w.db, w.app, 'https://elsewhere.example')
+        expect((await projectOf(api, w.app.id)).pages).toBeNull()
+    },
+    240_000,
+)

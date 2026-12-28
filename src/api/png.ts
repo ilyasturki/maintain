@@ -1,6 +1,11 @@
 import { inflateSync } from 'node:zlib'
 
-type Image = { width: number; height: number; size: number; data: Buffer }
+export type Image = {
+    width: number
+    height: number
+    size: number
+    data: Buffer
+}
 
 const SIGNATURE = Buffer.from('89504e470d0a1a0a', 'hex')
 const MAX_PIXELS = 20_000_000
@@ -39,7 +44,7 @@ function unfilter(raw: Buffer, height: number, stride: number, size: number) {
 }
 
 // Only what a browser writes for a screenshot: 8 bits a channel, no palette, not interlaced.
-function decode(bytes: Buffer): Image | null {
+export function decode(bytes: Buffer): Image | null {
     if (!bytes.subarray(0, 8).equals(SIGNATURE)) return null
     try {
         const width = bytes.readUInt32BE(16)

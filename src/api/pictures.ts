@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type Box, LINE, changedIn } from './png.ts'
-import type { Change } from './product.ts'
-import { isWhole } from '../fix/look.ts'
+import type { Change, Pages, Piece, Place } from './product.ts'
+import { isWhole, stemOf } from '../fix/look.ts'
 
 type Seen = Pick<Change, 'before' | 'after' | 'spot'> & { told: string | null }
 
@@ -17,6 +17,60 @@ const SCREEN = 1.6
 
 export const pictureUrl = (name: string | null | undefined): string | null =>
     name ? `/api/pictures/${encodeURIComponent(name)}` : null
+
+// What is kept beside a picture, under its name; pictures are named there, not addressed.
+function keptBeside<Held>(
+    home: string,
+    picture: string | null | undefined,
+): Held | null {
+    if (!picture) return null
+    try {
+        return JSON.parse(
+            readFileSync(
+                join(home, 'pictures', `${stemOf(picture)}.json`),
+                'utf8',
+            ),
+        ) as Held
+    } catch {
+        return null
+    }
+}
+
+const shown = (piece: Piece | null): Piece | null =>
+    piece && {
+        before: { ...piece.before, image: pictureUrl(piece.before.image)! },
+        after: { ...piece.after, image: pictureUrl(piece.after.image)! },
+    }
+
+export function placeOf(
+    home: string,
+    afterName: string | null | undefined,
+): Change['place'] {
+    const kept = keptBeside<Place>(home, afterName)
+    return (
+        kept && {
+            route: kept.route,
+            phone: shown(kept.phone),
+            computer: shown(kept.computer),
+        }
+    )
+}
+
+// Null once the app has another address than the one pictured.
+export function pagesOf(
+    home: string,
+    name: string | null | undefined,
+    address: string | null,
+): Pages | null {
+    const kept = keptBeside<Pages>(home, name)
+    return kept && kept.address === address ?
+            {
+                ...kept,
+                phone: pictureUrl(kept.phone),
+                computer: pictureUrl(kept.computer),
+            }
+        :   null
+}
 
 function around(start: number, length: number, wanted: number, whole: number) {
     const size = Math.min(whole, Math.max(length, wanted))

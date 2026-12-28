@@ -18,6 +18,7 @@ import { stillOf } from './git.ts'
 import { START_GATE } from './endings.ts'
 import { INSIDE_DIR, INSIDE_PORT, openOutside } from './outside.ts'
 import { layClean } from './clean.ts'
+import type { Shot } from './place.ts'
 import { appFolder, tail, usesBun } from './proof.ts'
 import {
     LOOK,
@@ -43,6 +44,8 @@ export type Look = Sighted & {
     // The same in the visitor's dark mode; null when the page has none.
     darkPicture: Buffer | null
     darkWhole: boolean
+    // What the place of a change is read from, at each width.
+    shots?: { computer?: Shot; phone?: Shot }
     // Empty when the run carried a setting: what it printed may hold the value in any shape.
     output: string
     asked: string[]
@@ -188,6 +191,10 @@ export async function look(
         // The address the user typed, which may be private or on another port.
         site?: string
         screen?: boolean
+        // Also the whole page at both widths, with what a cut must not go through.
+        pages?: boolean
+        // Also a second load, to tell what moves by itself.
+        twin?: boolean
     },
 ): Promise<Look> {
     const { start, page, settings = {} } = options
@@ -238,8 +245,11 @@ export async function look(
                     chrome: run?.chrome ?? null,
                     proxyPort: INSIDE_PORT,
                     seconds: LOOK_SECONDS,
-                    tallest: options.screen ? 0 : TALLEST,
+                    tallest: options.screen && !options.pages ? 0 : TALLEST,
                     heaviest: PICTURE_LIMIT,
+                    pages: options.pages,
+                    twin: options.twin,
+                    screen: options.screen,
                 }),
             ],
             {
@@ -253,16 +263,26 @@ export async function look(
             outside?.stop()
             if (closed) discard(dir)
         })
-    const bytes = takePicture(picture)
-    const dark = takePicture(`${picture}.dark`)
-    discard(`${picture}.dark`)
-    discard(closed ? scratch : picture)
+    const take = (end = ''): Buffer | null => {
+        const taken = takePicture(`${picture}${end}`)
+        discard(`${picture}${end}`)
+        return taken
+    }
+    const [bytes, dark, screen] = [take(), take('.dark'), take('.screen')]
+    const [twin, phone, phoneTwin] = [
+        take('.twin'),
+        take('.phone'),
+        take('.phone.twin'),
+    ]
+    if (closed) discard(scratch)
     type Said = {
         status: number | null
         crashed: boolean
         whole?: boolean
         darkWhole?: boolean
         refused?: boolean
+        boxes?: Shot['boxes']
+        phoneBoxes?: Shot['boxes']
         served?: Sight
         shown?: Sighted['shown']
         output: string
@@ -279,10 +299,31 @@ export async function look(
         opens,
         crashed: said.crashed,
         status: said.status,
-        picture: opens ? bytes : null,
+        picture: opens ? (screen ?? bytes) : null,
         whole: said.whole === true,
         darkPicture: opens ? dark : null,
         darkWhole: said.darkWhole === true,
+        ...(opens
+            && options.pages && {
+                shots: {
+                    ...(bytes
+                        && said.boxes && {
+                            computer: {
+                                picture: bytes,
+                                boxes: said.boxes,
+                                twin,
+                            },
+                        }),
+                    ...(phone
+                        && said.phoneBoxes && {
+                            phone: {
+                                picture: phone,
+                                boxes: said.phoneBoxes,
+                                twin: phoneTwin,
+                            },
+                        }),
+                },
+            }),
         served: said.served ?? { text: '', parts: 0 },
         shown: said.shown ?? null,
         refused: said.refused === true,
@@ -310,9 +351,21 @@ export function dropPicture(
     home: string,
     name: string | null | undefined,
 ): void {
-    if (name && /^[\w-]+\.png$/.test(name))
-        rmSync(join(home, 'pictures', name), { force: true })
+    if (!name || !/^[\w-]+\.png$/.test(name)) return
+    const stem = stemOf(name)
+    for (const each of [
+        name,
+        `${stem}.json`,
+        `${stem}-page.png`,
+        `${stem}-phone.png`,
+        `${stem}-phone-was.png`,
+    ])
+        rmSync(join(home, 'pictures', each), { force: true })
 }
+
+// What a picture is kept with goes by its name.
+export const stemOf = (name: string): string =>
+    name.replace(/(-whole|-page|-phone|-phone-was)?\.(png|json)$/, '')
 
 export function pageOf(said: string | undefined): string {
     const page = said?.trim() ?? ''
@@ -324,6 +377,8 @@ export type Opening = {
     // The page the change is seen on, or the first one when that is where something is wrong.
     before: Look | null
     after: Look | null
+    // The one `before` and `after` show.
+    route: string
     page: string
     check(page: string, at?: string): Promise<Proof[]>
 }
@@ -341,7 +396,11 @@ export async function openingOf(
     mustOpen = false,
 ): Promise<Opening> {
     const settings = settingsOf(env.home, app.id)
-    const see = async (page: string, at = dir): Promise<Look | null> => {
+    const see = async (
+        page: string,
+        at = dir,
+        twin = false,
+    ): Promise<Look | null> => {
         const start = await startOf(env.ctx, stillOf(dir), app.stacks)
         return (
             start
@@ -352,6 +411,8 @@ export async function openingOf(
                 page,
                 settings,
                 closed: true,
+                pages: true,
+                twin,
             }))
         )
     }
@@ -411,18 +472,20 @@ export async function openingOf(
         opens: first?.opens ?? false,
         before: first,
         after: null,
+        route: '/',
         page: '/',
         async check(asked, at) {
             const started = env.ctx.now().getTime()
             let page = asked
             let before = first
-            let after = await see(page, at)
+            let after = await see(page, at, true)
             let sight: Omit<Proof, 'durationMs'> | null = null
             let dark = false
+            let route = page
             if (page !== '/') {
-                const home = await see('/', at)
+                const home = await see('/', at, true)
                 if (!after?.opens || (opening.opens && !home?.opens)) {
-                    page = '/'
+                    page = route = '/'
                     after = home
                 } else {
                     before = await seeBefore(page)
@@ -430,6 +493,7 @@ export async function openingOf(
                     dark = inDarkMode(sight.detail)
                     const there = home?.opens && compare('/', first, home)
                     if (there && !there.ok && sight.ok) {
+                        route = '/'
                         sight = there
                         before = first
                         after = home
@@ -458,11 +522,19 @@ export async function openingOf(
                         ...side,
                         picture: side.darkPicture,
                         whole: side.darkWhole,
+                        shots: side.shots?.computer && {
+                            computer: {
+                                ...side.shots.computer,
+                                picture: side.darkPicture,
+                                twin: null,
+                            },
+                        },
                     }
                 :   side
             Object.assign(opening, {
                 before: pictured(before),
                 after: pictured(after),
+                route,
                 page,
             })
             const durationMs = env.ctx.now().getTime() - started

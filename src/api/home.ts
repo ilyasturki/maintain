@@ -52,7 +52,8 @@ import type {
     StoppedBecause,
 } from './product.ts'
 import { type QueryEnv, startWith } from './queries.ts'
-import { pictureUrl } from './pictures.ts'
+import { pagesOf, pictureUrl } from './pictures.ts'
+import { triedOf } from '../core/tried.ts'
 import { hasOwnChecks } from '../core/checks.ts'
 import { HAS_YES, shownOf } from '../core/yes.ts'
 import {
@@ -1009,6 +1010,8 @@ export async function projectOf(env: QueryEnv, id: string): Promise<Project> {
     const lagging = await laggingOf(env, app)
     return {
         ...cardOf(env, outlook, app, now, needsYou, ideas.length),
+        pages: pagesOf(env.home, app.picture, addressOf(env.db, app)),
+        tried: triedOf(env.db, app.id),
         says: saysOf(env, outlook, app, now, looks.get(app.id)),
         rules: app.rules ?? [],
         ruleKeeps: keepsOf(env, app),

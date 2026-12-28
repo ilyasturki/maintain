@@ -162,7 +162,39 @@ export type Home = {
     startWith: string
 }
 
+// The whole page's picture, and the rows of it that differ.
+export type Side = {
+    image: string
+    width: number
+    height: number
+    top: number
+    bottom: number
+}
+export type Piece = { before: Side; after: Side }
+export type Place = {
+    route: string
+    phone: Piece | null
+    computer: Piece | null
+}
+
+// The app as it is online.
+export type Pages = {
+    phone: string | null
+    computer: string | null
+    takenAt: Iso
+    address: string
+}
+
+// The last check, holding only what was really done.
+export type Tried = {
+    at: Iso
+    ok: boolean
+    items: { text: string; ok: boolean }[]
+}
+
 export type Project = ProjectCard & {
+    pages: Pages | null
+    tried: Tried | null
     // One sentence on what it does now, or what it waits for; null without a job.
     says: string | null
     rules: string[]
@@ -275,6 +307,8 @@ export type Change = ChangeSummary & {
     after: string | null
     // The part of the page to open on, as shares of the pictures' width since their heights may differ; null for the top.
     spot: { x: number; y: number; width: number; ratio: number } | null
+    // Where on the page it happens; null when nothing is seen to change.
+    place: Place | null
     // An estimate, in percent of the week's allowance; null when it cannot be told.
     costShare: number | null
     // Dollars, only when the AI is paid with a key.

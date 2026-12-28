@@ -14,6 +14,7 @@ import { installDependencies } from './install.ts'
 import { acquireLock } from './lock.ts'
 import { findBrowser, look, startOf } from './look.ts'
 import { pictureApps, savePicture } from './pictures.ts'
+import { noteTried } from '../core/tried.ts'
 import { tail } from './proof.ts'
 import { cloneCtx, sandboxActive } from './sandbox.ts'
 import { settingsOf } from './settings.ts'
@@ -126,6 +127,8 @@ async function checkStart(env: FixEnv, app: App): Promise<void> {
             })
             if (env.signal?.aborted) return
             trouble = await troubleOf(env, dir, seen)
+            if (!trouble?.setting)
+                noteTried(env.db, app.id, 'copy', seen.opens, env.ctx.now())
             output = seen.output
             page = seen.opens || trouble !== null
             const stored = listApps(env.db).find(({ id }) => id === app.id)

@@ -16,6 +16,9 @@ const {
     seconds,
     tallest,
     heaviest,
+    pages,
+    twin,
+    screen,
 } = JSON.parse(process.argv[2])
 const env = { ...process.env, PORT: '4173', BROWSER: 'none' }
 delete env.BUN_BE_BUN
@@ -340,6 +343,31 @@ const SIGHT = `(() => {
     return { text: text.slice(0, ${LONGEST}), parts }
 })()`
 
+// The vertical extent of what a cut must not go through: blocks, and each line of text.
+const BOXES = `(() => {
+    const out = new Map()
+    const add = ({ top, bottom, width }) => {
+        if (width > 0 && bottom > top)
+            out.set(Math.floor(top + scrollY) + ',' + Math.ceil(bottom + scrollY), [Math.floor(top + scrollY), Math.ceil(bottom + scrollY)])
+    }
+    for (const part of document.querySelectorAll('body *')) {
+        const { display } = getComputedStyle(part)
+        if (display !== 'contents' && (display !== 'inline' || part.matches('${PARTS}'))) add(part.getBoundingClientRect())
+    }
+    const words = document.createTreeWalker(document.body ?? document, NodeFilter.SHOW_TEXT)
+    const range = document.createRange()
+    while (words.nextNode() && out.size < 20000) {
+        range.selectNodeContents(words.currentNode)
+        for (const box of range.getClientRects()) add(box)
+    }
+    return [...out.values()]
+})()`
+
+const PHONE = { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }
+const COMPUTER = { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false }
+// Far enough from now that a date, a clock or a slide shows something else.
+const ANOTHER_DAY = 90_061
+
 // Numbers and addresses change from one start to the next.
 const errorOf = ({ exception, text }) =>
     (exception?.description ?? String(exception?.value ?? text))
@@ -407,7 +435,12 @@ async function readBoth({ page, pass, bench, evaluate, snapDark }) {
 
 async function shootWhole(url) {
     const { child, thrown, missing, send, once } = drive()
-    let timer = setTimeout(() => child.kill('SIGKILL'), 45_000)
+    let timer
+    const allow = () => {
+        clearTimeout(timer)
+        timer = setTimeout(() => child.kill('SIGKILL'), 45_000)
+    }
+    allow()
     const open = async () => {
         const { targetId } = await send('Target.createTarget', {
             url: 'about:blank',
@@ -419,9 +452,8 @@ async function shootWhole(url) {
         const tab = (method, params) => send(method, params, sessionId)
         return { targetId, tab }
     }
-    try {
-        // Where the pictures are compared, out of the page's reach; opened first so the page's tab is the one in front.
-        const { tab: bench } = await open()
+    // The page as one kind of screen shows it, once it has settled; `later` shows it as on another day.
+    const visit = async (metrics, later = 0) => {
         const { targetId, tab: page } = await open()
         const pass = async (budget) => {
             const passed = once('Emulation.virtualTimeBudgetExpired')
@@ -437,17 +469,17 @@ async function shootWhole(url) {
         await page('Emulation.setEmulatedMedia', {
             features: [{ name: 'prefers-color-scheme', value: 'light' }],
         })
-        await page('Emulation.setDeviceMetricsOverride', {
-            width: 1280,
-            height: 800,
-            deviceScaleFactor: 1,
-            mobile: false,
+        await page('Emulation.setDeviceMetricsOverride', metrics)
+        await page('Emulation.setVirtualTimePolicy', {
+            policy: 'pause',
+            ...(later
+                ? { initialVirtualTime: Date.now() / 1000 + later }
+                : {}),
         })
-        await page('Emulation.setVirtualTimePolicy', { policy: 'pause' })
         const { errorText } = await page('Page.navigate', { url })
         // The browser's own error page must not pass for the app's.
-        if (errorText) return { drawn: false, whole: false, refused: true }
-        await pass(6000)
+        if (errorText) return null
+        await pass(later ? 9000 : 6000)
         await page('Emulation.setVirtualTimePolicy', { policy: 'advance' })
         // A world of its own: what the page puts in place of the browser's functions is not asked.
         const { executionContextId: contextId } = await page(
@@ -463,49 +495,95 @@ async function shootWhole(url) {
             })
         const { result } = await evaluate(SCROLL)
         await pass(1000)
-        const { result: sight } = await evaluate(SIGHT)
         const snap = async (path) => {
             const { cssContentSize } = await page('Page.getLayoutMetrics')
-            const full = Math.max(800, Math.ceil(cssContentSize.height))
+            const full = Math.max(
+                metrics.height,
+                Math.ceil(cssContentSize.height),
+            )
             let height = Math.min(full, tallest)
             let bytes
             do {
                 const { data } = await page('Page.captureScreenshot', {
                     format: 'png',
                     captureBeyondViewport: true,
-                    clip: { x: 0, y: 0, width: 1280, height, scale: 1 },
+                    clip: {
+                        x: 0,
+                        y: 0,
+                        width: metrics.width,
+                        height,
+                        scale: 1,
+                    },
                 })
                 bytes = Buffer.from(data, 'base64')
                 if (bytes.length <= heaviest) break
                 height = Math.floor(height / 2)
-            } while (height >= 800)
+            } while (height >= metrics.height)
             writeFileSync(path, bytes)
             return (
                 result.value === false
                 && height === full
-                && cssContentSize.width <= 1280
+                && cssContentSize.width <= metrics.width
             )
         }
+        const boxes = async () => (await evaluate(BOXES)).result.value
+        return { targetId, page, pass, evaluate, snap, boxes }
+    }
+    // What a second look at the same version adds, and the phone's: without them the picture still stands.
+    const also = async () => {
+        const found = {}
+        const shoot = async (name, metrics, later) => {
+            allow()
+            const seen = await visit(metrics, later)
+            await seen.snap(`${picture}.${name}`)
+            if (!later) found[name] = await seen.boxes()
+            await send('Target.closeTarget', { targetId: seen.targetId })
+        }
+        try {
+            if (twin) await shoot('twin', COMPUTER, ANOTHER_DAY)
+            await shoot('phone', PHONE, 0)
+            if (twin) await shoot('phone.twin', PHONE, ANOTHER_DAY)
+        } catch {}
+        return found.phone
+    }
+    try {
+        // Where the pictures are compared, out of the page's reach; opened first so the page's tab is the one in front.
+        const { tab: bench } = await open()
+        const front = await visit(COMPUTER)
+        if (!front) return { drawn: false, whole: false, refused: true }
+        const { page, pass, evaluate, snap, boxes } = front
+        const { result: sight } = await evaluate(SIGHT)
         const whole = await snap(picture)
+        const computer = pages ? await boxes() : undefined
+        if (screen) {
+            const { data } = await page('Page.captureScreenshot', {
+                format: 'png',
+            })
+            writeFileSync(`${picture}.screen`, Buffer.from(data, 'base64'))
+        }
         let darkWhole = false
         const errors = [...new Set(thrown.map(errorOf))]
         const lost = [...missing]
-        clearTimeout(timer)
-        timer = setTimeout(() => child.kill('SIGKILL'), 45_000)
+        allow()
         const snapDark = async () => {
             darkWhole = await snap(`${picture}.dark`)
         }
-        const read = await readBoth({
-            page,
-            pass,
-            bench,
-            evaluate,
-            snapDark,
-        }).catch(() => null)
+        const read = screen
+            ? null
+            : await readBoth({
+                  page,
+                  pass,
+                  bench,
+                  evaluate,
+                  snapDark,
+              }).catch(() => null)
+        const phone = pages ? await also() : undefined
         return {
             drawn: true,
             whole,
             darkWhole,
+            boxes: computer,
+            phoneBoxes: phone,
             shown: sight.value && {
                 ...sight.value,
                 read,

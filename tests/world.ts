@@ -175,6 +175,44 @@ const DRAWN: Record<string, Buffer> = {
     }),
 }
 
+const PHONE = drawn(
+    [
+        { x: 0, y: 0, width: 780, height: 112, color: [32, 82, 122] },
+        { x: 40, y: 1200, width: 700, height: 96, color: [40, 122, 82] },
+    ],
+    780,
+    1688,
+)
+
+const rows = (image: string, height: number, top: number, bottom: number) => ({
+    image,
+    width: image.includes('phone') ? 780 : 640,
+    height,
+    top,
+    bottom,
+})
+
+// What the program keeps beside a picture: where a change is, and the app as it is online.
+const BESIDE: Record<string, object> = {
+    'after.json': {
+        route: '/',
+        phone: {
+            before: rows('small-after-phone.png', 1688, 1180, 1320),
+            after: rows('small-after-phone.png', 1688, 1180, 1320),
+        },
+        computer: {
+            before: rows('before.png', 400, 0, 60),
+            after: rows('after.png', 400, 0, 60),
+        },
+    },
+    'small-after.json': {
+        phone: 'small-after-phone.png',
+        computer: 'small-after-whole.png',
+        takenAt: '2026-06-01T09:00:00.000Z',
+        address: 'https://lunchbox.example',
+    },
+}
+
 export type World = Omit<SeedSpec, 'findings'> & {
     findings?: Record<string, SeedFinding>
     ai?: AiState
@@ -233,6 +271,9 @@ export function layOut(world: World): LaidOut {
     mkdirSync(pictures, { recursive: true })
     for (const [name, bytes] of Object.entries(DRAWN))
         writeFileSync(join(pictures, name), bytes)
+    writeFileSync(join(pictures, 'small-after-phone.png'), PHONE)
+    for (const [name, held] of Object.entries(BESIDE))
+        writeFileSync(join(pictures, name), JSON.stringify(held))
     for (const [name, from] of Object.entries(world.pictures ?? {}))
         copyFileSync(from, join(pictures, name))
     if (running) holdDaemon(state)

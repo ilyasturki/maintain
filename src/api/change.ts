@@ -38,7 +38,7 @@ import type {
     Told,
 } from './product.ts'
 import { doubtIn } from '../fix/sight.ts'
-import { seenOf } from './pictures.ts'
+import { placeOf, seenOf } from './pictures.ts'
 import { saysAbout } from './says.ts'
 import type { QueryEnv } from './queries.ts'
 import {
@@ -456,6 +456,7 @@ export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
         before: seen.before,
         after: seen.after,
         spot: seen.spot,
+        place: placeOf(env.home, change.afterPicture),
         costShare: sum(runs.map((run) => run.weekShare)),
         costUsd:
             outlook.ai.billing === 'key' ?

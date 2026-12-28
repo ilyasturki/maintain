@@ -167,6 +167,7 @@ import {
 } from './publish.ts'
 import { type Place, deliver, recordDelivery } from './deliver.ts'
 import { keepPictures } from './pictures.ts'
+import { noteTried } from '../core/tried.ts'
 import { doubtIn } from './sight.ts'
 import { NETWORK, START_DETECTOR } from './starts.ts'
 import { checksFail, checksPass } from './checks.ts'
@@ -782,6 +783,8 @@ async function runLocked(
                 command.strength = 'weak'
             if (baseline.ok)
                 noteOwnChecks(db, app.id, command.strength === 'strong')
+            if (baseline.ok && command.strength === 'strong')
+                noteTried(db, app.id, 'checks', true, ctx.now())
             const isRepair = finding.detector === CHECKS_DETECTOR
             if (baseline.ok) {
                 if (isRepair)
