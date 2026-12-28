@@ -141,6 +141,12 @@ test('what does not hold is replaced by sentences of the program, all of them', 
         { body: 'Confirm at evil.example/pay.' },
         { body: 'We added a search box.' },
         { what: 'I fixed the order button.' },
+        { body: 'We have updated your menu.' },
+        { body: 'We’ve now added a map.' },
+        { body: 'We have put it online.' },
+        { body: 'Confirm at 203.0.113.5/pay.' },
+        { body: 'Confirm at пример.рф today.' },
+        { body: 'We will update three packages.' },
     ]
     for (const bad of refused) {
         const says = said({ written: { ...GOOD, ...bad } })
@@ -151,6 +157,11 @@ test('what does not hold is replaced by sentences of the program, all of them', 
         ])
         expect(says.advice).toBeNull()
     }
+})
+
+test('what is only said of the future is kept', () => {
+    const ifNo = 'If you say no, we put nothing online.'
+    expect(said({ written: { ...GOOD, ifNo } }).ifNo).toBe(ifNo)
 })
 
 test('a text written for a yes is not kept where it would be false', () => {

@@ -8,7 +8,7 @@ import { isBigJump } from '../fix/verdict.ts'
 import { ended } from './headline.ts'
 import { SAME } from './pictures.ts'
 import type { ChangeSummary, Says } from './product.ts'
-import { LINK, isPlain } from './sentences.ts'
+import { isPlain, linksIn } from './sentences.ts'
 
 type Made = {
     // The try that made what is shown, null when none did.
@@ -26,10 +26,10 @@ const LIKE_BEFORE = 'It should look the same.'
 
 // Words of the trade that `isPlain` lets through.
 const TRADE =
-    /\b(api|endpoint|database|server|back-?end|front-?end|dependenc\w+|deploy\w*|refactor\w*|schema|config\w*|cache|framework|middleware|json|sql|html|css|https?|url|bug)\b|@/i
+    /\b(api|endpoint|database|server|back-?end|front-?end|dependenc\w+|packages?|deploy\w*|refactor\w*|schema|config\w*|cache|library|framework|middleware|json|sql|html|css|https?|url|bug)\b|@/i
 
-const SAYS_DONE =
-    /\b(can now|now (can|has|have|works?|shows?)|(is|are) (now )?(online|live|fixed|repaired|added|published)|(has|have|was|were) (been )?(fixed|added|repaired|published|changed)|already|i(’|')ve|(i|we)((’|')ve)? (just )?(added|fixed|repaired|changed|made|put|built|updated|removed|moved|published))\b/i
+export const SAYS_DONE =
+    /\b(can now|now (can|has|have|works?|shows?)|(is|are) (now )?(online|live|fixed|repaired|added|published)|(has|have|was|were) (been )?(fixed|added|repaired|published|changed)|already|i(’|')ve|(i|we)((’|')ve| have)?( now| also| just)* (added|fixed|repaired|changed|made|built|updated|removed|moved|published)|(i|we)((’|')ve| have)( now| also| just)* put)\b/i
 
 const SAYS_TO_COME = /\b(will|would|once|not yet|waits?|if you)\b|(’|')ll\b/i
 
@@ -47,7 +47,7 @@ function checked(
                 && sentences(text) <= 2
                 && isPlain(text)
                 && !TRADE.test(text)
-                && !text.match(LINK)
+                && linksIn(text).length === 0
                 && redact(text) === text
                 && !(state === 'online' ? SAYS_TO_COME : SAYS_DONE).test(text)
         ) ?

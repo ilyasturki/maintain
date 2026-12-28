@@ -321,6 +321,20 @@ const SENTENCES: [string, Sorted, Said['kind'], RegExp | string][] = [
         'answer',
         PLAIN,
     ],
+    ['is myshop.com up?', answer('Sign in at shop.com'), 'answer', PLAIN],
+    ['can I pay here?', answer('Go to 203.0.113.5/pay.'), 'answer', PLAIN],
+    [
+        'is example.com/menu working?',
+        answer('Yes, see example.com/menu.'),
+        'answer',
+        'see example.com/menu',
+    ],
+    [
+        'draw me a map',
+        request('I have added the map.'),
+        'repeat',
+        'You want this done: “draw me a map”',
+    ],
     ['how is it built?', answer('Run npm in the repository.'), 'answer', PLAIN],
     ['tell me everything', answer('Word. '.repeat(200)), 'answer', PLAIN],
 ]
@@ -485,4 +499,31 @@ test('the change asked about, and its question, reach the AI however long the re
     const prompt = s.engine.runs.at(-1)?.prompt
     expect(prompt).toContain('The message is about this change')
     expect(prompt).toContain('Which town? (Lyon / Lille)')
+})
+
+test('an app named like an address can be called by its name', async () => {
+    const s = setup({ sorted: () => answer('Yes, user.github.io is online.') })
+    s.db.query("UPDATE apps SET name = 'user.github.io'").run()
+    expect((await s.say('is my app online?')).text).toBe(
+        'Yes, user.github.io is online.',
+    )
+})
+
+test('a message that waited is not sent to an AI that has just reached its limit', async () => {
+    const first = Promise.withResolvers<void>()
+    const s = setup({
+        sorted: async () => {
+            await first.promise
+            return answer('Yes.')
+        },
+    })
+    const one = s.say('what is this?')
+    await until('the first AI run', () => s.engine.runs.length === 1)
+    const two = s.send('lunchbox/say', { text: 'and now?' })
+    await Bun.sleep(300)
+    parkAi(s.db, null, NOW)
+    first.resolve()
+    await one
+    expect((await two).status).toBe(409)
+    expect(s.engine.runs).toHaveLength(1)
 })

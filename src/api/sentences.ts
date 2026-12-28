@@ -27,8 +27,13 @@ const OPTION_OR_EXIT =
 const PROGRAM =
     /(?<!["\w-])(np[mx]|pnpm|yarn|bun|node|deno|pip|uv|cargo|rustc|git|gh|nix|bwrap|bubblewrap|docker|podman|osv-scanner|gitleaks|python3?|pytest|tsc|eslint|oxlint|vite|vitest|jest|curl)(?![\w-])/
 
-export const LINK =
-    /https?:\/\/\S+|[\w.+-]+@[\w-]+\.\w+|\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b(?:\/\S*)?/gi
+const LINK =
+    /https?:\/\/\S+|[\w.+-]+@[\w-]+\.\w+|(?:\d{1,3}\.){3}\d{1,3}(?:\/\S*)?|(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}(?:\/\S*)?/giu
+
+export const linksIn = (text: string): string[] =>
+    (text.match(LINK) ?? []).map((link) =>
+        link.replace(/[.,;:!?)\]’'"»]+$/, '').toLowerCase(),
+    )
 
 export const isPlain = (text: string): boolean =>
     ![TECHNICAL, OPTION_OR_EXIT, PROGRAM].some((word) => word.test(text))

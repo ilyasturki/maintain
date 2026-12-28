@@ -28,7 +28,8 @@ import { fixEnv } from './now.ts'
 import { type Outlook, loadOutlook, whenIn } from './outlook.ts'
 import type { Change, Said } from './product.ts'
 import type { QueryEnv } from './queries.ts'
-import { LINK, isPlain } from './sentences.ts'
+import { SAYS_DONE } from './says.ts'
+import { isPlain, linksIn } from './sentences.ts'
 
 const MOST_WRITTEN = 4000
 const MOST_BACK = 500
@@ -64,16 +65,15 @@ type Sorted = {
 }
 
 // What the AI wrote, when it may be shown to the person as it is.
-function shown(said: string, written: string): string | null {
+function shown(said: string, theirs: string): string | null {
     const text = said.replace(/\s+/g, ' ').trim()
+    const known = new Set(linksIn(theirs))
     return (
             text
                 && text.length <= MOST_BACK
                 && isPlain(text)
                 && redact(text) === text
-                && (text.match(LINK) ?? []).every((link) =>
-                    written.includes(link),
-                )
+                && linksIn(text).every((link) => known.has(link))
         ) ?
             text
         :   null
@@ -205,29 +205,29 @@ async function sort(
     const stop = aiStop(db, ctx.now())
     if (stop) limited(stop.guessed ? null : stop.until)
     if (!(await engineReady(asked))) signedOut()
-    const known = await knownOf(env, app, about)
-    // In turn: laying the code puts its secret files back until they are removed.
-    const result = await inTurn(`say:${app.id}`, async () =>
-        runRecorded<Sorted>(
-            asked,
-            {
-                appId: app.id,
-                ...(about ? { changeId: about.id } : {}),
-                purpose: 'say',
-            },
-            {
-                cwd: await codeOf(asked, app),
-                prompt: render(template, {
-                    known: untrusted(known, 20_000),
-                    message: untrusted(text, MOST_WRITTEN),
-                }),
-                schema: SCHEMA,
-                budgetUsd: SAY_USD,
-                timeoutMs: asked.agentTimeoutMs ?? SAY_MS,
-                access: 'read',
-                model: AGENT_MODEL,
-            },
-        ),
+    const [known, cwd] = await Promise.all([
+        knownOf(env, app, about),
+        codeOf(asked, app),
+    ])
+    const result = await runRecorded<Sorted>(
+        asked,
+        {
+            appId: app.id,
+            ...(about ? { changeId: about.id } : {}),
+            purpose: 'say',
+        },
+        {
+            cwd,
+            prompt: render(template, {
+                known: untrusted(known, 20_000),
+                message: untrusted(text, MOST_WRITTEN),
+            }),
+            schema: SCHEMA,
+            budgetUsd: SAY_USD,
+            timeoutMs: asked.agentTimeoutMs ?? SAY_MS,
+            access: 'read',
+            model: AGENT_MODEL,
+        },
     )
     if (result.limited) {
         const until = parkAi(db, result.limitResetAt, ctx.now())
@@ -285,10 +285,13 @@ export async function say(
             throw new UserError('This change does not exist')
         about = await changeOf(env, found.id)
     }
-    const sorted = await sort(env, app, text, about)
+    // In turn: laying the code puts its secret files back until they are removed.
+    const sorted = await inTurn(`say:${app.id}`, () =>
+        sort(env, app, text, about),
+    )
     if (sorted.kind === 'dangerous' || sorted.harm !== 'none')
         return { kind: 'refused', text: REFUSED[sorted.harm] }
-    const back = shown(sorted.text, text)
+    const back = shown(sorted.text, `${text} ${app.name}`)
     if (sorted.kind === 'answer')
         return {
             kind: 'answer',
@@ -298,7 +301,10 @@ export async function say(
         }
     return {
         kind: 'repeat',
-        text: back ?? `You want this done: “${text.slice(0, MOST_BACK)}”`,
+        text:
+            back && !SAYS_DONE.test(back) ?
+                back
+            :   `You want this done: “${text.slice(0, MOST_BACK)}”`,
         token: hold(env, app.id, {
             text,
             ...(about ? { about: `About: “${about.what}”` } : {}),
