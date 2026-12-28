@@ -11,7 +11,7 @@
         ],
         [
             'What it asks you',
-            'Your yes before a change goes online, unless you allow more on the app’s page. An answer, when the choice is yours.',
+            'Your yes before a change goes online, unless you allow more in the settings. An answer, when the choice is yours.',
         ],
         [
             'When it stops',
@@ -19,26 +19,15 @@
         ],
         [
             'How to undo',
-            'Within a week, open the app, then What was done, and press Undo. The app goes back to how it was before that change, and keeps the later ones. When they need it, nothing is undone and the page says why.',
+            'Within a week, open the change under “Done before” and press “Put this back”. The app goes back to how it was before that change, and keeps the later ones. When they need it, nothing is undone and the page says why.',
         ],
     ])
 </script>
 
-<dl>
+<h1 id="sheet-title" class="big" tabindex="-1">How it works</h1>
+<dl class="say">
     {#each parts as [name, line] (name)}
-        <dt>{name}</dt>
-        <dd class="q">{line}</dd>
+        <dt class="sub">{name}</dt>
+        <dd>{line}</dd>
     {/each}
 </dl>
-
-<style>
-    dt {
-        padding-top: 14px;
-        border-top: 1px solid var(--line);
-        font-weight: 500;
-    }
-    dd {
-        margin: 4px 0 16px;
-        text-wrap: pretty;
-    }
-</style>

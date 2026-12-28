@@ -140,17 +140,27 @@
     </p>
 {/snippet}
 
-<div class="seg from" role="group" aria-label="Where to look">
-    <button aria-pressed={source === 'here'} onclick={() => show('here')}>
+<div class="btns" role="group" aria-label="Where to look">
+    <button
+        class="btn"
+        class:main={source === 'here'}
+        aria-pressed={source === 'here'}
+        onclick={() => show('here')}
+    >
         This computer
     </button>
-    <button aria-pressed={source === 'github'} onclick={() => show('github')}>
+    <button
+        class="btn"
+        class:main={source === 'github'}
+        aria-pressed={source === 'github'}
+        onclick={() => show('github')}
+    >
         GitHub
     </button>
 </div>
 {#if (items?.length ?? 0) > FEW}
     <input
-        class="input search"
+        class="field search"
         type="search"
         aria-label="Search your apps"
         placeholder="Search {items?.length} apps"
@@ -158,23 +168,28 @@
         bind:value={filter}
     />
 {/if}
-<div class="opt" role="group" aria-label="Your apps">
+<div class="opt" role="radiogroup" aria-label="Your apps">
     {#each listed as app (app.path || app.address)}
-        <button
-            aria-pressed={isPicked(app)}
-            disabled={adding.busy}
-            onclick={() => {
-                const { path, address, name, url } = app
-                picked = { ...picked, path, address, name, url }
-                unopened = null
-            }}
-        >
-            {app.name}<small>
-                {twice(app) ? `In ${app.inside}. ` : ''}{app.touched ?
-                    `Last changed ${day(app.touched, Date.now())}`
-                :   'Never changed'}
-            </small>
-        </button>
+        <label class="row1 radio">
+            <input
+                type="radio"
+                name="app"
+                checked={isPicked(app)}
+                disabled={adding.busy}
+                onchange={() => {
+                    const { path, address, name, url } = app
+                    picked = { ...picked, path, address, name, url }
+                    unopened = null
+                }}
+            />
+            <span>
+                {app.name}<small>
+                    {twice(app) ? `In ${app.inside}. ` : ''}{app.touched ?
+                        `Last changed ${day(app.touched, Date.now())}`
+                    :   'Never changed'}
+                </small>
+            </span>
+        </label>
     {/each}
     {#if source === 'github' && hub?.problem}
         <p role="status">
@@ -187,33 +202,33 @@
             <Command command={hub.problem.command} />
         {/if}
     {:else if items && filter && listed.length === 0}
-        <p class="q">
+        <p>
             No app has this name.
-            <button class="lnk" onclick={() => (filter = '')}>Show all</button>
+            <button class="tap" onclick={() => (filter = '')}>Show all</button>
         </p>
     {:else if items?.length === 0}
-        <p class="q">
+        <p>
             {source === 'here' ?
                 `No ${home.apps.length > 0 ? 'other ' : ''}app was found on this computer. Look on GitHub, or give its folder below.`
             :   `No ${home.apps.length > 0 ? 'other ' : ''}app was found on your GitHub account.`}
         </p>
     {:else if !items}
         {@const failed = source === 'here' ? search.error : listing.error}
-        <p class={failed ? 'wrong' : 'q'} role="status">
+        <p class:wrong={failed} role="status">
             {failed ? stop(failed) : 'Looking for your apps…'}
         </p>
     {/if}
     {#if listed.length < matching.length}
-        <button class="lnk rest" onclick={() => (all = true)}>
+        <button class="btn rest" onclick={() => (all = true)}>
             Show all {matching.length}
         </button>
     {/if}
 </div>
 {#if chosen}
     <label class="url">
-        <span class="small">Its web address, if it has one</span>
+        <span>Its web address, if it has one</span>
         <input
-            class="input"
+            class="field"
             inputmode="url"
             autocomplete="off"
             autocapitalize="off"
@@ -223,7 +238,7 @@
         />
     </label>
     <button
-        class="btn solid"
+        class="btn main"
         disabled={adding.busy}
         onclick={() =>
             choose(chosen.address || chosen.path, chosen.name, url, chosen.url)}
@@ -234,11 +249,10 @@
     {@render told()}
 {/if}
 <form class="other" onsubmit={useOther}>
-    <label for="other" class="small">
-        Or paste its folder, or its GitHub address
-    </label>
-    <div class="field">
+    <label for="other"> Or paste its folder, or its GitHub address </label>
+    <div class="pair">
         <input
+            class="field"
             id="other"
             autocomplete="off"
             autocapitalize="off"
@@ -251,35 +265,32 @@
 {#if !chosen}{@render told()}{/if}
 
 <style>
-    .from {
-        margin-top: 20px;
+    .opt {
+        margin: 18px 0;
     }
     .rest {
-        justify-self: start;
-        min-height: 44px;
+        margin-top: 8px;
     }
     .search {
-        margin-top: 12px;
+        margin-top: 18px;
     }
-    .search + .opt {
-        margin-top: 12px;
+    .url {
+        display: block;
+        margin-bottom: 18px;
     }
-    .url,
     .other {
+        margin-top: 26px;
+        padding-top: 14px;
+        border-top: 1.5px solid var(--ink);
+    }
+    .pair {
         display: grid;
-        gap: 6px;
-        margin-bottom: 14px;
-    }
-    .other {
-        margin: 26px 0 0;
-        padding-top: 20px;
-        border-top: 1px solid var(--line);
+        grid-template-columns: 1fr auto;
+        align-items: end;
+        gap: 14px;
     }
     .told {
         min-height: 3em;
         margin-top: 10px;
-    }
-    .btn.solid {
-        width: 100%;
     }
 </style>

@@ -246,9 +246,7 @@ sandboxed(
         const api = { ...w.env, version: '' } as Parameters<typeof projectOf>[0]
         const drawn = async () => (await projectOf(api, w.app.id)).drawn
         const now = () => listApps(w.db)[0]?.picture ?? null
-        expect(await drawn()).toBe(
-            'This is a drawing until the app has been opened.',
-        )
+        expect(await drawn()).toBe('Its picture comes once it has been opened.')
         w.env.browser = null
         await seeApps(w.env)
         expect(await drawn()).toContain('takes Chrome or Chromium')
@@ -296,7 +294,7 @@ sandboxed(
         await seeApps(w.env)
         expect(now()).toBeNull()
         expect(await drawn()).toBe(
-            'It has no page to open, so this is a drawing.',
+            'It has no page to open, so there is no picture of it.',
         )
     },
     120_000,

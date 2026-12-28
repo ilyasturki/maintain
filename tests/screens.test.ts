@@ -2,14 +2,12 @@ import { expect, test } from 'bun:test'
 import { type Told, headlineOf } from '../src/api/headline.ts'
 import type { Ai } from '../src/api/product.ts'
 import { whenOf } from '../src/api/when.ts'
-import { outage, visit } from '../ui/src/lib/headline.ts'
-import { posterOf } from '../ui/src/lib/poster.ts'
+import { outage } from '../ui/src/lib/headline.ts'
 import {
     at,
     day,
     lasting,
     limitLine,
-    needing,
     payLine,
     stop,
 } from '../ui/src/lib/words.ts'
@@ -162,30 +160,14 @@ test('moments read the way people say them', () => {
     expect(day(from(30), NOW)).toBe('10 Apr')
     expect(at(from(0), NOW)).toBe('in a moment')
     expect(whenOf({ twelve: false }).until(from(2), NOW)).toBe('until Friday')
-    expect(visit(from(-1), NOW)).toBe('What was done since yesterday')
     expect(lasting(from(0), NOW)).toBe('just started')
     expect(lasting(from(0, -3), NOW + 5 * 60_000)).toBe('3 h 5 min')
     expect(lasting(from(0, 1), NOW)).toBe('just started')
 })
 
-test('sentences are put together without a double stop or a lost capital', () => {
-    expect([0, 1, 3, 12].map(needing)).toEqual([
-        'Nothing needs you.',
-        'One thing needs you.',
-        'Three things need you.',
-        '12 things need you.',
-    ])
+test('sentences are put together without a double stop', () => {
     expect(stop('Is it done?')).toBe('Is it done?')
     expect(stop('Done ')).toBe('Done.')
-})
-
-test('an app without a picture keeps its own window, whatever its name', () => {
-    expect(posterOf('Garden Diary')).toEqual(posterOf('Garden Diary'))
-    const looks = Array.from({ length: 40 }, (_unused, i) => {
-        const { shape, ground } = posterOf(`App number ${i}`)
-        return `${shape} ${ground}`
-    })
-    expect(new Set(looks).size).toBeGreaterThan(20)
 })
 
 test('what the AI costs is said only when it is known', () => {

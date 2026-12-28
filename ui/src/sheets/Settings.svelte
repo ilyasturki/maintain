@@ -1,0 +1,138 @@
+<script lang="ts">
+    import type { Home } from '../../../src/api/product.ts'
+    import { tellProject } from '../lib/acts.ts'
+    import { on } from '../lib/api.ts'
+    import type { FullProject } from '../lib/contract.ts'
+    import { openSheet } from '../lib/router.svelte.ts'
+    import { begin } from '../lib/say.ts'
+    import { Action } from '../lib/store.svelte.ts'
+    import {
+        FREEDOMS,
+        JOBS,
+        count,
+        engineName,
+        hostOf,
+        stop,
+    } from '../lib/words.ts'
+
+    type Props = { home: Home; project: FullProject; paused: () => void }
+    let { home, project, paused }: Props = $props()
+
+    const act = new Action()
+    let { id, name, freedom, unproven } = $derived(project)
+    const pause = (): void =>
+        void act.run(async () => {
+            await tellProject(id, 'pause', null)
+            paused()
+        })
+</script>
+
+<h1 id="sheet-title" class="big" tabindex="-1">
+    What may it change without asking you?
+</h1>
+<div class="list" role="radiogroup" aria-labelledby="sheet-title">
+    {#each FREEDOMS as choice (choice.id)}
+        <label class="row1 radio">
+            <input
+                type="radio"
+                name="freedom"
+                value={choice.id}
+                checked={freedom === choice.id}
+                onchange={() =>
+                    act.run(() =>
+                        tellProject(id, 'freedom', { freedom: choice.id }),
+                    )}
+            />
+            <span>{choice.name}<small>{choice.line}</small></span>
+        </label>
+    {/each}
+</div>
+{#if unproven && freedom !== 'ask'}
+    <div class="say">
+        <p>
+            {name} has no checks of its own{(
+                freedom === 'everything' && unproven.opens
+            ) ?
+                ': a change goes online once its page opens, neither empty nor in error, and no text is seen to become unreadable on a computer’s screen. Its looks are not judged beyond that.'
+            : unproven.opens ? ', so its changes still wait for your yes.'
+            : ' and is not seen to open, so its changes still wait for your yes.'}
+        </p>
+        {#if unproven.asked}
+            <a class="tap" href="#/changes/{on(unproven.asked)}">
+                Follow the checks being added
+            </a>
+        {:else}
+            {@const { ask } = unproven}
+            <div class="btns">
+                <button
+                    class="btn"
+                    disabled={act.busy}
+                    onclick={() => act.run(() => begin(id, ask, ''))}
+                >
+                    Add checks first
+                </button>
+            </div>
+        {/if}
+    </div>
+{/if}
+{#if act.error}<p class="wrong" role="alert">{stop(act.error)}</p>{/if}
+
+<h2 class="sub">The rest</h2>
+{#snippet row(open: string, label: string, value: string)}
+    <button class="row1 two" onclick={() => openSheet(open)}>
+        <u>{label}</u><span>{value}</span>
+    </button>
+{/snippet}
+{@render row(
+    'job',
+    'Its job',
+    JOBS.find((job) => job.id === project.focus)?.name ?? 'None yet',
+)}
+{@render row(
+    'rules',
+    'What it must never do',
+    project.rules.length ? count(project.rules.length, 'rule') : 'No rule',
+)}
+{@render row(
+    'address',
+    'Its web address',
+    project.url ? hostOf(project.url) : 'Not given',
+)}
+{#if project.settings.length > 0}
+    {@render row(
+        'secrets',
+        'What it needs to start',
+        String(project.settings.length),
+    )}
+{/if}
+{@render row('ai', 'Who does the work', engineName(home.ai))}
+{@render row('how', 'How it works', '')}
+
+<div class="btns">
+    {#if project.focus && !project.pausedAt}
+        <button class="btn" disabled={act.busy} onclick={pause}>
+            Pause {name}
+        </button>
+    {/if}
+    {#if home.apps.length === 1}
+        <a class="btn" href="#/start/app">Add an app</a>
+    {/if}
+    <button class="btn" onclick={() => openSheet('remove')}>
+        Remove {name}
+    </button>
+</div>
+
+<style>
+    .list {
+        margin-top: 16px;
+    }
+    .row1 span {
+        text-align: right;
+    }
+    .row1.radio span {
+        text-align: left;
+    }
+    .btns {
+        margin-top: 26px;
+    }
+</style>

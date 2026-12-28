@@ -14,7 +14,7 @@
 
 <div>
     <code>{command}</code>
-    <button class="lnk" onclick={copy}>{copied ? 'Copied' : 'Copy'}</button>
+    <button class="tap" onclick={copy}>{copied ? 'Copied' : 'Copy'}</button>
 </div>
 
 <style>
@@ -22,20 +22,15 @@
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 12px;
-        padding: 6px 14px;
-        min-height: 48px;
-        border-radius: 6px;
-        background: var(--field);
-        box-shadow: inset 0 0 0 1px var(--line);
-    }
-    code {
-        overflow-wrap: anywhere;
+        gap: 16px;
+        margin-top: 14px;
+        padding: 10px 0 8px;
+        border-block: 1.5px solid var(--ink);
     }
     button {
-        min-width: 52px;
-        justify-content: flex-end;
         flex: none;
-        font-size: 0.8125rem;
+        min-width: 3.6em;
+        text-align: right;
+        margin: 0;
     }
 </style>

@@ -202,7 +202,7 @@ textarea.field {
 .row1 {
     width: 100%;
     display: grid;
-    grid-template-columns: 84px 1fr;
+    grid-template-columns: 98px 1fr;
     gap: 12px;
     padding: 14px 0 11px;
     border-top: 1.5px solid var(--ink);
@@ -212,6 +212,9 @@ textarea.field {
 }
 .row1.two {
     grid-template-columns: 1fr auto;
+}
+.row1.one {
+    grid-template-columns: 1fr;
 }
 .row1.radio {
     grid-template-columns: 24px 1fr;
@@ -308,7 +311,7 @@ textarea.field {
         --side: 16px;
     }
     .row1 {
-        grid-template-columns: 62px 1fr;
+        grid-template-columns: 88px 1fr;
         font-size: 1.125rem;
     }
 }

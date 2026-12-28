@@ -1,7 +1,7 @@
 <script lang="ts">
     import { type Snippet, tick, untrack } from 'svelte'
     import { BRAND } from '../../../src/core/brand.ts'
-    import { desk, reduced, slide } from '../lib/motion.ts'
+    import { desk, reduced } from '../lib/motion.ts'
 
     type Props = {
         // Out of the way while the page is open.

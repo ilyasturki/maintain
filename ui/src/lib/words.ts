@@ -37,25 +37,6 @@ export const capital = (text: string): string =>
 export const stop = (text: string): string =>
     /[.!?…]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`
 
-const NUMBERS = [
-    'Nothing',
-    'One',
-    'Two',
-    'Three',
-    'Four',
-    'Five',
-    'Six',
-    'Seven',
-    'Eight',
-    'Nine',
-    'Ten',
-]
-
-export const needing = (n: number): string =>
-    n === 0 ? 'Nothing needs you.'
-    : n === 1 ? 'One thing needs you.'
-    : `${NUMBERS[n] ?? n} things need you.`
-
 export const count = (n: number, one: string, many = `${one}s`): string =>
     `${n} ${n === 1 ? one : many}`
 
@@ -80,18 +61,18 @@ export const JOBS: { id: Focus; name: string; line: string }[] = [
 export const FREEDOMS: { id: Freedom; name: string; line: string }[] = [
     {
         id: 'ask',
-        name: 'Ask me first',
-        line: 'Everything waits for your yes.',
+        name: 'Nothing',
+        line: 'You say yes to every change.',
     },
     {
         id: 'small',
-        name: 'Small things alone',
-        line: 'Proven updates and repairs go online. Something new asks.',
+        name: 'Repairs',
+        line: 'It repairs what breaks and keeps it up to date. New things still ask you.',
     },
     {
         id: 'everything',
-        name: 'Everything alone',
-        line: 'New features go online too.',
+        name: 'Everything',
+        line: 'Your customers may see new things before you do.',
     },
 ]
 
@@ -116,6 +97,9 @@ export const payLine = (ai: Pick<Ai, 'billing' | 'plan'>): string =>
     : ai.billing ? `${capital(planName(ai))}, nothing more to pay.`
     : ''
 
+export const hostOf = (url: string): string =>
+    URL.canParse(url) ? new URL(url).host : url
+
 export const usd = (amount: number): string =>
     `$${Number.isInteger(amount) ? amount : amount.toFixed(2)}`
 
@@ -134,13 +118,6 @@ export const waitsAs = (need: NeedsYou): string =>
     : need.type === 'question' ? 'Has a question for you'
     : need.noticed ? 'Broken, seen on the way'
     : 'It did not work'
-
-export const callLine = (needs: NeedsYou[]): string =>
-    needs.length > 1 ? `${needs.length} things need you`
-    : needs[0]?.type === 'question' ? 'Has a question for you'
-    : needs[0]?.type === 'ready' ? 'A change is ready for you'
-    : needs[0]?.noticed ? 'Saw something broken'
-    : 'Something did not work'
 
 export const ENDED: Partial<Record<ChangeState, string>> = {
     undone: 'Undone',

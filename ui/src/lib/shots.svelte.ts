@@ -23,11 +23,16 @@ function groundOf(img: HTMLImageElement): string {
     return `rgb(${r} ${g} ${b})`
 }
 
+// A picture that never comes is as good as none.
+const PATIENCE = 4000
+const never = (): Promise<never> =>
+    new Promise((_, reject) => setTimeout(reject, PATIENCE))
+
 async function open(image: string): Promise<void> {
     const img = new Image()
     img.src = image
     try {
-        await img.decode()
+        await Promise.race([img.decode(), never()])
         known.set(image, {
             image,
             width: img.naturalWidth,

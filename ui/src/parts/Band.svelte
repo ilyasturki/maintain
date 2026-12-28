@@ -50,26 +50,23 @@
             {title}
         </h1>
         <div class="say">{@render children?.()}</div>
-        {#if (yes && !piece) || more}
-            <div class="btns">
-                {#if yes && !piece}
-                    <button
-                        class="btn main yes"
-                        disabled={busy}
-                        onclick={yes.act}
-                    >
-                        {yes.label}
-                    </button>
-                {/if}
-                {@render more?.()}
-            </div>
-        {/if}
+        <div class="btns">
+            {#if yes && !piece}
+                <button class="btn main yes" disabled={busy} onclick={yes.act}>
+                    {yes.label}
+                </button>
+            {/if}
+            {@render more?.()}
+        </div>
         {#if error}<p class="wrong" role="alert">{stop(error)}</p>{/if}
     </div>
     {#if piece}<Piece {...piece} {yes} {busy} />{/if}
 </div>
 
 <style>
+    .btns:not(:has(*)) {
+        display: none;
+    }
     .band {
         padding-bottom: 34px;
     }

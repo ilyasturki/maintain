@@ -1,13 +1,10 @@
-import { tick } from 'svelte'
-import { leave, loadChange, loadProject, loadRun } from './store.svelte.ts'
-
 export const START_STEPS = ['ai', 'app', 'job', 'plan'] as const
-export type StartStep = (typeof START_STEPS)[number]
 
 export type Route = {
     page: 'home' | 'app' | 'change' | 'run' | 'start'
     id: string
     run: string
+    // The sheet that is up.
     open: string | null
 }
 
@@ -28,82 +25,29 @@ export function parse(hash: string): Route {
 
 class Router {
     route = $state.raw(parse(location.hash))
-    pane = $state<string | null>(null)
 }
 export const router = new Router()
 
-const still = matchMedia('(prefers-reduced-motion: reduce)')
-const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
-
-let homeScroll = 0
-let turn = 0
+// Whether Back leads to the same page with its sheet down.
 let openedHere = false
 
-const fetchFor = (route: Route): Promise<void> =>
-    route.page === 'app' ? loadProject(route.id)
-    : route.page === 'change' ? loadChange(route.id)
-    : route.page === 'run' ? loadRun(route.id, route.run)
-    : Promise.resolve(leave())
-
-async function moved(): Promise<void> {
-    const from = router.route
-    const next = parse(location.hash)
-    if (
-        from.page === next.page
-        && from.id === next.id
-        && from.run === next.run
-    ) {
-        router.route = next
-        if (!next.open) openedHere = false
-        return
-    }
-    const mine = ++turn
-    openedHere = false
-    if (from.page === 'home') homeScroll = scrollY
-    const ready = fetchFor(next).catch(() => {})
-    await Promise.race([ready, sleep(150)])
-    if (mine !== turn) return
-    const draw = async (): Promise<void> => {
-        router.route = next
-        await tick()
-        scrollTo(0, next.page === 'home' ? homeScroll : 0)
-        const came =
-            next.page === 'home' && from.page === 'app' ?
-                document.querySelector<HTMLElement>(
-                    `[data-app="${CSS.escape(from.id)}"]`,
-                )
-            :   null
-        const target = came ?? document.querySelector<HTMLElement>('h1')
-        target?.focus({ preventScroll: true })
-    }
-    const pair = [from, next]
-        .map((route) => route.page)
-        .toSorted()
-        .join()
-    if (pair !== 'app,home' || still.matches || !document.startViewTransition)
-        return draw()
-    router.pane = from.id || next.id
-    await tick()
-    try {
-        await document.startViewTransition(draw).finished
-    } catch {
-    } finally {
-        if (mine === turn) router.pane = null
-    }
-}
-
 export function watch(): () => void {
-    void fetchFor(router.route).catch(() => {})
-    const go = (): void => void moved()
-    addEventListener('hashchange', go)
-    return () => removeEventListener('hashchange', go)
+    const moved = (): void => {
+        router.route = parse(location.hash)
+        if (!router.route.open) openedHere = false
+    }
+    addEventListener('hashchange', moved)
+    return () => removeEventListener('hashchange', moved)
 }
 
 const pathOf = (): string => location.hash.split('?')[0] || '#/'
 
 export function openSheet(name: string): void {
+    const to = `${pathOf()}?open=${encodeURIComponent(name)}`
+    // One sheet leads to the next in place, so that Back always lowers it.
+    if (router.route.open) return location.replace(to)
     openedHere = true
-    location.hash = `${pathOf()}?open=${name}`
+    location.hash = to
 }
 
 export function closeSheet(): void {

@@ -11,8 +11,7 @@
         stop,
         usd,
     } from '../lib/words.ts'
-    import Command from './Command.svelte'
-    import Sheet from './Sheet.svelte'
+    import Command from '../parts/Command.svelte'
 
     let { home }: { home: Home } = $props()
     let ai = $derived(home.ai)
@@ -59,18 +58,19 @@
     )
 </script>
 
-<Sheet
-    title={ai.connected ? `${engineName(ai)}, ${planName(ai)}` : engineName(ai)}
->
+<h1 id="sheet-title" class="big" tabindex="-1">
+    {ai.connected ? `${engineName(ai)}, ${planName(ai)}` : engineName(ai)}
+</h1>
+<div class="say">
     {#if ai.problem}
         <p>{stop(ai.problem.sentence)}</p>
         {#if ai.problem.command}
-            <p class="q gap">Run this in a terminal, then come back here:</p>
+            <p>Run this in a terminal, then come back here:</p>
             <Command command={ai.problem.command} />
         {/if}
     {:else}
-        {#if ai.account}<p class="q account">{ai.account}</p>{/if}
-        {#if ai.note}<p class="q account">{stop(ai.note)}</p>{/if}
+        {#if ai.account}<p class="soft">{ai.account}</p>{/if}
+        {#if ai.note}<p class="soft">{stop(ai.note)}</p>{/if}
     {/if}
     {#if ai.connected && ai.dailyUsd !== null}
         {@const spent = ai.spentTodayUsd ?? 0}
@@ -88,8 +88,9 @@
                 `It reached the ${usd(ai.dailyUsd)} it may cost in a day and stopped.`
             :   `It stops for the day at ${usd(ai.dailyUsd)}.`}
         </p>
-        <form class="field daily" onsubmit={setDaily}>
+        <form onsubmit={setDaily}>
             <input
+                class="field"
                 aria-label="Most it may cost in a day, in dollars"
                 inputmode="decimal"
                 autocomplete="off"
@@ -127,15 +128,15 @@
                 `It stopped at the ${share}% you allow.`
             :   `It stops once ${share}% is used, for all your apps together.`}
         </p>
-        <p class="q small">Move the mark to change it.</p>
+        <p class="soft">Move the mark to change it.</p>
         {#if ai.resetsAt}
-            <p class="q gap">
+            <p>
                 Your week starts over {at(ai.resetsAt, store.now)}.
             </p>
         {/if}
     {/if}
     {#if moving.error}
-        <p class="wrong gap" role="alert">{stop(moving.error)}</p>
+        <p class="wrong" role="alert">{stop(moving.error)}</p>
     {/if}
     {#if other}
         <div class="all">
@@ -147,7 +148,7 @@
                 :   `${engineName(other)} can do the work instead, once it is installed on this computer.`}
             </p>
             {#if asked && !other.connected && other.problem}
-                <p class="q">
+                <p>
                     {stop(other.problem.sentence)}
                     {other.problem.command ?
                         'Run this in a terminal. This page sees it by itself.'
@@ -186,33 +187,34 @@
             <p class="wrong" role="alert">{capital(stop(pausing.error))}</p>
         {/if}
     </div>
-</Sheet>
+</div>
 
 <style>
-    .account {
-        margin-bottom: 12px;
+    .soft {
+        color: var(--soft);
         overflow-wrap: anywhere;
     }
-    .gap {
-        margin: 12px 0 8px;
-    }
-    .daily {
-        margin-top: 10px;
+    form {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        align-items: end;
+        gap: 14px;
+        max-width: 24em;
+        margin: 6px 0 16px;
     }
     .gauge {
         position: relative;
         height: 44px;
-        margin: 0 0 -2px;
+        margin-top: 6px;
     }
     .gauge::before,
     .gauge i {
         content: '';
         position: absolute;
-        top: 19px;
+        top: 18px;
         left: 0;
-        height: 6px;
-        border-radius: 3px;
-        background: var(--line);
+        height: 8px;
+        background: var(--veil);
     }
     .gauge::before {
         right: 0;
@@ -232,26 +234,25 @@
     .gauge input::-webkit-slider-thumb {
         appearance: none;
         width: 18px;
-        height: 26px;
-        border: 7px solid var(--raised);
-        border-width: 0 7px;
+        height: 30px;
+        border: 6px solid var(--ground);
+        border-width: 0 6px;
         background: var(--ink);
-        border-radius: 0;
     }
     .gauge input::-moz-range-thumb {
-        width: 4px;
-        height: 26px;
-        border: 7px solid var(--raised);
-        border-width: 0 7px;
-        background: var(--ink);
+        width: 6px;
+        height: 30px;
+        border: 6px solid var(--ground);
+        border-width: 0 6px;
         border-radius: 0;
+        background: var(--ink);
     }
     .all {
-        margin-top: 28px;
-        padding-top: 20px;
-        border-top: 1px solid var(--line);
-        display: grid;
-        gap: 14px;
-        justify-items: start;
+        margin-top: 24px;
+        padding-top: 6px;
+        border-top: 1.5px solid var(--ink);
+    }
+    .all .btn {
+        margin-top: 14px;
     }
 </style>

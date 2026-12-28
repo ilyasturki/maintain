@@ -1,26 +1,28 @@
 import { untrack } from 'svelte'
 import type {
-    Change,
     Home,
     LiveEvent,
-    NeedsYou,
-    Project,
     ProjectCard,
     RunStory,
 } from '../../../src/api/product.ts'
 import { Refused, get, on, post } from './api.ts'
+import type { FullChange, FullProject } from './contract.ts'
 
-type Said = { sentence: string; changeId: string | null }
+type Kept = {
+    projects: FullProject
+    changes: FullChange
+    runs: RunStory
+}
 
 class Store {
     home = $state.raw<Home | null>(null)
-    project = $state.raw<Project | null>(null)
-    change = $state.raw<Change | null>(null)
-    run = $state.raw<RunStory | null>(null)
-    missing = $state<string | null>(null)
+    projects = $state.raw<Record<string, FullProject>>({})
+    changes = $state.raw<Record<string, FullChange>>({})
+    runs = $state.raw<Record<string, RunStory>>({})
+    // What could not be found, by its path.
+    missing = $state.raw<Record<string, string>>({})
     lost = $state<'service' | 'network' | null>(null)
     answeredAt = $state(Date.now())
-    said = $state<Record<string, Said>>({})
     skew = $state(0)
     tick = $state(Date.now())
 
@@ -31,20 +33,12 @@ class Store {
     card(id: string): ProjectCard | null {
         return (
             this.home?.apps.find((app) => app.id === id)
-            ?? (this.project?.id === id ? this.project : null)
+            ?? this.projects[id]
             ?? null
         )
     }
 
-    needs(id: string): NeedsYou[] {
-        return (
-            this.home?.needsYou.filter(
-                (need) => need.projectId === id && need.same.length === 0,
-            ) ?? []
-        )
-    }
-
-    // False as soon as nobody answers: a window never pretends that work goes on.
+    // False as soon as nobody answers: a page never pretends that work goes on.
     get alive(): boolean {
         return this.lost === null && this.home?.status.running === true
     }
@@ -69,58 +63,51 @@ export function putHome(home: Home): void {
     store.lost = null
 }
 
-async function load<T>(path: string, put: (value: T) => void): Promise<void> {
-    try {
-        put(await get<T>(path))
-        store.missing = null
-        store.lost = null
-    } catch (error) {
-        if (error instanceof Refused && error.status === 404)
-            store.missing = error.message
-        else throw error
+export function put<K extends keyof Kept>(
+    kind: K,
+    key: string,
+    value: Kept[K],
+): void {
+    store[kind] = { ...store[kind], [key]: value }
+}
+
+const wanted = new Map<string, { load(): Promise<void>; by: number }>()
+
+// Kept fresh until what it returns is called.
+function want<K extends keyof Kept>(
+    kind: K,
+    key: string,
+    path: string,
+): () => void {
+    const load = async (): Promise<void> => {
+        try {
+            put(kind, key, await get<Kept[K]>(path))
+        } catch (error) {
+            if (!(error instanceof Refused) || error.status !== 404) throw error
+            store.missing = { ...store.missing, [key]: error.message }
+        }
+    }
+    const kept = wanted.get(path) ?? { load, by: 0 }
+    kept.by++
+    wanted.set(path, kept)
+    if (kept.by === 1) untrack(() => void load().catch(failed))
+    return () => {
+        if (--kept.by === 0) wanted.delete(path)
     }
 }
 
-let wanted: { path: string; put(value: never): void } | null = null
-
-export function loadProject(id: string): Promise<void> {
-    const path = `/api/projects/${on(id)}`
-    const put = (project: Project): void => {
-        if (wanted?.path === path) store.project = project
-    }
-    wanted = { path, put }
-    return load(path, put)
-}
-
-export function loadChange(id: string): Promise<void> {
-    const path = `/api/changes/${on(id)}`
-    const put = (change: Change): void => {
-        if (wanted?.path === path) store.change = change
-    }
-    wanted = { path, put }
-    return load(path, put)
-}
-
-export function loadRun(id: string, run: string): Promise<void> {
-    const path = `/api/changes/${on(id)}/runs/${on(run)}`
-    const put = (story: RunStory): void => {
-        if (wanted?.path === path) store.run = story
-    }
-    wanted = { path, put }
-    return load(path, put)
-}
-
-export function leave(): void {
-    wanted = null
-    store.missing = null
-}
+export const wantProject = (id: string): (() => void) =>
+    want('projects', id, `/api/projects/${on(id)}`)
+export const wantChange = (id: string): (() => void) =>
+    want('changes', id, `/api/changes/${on(id)}`)
+export const runKey = (id: string, run: string): string => `${id}/${run}`
+export const wantRun = (id: string, run: string): (() => void) =>
+    want('runs', runKey(id, run), `/api/changes/${on(id)}/runs/${on(run)}`)
 
 export const reload = async (): Promise<void> => {
     await Promise.all([
         loadHome(),
-        wanted ?
-            load(wanted.path, wanted.put as (value: unknown) => void)
-        :   null,
+        ...[...wanted.values()].map(({ load }) => load()),
     ])
 }
 
@@ -149,9 +136,7 @@ async function check(): Promise<void> {
     }
 }
 
-function heard({ kind, projectId, changeId, sentence }: LiveEvent): void {
-    if (projectId && !['state', 'done'].includes(kind))
-        store.said[projectId] = { sentence, changeId }
+function heard({ kind }: LiveEvent): void {
     if (!['say', 'tool', 'command'].includes(kind)) reloadSoon()
 }
 
@@ -188,11 +173,6 @@ export function follow(): () => void {
     }
 }
 
-export const saidOf = (id: string, changeId: string | null): string | null => {
-    const said = store.said[id]
-    return said && said.changeId === changeId ? said.sentence : null
-}
-
 export class Action {
     busy = $state(false)
     error = $state<string | null>(null)
@@ -215,6 +195,7 @@ export class Action {
 
 export async function sayYes(
     shown: { changeId: string; made: string | null }[],
+    went?: () => void,
 ): Promise<void> {
     const { done, refused } = await post<'/api/together'>('/api/together', {
         ids: shown.map(({ changeId }) => changeId),
@@ -222,6 +203,7 @@ export async function sayYes(
             shown.map(({ changeId, made }) => [changeId, made]),
         ),
     })
+    if (done > 0) went?.()
     await reload()
     if (done === 0 && refused[0])
         throw new Error(`${refused[0].sentence}. Nothing went online`)

@@ -1,6 +1,6 @@
 import type { Headline } from '../../../src/api/product.ts'
 import { BRAND } from '../../../src/core/brand.ts'
-import { capital, day, moment } from './words.ts'
+import { capital, moment } from './words.ts'
 
 // The one thing the program cannot say itself: that it no longer answers.
 export function outage(
@@ -24,9 +24,4 @@ export function outage(
                 line: `${seen}Start it again on its computer, and this page goes on by itself.`,
                 command: startWith,
             }
-}
-
-export const visit = (iso: string, now: number): string => {
-    const which = day(iso, now)
-    return `What was done since ${which === 'today' ? moment(iso, now) : which}`
 }

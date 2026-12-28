@@ -402,10 +402,10 @@ function drawnFor(env: QueryEnv, app: App): string | null {
     const state = startState(env.db, app.id)
     if (state?.trouble) return null
     if (state?.unseen === 'no-page')
-        return 'It has no page to open, so this is a drawing.'
+        return 'It has no page to open, so there is no picture of it.'
     if (state?.unseen === 'no-browser')
-        return `This is a drawing: seeing the app takes ${browserWanted()} on this computer.`
-    return 'This is a drawing until the app has been opened.'
+        return `Its picture takes ${browserWanted()} on this computer.`
+    return 'Its picture comes once it has been opened.'
 }
 
 function broken(env: QueryEnv, app: App): string | null {

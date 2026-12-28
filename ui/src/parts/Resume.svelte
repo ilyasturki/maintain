@@ -10,5 +10,5 @@
         )
 </script>
 
-<button class="btn solid" disabled={act.busy} onclick={resume}>Resume</button>
+<button class="btn main" disabled={act.busy} onclick={resume}>Resume</button>
 {#if act.error}<p class="wrong" role="alert">{stop(act.error)}</p>{/if}

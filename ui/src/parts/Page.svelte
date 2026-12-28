@@ -184,7 +184,7 @@
     {#each band ? [band.key] : [] as key (key)}
         <section class="gap" out:leave>{@render children()}</section>
     {/each}
-    {#if parted}
+    {#if parted && (at || whole)}
         <div
             class="under"
             bind:this={under}
