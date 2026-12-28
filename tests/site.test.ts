@@ -61,5 +61,8 @@ test('a link preview gets the whole address of its picture', async () => {
 test('the page says to start it as the README does', async () => {
     const { run } = await built()
     const start = /<code>(bun install[^<]*)<\/code>/.exec(run)![1]!
-    expect(await Bun.file(readme).text()).toContain(start)
+    const told = await Bun.file(readme).text()
+    expect(told).toContain(start)
+    expect(run).toContain(`href="${SOURCE}#on-ubuntu"`)
+    expect(told).toContain('\n## On Ubuntu\n')
 })
