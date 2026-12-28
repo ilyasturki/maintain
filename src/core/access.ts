@@ -261,6 +261,7 @@ export function withGitAccess(
                             }
                         :   await besideApp([
                                 [GITHUB_HELPER_KEY, TOKEN_HELPER],
+                                ...NO_GITHUB_KEY,
                             ])),
                         [TOKEN_VAR]: token,
                     }

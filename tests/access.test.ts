@@ -237,7 +237,6 @@ for (const [state, status, github] of [
         const onGithub = await fill('github.com')
         expect(onGithub).toContain(github)
         expect(onGithub).not.toContain('TEST-own')
-        if (status === 201) return
         for (const address of [
             'git@github.com:sam/shop.git',
             'ssh://git@github.com/sam/shop.git',
