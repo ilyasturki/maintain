@@ -119,6 +119,27 @@ test('doctor: gh present but not logged in, claude not logged in', async () => {
     expect(row(result, 'claude').fix).toContain('claude auth login')
 })
 
+test('doctor in a container names the options of docker run, not an install', async () => {
+    const { [PROBE]: _, ...without } = TOOLS
+    const result = await runDoctor({
+        db,
+        ctx: fakeCtx({
+            now: NOW,
+            exec: { ...without, 'bwrap --version': { stdout: 'bubblewrap\n' } },
+            files: {
+                '/.dockerenv': '',
+                '/proc/self/attr/current': 'docker-default (enforce)\n',
+            },
+        }),
+        home: dir,
+        env: {},
+        diskFreeBytes: () => 50 * 1024 ** 3,
+    })
+    const fix = row(result, 'sandbox').fix
+    expect(fix).toContain('--security-opt apparmor=unconfined')
+    expect(fix).not.toContain('install bubblewrap')
+})
+
 test('doctor: signed in by the GitHub App, the App is what is tried', async () => {
     const asApp = (answer: FakeExecHandler) =>
         runDoctor({

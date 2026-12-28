@@ -18,7 +18,7 @@ const LOAD_RULE =
 const textOf = (ctx: Ctx, path: string): Promise<string | null> =>
     ctx.readFile(path).catch(() => null)
 
-const inContainer = async (ctx: Ctx): Promise<boolean> =>
+export const inContainer = async (ctx: Ctx): Promise<boolean> =>
     (await textOf(ctx, '/.dockerenv')) !== null
     || (await textOf(ctx, '/run/.containerenv')) !== null
 

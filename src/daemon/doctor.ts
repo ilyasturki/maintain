@@ -11,7 +11,11 @@ import type { HealthCheck, HealthResponse } from '../api/types.ts'
 import { ConfigError } from '../core/errors.ts'
 import { ownerFix, parseGlobalFull } from '../core/policy.ts'
 import { sandboxAvailable } from '../fix/sandbox.ts'
-import { allowCommand } from '../fix/separation.ts'
+import {
+    allowCommand,
+    inContainer,
+    separationTrouble,
+} from '../fix/separation.ts'
 import { readLock, lockPath } from './lock.ts'
 
 const MIN_FREE_BYTES = 1024 ** 3
@@ -327,8 +331,9 @@ async function sandboxCheck(env: DoctorEnv): Promise<HealthCheck> {
                 required: true,
                 detail: "inactive: fixing is off, since a fix runs the repo's own install and test code (scanning is unaffected)",
                 fix:
-                    command ?
-                        `allow bubblewrap alone with: ${command}`
+                    command ? `allow bubblewrap alone with: ${command}`
+                    : (await inContainer(env.ctx)) ?
+                        (await separationTrouble(env.ctx)).now
                     :   'install bubblewrap (`bwrap`) and make sure it can create user namespaces, or set allowUnsandboxed = true under [fix] in config.toml',
             }
 }
