@@ -334,3 +334,25 @@ sandboxed.skipIf(!findBrowser({} as FixEnv))(
         expect(seen).toMatchObject({ opens: true, picture: null })
     },
 )
+
+test('a browser kept with its parts is started from where it is shown inside', async () => {
+    const w = await shop('')
+    const dir = mkdtempSync(join(tmpdir(), 'browser-'))
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+    writeFileSync(join(dir, 'chrome'), '#!/bin/sh\n', { mode: 0o755 })
+    writeFileSync(join(dir, 'resources.pak'), '')
+    const said: string[] = []
+    w.env.browser = join(dir, 'chrome')
+    w.env.ctx = {
+        ...w.env.ctx,
+        exec: async (_, args) => {
+            said.push(args.join(' '))
+            return { code: 1, stdout: '', stderr: '', timedOut: false }
+        },
+    }
+    await look(w.env, { dir: w.repo.path, start: null, page: '/' }).catch(
+        () => null,
+    )
+    expect(said.join()).toContain(`${dir} /tmp/.maintain-browser`)
+    expect(said.join()).toContain('"chrome":"/tmp/.maintain-browser/chrome"')
+})

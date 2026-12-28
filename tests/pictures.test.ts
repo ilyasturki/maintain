@@ -14,7 +14,12 @@ import { realCtx } from '../src/core/ctx.ts'
 import { listApps, setFocus, setUrl, typeUrl } from '../src/core/registry.ts'
 import type { FixEnv } from '../src/fix/env.ts'
 import { attemptFix } from '../src/fix/index.ts'
-import { findBrowser, keepPicture, stemOf } from '../src/fix/look.ts'
+import {
+    browserWanted,
+    findBrowser,
+    keepPicture,
+    stemOf,
+} from '../src/fix/look.ts'
 import { sandboxAvailable } from '../src/fix/sandbox.ts'
 import { pictureApps } from '../src/fix/pictures.ts'
 import { seeApps } from '../src/fix/starts.ts'
@@ -249,7 +254,7 @@ sandboxed(
         expect(await drawn()).toBe('Its picture comes once it has been opened.')
         w.env.browser = null
         await seeApps(w.env)
-        expect(await drawn()).toContain('takes Chrome or Chromium')
+        expect(await drawn()).toContain(`takes ${browserWanted()}`)
 
         const later = () => {
             w.clock.at = new Date(w.clock.at.getTime() + 2 * 3_600_000)

@@ -141,8 +141,18 @@ export function findBrowser(env: FixEnv): string | null {
 }
 
 // What to install, said when no browser was found: where Chromium is a snap, it is no answer.
-export const browserWanted = (): string =>
-    onPath().some(ofSnap) ? 'Google Chrome' : 'Chrome or Chromium'
+export const browserWanted = (release = osRelease()): string =>
+    /^ID=ubuntu$/m.test(release) || onPath().some(ofSnap) ?
+        'Google Chrome'
+    :   'Chrome or Chromium'
+
+const osRelease = (): string => {
+    try {
+        return readFileSync('/etc/os-release', 'utf8')
+    } catch {
+        return ''
+    }
+}
 
 function takePicture(path: string): Buffer | null {
     const fd = openMade(path)

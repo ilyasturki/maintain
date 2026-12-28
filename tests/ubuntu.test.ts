@@ -14,6 +14,7 @@ import type { Home } from '../src/api/product.ts'
 import { startServer } from '../src/api/server.ts'
 import { type Ctx, realCtx } from '../src/core/ctx.ts'
 import { openDb } from '../src/core/db.ts'
+import { browserWanted } from '../src/fix/look.ts'
 import { allowCommand } from '../src/fix/separation.ts'
 import { holdDaemon, makeHome } from './kit.ts'
 import { seedDb } from './seed.ts'
@@ -111,12 +112,16 @@ function browsers(dir: string): [string | null, string] {
             process.execPath,
             '-e',
             `import { browserWanted, findBrowser } from ${JSON.stringify(look)}
-console.log(JSON.stringify([findBrowser({}), browserWanted()]))`,
+console.log(JSON.stringify([findBrowser({}), browserWanted('ID=nixos')]))`,
         ],
         { env: { PATH: dir } },
     )
     return JSON.parse(run.stdout.toString()) as [string | null, string]
 }
+
+test('on Ubuntu the browser asked for is one that will be taken', () => {
+    expect(browserWanted('NAME="Ubuntu"\nID=ubuntu\n')).toBe('Google Chrome')
+})
 
 test('Ubuntu’s snap Chromium is passed over for a browser that runs inside the sandbox', () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'ubuntu-path-')))

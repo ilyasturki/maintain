@@ -45,7 +45,7 @@ An app that does not start is said so, and repaired when its job allows it. One 
 For the second way above, on a fresh machine:
 
 ```sh
-sudo apt install -y git unzip
+sudo apt install -y git unzip curl
 curl -fsSL https://bun.sh/install | bash    # then open a new terminal
 ```
 
