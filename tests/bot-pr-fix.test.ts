@@ -525,8 +525,7 @@ test('a pull request with a full page of files is never judged only dependency f
     expect(hub.merged).toEqual([])
 })
 
-// What GitHub answered about three pull requests Dependabot opened, trimmed to what is read.
-const REAL = join(import.meta.dirname, 'fixtures/gh/dependabot.json')
+const GITHUB_ANSWERS = join(import.meta.dirname, 'fixtures/gh/dependabot.json')
 
 test('two real Dependabot updates are two offers, never one yes for both', async () => {
     const w = await makeWorld({
@@ -537,7 +536,7 @@ test('two real Dependabot updates are two offers, never one yes for both', async
     world = w
     w.clock.at = new Date('2026-12-30T20:00:00Z')
     const github: GhWorld = {
-        ...(JSON.parse(readFileSync(REAL, 'utf8')) as GhWorld),
+        ...(JSON.parse(readFileSync(GITHUB_ANSWERS, 'utf8')) as GhWorld),
         repo: 'TEST/app',
     }
     w.gh.handler = (call: GhCall) =>
