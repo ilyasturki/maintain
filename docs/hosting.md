@@ -87,6 +87,8 @@ docker exec -it maintain gh auth login
 
 Choose `GitHub.com`, `HTTPS`, `Login with a web browser`, then keep `Set up gh as your Git credential helper`. It shows a code and `https://github.com/login/device`: the person opens that address, signed in to their own GitHub account, and types the code. Tried up to the code; finishing it was not.
 
+Instead of this sign-in, [a GitHub App of your own](reference.md#a-github-app) lets the person choose their repositories on GitHub, with no code to type. Not tried here.
+
 ## 5. The link
 
 ```sh
