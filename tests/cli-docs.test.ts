@@ -71,16 +71,9 @@ test('the hosting guide starts the README container, plus what Debian asks', () 
         readFileSync(join(import.meta.dirname, path), 'utf8')
             .split('\n')
             .filter((line) => line.startsWith('docker run -d'))
-    const [readme] = runLines('../README.md')
-    const debian = readme?.replace(
-        / maintain$/,
-        ' --security-opt apparmor=unconfined maintain',
+    const debian = runLines('../README.md')[0]?.replace(
+        '--security-opt no-new-privileges',
+        '--security-opt apparmor=unconfined --security-opt no-new-privileges',
     )
-    const guide = runLines('../docs/hosting.md').map((line) =>
-        line.split(' ').sort(),
-    )
-    expect(guide).toEqual([
-        debian!.split(' ').sort(),
-        debian!.split(' ').sort(),
-    ])
+    expect(runLines('../docs/hosting.md')).toEqual([debian!, debian!])
 })
