@@ -28,14 +28,14 @@
     let dock = $state<HTMLElement>()
     let body = $state<HTMLElement>()
     let from = 0
-    let opener: HTMLElement | null = null
+    let opener = ''
 
     $effect.pre(() => {
         const next = open
         untrack(() => {
             const tall = body?.offsetHeight ?? 0
             if (next && !body)
-                opener = document.activeElement as HTMLElement | null
+                opener = document.activeElement?.textContent ?? ''
             from = tall
         })
     })
@@ -53,9 +53,10 @@
                     ?? body?.querySelector('h1')
                 first?.focus({ preventScroll: true })
             } else if (past && !gone) {
-                const back = opener?.isConnected ? opener : null
-                const said = dock?.querySelector<HTMLElement>('button')
-                ;(back ?? said)?.focus({ preventScroll: true })
+                // The bar was drawn anew: its button is known by its words.
+                const all = [...(dock?.querySelectorAll('button') ?? [])]
+                const back = all.find((one) => one.textContent === opener)
+                ;(back ?? all[0])?.focus({ preventScroll: true })
             }
         })
     })

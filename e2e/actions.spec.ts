@@ -99,6 +99,22 @@ test('a change going online is stopped while it still can be, and is kept', asyn
     await expect(button(page, 'Bring it back')).toBeVisible()
 })
 
+test('a change opened again while it closes is all there', async ({
+    page,
+    start,
+}) => {
+    const served = await start(alone('ready'))
+    await visit(page, served)
+    await expect(title(page)).toHaveText('Sign in with Google.')
+    await button(page, 'No thanks').click()
+    await expect(title(page)).toHaveText('Lunchbox')
+    await page.evaluate((id) => {
+        location.hash = `#/changes/${id}`
+    }, served.ids.ready)
+    await expect(title(page)).toHaveText('You turned this down.')
+    await expect(button(page, 'Bring it back')).toBeEnabled()
+})
+
 test('what is put off leaves the page, and is one press away', async ({
     page,
     start,
