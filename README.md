@@ -116,7 +116,9 @@ The sandbox of the apps is made inside the container, and Docker refuses that by
 
 `no-new-privileges` and `--cap-drop ALL` are not needed: they take away rights the tool never uses.
 
-These options loosen the wall between the container and its host. A container with them is not a wall between people who do not trust each other: **a machine shared between customers needs one virtual machine for each of them**. Inside one container, every app is still kept from the sign-ins and from the other apps. On a host that restricts user namespaces through AppArmor (Ubuntu, Debian 13), add `--security-opt apparmor=unconfined`. To host several people, one machine each, see [docs/hosting.md](docs/hosting.md).
+These options loosen the wall between the container and its host. A container with them is not a wall between people who do not trust each other: **a machine shared between customers needs one virtual machine for each of them**. Inside one container, every app is still kept from the sign-ins and from the other apps. To host several people, one machine each, see [docs/hosting.md](docs/hosting.md).
+
+On a host that restricts user namespaces through AppArmor (Ubuntu, Debian 13), add `--security-opt apparmor=unconfined` to the `docker run` line. On Ubuntu 24.04 that alone is not enough, as it holds unconfined programs back too: on the host, also run the command of [On Ubuntu](#on-ubuntu), which turns on Ubuntu's own rule for bubblewrap, the one in the container included. 26.04 has the rule on already.
 
 Sign in once, inside the container, to the AI you use and to GitHub:
 

@@ -87,3 +87,18 @@ test('a computer that restricts nothing is given no command', async () => {
     expect(await allowCommand(machine(true, { [SYSCTL]: '0\n' }))).toBeNull()
     expect(await said(machine(true))).not.toContain('sudo')
 })
+
+test('in a container Ubuntu still holds back with AppArmor’s option, the host is given its command', async () => {
+    const ubuntu = machine(true, { [SYSCTL]: RESTRICTED })
+    const contained = machine(true, {
+        '/.dockerenv': '',
+        '/proc/self/attr/current': 'unconfined\n',
+        [SYSCTL]: RESTRICTED,
+    })
+    const host = (await allowCommand(ubuntu)) as string
+    const told = await said(contained)
+    expect(told).toContain('--security-opt apparmor=unconfined')
+    expect(told).toContain('seccomp=seccomp.json')
+    expect(told).toEndWith(`terminal of that computer: ${host}`)
+    expect(await allowCommand(contained)).toBeNull()
+})

@@ -22,13 +22,17 @@ const inContainer = async (ctx: Ctx): Promise<boolean> =>
     (await textOf(ctx, '/.dockerenv')) !== null
     || (await textOf(ctx, '/run/.containerenv')) !== null
 
-// The command to paste where AppArmor is what stands in the way, null elsewhere.
+const restricted = async (ctx: Ctx): Promise<boolean> =>
+    (
+        await textOf(
+            ctx,
+            '/proc/sys/kernel/apparmor_restrict_unprivileged_userns',
+        )
+    )?.trim() === '1'
+
+// The command to paste here where AppArmor stands in the way: a container has nothing to run it with.
 export async function allowCommand(ctx: Ctx): Promise<string | null> {
-    const restricted = await textOf(
-        ctx,
-        '/proc/sys/kernel/apparmor_restrict_unprivileged_userns',
-    )
-    if (restricted?.trim() !== '1') return null
+    if ((await inContainer(ctx)) || !(await restricted(ctx))) return null
     return (await textOf(ctx, RULE)) === null ? ADD_RULE : LOAD_RULE
 }
 
@@ -38,16 +42,21 @@ export async function separationTrouble(ctx: Ctx): Promise<Separation> {
         .then((result) => result.code === 0)
         .catch(() => false)
     const contained = await inContainer(ctx)
-    const command = contained ? null : await allowCommand(ctx)
+    const command = await allowCommand(ctx)
     if (!installed)
         return {
             now: `install bubblewrap, which keeps the work away from your files${command ? `, with: ${command}` : ''}`,
             waits: 'bubblewrap is installed',
         }
     if (contained) {
-        const armored = /docker-default|containers-default/.test(
-            (await textOf(ctx, '/proc/self/attr/current')) ?? '',
-        )
+        const confinement = (await textOf(ctx, '/proc/self/attr/current')) ?? ''
+        // Ubuntu holds unconfined programs back too: only its own rule, on the host, lets bubblewrap through.
+        if (confinement.startsWith('unconfined') && (await restricted(ctx)))
+            return {
+                now: `this container is not allowed to keep the work away from your files yet: Ubuntu, on the computer that runs it, has to allow it too. Keep ${DOCKER} ${APPARMOR} in its docker run, and type this in a terminal of that computer: ${ADD_RULE}`,
+                waits: 'the computer that runs its container lets bubblewrap work',
+            }
+        const armored = /docker-default|containers-default/.test(confinement)
         return {
             now: `this container is not allowed to keep the work away from your files. Create it again from the folder of maintain, where seccomp.json is, with these options of docker run: ${DOCKER}${armored ? ` ${APPARMOR}` : ''}`,
             waits: 'its container is created again with the options it needs',
