@@ -7,8 +7,12 @@ export async function buildSite({
     out = join(import.meta.dirname, 'dist'),
     name = BRAND,
     hosted = HOSTED,
+    source = SOURCE,
     address = process.env.SITE_ADDRESS ?? '',
 } = {}): Promise<string> {
+    const linked = (text: string, anchor: string) =>
+        source ? `<a href="${source}${anchor}">${text}</a>` : text
+    const instructions = 'the instructions that come with the code'
     const said: Record<string, string> = {
         NAME: name,
         // Link previews only follow a whole address to their picture.
@@ -18,9 +22,12 @@ export async function buildSite({
         BUTTON: hosted ? 'Look after it' : 'How to run it',
         NOTE: hosted ? '' : 'For now it runs on your own computer.',
         SIGNIN: hosted ? `<a class="plain" href="${hosted}">Sign in</a>` : '',
-        SOURCE,
-        CLONE: SOURCE.replace(/\/(?=[^/]+$)/, '/<wbr />'),
-        FOLDER: basename(SOURCE),
+        GET:
+            source ?
+                `Get the code.\n<pre><code>git clone ${source.replace(/\/(?=[^/]+$)/, '/<wbr />')}\ncd ${basename(source, '.git')}</code></pre>`
+            :   'Get a copy of the code, and open its folder in the terminal.',
+        UBUNTU: linked(instructions, '#on-ubuntu'),
+        DOCS: linked(instructions, '#start'),
     }
     await rm(out, { recursive: true, force: true })
     await mkdir(out, { recursive: true })
@@ -29,15 +36,21 @@ export async function buildSite({
             recursive: true,
         }),
     )
-    const written = ['index.html', 'run.html'].map(async (page) => {
-        const source = await Bun.file(join(import.meta.dirname, page)).text()
+    const pages = ['index.html', 'run.html'].map(async (page) => {
+        const written = await Bun.file(join(import.meta.dirname, page)).text()
         await Bun.write(
             join(out, page),
-            source.replace(/%([A-Z]+)%/g, (_, key: string) => said[key]!),
+            written.replace(/%([A-Z]+)%/g, (_, key: string) => said[key]!),
         )
     })
-    await Promise.all([...copied, ...written])
+    await Promise.all([...copied, ...pages])
     return out
 }
 
-if (import.meta.main) console.log(`The page is in ${await buildSite()}`)
+if (import.meta.main) {
+    console.log(`The page is in ${await buildSite()}`)
+    if (!SOURCE)
+        console.log(
+            'Before it goes online, set the address of the code: SOURCE in site/settings.ts.',
+        )
+}

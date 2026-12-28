@@ -3,9 +3,9 @@ import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { buildSite } from '../site/build.ts'
-import { SOURCE } from '../site/settings.ts'
 
-const readme = resolve(import.meta.dir, '../README.md')
+const root = resolve(import.meta.dir, '..')
+const readme = join(root, 'README.md')
 
 const folder = mkdtempSync(join(tmpdir(), 'maintain-site-'))
 afterAll(() => rmSync(folder, { recursive: true, force: true }))
@@ -46,11 +46,7 @@ test('another name reaches the pages, their titles and their previews', async ()
     expect(index).toContain('<title>Otherwise: ')
     expect(index).toContain('property="og:title" content="Otherwise: ')
     expect(index).toContain('property="og:site_name" content="Otherwise"')
-    const own = `${index}${run}`
-        .replaceAll('<wbr />', '')
-        .replaceAll(SOURCE, '')
-        .replace('cd maintain', '')
-    expect(own).not.toContain('maintain')
+    expect(`${index}${run}`).not.toContain('maintain')
 })
 
 test('a link preview gets the whole address of its picture', async () => {
@@ -63,6 +59,23 @@ test('the page says to start it as the README does', async () => {
     const start = /<code>(bun install[^<]*)<\/code>/.exec(run)![1]!
     const told = await Bun.file(readme).text()
     expect(told).toContain(start)
-    expect(run).toContain(`href="${SOURCE}#on-ubuntu"`)
     expect(told).toContain('\n## On Ubuntu\n')
+})
+
+test('with no address of the code yet, the steps start from a copy of it', async () => {
+    const { run } = await built({ source: null })
+    expect(run).not.toContain('git clone')
+    expect(run).not.toMatch(/href="(?!\.\/|look\.css|data:|fonts\/)/)
+    const command = Bun.spawnSync(['bun', 'site/build.ts'], { cwd: root })
+    expect(command.stdout.toString()).toContain('site/settings.ts')
+})
+
+test('once the address of the code is set, the steps download it from there', async () => {
+    const source = 'https://example.com/someone/thing.git'
+    const { run } = await built({ source })
+    expect(run.replaceAll('<wbr />', '')).toContain(
+        `git clone ${source}\ncd thing<`,
+    )
+    expect(run).toContain(`href="${source}#on-ubuntu"`)
+    expect(run).toContain(`href="${source}#start"`)
 })

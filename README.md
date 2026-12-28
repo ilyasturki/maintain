@@ -141,7 +141,7 @@ For a host that manages the machine, with `Authorization: Bearer <token>` on all
 
 ## The public page
 
-`bun run site` writes it into `site/dist`, a folder any web host can serve. Give the address it will have, as `SITE_ADDRESS=https://example.com bun run site`, or the previews of its links show no picture. Its name is the program's (`src/core/brand.ts`); `site/settings.ts` says where its visitors get the code, and turns its address field into the way into a hosted app.
+`bun run site` writes it into `site/dist`, a folder any web host can serve. Give the address it will have, as `SITE_ADDRESS=https://example.com bun run site`, or the previews of its links show no picture. Its name is the program's (`src/core/brand.ts`). Before it goes online, set in `site/settings.ts` the public address its visitors get the code from. The same file turns its address field into the way into a hosted app.
 
 ## More
 

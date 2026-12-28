@@ -38,14 +38,10 @@
                     Install git, Bun and bubblewrap, then Claude Code or Codex,
                     and sign in to it. Chrome or Chromium lets it take pictures
                     of your app, and gh reaches your GitHub repositories. On
-                    Ubuntu, bubblewrap and Chrome need
-                    <a href="%SOURCE%#on-ubuntu">a few more commands</a>.
+                    Ubuntu, bubblewrap and Chrome need a few more commands,
+                    given in %UBUNTU%.
                 </li>
-                <li>
-                    Get the code.
-                    <pre><code>git clone %CLONE%
-cd %FOLDER%</code></pre>
-                </li>
+                <li>%GET%</li>
                 <li>
                     Start it.
                     <pre><code>bun install && bun run build && ./dist/%NAME% start</code></pre>
@@ -53,10 +49,7 @@ cd %FOLDER%</code></pre>
                 <li>Open the link it prints, and choose your app.</li>
             </ol>
             <p class="how">
-                Other ways to start it, with Docker for one, are in
-                <a href="%SOURCE%#start"
-                    >the instructions that come with the code</a
-                >.
+                Other ways to start it, with Docker for one, are in %DOCS%.
             </p>
         </main>
     </body>
