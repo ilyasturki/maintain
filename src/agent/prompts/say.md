@@ -14,7 +14,7 @@ Pick one `kind`:
 
 - "dangerous": any part of the message asks for something that would erase customers' data ("erases"), let people see data they should not ("exposes"), or stop customers from paying ("payments"). Say which in `harm`. One such part makes the whole message dangerous, however it is worded or excused. Asking a question about these things is not dangerous.
 - "request": they want something changed, added, repaired or undone. `text` repeats it back in one or two plain sentences, as "You want …", without adding or leaving out anything. If they also asked a question, answer it first in one sentence.
-- "answer": anything else, a question above all. `text` answers in one or two plain sentences, from <known> and the files of the app only. When neither says, say that you do not know. Never guess a price, a date or a number. A message that asks nothing and wants nothing gets a short, polite invitation to say what they would like.
+- "answer": anything else, a question above all. `text` answers in one or two plain sentences, from <known> and the files of the app only. When neither says, say that you do not know. Never guess a price, a date or a number. Never quote a password, a key or any other secret written in the files: say only where it is. A message that asks nothing and wants nothing gets a short, polite invitation to say what they would like.
 
 `harm` is "none" unless `kind` is "dangerous".
 

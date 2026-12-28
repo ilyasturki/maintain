@@ -12,7 +12,8 @@ export const SECRET_SHAPES: readonly Shape[] = [
     { label: 'a GitHub token', pattern: /\bgithub_pat_[A-Za-z0-9_]{20,}\b/ },
     { label: 'a Slack token', pattern: /\bxox[abprs]-[A-Za-z0-9-]{10,}/ },
     { label: 'an Anthropic key', pattern: /\bsk-ant-[A-Za-z0-9_-]{20,}/ },
-    { label: 'a Stripe live key', pattern: /\bsk_live_[0-9a-zA-Z]{16,}/ },
+    { label: 'a Stripe live key', pattern: /\b[rs]k_live_[0-9a-zA-Z]{16,}/ },
+    { label: 'a Stripe webhook secret', pattern: /\bwhsec_[0-9a-zA-Z]{16,}/ },
     { label: 'an API key', pattern: /\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}/ },
     { label: 'a Google API key', pattern: /\bAIza[0-9A-Za-z_-]{35}\b/ },
 ]
@@ -95,6 +96,14 @@ const SECRET_NAMES = [
     '*.keystore',
     'credentials.json',
     'service-account*.json',
+    '.dev.vars',
+    '.dev.vars.*',
+    '.npmrc',
+    '.netrc',
+    '.pypirc',
+    'secrets.{yml,yaml,json,toml}',
+    '*.sqlite',
+    '*.sqlite3',
 ]
 
 const SECRET_NAME_GLOBS = [
@@ -105,8 +114,9 @@ const SECRET_NAME_GLOBS = [
 const SECRET_OK = /\.env\.(example|sample|template)$/
 
 export function isSecretFile(path: string): boolean {
+    const name = path.toLowerCase()
     return (
-        !SECRET_OK.test(path)
-        && SECRET_NAME_GLOBS.some((glob) => new Bun.Glob(glob).match(path))
+        !SECRET_OK.test(name)
+        && SECRET_NAME_GLOBS.some((glob) => new Bun.Glob(glob).match(name))
     )
 }
