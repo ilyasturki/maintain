@@ -215,18 +215,18 @@
     }
 
     let undoable = $derived(stage === 'online' && change.canUndo)
-    let no = $derived.by(() => {
-        if (stage === 'ready' || idea)
-            return change.kind === 'new' && !need?.noticed ?
-                    { label: 'No thanks', act: refuse }
-                :   { label: 'Not now', act: () => close('later') }
-        if (stage === 'question')
-            return { label: 'Not now', act: () => close('later') }
-        return {
-            label: undoable ? 'Keep it' : 'Close',
-            act: () => close('later'),
-        }
-    })
+    let no = $derived(
+        (stage === 'ready' || idea) && change.kind === 'new' && !need?.noticed ?
+            { label: 'No thanks', act: refuse }
+        :   {
+                label:
+                    stage === 'ready' || stage === 'question' || idea ?
+                        'Not now'
+                    : undoable ? 'Keep it'
+                    : 'Close',
+                act: () => close('later'),
+            },
+    )
     let main = $derived(
         stage === 'ready' || idea ? { label: assent, act: yes }
         : undoable && other ?
@@ -334,7 +334,7 @@
     {#if asked}
         <About
             {change}
-            never={stage === 'ready' && no?.label === 'Not now' ? refuse : null}
+            never={stage === 'ready' && no.label === 'Not now' ? refuse : null}
         />
     {:else}
         <p>

@@ -52,7 +52,7 @@
     }
 
     let last: Band | null = null
-    let turn = 0
+    let turn = $state(0)
     $effect.pre(() => {
         const next = band
         untrack(() => {
@@ -80,14 +80,15 @@
     })
 
     function opened(pageTop: number, still: boolean): void {
-        const gap = stage?.querySelector('.gap:not(.ghost)')
+        stage?.querySelector('.ghost')?.remove()
+        const gap = stage?.querySelector('.gap')
         const place = hot ? rect(hot) : rect(gap)
         settle(place.top, rect(gap).bottom - place.top)
         // When all cannot fit, the answer wins over the top of the page.
         const low = rect(gap).bottom - innerHeight
         if (low > 0) scrollBy(0, Math.min(low, Math.max(0, rect(gap).top)))
         stage
-            ?.querySelector<HTMLElement>('.gap:not(.ghost) h1')
+            ?.querySelector<HTMLElement>('.gap h1')
             ?.focus({ preventScroll: true })
         if (still || performance.now() < AT_ONCE) return
         const seam = pageTop + rect(over).height
@@ -183,7 +184,7 @@
             </a>
         {/if}
     </div>
-    {#each band ? [band.key] : [] as key (key)}
+    {#each band ? [turn] : [] as key (key)}
         <section class="gap" out:leave>{@render children()}</section>
     {/each}
     {#if parted && (at || whole)}

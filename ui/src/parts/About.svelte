@@ -3,7 +3,7 @@
     import { openSheet } from '../lib/router.svelte.ts'
     import { Action, store } from '../lib/store.svelte.ts'
     import { sayTo } from '../lib/say.ts'
-    import { capital, stop } from '../lib/words.ts'
+    import { capital, headline, stop } from '../lib/words.ts'
 
     type Props = {
         change: FullChange
@@ -18,7 +18,7 @@
     let { says } = $derived(change)
     let lines = $derived(
         [
-            says.what,
+            says.what === headline(change) ? change.why : says.what,
             says.ifNo,
             change.proof && `Checked: ${uncapital(change.proof)}`,
             ...change.kept,

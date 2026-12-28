@@ -115,15 +115,11 @@
     let followed = $derived(moving ? (store.changes[moving] ?? null) : null)
     let note = $state.raw<{
         text: string
-        change: string | null
+        change: string
         undo: boolean
     } | null>(null)
     let noteTimer: ReturnType<typeof setTimeout> | undefined
-    function tell(
-        text: string,
-        change: string | null = null,
-        undo = false,
-    ): void {
+    function tell(text: string, change: string, undo = false): void {
         note = { text, change, undo }
         clearTimeout(noteTimer)
         noteTimer = setTimeout(() => (note = null), NOTE_MS)
@@ -358,11 +354,11 @@
             }
         if (note) {
             const { text, change, undo } = note
-            const to = change ? () => go(`#/changes/${on(change)}`) : undefined
+            const to = (): void => go(`#/changes/${on(change)}`)
             return {
                 text,
                 to,
-                press: undo && to ? { label: 'Undo', act: to } : undefined,
+                press: undo ? { label: 'Undo', act: to } : undefined,
             }
         }
         if (follow && followed) return motion(followed)

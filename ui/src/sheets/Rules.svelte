@@ -141,4 +141,8 @@
         margin-top: 10px;
         font-size: 1.125rem;
     }
+    .tools .tap {
+        min-width: 44px;
+        text-align: left;
+    }
 </style>
