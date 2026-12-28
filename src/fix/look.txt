@@ -105,6 +105,24 @@ async function ask(url) {
             || /^\s*<(!doctype|html)/i.test(text)
         return { status: response.status, html, served: sightOf(text, html) }
     } catch {
+        return sentAway(url)
+    }
+}
+
+// A redirect that leads nowhere from here is still the page's answer: the browser says what it makes of it.
+async function sentAway(url) {
+    try {
+        const response = await fetch(url, {
+            redirect: 'manual',
+            signal: AbortSignal.timeout(20_000),
+            headers: { accept: 'text/html' },
+        })
+        const sentTo = response.headers.get('location')
+        if (response.status < 300 || response.status >= 400 || !sentTo)
+            return null
+        const served = sightOf('', true)
+        return { status: response.status, html: true, served, sentTo }
+    } catch {
         return null
     }
 }
@@ -119,7 +137,7 @@ async function findPage(until, gone) {
                 const answer = await ask(base + page)
                 if (!answer) continue
                 const { status, served } = answer
-                const found = { base, status, served }
+                const found = { base, status, served, sentTo: answer.sentTo }
                 if (answer.html && answer.status < 400) return found
                 other ??= found
             }
@@ -663,6 +681,7 @@ process.stdout.write(
         status: found?.status ?? null,
         crashed,
         served: found?.served,
+        sentTo: found?.sentTo,
         ...seen,
         output,
     })}\n`,

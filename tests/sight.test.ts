@@ -708,3 +708,17 @@ inBrowser(
     },
     60_000,
 )
+
+test('a page the change adds that the browser cannot open waits for a yes, unless it sends to a sign-in', () => {
+    const shut = page('', { shown: null, refused: true })
+    const added = (now: Sighted) => unlike(null, now, 'The page it changes')
+    expect(added(shut)).toContain('does not open in a browser')
+    expect(added({ ...shut, sentTo: 'http://127.0.0.1:1/login' })).toContain(
+        'does not open',
+    )
+    for (const sentTo of [
+        'https://accounts.google.com/o/oauth2/v2/auth?client_id=x',
+        'https://github.com/login/oauth/authorize',
+    ])
+        expect(added({ ...shut, sentTo })).not.toContain('does not open')
+})

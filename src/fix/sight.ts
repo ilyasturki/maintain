@@ -33,7 +33,13 @@ export type Sighted = {
         | null
     // The browser showed its own error page instead.
     refused?: boolean
+    // Where it redirects, when what is there cannot be reached from here.
+    sentTo?: string
 }
+
+// The closed sandbox reaches no sign-in of another site: a page that only sends there is not broken.
+const SIGN_IN =
+    /^https:\/\/(?!localhost|[\d.]+[:/]|\[)[^?#]*(oauth|auth|log-?in|sign-?in|sso|accounts)/i
 
 const SHOWS_ERROR =
     /\b[A-Z]\w*(?:Error|Exception)\b(?=:|\s+at\b)|Internal Server Error|Cannot (?:GET|read propert)|Traceback \(most recent|client-side exception|Unhandled (?:Runtime|Rejection|Exception)|Fatal error|(?:is not defined|is not a function)\b|Failed to compile|(?:Cannot find|Can't resolve) (?:module|package)|(?:404|Page) not found|Something went wrong/i
@@ -145,6 +151,9 @@ function unlikeToSee(
     wentFlat: boolean,
 ): string | null {
     const before = was?.opens ? was : null
+    // A page the change adds has nothing to be compared with: not opening is the fault.
+    if (!before && now.refused && !SIGN_IN.test(now.sentTo ?? ''))
+        return `${page} does not open in a browser.`
     if (before && (before.status ?? 0) < 400 && (now.status ?? 0) >= 400)
         return `${page} now asks for a login, which it did not before.`
     if (before?.shown && now.refused)

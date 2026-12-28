@@ -356,3 +356,25 @@ test('a browser kept with its parts is started from where it is shown inside', a
     expect(said.join()).toContain(`${dir} /tmp/.maintain-browser`)
     expect(said.join()).toContain('"chrome":"/tmp/.maintain-browser/chrome"')
 })
+
+sandboxed.skipIf(!findBrowser({} as FixEnv))(
+    'a page that sends to a dead address is one the browser refuses',
+    async () => {
+        const w =
+            await shop(`Bun.serve({ port: Number(process.env.PORT ?? 3000),
+  fetch: (request) => new URL(request.url).pathname === '/new'
+    ? Response.redirect('http://127.0.0.1:1/')
+    : new Response('<h1>Shop</h1>', { headers: { 'content-type': 'text/html' } }) })`)
+        const start = await startOf(realCtx({ quiet: true }), w.repo.path)
+        const seen = await look(w.env, {
+            dir: w.repo.path,
+            start,
+            page: '/new',
+        })
+        expect(seen).toMatchObject({
+            refused: true,
+            sentTo: 'http://127.0.0.1:1/',
+        })
+    },
+    90_000,
+)

@@ -293,6 +293,7 @@ export async function look(
         refused?: boolean
         boxes?: Shot['boxes']
         phoneBoxes?: Shot['boxes']
+        sentTo?: string
         served?: Sight
         shown?: Sighted['shown']
         output: string
@@ -337,6 +338,7 @@ export async function look(
         served: said.served ?? { text: '', parts: 0 },
         shown: said.shown ?? null,
         refused: said.refused === true,
+        ...(said.sentTo && { sentTo: said.sentTo }),
         output: carried ? '' : said.output,
         asked: namesAsked(said.output).filter((name) => !(name in settings)),
     }
