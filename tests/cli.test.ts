@@ -1,6 +1,8 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { expect, test } from 'bun:test'
+import { openDb } from '../src/core/db.ts'
+import { dropSending, keepSending } from '../src/core/sending.ts'
 import { acquireLock, daemonLockPath } from '../src/daemon/lock.ts'
 import { type Home, cli, makeHome, makeRepo, seed } from './kit.ts'
 
@@ -349,6 +351,20 @@ test('fix, attempts, approve, undo and reject run the pipeline from the command 
         expect(repo.git('branch', '--list', 'maintain/*')).toContain(
             'maintain/no-readme-',
         )
+
+        const db = openDb(`${home.env.MAINTAIN_HOME}/maintain.db`)
+        const id = (listed[0] as { id: string }).id
+        keepSending(db, id, {
+            sha: 'a'.repeat(40),
+            prUrl: null,
+            alone: false,
+            watch: false,
+        })
+        const late = cli(home, ['reject', short])
+        expect(late.code).toBe(1)
+        expect(late.stderr).toContain('too late to stop it')
+        dropSending(db, id)
+        db.close()
 
         expect(cli(home, ['reject', short, '--reason', 'not now']).code).toBe(0)
         const shown = cli(home, ['show', short]).stdout

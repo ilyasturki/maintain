@@ -9,6 +9,9 @@ export type Sending = {
     watch: boolean
 }
 
+export const TOO_LATE =
+    'It is being sent online, or is there already. It is too late to stop it'
+
 const key = (id: string): string => `sending:${id}`
 
 export const sendingOf = (db: Db, id: string): Sending | null =>

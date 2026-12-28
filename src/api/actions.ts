@@ -12,7 +12,7 @@ import {
 } from '../core/changes.ts'
 import type { Ctx } from '../core/ctx.ts'
 import type { Db } from '../core/db.ts'
-import { sendingOf } from '../core/sending.ts'
+import { sendingOf, TOO_LATE } from '../core/sending.ts'
 import { UsageError } from '../core/errors.ts'
 import {
     type Finding,
@@ -235,9 +235,6 @@ export async function removeProject(
 const refuseWith = (message: string): never => {
     throw new TransitionError(message)
 }
-
-const TOO_LATE =
-    'It is being sent online, or is there already. It is too late to stop it'
 
 function intend(
     env: QueryEnv,

@@ -27,6 +27,7 @@ import {
 } from '../core/errors.ts'
 import { modeOf } from './mode.ts'
 import { resolveFindingId, setIntent, transition } from '../core/finding.ts'
+import { TOO_LATE, sendingOf } from '../core/sending.ts'
 import { setGlobalPause } from '../core/meta.ts'
 import {
     type App,
@@ -962,6 +963,8 @@ export async function runCli(argv: string[], given: CliIo): Promise<number> {
                         print({ plan }, () => planText(plan))
                         return 0
                     }
+                    if (command === 'reject' && sendingOf(db, finding.id))
+                        throw new UserError(TOO_LATE)
                     setIntent(db, finding.id, command as Intent, {
                         actor: 'user',
                         now: now(),
