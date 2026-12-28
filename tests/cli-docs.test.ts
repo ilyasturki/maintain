@@ -92,3 +92,18 @@ test('removing a hosted person copies their data off the server before anything 
     expect(at(/^tar tzf /m)).toBeGreaterThan(at(/^scp root@SERVER:/m))
     expect(at(/^docker volume rm /m)).toBeGreaterThan(at(/^tar tzf /m))
 })
+
+test('the hosting guide’s later commands work from a fresh shell and keep the server patched', () => {
+    const guide = readFileSync(
+        join(import.meta.dirname, '../docs/hosting.md'),
+        'utf8',
+    )
+    const section = (name: string) =>
+        guide.split(`\n## ${name}\n`)[1]?.split('\n## ')[0] ?? ''
+    expect(section('Updates')).toContain('docker build --pull --no-cache ')
+    expect(section('Updates')).toContain('cd /opt/maintain && docker rm -f')
+    const backup = section('Backup')
+    expect(backup).toContain('scp anna-backup.tgz root@SERVER:maintain-backup')
+    expect(backup).toContain('cd /opt/maintain\ndocker rm -f')
+    expect(section('Removal')).toContain('github.com/settings/apps')
+})

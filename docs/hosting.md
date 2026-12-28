@@ -11,7 +11,7 @@ Tried on 2026-12-28 on a fresh Debian 13 virtual machine with 2 processors and 4
 | OVHcloud VPS-1 (2 processors, 4 GB, 40 GB), five of them | €22.45, or €24.20 if its backup option cannot be left out |
 | Hetzner CX23 (same size), five of them                   | €29.95, and often sold out                                |
 
-These prices were read on 2026-12-28 from comparison sites (OVHcloud) and Hetzner's price list, not from an order page. A domain name comes on top (price not checked).
+These prices were read on 2026-12-28 from comparison sites for OVHcloud ([1](https://infrarabbit.com/prices/vps/ovhcloud), [2](https://vpspricecompare.com/providers/ovhcloud)) and from Hetzner's [price list](https://docs.hetzner.com/general/infrastructure-and-availability/price-adjustment), not from an order page. A domain name comes on top (price not checked).
 
 The AI is paid by each person on their own account, not by you. With an API key, the program starts no new work once a day has cost $5 (`dailyUsd` in step 4 changes the amount), so about $150 a month each at most.
 
@@ -116,12 +116,14 @@ Send the new `maintain.tar.gz` as in step 2, then:
 ```sh
 rm -rf /opt/maintain && mkdir /opt/maintain && tar xzf ~/maintain.tar.gz -C /opt/maintain && cd /opt/maintain
 docker tag maintain maintain:previous
-docker build -f Containerfile -t maintain .
+docker build --pull --no-cache -f Containerfile -t maintain .
 docker rm -f maintain
 docker run -d --init --name maintain --restart unless-stopped -p 127.0.0.1:4680:4680 -v maintain-data:/data --security-opt seccomp=seccomp.json --security-opt systempaths=unconfined --security-opt apparmor=unconfined --security-opt no-new-privileges --cap-drop ALL maintain
 ```
 
-To go back, run `docker rm -f maintain` again, then the last command with `maintain:previous` in place of the final `maintain`. If the new version changed the database, restore the backup too (going back was not tried). The versions of Claude Code and Codex are written in `Containerfile`: they move only when the program does.
+`--pull --no-cache` fetches the newest base image and packages. What is inside the container (Chromium, git) gets no security update any other way, so do this once a month even without a new version.
+
+To go back, run `cd /opt/maintain && docker rm -f maintain`, then the last command with `maintain:previous` in place of the final `maintain`. If the new version changed the database, restore the backup too (going back was not tried). The versions of Claude Code and Codex are written in `Containerfile`: they move only when the program does.
 
 ## Backup
 
@@ -133,9 +135,10 @@ docker stop maintain
 docker start maintain
 ```
 
-Copy it off the server (on your computer: `scp root@SERVER:maintain-backup.tgz anna-backup.tgz`). To restore, on a server that has done steps 1 to 3, with the file back in `/root`:
+Copy it off the server (on your computer: `scp root@SERVER:maintain-backup.tgz anna-backup.tgz`). To restore, on a server that has done steps 1 to 3, first put the file back (on your computer: `scp anna-backup.tgz root@SERVER:maintain-backup.tgz`), then:
 
 ```sh
+cd /opt/maintain
 docker rm -f maintain
 docker volume rm maintain-data
 docker run --rm -i --entrypoint tar -v maintain-data:/data maintain xzf - -C /data < /root/maintain-backup.tgz
@@ -167,7 +170,7 @@ docker rm -f maintain
 docker volume rm maintain-data
 ```
 
-Then delete the server at the provider, the DNS name, and your backups. Ask the person to delete their API key in their Anthropic console and to remove GitHub CLI under `github.com/settings/applications`.
+Then delete the server at the provider, the DNS name, and your backups. Ask the person to delete their API key in their Anthropic console and to remove GitHub CLI under `github.com/settings/applications`. If you used a GitHub App instead, the person uninstalls it under `github.com/settings/installations`, and whoever made it deletes it under `github.com/settings/apps`.
 
 ## Not tried
 
