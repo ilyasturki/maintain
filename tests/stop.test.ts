@@ -11,7 +11,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { Change } from '../src/api/product.ts'
 import { startServer } from '../src/api/server.ts'
-import { createRequest } from '../src/core/changes.ts'
+import { createRequest, getChange } from '../src/core/changes.ts'
+import { runEventsAfter } from '../src/core/live.ts'
 import { getFinding } from '../src/core/finding.ts'
 import { startRunner } from '../src/daemon/runner.ts'
 import { attemptFix } from '../src/fix/index.ts'
@@ -284,6 +285,10 @@ exit 1
         state: 'going-online',
         canStop: true,
     })
+    const told = runEventsAfter(w.db, 0, id)
+        .filter((event) => event.kind === 'state')
+        .map((event) => event.sentence)
+    expect(told.slice(told.indexOf('Sending it online') + 1)).not.toEqual([])
     expect((await s.send(id, 'stop')).status).toBe(200)
     rmSync(slow)
     await until(
@@ -291,6 +296,30 @@ exit 1
         async () => (await s.change(id)).state === 'refused',
     )
     expect(git(remote(w), 'rev-parse', 'main')).toBe(moved)
+})
+
+test('after the place online turns a change away, a no is still taken', async () => {
+    const w = await world({ github: false })
+    const id = await proposed(w, false)
+    writeFileSync(
+        join(remote(w), 'hooks/pre-receive'),
+        '#!/bin/sh\necho "no thanks" >&2\nexit 1\n',
+        { mode: 0o755 },
+    )
+    const s = serve(w, true)
+    expect((await s.send(id, 'online')).status).toBe(200)
+    await until(
+        'it is turned away',
+        async () =>
+            (await s.change(id)).state === 'ready'
+            && getChange(w.db, id).failure !== null
+            && getFinding(w.db, id)?.intent === null,
+    )
+    expect((await s.send(id, 'refuse')).status).toBe(200)
+    await until(
+        'it is refused',
+        async () => (await s.change(id)).state === 'refused',
+    )
 })
 
 test('a stop while an update is being made takes down what was already on GitHub', async () => {

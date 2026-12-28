@@ -4,6 +4,7 @@ import { patchChange, recordState } from '../core/changes.ts'
 import { existsSync } from 'node:fs'
 import { isCopy } from '../core/copies.ts'
 import type { Finding } from '../core/finding.ts'
+import { recordRunEvent } from '../core/live.ts'
 import { DEFAULT_NETWORK_PROBE } from '../core/prod-config.ts'
 import { refreshApp } from '../core/online.ts'
 import { dropSending } from '../core/sending.ts'
@@ -231,9 +232,16 @@ export async function deliver(
         const pushed = await pushHome(env, app, dir, baseRef, sha)
         if (pushed.ok) return { ok: true, sha, place: pushed.place }
         last = pushed.error
-        if (!isBehind(last)) break
-        // Turned away, so nothing was sent: it can be stopped again.
+        // Turned away, so nothing was sent: a no or a stop is taken again.
         dropSending(env.db, finding.id)
+        if (!isBehind(last)) break
+        recordRunEvent(env.db, {
+            ts: env.ctx.now().toISOString(),
+            appId: finding.appId,
+            changeId: finding.id,
+            kind: 'state',
+            sentence: 'It moved online, so it is being brought up to date',
+        })
     }
     return { ok: false, reason: `push failed: ${last}`, ending: refusal(last) }
 }
