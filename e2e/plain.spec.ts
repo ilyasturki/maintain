@@ -59,12 +59,12 @@ test('a change far down a long page opens the page there', async ({
         image: `/api/pictures/${image}`,
         width: 1280,
         height,
-        top: 1600,
-        bottom: 1700,
+        top: 4800,
+        bottom: 4900,
     })
     const whole = {
-        before: at('long-before-whole.png', 1700),
-        after: { ...at('long-after-whole.png', 1900), bottom: 1800 },
+        before: at('long-before-whole.png', 4900),
+        after: { ...at('long-after-whole.png', 5100), bottom: 5000 },
     }
     await answering(page, `/api/changes/${served.ids.low}`, {
         place: {

@@ -87,7 +87,7 @@ test('a question is still asked once the week’s allowance is used', async ({
     await visit(page, served, 'apps/lunchbox')
     await expect(title(page)).toHaveText('Sign in with Google.')
     await button(page, 'No thanks').click()
-    await expect(strip(page)).toHaveText(/60%/)
+    await expect(strip(page)).toHaveText(/^Claude is stopped until/)
 })
 
 test('paused is said, and one press starts it all again', async ({
@@ -381,7 +381,13 @@ test('the keyboard starts on what is asked, and reaches nothing behind it', asyn
     }
     expect(reached).toContain('Add it')
     expect(reached.join()).not.toMatch(/Open Lunchbox|Apps|Ask/)
-    // The last Tab left the page for the browser's own bar.
+})
+
+test('the keyboard goes back to Ask once its sheet is closed', async ({
+    page,
+    start,
+}) => {
+    const served = await start(house())
     await visit(page, served, 'apps/lunchbox')
     await button(page, 'No thanks').click()
     await expect(strip(page)).toBeVisible()

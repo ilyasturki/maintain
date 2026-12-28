@@ -166,10 +166,10 @@ const DRAWN: Record<string, Buffer> = {
     'after.png': band([40, 122, 82]),
     'small-before-whole.png': shopPage([205, 210, 216], 120),
     'small-after-whole.png': shopPage([40, 122, 82], 170),
-    'long-before-whole.png': longPage(1700),
-    'long-after-whole.png': longPage(1900, {
+    'long-before-whole.png': longPage(4900),
+    'long-after-whole.png': longPage(5100, {
         ...TEXT,
-        y: 1750,
+        y: 4950,
         height: 40,
         color: [40, 122, 82],
     }),

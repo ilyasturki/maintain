@@ -69,7 +69,9 @@ test('every button of a dry run answers that nothing was changed', async ({
     })
     const settled = async (): Promise<void> => {
         await page.evaluate(() => new Promise(requestAnimationFrame))
-        await expect.poll(() => waited.size).toBe(0)
+        await expect
+            .poll(() => [...waited].map((request) => request.url()))
+            .toEqual([])
         await page.evaluate(() => new Promise(requestAnimationFrame))
     }
     const refused = async (): Promise<void> => {

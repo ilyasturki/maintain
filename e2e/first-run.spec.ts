@@ -150,7 +150,7 @@ test('a newcomer goes from nothing to an undone change, first run by keyboard al
     await expect(strip(page)).toHaveText('It is online.')
     await button(page, 'Undo').click()
     await expect(page.getByText(/You can undo this until/)).toBeVisible()
-    await button(page, 'Undo').click()
+    await page.getByRole('main').getByRole('button', { name: 'Undo' }).click()
     await expect(strip(page)).toHaveText('Being put back.')
 
     served.move(id, {
