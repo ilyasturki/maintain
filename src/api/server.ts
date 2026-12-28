@@ -78,7 +78,7 @@ function secured(response: Response): Response {
 }
 
 const loginForm = (env: QueryEnv, title: string, said = ''): string =>
-    `<h1>${title}</h1>${said ? `<p class="q" role="alert">${said}</p>` : ''}<p class="q">Type the password you set for ${BRAND}, or run <code>${escaped(env.signInWith ?? `${BRAND} start`)}</code> on its computer and open the link it gives.</p><form method="post" action="/login"><label>Password <input class="input" type="password" name="token" autocomplete="current-password" autofocus required></label><button class="btn solid" type="submit">Open</button></form>`
+    `<h1>${title}</h1>${said ? `<p role="alert">${said}</p>` : ''}<p>Type the password you set for ${BRAND}, or run <code>${escaped(env.signInWith ?? `${BRAND} start`)}</code> on its computer and open the link it gives.</p><form method="post" action="/login"><label>Password <input class="field" type="password" name="token" autocomplete="current-password" autofocus required></label><button class="btn main" type="submit">Open</button></form>`
 
 async function givenToken(request: Request): Promise<string> {
     const type = request.headers.get('content-type') ?? ''
@@ -208,7 +208,7 @@ function createGate(token: string, env: QueryEnv) {
                 ((attempts[0] as number) + LOGIN_WINDOW_MS - now) / 1000,
             )
             const response = html(
-                '<h1>Too many tries.</h1><p class="q">Wait a minute, then <a class="lnk" href="/login">try again</a>.</p>',
+                '<h1>Too many tries.</h1><p>Wait a minute, then <a class="tap" href="/login">try again</a>.</p>',
                 429,
             )
             response.headers.set('retry-after', String(Math.max(1, wait)))

@@ -5,7 +5,7 @@ export const escaped = (text: string): string =>
 
 export function html(body: string, status = 200, head = ''): Response {
     return new Response(
-        `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${BRAND}</title><link rel="stylesheet" href="/look/look.css">${head}</head><body><header class="top"><a class="brand" href="/"><i></i>${BRAND}</a></header><main class="gate">${body}</main></body></html>`,
+        `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${BRAND}</title><meta name="theme-color" content="#ffdf4a" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#dcb226" media="(prefers-color-scheme: dark)"><link rel="stylesheet" href="/look/look.css">${head}</head><body><header class="top"><a class="brand" href="/"><i class="mark"></i>${BRAND}</a></header><main class="gate">${body}</main></body></html>`,
         {
             status,
             headers: {

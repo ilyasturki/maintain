@@ -244,12 +244,12 @@ export async function connect(env: QueryEnv): Promise<{ url: string | null }> {
     return { url: installUrl(env, app) }
 }
 
-const HOME = '<p><a class="btn solid" href="/">Go on</a></p>'
+const HOME = '<p><a class="btn main" href="/">Go on</a></p>'
 
 // Also where GitHub leads after the choice of apps was changed there.
 const notAsked = (): Response =>
     html(
-        `<h1>Nothing more to do here.</h1><p class="q">This address works once, for an hour, when it was opened from ${BRAND}.</p>${HOME}`,
+        `<h1>Nothing more to do here.</h1><p>This address works once, for an hour, when it was opened from ${BRAND}.</p>${HOME}`,
         403,
     )
 
@@ -276,7 +276,7 @@ export async function connected(env: QueryEnv, url: URL): Promise<Response> {
         :   { status: 404, body: null }
     if (!found)
         return html(
-            `<h1>GitHub did not answer.</h1><p class="q">Connect it again in a moment.</p>${HOME}`,
+            `<h1>GitHub did not answer.</h1><p>Connect it again in a moment.</p>${HOME}`,
             502,
         )
     if (found.status === 200) {
@@ -330,7 +330,7 @@ export async function setupPage(
     const to = `https://github.com/${organization ? `organizations/${organization}/` : ''}settings/apps/new?state=${newState(env, 'create', isPublic)}`
     const already = await readGithubApp(env.ctx, env.home)
     const response = html(
-        `<h1>Set GitHub up.</h1><p class="q">GitHub asks you to confirm a new App named ${manifest.name}, then brings you back here.${already ? ` It takes the place of ${escaped(already.slug)}.` : ''}${manifest.hook_attributes ? '' : ' It will not tell when something changes: that takes an https address, given as baseUrl under [web] in config.toml.'}</p><form method="post" action="${to}"><input type="hidden" name="manifest" value="${escaped(JSON.stringify(manifest))}"><button class="btn solid" type="submit">Go to GitHub</button></form>`,
+        `<h1>Set GitHub up.</h1><p>GitHub asks you to confirm a new App named ${manifest.name}, then brings you back here.${already ? ` It takes the place of ${escaped(already.slug)}.` : ''}${manifest.hook_attributes ? '' : ' It will not tell when something changes: that takes an https address, given as baseUrl under [web] in config.toml.'}</p><form method="post" action="${to}"><input type="hidden" name="manifest" value="${escaped(JSON.stringify(manifest))}"><button class="btn main" type="submit">Go to GitHub</button></form>`,
     )
     response.headers.set(
         'content-security-policy',
@@ -362,7 +362,7 @@ export async function created(env: QueryEnv, url: URL): Promise<Response> {
     } | null
     if (!given?.id || !given.slug || !given.pem)
         return html(
-            '<h1>GitHub did not hand the App over.</h1><p class="q">Delete it on GitHub if it is there, then <a class="lnk" href="/github/setup">start again</a>.</p>',
+            '<h1>GitHub did not hand the App over.</h1><p>Delete it on GitHub if it is there, then <a class="tap" href="/github/setup">start again</a>.</p>',
             502,
         )
     const app: GithubApp = {
@@ -379,7 +379,7 @@ export async function created(env: QueryEnv, url: URL): Promise<Response> {
     setToldOf(env.db, null)
     forgetRepositories(env.db)
     return html(
-        `<h1>GitHub is set up.</h1><p class="q">What is left is to choose the apps ${BRAND} looks after, on the account that holds them.</p><p><a class="btn solid" href="${escaped(installUrl(env, app))}">Connect GitHub</a></p>`,
+        `<h1>GitHub is set up.</h1><p>What is left is to choose the apps ${BRAND} looks after, on the account that holds them.</p><p><a class="btn main" href="${escaped(installUrl(env, app))}">Connect GitHub</a></p>`,
     )
 }
 
