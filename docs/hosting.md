@@ -44,7 +44,7 @@ scp maintain.tar.gz root@SERVER:                        # on your computer
 ```
 
 ```sh
-mkdir -p /opt/maintain && tar xzf maintain.tar.gz -C /opt/maintain && cd /opt/maintain
+mkdir -p /opt/maintain && tar xzf ~/maintain.tar.gz -C /opt/maintain && cd /opt/maintain
 docker build -f Containerfile -t maintain .
 docker run -d --init --name maintain --restart unless-stopped -p 127.0.0.1:4680:4680 -v maintain-data:/data --security-opt seccomp=seccomp.json --security-opt systempaths=unconfined --security-opt apparmor=unconfined --security-opt no-new-privileges --cap-drop ALL maintain
 docker exec maintain maintain doctor
@@ -112,7 +112,7 @@ curl -sS -H "Authorization: Bearer $(docker exec maintain cat /data/state/web-to
 Send the new `maintain.tar.gz` as in step 2, then:
 
 ```sh
-rm -rf /opt/maintain && mkdir /opt/maintain && tar xzf maintain.tar.gz -C /opt/maintain && cd /opt/maintain
+rm -rf /opt/maintain && mkdir /opt/maintain && tar xzf ~/maintain.tar.gz -C /opt/maintain && cd /opt/maintain
 docker tag maintain maintain:previous
 docker build -f Containerfile -t maintain .
 docker rm -f maintain
