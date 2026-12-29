@@ -79,6 +79,9 @@
         needs.filter((need) => later[need.changeId] === need.made),
     )
     let next = $derived(needs.find((need) => !deferred.includes(need)) ?? null)
+    $effect(() =>
+        deferred.length === 1 ? wantChange(deferred[0]!.changeId) : undefined,
+    )
 
     let { status } = $derived(home)
     let paused = $derived(Boolean(project?.pausedAt))
@@ -303,6 +306,7 @@
     const sheet = (which: string) => (): void => openSheet(which)
     const seeing = (text: string, which: string): Said => ({
         text,
+        to: sheet('done'),
         press: { label: 'See', act: sheet(which) },
     })
     const motion = (change: Change): Said => ({
@@ -323,6 +327,8 @@
         const first = store.changes[all[0]?.changeId ?? '']
         return (
             all.length > 1 ? `${count(all.length, 'thing')} wait for you.`
+            : all[0]?.type === 'failure' && first?.kind === 'repair' ?
+                'Still broken. It needs a person.'
             : all[0]?.question ? 'A question waits for you.'
             : first ? headline(first)
             : 'One thing waits for you.'
@@ -347,6 +353,7 @@
         if (project && !project.focus)
             return {
                 text: 'Nobody looks after it yet.',
+                to: sheet('done'),
                 press: { label: 'Start', act: sheet('job') },
             }
         if (note) {
@@ -364,12 +371,14 @@
         if (deferred.length > 0)
             return {
                 text: waitingFor(deferred),
+                to: sheet('done'),
                 press: { label: 'See', act: see },
             }
         if (project?.trouble) return seeing('It does not work.', 'done')
         if (project?.folder)
             return seeing('Your folder is behind what is online.', 'folder')
-        if (elsewhere) {
+        const tried = project?.tried
+        if (elsewhere && tried?.ok !== false) {
             const { id: other, name: called } = elsewhere
             return {
                 text: `${called} has a question`,
@@ -384,7 +393,6 @@
             }
         if (status.stoppedBecause === 'spent')
             return { text: stop(status.line ?? ''), to: sheet('done') }
-        const tried = project?.tried
         return {
             text:
                 tried?.ok ?
@@ -497,6 +505,7 @@
             {project}
             {name}
             {wrong}
+            {elsewhere}
             away={open === 'away' ? days : null}
         />
     {:else if open === 'ask'}
@@ -539,7 +548,11 @@
             }px)`
         :   undefined}
     >
-        {#if !shown}<h1 class="sr">{name}</h1>{/if}
+        {#if shown}
+            <p class="sr">{name}</p>
+        {:else}
+            <h1 class="sr">{name}</h1>
+        {/if}
         <Page
             {name}
             url={project?.url ?? null}

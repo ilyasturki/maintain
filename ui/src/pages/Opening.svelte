@@ -4,7 +4,8 @@
     import { tellChange } from '../lib/acts.ts'
     import type { Slice } from '../lib/shots.svelte.ts'
     import { Action, reload, sayYes, store } from '../lib/store.svelte.ts'
-    import { openSheet } from '../lib/router.svelte.ts'
+    import { on } from '../lib/api.ts'
+    import { openSheet, replace } from '../lib/router.svelte.ts'
     import {
         STEPS,
         day,
@@ -91,7 +92,12 @@
                 return [what, failed]
             case 'failed':
             case 'tried':
-                return [failed]
+                return [
+                    failed,
+                    change.kind === 'repair' && !failure?.retryAt ?
+                        'Someone who builds apps can do it: send them this note, it says what was found.'
+                    :   '',
+                ]
             case 'going-online':
             case 'undoing':
                 return [what]
@@ -185,6 +191,13 @@
             'done',
         )
     const refuse = (): void => send('refuse', {}, 'done')
+    // Stays on the change, where why can be said.
+    const decline = (): void =>
+        void act.run(() =>
+            tellChange(change.id, 'refuse', {} as never, () =>
+                replace(`#/changes/${on(change.id)}`),
+            ),
+        )
     const sayWhy = (always: boolean): void =>
         void act.run(async () => {
             const text = why.trim()
@@ -199,7 +212,7 @@
             `${name}: ${stop(change.what)}`,
             failure && stop(failure.sentence),
             change.why,
-            `Tried on ${moment(change.at, store.now)}.`,
+            `Last tried: ${moment(change.at, store.now)}.`,
             change.technical.error,
         ]
             .filter(Boolean)
@@ -216,7 +229,7 @@
     let undoable = $derived(stage === 'online' && change.canUndo)
     let no = $derived(
         (stage === 'ready' || idea) && change.kind === 'new' && !need?.noticed ?
-            { label: 'No thanks', act: refuse }
+            { label: 'No thanks', act: decline }
         :   {
                 label:
                     stage === 'ready' || stage === 'question' || idea ?

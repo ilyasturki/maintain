@@ -4,6 +4,7 @@
         Headline,
         Home,
         Project,
+        ProjectCard,
     } from '../../../src/api/product.ts'
     import { on } from '../lib/api.ts'
     import { openSheet } from '../lib/router.svelte.ts'
@@ -18,24 +19,34 @@
         name: string
         // What stops everything, or this app; null when nothing does.
         wrong: Headline | null
+        // Another app that waits for an answer.
+        elsewhere?: ProjectCard
         // Days since the last visit, for who comes back after long.
         away?: number | null
     }
-    let { home, project, name, wrong, away = null }: Props = $props()
+    let { home, project, name, wrong, elsewhere, away = null }: Props = $props()
 
     const FEW = 12
     let all = $state(false)
 
     let needs = $derived(project?.needsYou ?? [])
     let tried = $derived(project?.tried ?? null)
+    let setting = $derived(away ? null : (project?.needsSetting ?? null))
+    let folder = $derived(away ? null : (project?.folder ?? null))
     let done = $derived(away ? home.done : (project?.done ?? []))
     let many = $derived(home.apps.length > 1)
+    let allWell = $derived(home.apps.every((app) => app.quiet && app.checked))
     let head = $derived(
         wrong ? wrong.head
-        : away ? `${count(away, 'day')} away, and all is well.`
+        : away ?
+            `${count(away, 'day')} away${allWell ? ', and all is well' : ''}.`
         : needs.length > 0 ?
             `${count(needs.length, 'thing')} ${needs.length === 1 ? 'waits' : 'wait'} for you.`
+        : project?.pausedAt ? 'Paused. Nobody is watching it.'
+        : project && !project.focus ? 'Nobody looks after it yet.'
+        : project?.needsSetting ? 'It cannot start: something is missing.'
         : project?.trouble ? 'It does not work.'
+        : project?.folder ? 'Your folder is behind what is online.'
         : tried?.ok ? 'Everything works.'
         : tried ? 'Something did not open.'
         : 'Nothing needs you.',
@@ -54,23 +65,16 @@
     {#if !wrong && home.status.stoppedBecause === 'spent'}
         <p>{stop(home.status.line ?? '')}</p>
     {/if}
-    {#if !wrong && !away && !tried && project?.says}<p>{project.says}</p>{/if}
+    {#if !wrong && project?.trouble}
+        <p>{stop(project.trouble)}</p>
+    {:else if !wrong && !away && !tried && project?.says}
+        <p>{project.says}</p>
+    {/if}
     {#if !away}
         {#each project?.notes ?? [] as note (note)}<p>{note}</p>{/each}
     {/if}
 </div>
-{#if tried && !away}
-    <ul class="lines">
-        {#each tried.items as { text, ok } (text)}
-            <li class:no={!ok}>
-                {#if !ok}<span class="sr">Did not work:</span>{/if}
-                {text}
-            </li>
-        {/each}
-    </ul>
-{/if}
-
-{#if needs.length > 0}
+{#if needs.length > 0 || setting || folder || elsewhere}
     <h2 class="sub">Waiting for you</h2>
     {#each needs.slice(0, 3) as need (need.changeId)}
         <a class="row1 one" href="#/changes/{on(need.changeId)}">
@@ -82,6 +86,32 @@
             <u>See all {needs.length}</u>
         </button>
     {/if}
+    {#if setting}
+        <button class="row1 one" onclick={() => openSheet('setting')}>
+            <u>Give it {setting}</u>
+        </button>
+    {/if}
+    {#if folder}
+        <button class="row1 one" onclick={() => openSheet('folder')}>
+            <u>Bring your folder up to date</u>
+        </button>
+    {/if}
+    {#if elsewhere}
+        <a class="row1 one" href="#/apps/{on(elsewhere.id)}">
+            <u>{elsewhere.name} has a question</u>
+        </a>
+    {/if}
+{/if}
+
+{#if tried && (!away || !tried.ok)}
+    <ul class="lines">
+        {#each tried.items as { text, ok } (text)}
+            <li class:no={!ok}>
+                {#if !ok}<span class="sr">Did not work:</span>{/if}
+                {text}
+            </li>
+        {/each}
+    </ul>
 {/if}
 
 {#if !away && project && (project.now?.changeId || project.coming.length > 0)}
@@ -138,6 +168,9 @@
     <button class="btn" onclick={() => openSheet('settings')}>
         {many ? `Settings of ${name}` : 'Settings'}
     </button>
+    {#if many}
+        <button class="btn" onclick={() => openSheet('apps')}>Apps</button>
+    {/if}
 </div>
 
 <style>

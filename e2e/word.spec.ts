@@ -82,6 +82,7 @@ test('what is put off lets the next question come', async ({ page, start }) => {
     const served = await start(waiting())
     await visit(page, served, 'apps/clubcalendar')
     await button(page, 'No thanks').click()
+    await button(page, 'Close').click()
     await expect(title(page)).toContainText('Two people can book')
     await button(page, 'Not now').click()
     await expect(title(page)).toHaveText('“Send a reminder” didn’t work.')
@@ -211,8 +212,6 @@ test('no to a change can say why, for the next try or always', async ({
     const id = served.ids.idea
     await visit(page, served, `changes/${id}`)
     await button(page, 'No thanks').click()
-    await expect(strip(page)).toBeVisible()
-    await visit(page, served, `changes/${id}`)
     await expect(title(page)).toHaveText('You turned this down.')
     const why = page.getByLabel('Why not? Only if you like')
     await why.fill('Too much for one page')

@@ -87,6 +87,7 @@ test('a question is still asked once the week’s allowance is used', async ({
     await visit(page, served, 'apps/lunchbox')
     await expect(title(page)).toHaveText('Sign in with Google.')
     await button(page, 'No thanks').click()
+    await button(page, 'Close').click()
     await expect(strip(page)).toHaveText(/^Claude is stopped until/)
 })
 
@@ -390,6 +391,7 @@ test('the keyboard goes back to Ask once its sheet is closed', async ({
     const served = await start(house())
     await visit(page, served, 'apps/lunchbox')
     await button(page, 'No thanks').click()
+    await button(page, 'Close').click()
     await expect(strip(page)).toBeVisible()
     await button(page, 'Ask').focus()
     await expect(button(page, 'Ask')).toBeFocused()

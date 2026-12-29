@@ -28,18 +28,32 @@
     )
     $effect(() => (change ? wantChange(change) : undefined))
 
-    // Where the person was, else the app that asks, else the first.
-    let usual = $derived(
-        [lastApp(), home?.needsYou[0]?.projectId, apps[0]?.id].find((id) =>
-            apps.some((app) => app.id === id),
-        ) ?? null,
-    )
+    // Where the person was, else the app that asks, else the first. A paused
+    // app left behind gives way to the one that asks.
+    let onScreen: string | null = null
+    let usual = $derived.by(() => {
+        const awake = (id: string | null) =>
+            apps.some((app) => app.id === id && app.state !== 'paused')
+        const asks = home?.needsYou.find((need) =>
+            awake(need.projectId),
+        )?.projectId
+        const last = lastApp()
+        const left = last !== onScreen && !awake(last)
+        return (
+            [left && asks ? asks : last, asks, apps[0]?.id].find((id) =>
+                apps.some((app) => app.id === id),
+            ) ?? null
+        )
+    })
     let at = $derived(
         change ? (store.changes[change]?.projectId ?? null)
         : route.page === 'app' ? route.id
         : usual,
     )
     let known = $derived(apps.find((app) => app.id === at) ?? null)
+    $effect(() => {
+        onScreen = at
+    })
     let nowhere = $derived(
         home === null || route.page === 'start' ? null
         : change ? (store.missing[change] ?? null)

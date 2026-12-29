@@ -304,13 +304,20 @@ export function failureOf(
         :   null)
     if (!sentence) return null
     if (onItsOwn) return { sentence, ...onItsOwn }
+    const next =
+        change.failureNext
+        ?? (state === 'tried' ?
+            'It stopped there. Ask it to try again, or say no to it.'
+        :   'Ask it to try again, or say no to it.')
     return {
         sentence,
+        // Once tried and ended, the button that says no reads « Give up on it ».
         next:
-            change.failureNext
-            ?? (state === 'tried' ?
-                'It stopped there. Ask it to try again, or say no to it.'
-            :   'Ask it to try again, or say no to it.'),
+            ended ?
+                next
+                    .replace('Say no to it', 'Give up on it')
+                    .replace('say no to it', 'give up on it')
+            :   next,
         retryAt: null,
     }
 }

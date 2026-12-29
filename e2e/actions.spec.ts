@@ -109,6 +109,7 @@ test('a change opened again while it closes is all there', async ({
     await visit(page, served)
     await expect(title(page)).toHaveText('Sign in with Google.')
     await button(page, 'No thanks').click()
+    await button(page, 'Close').click()
     await expect(title(page)).toHaveText('Lunchbox')
     await page.evaluate((id) => {
         location.hash = `#/changes/${id}`
@@ -545,6 +546,7 @@ test('an idea is only made on a yes, and leaves on a no', async ({
         .click()
     await expect(button(page, 'Make it')).toBeVisible()
     await button(page, 'No thanks').click()
+    await button(page, 'Close').click()
     await expect(strip(page)).toBeVisible()
     expect((await change(served, 'idea')).state).toBe('refused')
 })

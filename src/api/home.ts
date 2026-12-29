@@ -609,10 +609,11 @@ function cardOf(
             ?? (state === 'calling' ? calling() : (
                 restingLine(env, outlook, app)
             )))
+    const url = addressOf(env.db, app)
     return {
         id: app.id,
         name: app.name,
-        url: addressOf(env.db, app),
+        url,
         picture: pictureUrl(app.picture),
         focus: app.focus ?? null,
         freedom: outlook.freedomOf(app),
@@ -620,6 +621,7 @@ function cardOf(
         line,
         suggestions,
         quiet: state === 'resting' && !wrong,
+        checked: url ? (triedOf(env.db, app.id)?.ok ?? null) : null,
     }
 }
 

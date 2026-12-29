@@ -353,7 +353,7 @@ test('approve refuses a moved branch whose new commit breaks the app', async () 
         failure: {
             sentence:
                 'Someone else changed what was prepared and its checks now fail, so it did not go online.',
-            next: 'Ask it to try again, which is done apart and leaves their work where it is, or say no to it.',
+            next: 'Ask it to try again, which is done apart and leaves their work where it is, or give up on it.',
         },
     })
     expect(actOnChange(api, id, 'online', {})).rejects.toThrow('not waiting')

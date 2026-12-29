@@ -133,6 +133,8 @@ export type ProjectCard = {
     suggestions: number
     // `line` tells only its usual rest, nothing its owner needs under every window.
     quiet: boolean
+    // Whether the last check of its address passed; null before one, or with no address.
+    checked: boolean | null
 }
 
 export type ChangeSummary = {
