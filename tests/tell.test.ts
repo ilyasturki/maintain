@@ -26,7 +26,7 @@ let mail: MailServer
 let pushes: Push[]
 let pushStatus: number
 let pushService: Bun.Server<undefined>
-let server: Bun.Server<undefined>
+let server: ReturnType<typeof startServer>
 let ctx: ReturnType<typeof fakeCtx>
 let site: 'up' | 'down'
 let visited: string[]
