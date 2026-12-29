@@ -589,7 +589,7 @@ for (const [what, failing] of [
             expect.stringMatching(/^Kiln Lane is down since /),
             expect.stringMatching(/^Kiln Lane is back, down /),
         ])
-        expect([...new Set(visited)].sort()).toEqual([
+        expect([...new Set(visited)].toSorted()).toEqual([
             '192.168.1.1/',
             'kiln.example.net/shop',
         ])
