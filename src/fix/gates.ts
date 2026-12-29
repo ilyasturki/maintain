@@ -29,23 +29,24 @@ export type Diff = {
     summary: DiffSummary
     changes: Change[]
     addedLines: Added[]
+    removedLines: Added[]
 }
 
 export type Added = { path: string; text: string }
 
-function addedLinesOf(patch: string): Added[] {
-    const added: Added[] = []
+function linesOf(patch: string, sign: '+' | '-'): Added[] {
+    const found: Added[] = []
     let header = false
     let path = ''
     for (const line of patch.split('\n')) {
         if (line.startsWith('diff --git ')) header = true
         else if (line.startsWith('@@')) header = false
-        else if (header && line.startsWith('+++ '))
-            path = line.slice(4).replace(/^"?b\/|["\t]+$/g, '')
-        else if (!header && line.startsWith('+'))
-            added.push({ path, text: line.slice(1) })
+        else if (header && line.startsWith(`${sign.repeat(3)} `))
+            path = line.slice(4).replace(/^"?[ab]\/|["\t]+$/g, '')
+        else if (!header && line.startsWith(sign))
+            found.push({ path, text: line.slice(1) })
     }
-    return added
+    return found
 }
 
 export async function computeDiff(
@@ -68,6 +69,7 @@ export async function computeDiff(
                 removed: removed === '-' ? 0 : Number(removed),
             }
         })
+    const patch = await diff('-U0')
     const changes: Change[] = []
     for (let i = 0; i + 1 < names.length; i += 2)
         changes.push({
@@ -84,7 +86,8 @@ export async function computeDiff(
             },
         },
         changes,
-        addedLines: addedLinesOf(await diff('-U0')),
+        addedLines: linesOf(patch, '+'),
+        removedLines: linesOf(patch, '-'),
     }
 }
 

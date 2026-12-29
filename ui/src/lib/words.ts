@@ -76,12 +76,12 @@ export const FREEDOMS: { id: Freedom; name: string; line: string }[] = [
     {
         id: 'small',
         name: 'Repairs',
-        line: 'It repairs what breaks and keeps it up to date. New things still ask you.',
+        line: 'It repairs what breaks and keeps it up to date. Payments, personal details and new things still ask you.',
     },
     {
         id: 'everything',
         name: 'Everything',
-        line: 'Your customers may see new things before you do.',
+        line: 'Your customers may see new things before you do. Payments and personal details still ask you.',
     },
 ]
 
@@ -94,7 +94,7 @@ export const STEPS: { id: Step; name: string }[] = [
 ]
 
 export const engineName = (ai: Pick<Ai, 'engine'>): string =>
-    ai.engine === 'codex' ? 'Codex' : 'Claude'
+    ai.engine === 'codex' ? 'ChatGPT' : 'Claude'
 
 export const planName = (ai: Pick<Ai, 'billing' | 'plan'>): string =>
     ai.billing === 'key' ? 'your API key'

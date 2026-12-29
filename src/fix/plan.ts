@@ -12,6 +12,7 @@ import { nextStep } from './eligibility.ts'
 import { FixError, type FixEnv } from './env.ts'
 import { evidenceOf, holdReasons } from './merge-pr.ts'
 import { detectProof, displayCommand, proofFocus } from './proof.ts'
+import { alwaysAsks } from './always-asks.ts'
 import { decide } from './verdict.ts'
 
 export type Plan = {
@@ -83,6 +84,7 @@ export async function planFix(
         proofFocus(finding),
     )
     const how = finding.fix === 'agent' || !finding.recipe ? 'agent' : 'recipe'
+    const asks = alwaysAsks(finding)
     const verdict = decide({
         finding,
         policy,
@@ -90,6 +92,7 @@ export async function planFix(
         proofStrength: proof.strength,
         ...(proof.note ? { proofNote: proof.note } : {}),
         agentTouched: how === 'agent',
+        extraBlockers: asks === null ? [] : [asks],
     })
     const reasons = verdict.reasons
     const outcome =

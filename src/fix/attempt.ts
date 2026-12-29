@@ -102,6 +102,7 @@ import {
     decide,
     isStillRed,
 } from './verdict.ts'
+import { asksFor } from './always-asks.ts'
 import {
     REDO,
     type Stuck,
@@ -580,6 +581,7 @@ async function runLocked(
     // What of this attempt may be online beside the app, for a stop to take down.
     let pushed = false
     let prUrl: string | null = null
+    let asks: string | null = null
     let onlineRed = false
     let doubt: string | null = null
     let strength: string | null = null
@@ -655,6 +657,7 @@ async function runLocked(
                 heldBack(
                     finding,
                     onlineRed || isStillRed(proofs),
+                    asks,
                     agentTouched && !policy.agentAutoMerge,
                     isDoubted(db, finding.id),
                     refusedBy(db, app, finding.id),
@@ -1655,6 +1658,7 @@ async function runLocked(
         const watch = github && workflow
         onlineRed = mergeBlocked !== null
         doubt = doubtIn(proofs, command.strength !== 'strong')
+        asks = asksFor(finding, diff)
         const refused = refusedBy(db, app, finding.id)
         const past =
             yes
@@ -1678,6 +1682,7 @@ async function runLocked(
                 ...(isDoubted(db, finding.id) ? [DOUBTED] : []),
                 ...(refused === null ? [] : [refusedOnce(refused)]),
                 ...(doubt === null ? [] : [doubt]),
+                ...(asks === null ? [] : [asks]),
                 ...(proofs.some((p) => p.level === 'amber') ?
                     ['a check was flagged amber and needs a human look']
                 :   []),
@@ -1970,6 +1975,7 @@ async function runLocked(
 function heldBack(
     finding: Finding,
     onlineRed: boolean,
+    asks: string | null,
     heldBySettings: boolean,
     doubted: boolean,
     refusedRule: string | null,
@@ -1982,6 +1988,7 @@ function heldBack(
             isNoticed(finding) ? 'what was seen on the way always waits for you'
             :   'what a review of your app found always waits for you'
         : onlineRed ? 'its checks have not passed'
+        : asks !== null ? asks
         : doubted ? 'you said no to it before, so it waits for your yes'
         : refusedRule !== null ? refusedBefore(refusedRule)
         : unlike ? 'its page needs your eyes first'

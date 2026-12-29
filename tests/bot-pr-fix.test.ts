@@ -210,6 +210,15 @@ test('in auto mode a safe robot pull request is merged alone, bound to the judge
     expect(listAttempts(w.db, id)[0]?.headSha).toBe('h1')
 })
 
+test('a robot pull request that moves what takes payments waits for a yes', async () => {
+    const { w, hub, ids } = await setup([
+        { ...PATCH, after: { shop: '1.0.1', stripe: '1.0.1' } },
+    ])
+    expect((await attemptFix(w.env, ids[1] as string)).status).toBe('proposed')
+    expect(hub.merged).toEqual([])
+    expect(getChange(w.db, ids[1] as string).failure).toContain('payments')
+})
+
 test('a robot pull request that moves what a rule keeps is not merged, nor taken again', async () => {
     const { w, hub, ids } = await setup([PATCH])
     const id = ids[1] as string

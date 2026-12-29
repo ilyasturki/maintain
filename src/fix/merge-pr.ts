@@ -16,6 +16,7 @@ import { isDoubted } from '../core/whys.ts'
 import type { FindingState, Outcome, Policy } from '../core/types.ts'
 import type { Proof } from '../core/attempts.ts'
 import { type AttemptResult, note } from './attempt.ts'
+import { alwaysAsks } from './always-asks.ts'
 import { ENDINGS, heldFor, refusedBefore } from './endings.ts'
 import {
     Unjudged,
@@ -228,16 +229,25 @@ export async function runMergePr(
         const stopped = a.action === 'close' ? null : await broken()
         if (stopped) return stopped
         const refused = refusedBy(db, app, finding.id)
+        const asks =
+            a.action === 'merge' ?
+                alwaysAsks(
+                    finding,
+                    a.packages.map(({ name }) => name),
+                )
+            :   null
         const reasons = [
             ...holdReasons(finding, policy, true),
             ...(a.action === 'ask' ? [a.reason] : []),
             ...(isDoubted(db, finding.id) ? [DOUBTED] : []),
             ...(refused === null ? [] : [refusedOnce(refused)]),
+            ...(asks === null ? [] : [asks]),
         ]
         const sha = a.pull.sha
         const link = { branch: a.headRef, prUrl: a.pull.url }
         if (refused !== null)
             patchChange(db, finding.id, heldFor(refusedBefore(refused)))
+        else if (asks !== null) patchChange(db, finding.id, heldFor(asks))
         if (reasons.length > 0)
             return conclude('proposed', 'proposed', {
                 reason: reasons.join('; '),

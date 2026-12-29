@@ -395,6 +395,7 @@ const diffOf = (paths: string[], lines: string[] = [], status = 'M'): Diff => ({
     },
     changes: paths.map((path) => ({ path, status })),
     addedLines: lines.map((text) => ({ path: paths[0] ?? '', text })),
+    removedLines: [],
 })
 
 const finding = (over: Partial<Finding> = {}): Finding =>
