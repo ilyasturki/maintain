@@ -17,7 +17,7 @@ export const forgetApp = (id: string): void => {
     if (lastApp() === id) sessionStorage.removeItem(LAST)
 }
 
-const START = 'start'
+const START = 'start-with'
 // Undefined until a page was read here: hosted or not is not known.
 export const startWith = (): string | null | undefined =>
     recall<{ command: string | null } | null>(START, null)?.command
