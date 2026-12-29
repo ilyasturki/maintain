@@ -39,6 +39,7 @@ const CHATGPT_KEY = 'sk-proj-TESTTESTTEST'
 const SET = [
     'MAINTAIN_CLAUDE_BIN',
     'MAINTAIN_CODEX_BIN',
+    'CODEX_HOME',
     'HOME',
     'TEST_UNRELATED',
 ] as const
@@ -64,7 +65,11 @@ function open(options: Options = {}) {
     ai.set('out', 'codex')
     ai.login(options.mode ?? 'in')
     const before = { ...process.env }
-    for (const name of ['MAINTAIN_CLAUDE_BIN', 'MAINTAIN_CODEX_BIN'])
+    for (const name of [
+        'MAINTAIN_CLAUDE_BIN',
+        'MAINTAIN_CODEX_BIN',
+        'CODEX_HOME',
+    ])
         process.env[name] = home.env[name]
     process.env.HOME = home.path
     process.env.TEST_UNRELATED = 'TEST-never-given'

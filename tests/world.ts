@@ -1,7 +1,13 @@
 import { writeGithubApp } from '../src/core/github-app.ts'
 import { PEM } from './fake-github.ts'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import {
+    chmodSync,
+    copyFileSync,
+    mkdirSync,
+    rmSync,
+    writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { type Color, type Shape, drawn } from './drawn.ts'
 import {
@@ -72,17 +78,45 @@ while read -r code; do
     exit 0
 done
 exec sleep 600`
-const CODEX_LOGIN = (at: (name: string) => string): string => `${login(at)}
+// The real one forgets the account it has as soon as it starts.
+const CODEX_LOGIN = (at: (name: string) => string): string => `rm -f "$auth"
+${login(at)}
 link='${CHATGPT_LINK}'
 [ "$mode" = elsewhere ] && link='https://auth.openai.com.example.org/codex/device'
 printf '\nWelcome to Codex [v\x1b[90m0.180.0\x1b[0m]\n\x1b[90mOpenAI'"'"'s command-line coding agent\x1b[0m\n\nFollow these steps to sign in with ChatGPT using device code authorization:\n\n1. Open this link in your browser and sign in to your account\n   \x1b[94m%s\x1b[0m\n\n2. Enter this one-time code \x1b[90m(expires in 15 minutes)\x1b[0m\n   \x1b[94m${CHATGPT_CODE}\x1b[0m\n\n\x1b[90mContinue only if you started this login in Codex. If a website or another person gave you this code, cancel.\x1b[0m\n\n' "$link"
 while [ ! -e '${at('login.allowed')}' ]; do sleep 0.1; done
 [ "$mode" = refuse ] && exit 1
-echo '${CODEX.in}' > '${at('codex.json')}'
+echo '${CODEX.in}' > "$auth"
 exit 0`
+
+// What the real ones print for a made-up key, read the same day, and for a key without credit, from their own words.
+export type Refusal = 'refused' | 'no credit' | 'unreachable'
+const CLAUDE_REFUSES: Record<Refusal, string> = {
+    refused:
+        '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Invalid API key · Fix external API key"}]},"error":"authentication_failed","api_error_status":401}\n{"type":"result","subtype":"success","is_error":true,"api_error_status":401,"result":"Invalid API key · Fix external API key"}',
+    'no credit':
+        '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Credit balance is too low"}]},"error":"billing_error","api_error_status":400}\n{"type":"result","subtype":"success","is_error":true,"api_error_status":400,"result":"Credit balance is too low"}',
+    unreachable:
+        '{"type":"result","subtype":"success","is_error":true,"result":"API Error: Connection error."}',
+}
+const codexFails = (message: string): string =>
+    JSON.stringify({ type: 'turn.failed', error: { message } })
+const CODEX_REFUSES: Record<Refusal, string> = {
+    refused: codexFails(
+        'unexpected status 401 Unauthorized: Incorrect API key provided: sk-proj-********TEST., url: https://api.openai.com/v1/responses, auth error: 401, auth error code: invalid_api_key',
+    ),
+    'no credit': codexFails(
+        'Quota exceeded. Check your plan and billing details.',
+    ),
+    unreachable: codexFails(
+        'stream disconnected before completion: error sending request for url (https://api.openai.com/v1/responses)',
+    ),
+}
 
 export type StubAi = {
     set(state: AiState, engine?: EngineId): void
+    // Every run fails this way until told otherwise, whatever the program says of its sign-in.
+    refuse(why: Refusal | null, engine?: EngineId): void
     login(mode: LoginMode): void
     // Says yes on ChatGPT's page.
     allow(): void
@@ -108,6 +142,7 @@ ${body}
         `case "$1" in
 --version) echo '2.0.0 (Claude Code)' ;;
 auth)
+    [ "$2" = logout ] && { echo '${CLAUDE.out}' > '${at('claude.json')}'; exit 0; }
     if [ "$2" != login ]; then
         [ -e '${at('status.slow')}' ] && sleep 1
         if [ -e '${at('status.held')}' ]; then
@@ -119,13 +154,17 @@ auth)
         exit 0
     fi
     ${CLAUDE_LOGIN(at)} ;;
--p) printf '{"type":"result","subtype":"success","is_error":false,"structured_output":%s}\\n' "$(cat '${at('sorted.json')}')" ;;
+-p)
+    [ -e '${at('claude.refuses')}' ] && [ "$2" != /usage ] && { cat '${at('claude.refuses')}'; exit 1; }
+    printf '{"type":"result","subtype":"success","is_error":false,"structured_output":%s}\\n' "$(cat '${at('sorted.json')}')" ;;
 *) exit 1 ;;
 esac`,
     )
     home.env.MAINTAIN_CODEX_BIN = program(
         'codex',
-        `case "$1" in
+        `auth="\${CODEX_HOME:-${at('codex-home')}}/auth.json"
+state=$(cat "$auth" 2>/dev/null || echo '${CODEX.out}')
+case "$1" in
 --version) echo 'codex-cli 1.0.0' ;;
 app-server)
     while read -r line; do
@@ -138,18 +177,34 @@ app-server)
 login)
     [ "$2" = --device-auth ] || exit 1
     ${CODEX_LOGIN(at)} ;;
+logout) rm -f "$auth" ;;
+debug) echo '{"models":[]}' ;;
+mcp) echo '[]' ;;
+exec) cat '${at('codex.refuses')}'; exit 1 ;;
 *) exit 1 ;;
 esac`,
     )
     const loginAs = (mode: LoginMode): void =>
         writeFileSync(at('login.mode'), mode)
     loginAs('in')
+    const own = at('codex-home/auth.json')
+    mkdirSync(at('codex-home'))
+    home.env.CODEX_HOME = at('codex-home')
     return {
-        set: (state, engine = 'claude') =>
-            writeFileSync(
-                at(`${engine}.json`),
-                (engine === 'claude' ? CLAUDE : CODEX)[state],
-            ),
+        set(state, engine = 'claude') {
+            if (engine === 'claude')
+                return writeFileSync(at('claude.json'), CLAUDE[state])
+            writeFileSync(at('codex.json'), CODEX[state])
+            if (state === 'in' || state === 'key')
+                writeFileSync(own, CODEX[state])
+            else rmSync(own, { force: true })
+        },
+        refuse(why, engine = 'claude') {
+            const file = at(`${engine}.refuses`)
+            if (why === null) return rmSync(file, { force: true })
+            const says = engine === 'claude' ? CLAUDE_REFUSES : CODEX_REFUSES
+            writeFileSync(file, `${says[why]}\n`)
+        },
         login: loginAs,
         allow: () => writeFileSync(at('login.allowed'), ''),
     }
@@ -343,7 +398,7 @@ export type LaidOut = {
     state: string
     ids: Record<string, string>
     setAi(state: AiState, engine?: EngineId): void
-    signIns: Pick<StubAi, 'login' | 'allow'>
+    signIns: Pick<StubAi, 'login' | 'allow' | 'refuse'>
     github(signedIn: boolean): void
 }
 

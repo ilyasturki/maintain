@@ -36,7 +36,7 @@ export type Served = {
     ids: Record<string, string>
     ai(state: AiState, engine?: EngineId): void
     github(signedIn: boolean): void
-    signIns: Pick<StubAi, 'login' | 'allow'>
+    signIns: Pick<StubAi, 'login' | 'allow' | 'refuse'>
     outside: Outside
     work(app: string): void
     move(id: string, move: Omit<SeedMove, 'id'>): void
