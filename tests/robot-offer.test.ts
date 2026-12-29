@@ -51,13 +51,18 @@ function robot(after: Record<string, string>, conclusion: string): GhWorld {
     }
 }
 
-async function offered(world: GhWorld): Promise<string[]> {
+const manifest = (dependencies: Record<string, string>): string =>
+    JSON.stringify({ dependencies })
+
+async function offered(
+    world: GhWorld,
+    files: Record<string, string> = {},
+): Promise<string[]> {
     const repo = makeRepo({
         files: {
-            'package.json': JSON.stringify({
-                dependencies: { shop: '^1.0.0', cart: '^2.0.0' },
-            }),
+            'package.json': manifest({ shop: '^1.0.0', cart: '^2.0.0' }),
             'package-lock.json': lock(BEFORE),
+            ...files,
         },
     })
     repo.git('remote', 'add', 'origin', 'git@github.com:o/r.git')
@@ -101,8 +106,18 @@ async function offered(world: GhWorld): Promise<string[]> {
     repo.cleanup()
     return findings.flatMap((f) =>
         (
-            f.evidence as { packages: { name: string; target: string }[] }
-        ).packages.map(({ name, target }) => `${name} ${target}`),
+            f.evidence as {
+                packages: {
+                    name: string
+                    target: string
+                    manifest: string
+                }[]
+            }
+        ).packages.map(({ name, target, manifest }) =>
+            manifest === 'package.json' ?
+                `${name} ${target}`
+            :   `${name} ${target} in ${manifest}`,
+        ),
     )
 }
 
@@ -123,4 +138,26 @@ test('a robot update that fails the checks leaves the program its own', async ()
         'shop 1.0.1',
         'shop 2.0.0',
     ])
+})
+
+test('a robot update in one folder leaves the other folder its own', async () => {
+    expect(
+        await offered(robot({ shop: '1.0.1' }, 'success'), {
+            'web/package.json': manifest({ shop: '^1.0.0' }),
+            'web/package-lock.json': lock({ shop: '1.0.0' }),
+        }),
+    ).toEqual([
+        'cart 2.0.1',
+        'shop 1.0.1 in web/package.json',
+        'shop 2.0.0',
+        'shop 2.0.0 in web/package.json',
+    ])
+})
+
+test('folders sharing one lockfile share what a robot moves in it', async () => {
+    expect(
+        await offered(robot({ shop: '1.0.1' }, 'success'), {
+            'web/package.json': manifest({ shop: '^1.0.0' }),
+        }),
+    ).toEqual(['cart 2.0.1', 'shop 2.0.0', 'shop 2.0.0 in web/package.json'])
 })

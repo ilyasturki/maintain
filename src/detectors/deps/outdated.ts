@@ -11,11 +11,12 @@ import { collectNpm } from './ecosystems/npm.ts'
 import { collectPython } from './ecosystems/python.ts'
 import { collectRust } from './ecosystems/rust.ts'
 import type { Collector, Entry, Manifest, Pkg, Release } from './types.ts'
-import { repoFiles } from './files.ts'
+import { dirOf, nearestFile, repoFiles } from './files.ts'
 import { refreshingNixHash } from './nix-hash.ts'
 import { newerWords, titles } from '../titles.ts'
 import { robotMoves } from '../ci/bot-pr-gates.ts'
 import { githubRepo } from '../ci/gh.ts'
+import { baseName, LOCKFILES } from '../ci/bot-pr-versions.ts'
 import {
     compareVersions,
     parseVersion,
@@ -276,18 +277,51 @@ function updateFinding(
     }
 }
 
-type Taken = (name: string, cls: UpdateClass) => boolean
+type Taken = (name: string, cls: UpdateClass, manifest: string) => boolean
+
+// A lockfile counts for a folder's neighbours only when no manifest under it moved too.
+function movesIn(
+    moved: string[],
+    manifest: string,
+    files: Set<string>,
+): boolean {
+    const locks = moved.filter((file) => LOCKFILES.has(baseName(file)))
+    const named = moved.filter((file) => !locks.includes(file)).map(dirOf)
+    const alone = locks
+        .map(dirOf)
+        .filter(
+            (lock) =>
+                !named.some(
+                    (dir) =>
+                        dir === lock
+                        || lock === ''
+                        || dir.startsWith(`${lock}/`),
+                ),
+        )
+    const dir = dirOf(manifest)
+    const shared = nearestFile(files, dir, [...LOCKFILES])
+    return (
+        named.includes(dir)
+        || (shared !== null && alone.includes(dirOf(shared)))
+    )
+}
 
 // What a robot already offers to move is left to it: the same change is asked once.
-async function takenByRobots(app: App, ctx: Ctx): Promise<Taken> {
+async function takenByRobots(
+    app: App,
+    ctx: Ctx,
+    files: string[],
+): Promise<Taken> {
     try {
         if (!(await githubRepo(app, ctx))) return () => false
         const moves = await robotMoves(ctx, app)
-        return (name, cls) =>
+        const tracked = new Set(files)
+        return (name, cls, manifest) =>
             moves.some(
                 (move) =>
                     move.name === name
-                    && (move.class === 'major') === (cls === 'major'),
+                    && (move.class === 'major') === (cls === 'major')
+                    && movesIn(move.files ?? [], manifest, tracked),
             )
     } catch (error) {
         ctx.log('warn', `${app.id}: ${(error as Error).message.slice(0, 200)}`)
@@ -310,7 +344,7 @@ export async function outdatedFindings(
         const classified = classify(manifest.packages, now, minReleaseAgeDays)
         for (const cls of CLASSES)
             classified.entries[cls] = classified.entries[cls].filter(
-                ({ name }) => !taken(name, cls),
+                ({ name }) => !taken(name, cls, manifest.path),
             )
         for (const item of CLASSES.flatMap((cls) => classified.waiting[cls]))
             ctx.log(
@@ -360,7 +394,7 @@ export const outdated: Detector = {
                 ctx,
                 config.minReleaseAgeDays,
                 known,
-                await takenByRobots(app, ctx),
+                await takenByRobots(app, ctx, files),
             ),
         )
     },

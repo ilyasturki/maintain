@@ -7,6 +7,7 @@ export type PackageChange = {
     from: string | null
     to: string | null
     class: UpdateClass
+    files?: string[]
 }
 
 export type Versions = Map<string, string[]>

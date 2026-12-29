@@ -235,13 +235,19 @@ async function readChanges(
         const isManifest =
             /^(package\.json|Cargo\.toml|go\.mod|pyproject\.toml)$/.test(name)
         for (const change of diffVersions(left, right, isManifest))
-            packages.push(change)
+            packages.push({ ...change, files: [file.filename] })
     }
     const seen = new Map<string, PackageChange>()
     for (const change of packages) {
         const known = seen.get(change.name)
-        if (!known || change.class === 'major' || known.class === 'patch')
-            seen.set(change.name, change)
+        const kept =
+            !known || change.class === 'major' || known.class === 'patch' ?
+                change
+            :   known
+        seen.set(change.name, {
+            ...kept,
+            files: [...(known?.files ?? []), ...(change.files ?? [])],
+        })
     }
     return { packages: [...seen.values()], unreadable, back }
 }
