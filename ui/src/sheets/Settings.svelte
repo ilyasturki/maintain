@@ -1,17 +1,12 @@
 <script lang="ts">
     import { onMount } from 'svelte'
-    import type {
-        GitHub,
-        Home,
-        Project,
-        Telling,
-    } from '../../../src/api/product.ts'
-    import { tellProject } from '../lib/acts.ts'
+    import type { GitHub, Home, Project } from '../../../src/api/product.ts'
+    import { freedomOf, jobOf, tellProject } from '../lib/acts.ts'
     import { get, on } from '../lib/api.ts'
     import { openSheet } from '../lib/router.svelte.ts'
     import { begin } from '../lib/say.ts'
-    import { Action } from '../lib/store.svelte.ts'
-    import { canBeTold } from '../lib/tell.ts'
+    import { Action, store } from '../lib/store.svelte.ts'
+    import { canBeTold, lookTelling } from '../lib/tell.ts'
     import {
         FREEDOMS,
         JOBS,
@@ -32,11 +27,15 @@
                 .catch(() => {}),
     )
     const act = new Action()
-    let telling = $state.raw<Telling | null>(null)
+    // svelte-ignore state_referenced_locally
+    const choice = freedomOf(project.id)
+    // svelte-ignore state_referenced_locally
+    const job = jobOf(project.id)
+    let freedom = $derived(choice.value)
+    let { telling } = $derived(store)
     onMount(() => {
-        void get<Telling>('/api/push')
-            .then((got) => (telling = got))
-            .catch(() => {})
+        void lookTelling().catch(() => {})
+        return () => (choice.error = null)
     })
     let reached = $derived.by((): string => {
         if (!telling) return ''
@@ -49,7 +48,7 @@
             : 'Not yet'
         )
     })
-    let { id, name, freedom, unproven } = $derived(project)
+    let { id, name, unproven } = $derived(project)
     const pause = (): void =>
         void act.run(async () => {
             await tellProject(id, 'pause', null)
@@ -61,19 +60,16 @@
     What may it change without asking you?
 </h1>
 <div class="list" role="radiogroup" aria-labelledby="sheet-title">
-    {#each FREEDOMS as choice (choice.id)}
+    {#each FREEDOMS as one (one.id)}
         <label class="row1 radio">
             <input
                 type="radio"
                 name="freedom"
-                value={choice.id}
-                checked={freedom === choice.id}
-                onchange={() =>
-                    act.run(() =>
-                        tellProject(id, 'freedom', { freedom: choice.id }),
-                    )}
+                value={one.id}
+                checked={freedom === one.id}
+                onchange={() => choice.pick(one.id)}
             />
-            <span>{choice.name}<small>{choice.line}</small></span>
+            <span>{one.name}<small>{one.line}</small></span>
         </label>
     {/each}
 </div>
@@ -105,7 +101,9 @@
         {/if}
     </div>
 {/if}
-{#if act.error}<p class="wrong" role="alert">{stop(act.error)}</p>{/if}
+{#if choice.error ?? act.error}
+    <p class="wrong" role="alert">{stop((choice.error ?? act.error)!)}</p>
+{/if}
 
 <h2 class="sub">The rest</h2>
 {#snippet row(open: string, label: string, value: string)}
@@ -150,7 +148,11 @@
 
 <div class="btns">
     {#if project.focus && !project.pausedAt}
-        <button class="btn" disabled={act.busy} onclick={pause}>
+        <button
+            class="btn"
+            disabled={act.busy || choice.busy || job.busy}
+            onclick={pause}
+        >
             Pause {name}
         </button>
     {/if}

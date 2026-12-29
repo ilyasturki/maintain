@@ -1,6 +1,14 @@
-import type { PostRoutes } from '../../../src/api/product.ts'
+import type { Focus, Freedom, PostRoutes } from '../../../src/api/product.ts'
 import { on, post } from './api.ts'
-import { loadHome, put, reload } from './store.svelte.ts'
+import {
+    Choice,
+    loadHome,
+    perApp,
+    put,
+    putHome,
+    reload,
+    store,
+} from './store.svelte.ts'
 
 type ChangePost = Extract<keyof PostRoutes, `/api/changes/${string}`>
 type Verb = ChangePost extends `/api/changes/:id/${infer V}` ? V : never
@@ -30,7 +38,35 @@ export async function tellProject<V extends OnProject>(
     seconds?: number,
 ): Promise<void> {
     const path = `/api/projects/${on(id)}/${verb}` as never
+    const before = store.projects[id]
     const told = await post<`/api/projects/:id/${V}`>(path, body, seconds)
+    // Something newer arrived meanwhile, so this answer may undo it.
+    if (store.projects[id] !== before) return reload()
     put('projects', id, told)
     await loadHome()
 }
+
+export const freedomOf = perApp(
+    (id) =>
+        new Choice<Freedom | undefined>(
+            () => store.projects[id]?.freedom,
+            (freedom) => tellProject(id, 'freedom', { freedom: freedom! }),
+        ),
+)
+
+export const jobOf = perApp(
+    (id) =>
+        new Choice<Focus | null>(
+            () => {
+                const project = store.projects[id]
+                return project?.pausedAt ? null : (project?.focus ?? null)
+            },
+            (focus) => tellProject(id, 'start', { focus: focus! }),
+        ),
+)
+
+export const allowance = new Choice<number>(
+    () => store.home?.ai.stopAtPercent ?? 0,
+    async (percent) =>
+        putHome(await post<'/api/ai/stop'>('/api/ai/stop', { percent })),
+)

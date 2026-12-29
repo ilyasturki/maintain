@@ -1,10 +1,18 @@
 <script lang="ts">
     import { onMount } from 'svelte'
-    import type { PostRoutes, Telling } from '../../../src/api/product.ts'
-    import { get, post } from '../lib/api.ts'
+    import type { Telling } from '../../../src/api/product.ts'
+    import { post } from '../lib/api.ts'
     import { openSheet } from '../lib/router.svelte.ts'
-    import { Action } from '../lib/store.svelte.ts'
-    import { canBeTold, endpointHere, stopHere, tellHere } from '../lib/tell.ts'
+    import { Action, store } from '../lib/store.svelte.ts'
+    import {
+        canBeTold,
+        chooseSummary,
+        endpointHere,
+        lookTelling,
+        stopHere,
+        summary,
+        tellHere,
+    } from '../lib/tell.ts'
     import { CLOCK, stop } from '../lib/words.ts'
 
     // `offer` is the one time it is put forward, right after the first app.
@@ -14,33 +22,34 @@
     const WAIT_MS = 3000
     const can = canBeTold()
     const act = new Action()
-    // Its own, so that a mail being sent does not swallow a choice.
-    const saves = new Action()
-    let telling = $state.raw<Telling | null>(null)
-    let endpoint = $state<string | null>(null)
+    let { telling } = $derived(store)
+    let morning = $derived(summary.value)
+    // Undefined until this browser has said it.
+    let endpoint = $state<string | null>()
     let typed = $state('')
     let changing = $state(false)
 
-    const look = async (): Promise<void> => {
-        telling = await get<Telling>('/api/push')
-    }
     onMount(() => {
         void act.run(async () => {
             endpoint = await endpointHere()
-            await look()
+            await lookTelling()
         })
+        return () => (summary.error = null)
     })
     // The address is confirmed from the mail, maybe on another device.
     let waiting = $derived(telling?.mail.waiting === true)
     $effect(() => {
         if (!waiting) return
-        const timer = setInterval(() => void look().catch(() => {}), WAIT_MS)
+        const timer = setInterval(
+            () => void lookTelling().catch(() => {}),
+            WAIT_MS,
+        )
         return () => clearInterval(timer)
     })
 
     let mail = $derived(telling?.mail)
     let here = $derived(
-        endpoint !== null && telling?.devices.includes(endpoint) === true,
+        endpoint ? telling?.devices.includes(endpoint) === true : false,
     )
     let ways = $derived(
         [
@@ -49,34 +58,29 @@
         ].filter((way) => way !== null) as Telling['summary']['by'][],
     )
     let by = $derived(
-        ways.find((way) => way === telling?.summary.by) ?? ways[0] ?? 'push',
+        ways.find((way) => way === morning?.by) ?? ways[0] ?? 'push',
     )
 
     const turnOn = (): void =>
         void act.run(async () => {
-            telling = await tellHere(telling!)
+            store.telling = await tellHere(telling!)
             endpoint = await endpointHere()
             if (offer) close()
         })
     const turnOff = (): void =>
         void act.run(async () => {
-            telling = (await stopHere()) ?? telling
+            store.telling = (await stopHere()) ?? telling
         })
     const address = (address: string | null): void =>
         void act.run(async () => {
-            telling = await post<'/api/mail'>('/api/mail', { address }, 70)
+            store.telling = await post<'/api/mail'>(
+                '/api/mail',
+                { address },
+                70,
+            )
             typed = ''
             changing = false
         })
-    // Each choice waits for the one before, so that none is dropped.
-    let saved: Promise<unknown> = Promise.resolve()
-    const morning = (body: PostRoutes['/api/summary']['body']): void => {
-        saved = saved.then(() =>
-            saves.run(async () => {
-                telling = await post<'/api/summary'>('/api/summary', body)
-            }),
-        )
-    }
     const send = (event: SubmitEvent): void => {
         event.preventDefault()
         address(typed)
@@ -91,7 +95,7 @@
     {offer ? 'It will need your yes now and then.' : 'How should it reach you?'}
 </h1>
 
-{#if telling}
+{#if telling && morning && endpoint !== undefined}
     {#if telling.trouble}
         <p class="wrong">
             The last message did not arrive. {stop(telling.trouble)}
@@ -179,24 +183,24 @@
             <label>
                 <input
                     type="checkbox"
-                    checked={telling.summary.on}
+                    checked={morning.on}
                     onchange={(event) =>
-                        morning({ on: event.currentTarget.checked, by })}
+                        chooseSummary({ on: event.currentTarget.checked, by })}
                 />
                 A summary, if something happened
             </label>
             <select
                 aria-label="Hour of the summary"
-                value={telling.summary.hour}
+                value={morning.hour}
                 onchange={(event) =>
-                    morning({ hour: Number(event.currentTarget.value) })}
+                    chooseSummary({ hour: Number(event.currentTarget.value) })}
             >
                 {#each { length: 24 }, hour}
                     <option value={hour}>{hourName(hour)}</option>
                 {/each}
             </select>
         </div>
-        {#if telling.summary.on && ways.length > 1}
+        {#if morning.on && ways.length > 1}
             <div role="radiogroup" aria-label="How the summary comes">
                 {#each ways as way (way)}
                     <label class="row1 radio">
@@ -204,7 +208,7 @@
                             type="radio"
                             name="by"
                             checked={by === way}
-                            onchange={() => morning({ by: way })}
+                            onchange={() => chooseSummary({ by: way })}
                         />
                         <span>
                             {way === 'push' ? 'By notification' : 'By mail'}
@@ -216,8 +220,8 @@
     {/if}
 {/if}
 
-{#if act.error ?? saves.error}
-    <p class="wrong" role="alert">{stop((act.error ?? saves.error)!)}</p>
+{#if act.error ?? summary.error}
+    <p class="wrong" role="alert">{stop((act.error ?? summary.error)!)}</p>
 {/if}
 
 {#if offer && mail?.offered && can !== 'no'}

@@ -1,6 +1,7 @@
 <script lang="ts">
     import { onMount } from 'svelte'
     import type { Home, WayIn as Way } from '../../../src/api/product.ts'
+    import { allowance } from '../lib/acts.ts'
     import { post } from '../lib/api.ts'
     import { Engines } from '../lib/engines.svelte.ts'
     import { recall, remember } from '../lib/kept.ts'
@@ -18,18 +19,15 @@
 
     let { home }: { home: Home } = $props()
     let ai = $derived(home.ai)
-    let picked = $state<number | null>(null)
-    let share = $derived(picked ?? ai.stopAtPercent)
-    const moving = new Action()
+    let dragged = $state<number | null>(null)
+    let share = $derived(dragged ?? allowance.value)
+    onMount(() => () => (allowance.error = null))
     const pausing = new Action()
 
-    const sendStop = async (): Promise<void> => {
-        const percent = share
-        putHome(await post<'/api/ai/stop'>('/api/ai/stop', { percent }))
-        if (share !== percent) await sendStop()
+    const setStop = (): void => {
+        void allowance.pick(share)
+        dragged = null
     }
-    const setStop = () =>
-        moving.run(() => sendStop().finally(() => (picked = null)))
     const capping = new Action()
     let amount = $derived(ai.dailyUsd === null ? '' : String(ai.dailyUsd))
     const setDaily = (event: SubmitEvent) => {
@@ -165,12 +163,12 @@
                 aria-label="Share of the week it may use"
                 aria-valuetext="{share}%"
                 oninput={(event) =>
-                    (picked = Math.max(5, event.currentTarget.valueAsNumber))}
+                    (dragged = Math.max(5, event.currentTarget.valueAsNumber))}
                 onchange={setStop}
             />
         </div>
         <p>
-            {reached && picked === null ?
+            {reached && dragged === null && !allowance.busy ?
                 `It stopped at the ${share}% you allow.`
             :   `It stops once ${share}% is used, for all your apps together.`}
         </p>
@@ -181,8 +179,8 @@
             </p>
         {/if}
     {/if}
-    {#if moving.error}
-        <p class="wrong" role="alert">{stop(moving.error)}</p>
+    {#if allowance.error}
+        <p class="wrong" role="alert">{stop(allowance.error)}</p>
     {/if}
     {#if other?.connected}
         <div class="all">

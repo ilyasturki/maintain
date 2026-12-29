@@ -1,11 +1,13 @@
 <script lang="ts">
-    import { tellProject } from '../lib/acts.ts'
+    import { onMount } from 'svelte'
+    import { jobOf } from '../lib/acts.ts'
     import type { Project } from '../../../src/api/product.ts'
-    import { Action } from '../lib/store.svelte.ts'
     import { JOBS, stop } from '../lib/words.ts'
 
     let { project }: { project: Project } = $props()
-    const act = new Action()
+    // svelte-ignore state_referenced_locally
+    const choice = jobOf(project.id)
+    onMount(() => () => (choice.error = null))
 </script>
 
 <h1 id="sheet-title" class="big" tabindex="-1">
@@ -18,11 +20,8 @@
                 type="radio"
                 name="job"
                 value={job.id}
-                checked={project.focus === job.id && !project.pausedAt}
-                onchange={() =>
-                    act.run(() =>
-                        tellProject(project.id, 'start', { focus: job.id }),
-                    )}
+                checked={choice.value === job.id}
+                onchange={() => choice.pick(job.id)}
             />
             <span>{job.name}<small>{job.line}</small></span>
         </label>
@@ -33,7 +32,7 @@
 {:else if project.pausedAt}
     <div class="say"><p>It is paused. Choose one to go on.</p></div>
 {/if}
-{#if act.error}<p class="wrong" role="alert">{stop(act.error)}</p>{/if}
+{#if choice.error}<p class="wrong" role="alert">{stop(choice.error)}</p>{/if}
 
 <style>
     .list {

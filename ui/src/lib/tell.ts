@@ -1,5 +1,6 @@
 import type { PostRoutes, Telling } from '../../../src/api/product.ts'
-import { post } from './api.ts'
+import { get, post } from './api.ts'
+import { Choice, store } from './store.svelte.ts'
 
 // An iPad says it is a Mac: the touch points tell them apart.
 const apple =
@@ -55,4 +56,27 @@ export async function stopHere(): Promise<Telling | null> {
     if (!subscription) return null
     await subscription.unsubscribe()
     return post<'/api/push'>('/api/push', { forget: subscription.endpoint })
+}
+
+export async function lookTelling(): Promise<void> {
+    const before = store.telling
+    const telling = await get<Telling>('/api/push')
+    // Something newer arrived meanwhile, so this answer may undo it.
+    if (store.telling !== before) return lookTelling()
+    store.telling = telling
+}
+
+type Summary = Telling['summary']
+export const summary = new Choice<Summary | undefined>(
+    () => store.telling?.summary,
+    async () => {
+        store.telling = await post<'/api/summary'>('/api/summary', touched)
+    },
+    lookTelling,
+)
+// Only what was chosen is sent: an hour given again puts today's summary off.
+let touched: Partial<Summary> = {}
+export function chooseSummary(chosen: Partial<Summary>): void {
+    touched = summary.busy ? { ...touched, ...chosen } : chosen
+    void summary.pick({ ...summary.value!, ...chosen })
 }

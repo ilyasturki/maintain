@@ -6,6 +6,7 @@ import type {
     Project,
     ProjectCard,
     RunStory,
+    Telling,
 } from '../../../src/api/product.ts'
 import { Refused, get, on, post } from './api.ts'
 import { keepStart } from './kept.ts'
@@ -21,6 +22,7 @@ class Store {
     projects = $state.raw<Record<string, Project>>({})
     changes = $state.raw<Record<string, Change>>({})
     runs = $state.raw<Record<string, RunStory>>({})
+    telling = $state.raw<Telling | null>(null)
     // What could not be found, by its path.
     missing = $state.raw<Record<string, string>>({})
     lost = $state<'service' | 'network' | null>(null)
@@ -197,6 +199,74 @@ export class Action {
         } finally {
             this.busy = false
         }
+    }
+}
+
+const same = (a: unknown, b: unknown): boolean =>
+    JSON.stringify(a) === JSON.stringify(b)
+
+// A choice among several: the last one made is shown at once and is the one
+// saved, whatever became of those before it.
+export class Choice<T> {
+    private picked = $state.raw<{ value: T } | null>(null)
+    error = $state<string | null>(null)
+    private readonly real: () => T
+    private readonly save: (value: T) => Promise<unknown>
+    private readonly refresh: () => Promise<unknown>
+
+    constructor(
+        real: () => T,
+        save: (value: T) => Promise<unknown>,
+        refresh: () => Promise<unknown> = reload,
+    ) {
+        this.real = real
+        this.save = save
+        this.refresh = refresh
+    }
+
+    get busy(): boolean {
+        return this.picked !== null
+    }
+
+    get value(): T {
+        return this.picked ? this.picked.value : this.real()
+    }
+
+    async pick(value: T): Promise<void> {
+        const saving = this.busy
+        let sent = { value }
+        this.picked = sent
+        this.error = null
+        if (saving) return
+        for (;;) {
+            const failure = await this.save(sent.value).then(
+                () => null,
+                (error: Error) => error,
+            )
+            // Without an answer, it may have been saved all the same.
+            if (failure && this.picked === sent)
+                await this.refresh().catch(() => {})
+            if (this.picked === sent) {
+                this.picked = null
+                if (failure && !same(this.real(), sent.value))
+                    this.error = failure.message
+                return
+            }
+            sent = this.picked
+        }
+    }
+}
+
+// One for each app, so that a sheet closed and opened again finds what is still
+// being saved.
+export function perApp<T>(
+    make: (id: string) => Choice<T>,
+): (id: string) => Choice<T> {
+    const made = new Map<string, Choice<T>>()
+    return (id) => {
+        const choice = made.get(id) ?? make(id)
+        made.set(id, choice)
+        return choice
     }
 }
 
