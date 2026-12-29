@@ -35,11 +35,13 @@ import { stubEngine, until } from './stub-engine.ts'
 import { git } from './kit.ts'
 
 let world: World | null = null
-const secrets: string[] = []
+const secrets: [string, string | undefined][] = []
 afterEach(() => {
     world?.cleanup()
     world = null
-    for (const name of secrets.splice(0)) delete process.env[name]
+    for (const [name, was] of secrets.splice(0))
+        if (was === undefined) delete process.env[name]
+        else process.env[name] = was
 })
 
 const VERIFY = '[verify]\ncommand = "sh test.sh"\n'
@@ -245,7 +247,12 @@ test('an agent that only adds to a test file is flagged amber and stays proposed
 
 test('a proof command cannot read secrets from the daemon environment', async () => {
     const dump = join(process.env.TMPDIR ?? '/tmp', `trust-env-${process.pid}`)
-    secrets.push('MAINTAIN_TEST_SECRET', 'GH_TOKEN', 'ANTHROPIC_API_KEY')
+    for (const name of [
+        'MAINTAIN_TEST_SECRET',
+        'GH_TOKEN',
+        'ANTHROPIC_API_KEY',
+    ])
+        secrets.push([name, process.env[name]])
     process.env.MAINTAIN_TEST_SECRET = 'hunter2-secret'
     process.env.GH_TOKEN = 'ghp_nottherealtoken'
     process.env.ANTHROPIC_API_KEY = 'sk-ant-nottherealkey'

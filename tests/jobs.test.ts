@@ -1,5 +1,5 @@
 import { INSIDE_PORT } from '../src/fix/outside.ts'
-import { afterEach, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
 import { adopt, refreshApp } from '../src/core/online.ts'
 import {
     existsSync,
@@ -519,8 +519,17 @@ const extraDirs = ['bwrap', 'true']
     .map((name) => startupTool(name))
     .filter((found) => found !== null)
     .map((found) => dirname(found))
-process.env.PATH = [process.env.PATH, ...extraDirs].join(':')
+const guardedPath = process.env.PATH
+const toolPath = [guardedPath, ...extraDirs].join(':')
+process.env.PATH = toolPath
 const hasBwrap = await sandboxAvailable(realCtx({ quiet: true }))
+process.env.PATH = guardedPath
+beforeAll(() => {
+    process.env.PATH = toolPath
+})
+afterAll(() => {
+    process.env.PATH = guardedPath
+})
 
 test.skipIf(!hasBwrap)(
     'a check reaches the network only when its file says network = true',

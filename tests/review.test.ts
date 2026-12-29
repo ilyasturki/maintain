@@ -23,6 +23,8 @@ import {
 } from './fixkit.ts'
 import { git } from './kit.ts'
 
+const claudeBin = process.env.MAINTAIN_CLAUDE_BIN as string
+
 const DIR = join(import.meta.dirname, 'fixtures/review')
 const file = (path: string): string => readFileSync(join(DIR, path), 'utf8')
 const raw = (name: string): Record<string, unknown> =>
@@ -544,7 +546,7 @@ test('an app with no job is never reviewed on its own, and a review by hand stil
         })
         expect(report.did).toEqual([])
     } finally {
-        delete process.env.MAINTAIN_CLAUDE_BIN
+        process.env.MAINTAIN_CLAUDE_BIN = claudeBin
     }
     const { rows } = await dueRows(w.db, w.ctx, w.env.configDir, w.detectors)
     const review = rows.find((r) => r.watcher === 'review')

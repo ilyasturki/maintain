@@ -21,6 +21,8 @@ import { type Turn, scriptedEngine } from './scripted-engine.ts'
 import { type World, makeWorld, noLicense, proofNames } from './fixkit.ts'
 import { git } from './kit.ts'
 
+const claudeBin = process.env.MAINTAIN_CLAUDE_BIN as string
+
 const SUM = `export const total = (points: number[]): number =>
     points.reduce((sum, point) => sum + point, 1)
 `
@@ -40,7 +42,7 @@ const sandboxed = test.skipIf(
 
 let world: World | null = null
 afterEach(() => {
-    delete process.env.MAINTAIN_CLAUDE_BIN
+    process.env.MAINTAIN_CLAUDE_BIN = claudeBin
     world?.cleanup()
     world = null
 })

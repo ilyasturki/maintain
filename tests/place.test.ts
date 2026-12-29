@@ -66,6 +66,7 @@ async function rowsOf(html: string, part: string, width: number) {
     const run = Bun.spawnSync([
         chrome,
         '--headless=new',
+        '--no-sandbox',
         '--disable-gpu',
         '--hide-scrollbars',
         '--window-size=1400,900',
@@ -73,7 +74,12 @@ async function rowsOf(html: string, part: string, width: number) {
         '--dump-dom',
         `file://${join(dir, 'index.html')}`,
     ])
-    const [, top, bottom] = /AT (-?\d+) (-?\d+) /.exec(run.stdout.toString())!
+    const found = /AT (-?\d+) (-?\d+) /.exec(run.stdout.toString())
+    if (!found)
+        throw new Error(
+            `Chrome gave no rows, exit ${run.exitCode} ${run.signalCode ?? ''}: ${run.stderr.toString()}`,
+        )
+    const [, top, bottom] = found
     return [Number(top), Number(bottom)] as const
 }
 

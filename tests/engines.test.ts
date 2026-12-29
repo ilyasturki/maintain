@@ -19,11 +19,7 @@ import {
     strictSchema,
     withoutNulls,
 } from '../src/agent/codex.ts'
-import {
-    claudeSecrets,
-    codexSecrets,
-    holdSecrets,
-} from '../src/agent/credentials.ts'
+import { claudeSecrets } from '../src/agent/credentials.ts'
 import type { Engine, EngineEvent, RunRequest } from '../src/agent/engine.ts'
 import {
     chooseEngine,
@@ -416,9 +412,12 @@ test('a key file others can read is refused, with the command that fixes it', as
 
 test('keys in the environment are taken out before anything else is started', async () => {
     const env = { CODEX_API_KEY: 'TEST-c', PATH: '/bin' }
-    holdSecrets(env)
+    // A key once held is never let go: held in a copy of the module of its own.
+    const copy: string = '../src/agent/credentials.ts?held'
+    const own: typeof import('../src/agent/credentials.ts') = await import(copy)
+    own.holdSecrets(env)
     expect(env).toEqual({ PATH: '/bin' } as typeof env)
-    expect((await codexSecrets(DEFAULT_AI)).secrets).toEqual({
+    expect((await own.codexSecrets(DEFAULT_AI)).secrets).toEqual({
         apiKey: 'TEST-c',
     })
 })
