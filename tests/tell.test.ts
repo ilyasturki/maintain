@@ -567,3 +567,15 @@ test('a retry repeats only what did not go through', async () => {
     expect(mail.mails).toHaveLength(1)
     expect((await telling()).trouble).toBeNull()
 })
+
+test('a serious problem whose change is ready the same night is told once', async () => {
+    await phone()
+    await confirmed()
+    await run()
+    ready('pay', NIGHT, 'critical')
+    ctx.setNow(NIGHT)
+    await run()
+    await run()
+    expect(pushes).toHaveLength(1)
+    expect(mail.mails).toHaveLength(1)
+})

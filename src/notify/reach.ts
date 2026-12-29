@@ -96,6 +96,17 @@ async function wording(env: QueryEnv, item: Pending): Promise<Told> {
     )
 }
 
+// A problem found and already waiting for an answer is one thing to hear.
+const overtaken = (db: QueryEnv['db'], item: Pending): boolean =>
+    item.reason === 'critical'
+    && (item.message.members ?? 1) === 1
+    && db
+        .query(
+            `SELECT 1 FROM notifications WHERE finding_id = ? AND created_at >= ?
+             AND reason IN ('ready', 'needs_you')`,
+        )
+        .get(item.findingId, item.createdAt) !== null
+
 // How one message reaches the person, one sender a device and one for their mail.
 export async function reach(
     env: QueryEnv,
@@ -104,6 +115,7 @@ export async function reach(
 ): Promise<Send[]> {
     const { message } = item
     if (message.kind !== 'immediate' && !message.only) return []
+    if (overtaken(env.db, item)) return []
     const person = readPerson(env.db)
     const devices = message.only === 'mail' ? [] : person.devices
     const mail =
