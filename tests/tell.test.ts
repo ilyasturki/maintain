@@ -30,6 +30,7 @@ let server: ReturnType<typeof startServer>
 let ctx: ReturnType<typeof fakeCtx>
 let site: 'up' | 'down'
 let visited: string[]
+let moves: (() => Response) | null
 let dialled: Set<string>
 
 const EVENING = new Date(2026, 2, 2, 22, 0)
@@ -47,6 +48,7 @@ beforeEach(async () => {
     pushStatus = 201
     site = 'up'
     visited = []
+    moves = null
     dialled = new Set()
     pushService = Bun.serve({
         port: 0,
@@ -94,6 +96,7 @@ beforeEach(async () => {
             return new Response('ok')
         if (host === 'kiln.example.net') dialled.add(asked.hostname)
         if (site === 'down') throw new Error('connection refused')
+        if (moves && host === 'kiln.example.net') return moves()
         return new Response('<!doctype html><title>Kiln Lane</title>', {
             headers: { 'content-type': 'text/html' },
         })
@@ -488,13 +491,14 @@ test('nothing kept to reach the person leaves in the export', async () => {
     kept.close()
 })
 
-test('an app added from the page is watched: down is told once, and back once', async () => {
+// Watched from the page unless a table is given, and looked at every six minutes.
+async function watched(table = '') {
     db.query('UPDATE apps SET url = ?, tier = ?, focus = NULL').run(
         'https://kiln.example.net/shop',
         'side',
     )
     ctx.files[join(dir, 'config.toml')] = configText(
-        '[prod]\nnetworkProbe = "https://192.168.1.1/"\n',
+        `[prod]\nnetworkProbe = "https://192.168.1.1/"\n${table}`,
     )
     const device = await phone()
     const { scanPhase } = await import('../src/daemon/scan-phase.ts')
@@ -515,24 +519,93 @@ test('an app added from the page is watched: down is told once, and back once', 
     }
     const at = (minutes: number) =>
         new Date(EVENING.getTime() + minutes * 60_000)
-    await tick(at(0))
+    return {
+        device,
+        async ticks(from: number, to: number) {
+            for (let minute = from; minute <= to; minute += 6) {
+                await tick(at(minute))
+            }
+        },
+    }
+}
+
+test('an app added from the page is watched: down is told once, and back once', async () => {
+    const { device, ticks } = await watched()
+    await ticks(0, 0)
     expect(
         visited.filter((each) => each === 'kiln.example.net/shop'),
     ).toHaveLength(1)
     // Never by its name, which could answer something else a second time.
     expect([...dialled]).toEqual(['93.184.216.34'])
     site = 'down'
-    for (let minute = 6; minute <= 60; minute += 6) await tick(at(minute))
+    await ticks(6, 60)
     expect(pushes).toHaveLength(1)
     expect(device.read(pushes[0]!.body).body).toStartWith(
         'Kiln Lane is down since ',
     )
     site = 'up'
-    for (let minute = 66; minute <= 120; minute += 6) await tick(at(minute))
+    await ticks(66, 120)
     expect(pushes).toHaveLength(2)
     expect(device.read(pushes[1]!.body).body).toStartWith(
         'Kiln Lane is back, down ',
     )
+})
+
+const moved = (location: string) => () =>
+    new Response(null, { status: 302, headers: { location } })
+
+for (const target of [
+    'https://auth.example.net/login',
+    'https://auth.kiln.example.net/login',
+    'https://inside.example.net/login',
+    'http://192.168.1.9/login',
+])
+    test(`a page that redirects to ${target} answers, and only it is asked`, async () => {
+        const { ticks } = await watched()
+        moves = moved(target)
+        await ticks(0, 60)
+        expect([...new Set(visited)]).toEqual(['kiln.example.net/shop'])
+        expect(pushes).toHaveLength(0)
+        expect(
+            db
+                .query(
+                    "SELECT title FROM findings WHERE detector LIKE 'prod/%'",
+                )
+                .all(),
+        ).toEqual([])
+    })
+
+for (const [what, failing] of [
+    ['a server error', () => new Response('no', { status: 503 })],
+    ['a redirect loop', moved('https://kiln.example.net/shop')],
+] as const)
+    test(`${what} on a page-known address is told once, and back once`, async () => {
+        const { device, ticks } = await watched()
+        moves = failing
+        await ticks(0, 60)
+        moves = null
+        await ticks(66, 120)
+        expect(pushes.map((each) => device.read(each.body).body)).toEqual([
+            expect.stringMatching(/^Kiln Lane is down since /),
+            expect.stringMatching(/^Kiln Lane is back, down /),
+        ])
+        expect([...new Set(visited)].sort()).toEqual([
+            '192.168.1.1/',
+            'kiln.example.net/shop',
+        ])
+    })
+
+test('an app with its own table is down when it redirects away, and fully checked', async () => {
+    const { ticks } = await watched(
+        '[prod.shop]\nurls = ["https://kiln.example.net"]\npaths = ["/shop"]\n',
+    )
+    moves = moved('https://auth.example.net/login')
+    await ticks(0, 60)
+    expect(db.query('SELECT title FROM findings').all()).toContainEqual({
+        title: 'kiln.example.net/shop is down: it redirects to auth.example.net',
+    })
+    expect(visited).toContain('kiln.example.net/.env')
+    expect(visited).toContain('rdap.org/domain/example.net')
 })
 
 test('a local or private address is never visited, and a table still wins', async () => {

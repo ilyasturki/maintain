@@ -95,6 +95,7 @@ async function probe(input: Input, asset: Asset, host: string): Promise<Reply> {
 }
 
 export async function checkAssets(input: Input) {
+    if (input.config.fromPage) return []
     const snap = await snapshotOf(input.ctx, input.app, input.config)
     const seen = new Set<string>()
     const out = []

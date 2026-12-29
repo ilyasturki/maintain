@@ -9,7 +9,9 @@ export async function checkHeaders(input: Input) {
     const seen = new Set<string>()
     for (const page of snap.pages) {
         const { reply } = page
-        if (reply.failure || seen.has(page.origin)) continue
+        // A 3xx without failure is a redirect left unfollowed: not the app's page.
+        if (reply.failure || reply.status! >= 300 || seen.has(page.origin))
+            continue
         seen.add(page.origin)
         const name = label(page.origin)
         if (

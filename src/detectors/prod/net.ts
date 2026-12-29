@@ -254,6 +254,7 @@ export async function request(
         method?: 'GET' | 'HEAD'
         configuredHost: string
         body?: boolean
+        fromPage?: boolean
     },
 ): Promise<Reply> {
     const method = options.method ?? 'GET'
@@ -313,6 +314,12 @@ export async function request(
                     break
                 }
                 const next = new URL(location, current)
+                // A page-known address may be a stranger's: moving away is an answer.
+                if (
+                    options.fromPage
+                    && strip(next.hostname) !== strip(options.configuredHost)
+                )
+                    break
                 const refused = allowed(next, options.configuredHost)
                 if (refused) {
                     reply.failure = refused

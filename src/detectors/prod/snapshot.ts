@@ -47,6 +47,7 @@ async function take(ctx: Ctx, config: ProdConfig): Promise<Snapshot> {
                     reply: await request(ctx, `${origin}${path}`, {
                         version: pkg.version,
                         configuredHost: host,
+                        fromPage: config.fromPage,
                     }),
                 })),
             )),

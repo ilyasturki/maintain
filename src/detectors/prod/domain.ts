@@ -58,6 +58,7 @@ async function lookup(ctx: Ctx, domain: string): Promise<Rdap> {
 
 export async function checkDomain(input: Input) {
     const { ctx } = input
+    if (input.config.fromPage) return []
     const out = []
     const seen = new Set<string>()
     for (const origin of input.config.urls) {

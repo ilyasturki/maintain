@@ -57,6 +57,7 @@ const PROBES: Probe[] = [
 ]
 
 export async function checkExposed(input: Input) {
+    if (input.config.fromPage) return []
     const snap = await snapshotOf(input.ctx, input.app, input.config)
     const out = []
     for (const origin of input.config.urls) {
