@@ -12,8 +12,8 @@
     onMount(() => {
         history.scrollRestoration = 'manual'
         const stops = [follow(), watch()]
-        const back = route.page === 'home' ? comeBack.take() : null
-        if (back) replace(back)
+        const back = comeBack.take()
+        if (back && route.page === 'home') replace(back)
         const slow = setTimeout(() => (waited = true), 400)
         return () => {
             clearTimeout(slow)

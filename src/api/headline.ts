@@ -65,7 +65,7 @@ export function headlineOf(told: Told, when: When, now: number): Headline {
                 `${engine} is not connected.`,
                 ai.problem?.command ?
                     `What needs an AI waits. ${told.spare ? `Switch to ${told.spare}, or run` : 'Run'} this in a terminal:`
-                :   `What needs an AI waits. ${ended(ai.problem?.sentence ?? `Sign in to ${engine}`)}`,
+                :   `What needs an AI waits. ${ended(ai.problem?.sentence ?? `Sign in to ${engine}`)}${told.spare ? ` Or switch to ${told.spare}.` : ''}`,
                 ai.problem?.command ?? null,
             )
         case 'limit': {

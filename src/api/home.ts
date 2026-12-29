@@ -767,9 +767,9 @@ function statusSentence(
     }
     if (stop.reason === 'no-ai') {
         const how =
-            ai.problem && !ai.problem.command ?
-                `install ${engine} and ${outlook.signIn}`
-            :   outlook.signIn
+            ai.installed ?
+                outlook.signIn
+            :   `install ${engine} and ${outlook.signIn}`
         return `${how[0]?.toUpperCase()}${how.slice(1)}: until then only what needs no AI is done`
     }
     if (stop.reason === 'limit' || stop.reason === 'spent') {

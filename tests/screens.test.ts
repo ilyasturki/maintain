@@ -18,6 +18,7 @@ const from = (days: number, hours = 0): string =>
 
 const ai: Ai = {
     engine: 'claude',
+    installed: true,
     model: 'sonnet',
     connected: true,
     billing: 'plan',
@@ -68,6 +69,12 @@ test('the headline never says running when it is not', () => {
     ).toBe(
         'What needs an AI waits. Switch to Codex, or run this in a terminal:',
     )
+    expect(
+        said(
+            { reason: 'no-ai', spare: 'ChatGPT' },
+            { problem: { sentence: 'Signed out', command: null } },
+        ).line,
+    ).toBe('What needs an AI waits. Signed out. Or switch to ChatGPT.')
     expect(said({ running: false, paused: true })).toMatchObject({
         head: 'Stopped.',
         command: './dist/maintain start',
@@ -181,6 +188,6 @@ test('the limit is one sentence that holds for one app and for fifteen', () => {
         'For all your apps together, Claude stops once 60% of your plan’s week is used.',
     )
     expect(limitLine({ ...ai, engine: 'codex', dailyUsd: 7.5 })).toBe(
-        'For all your apps together, Codex stops for the day at $7.50.',
+        'For all your apps together, ChatGPT stops for the day at $7.50.',
     )
 })

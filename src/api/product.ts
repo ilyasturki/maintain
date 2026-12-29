@@ -56,6 +56,7 @@ export type Status = Headline & {
 
 export type Ai = {
     engine: EngineId
+    installed: boolean
     connected: boolean
     account: string | null
     plan: string | null
@@ -73,8 +74,15 @@ export type Ai = {
 
 export type EngineChoice = Pick<
     Ai,
-    'engine' | 'connected' | 'account' | 'plan' | 'billing' | 'note' | 'problem'
-> & { chosen: boolean; installed: boolean }
+    | 'engine'
+    | 'installed'
+    | 'connected'
+    | 'account'
+    | 'plan'
+    | 'billing'
+    | 'note'
+    | 'problem'
+> & { chosen: boolean }
 
 // What the page may offer here to give an AI: hosted, the host decides.
 export type WaysIn = {

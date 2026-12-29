@@ -321,6 +321,7 @@ test.each(
         }
         if (condition === 'signed out') {
             expect(home.status.head).toBe('Claude is not connected.')
+            expect(home.status.sentence).not.toMatch(/install/i)
             if (state === 'planned') {
                 expect(project.says).toBe('Waits until you sign in to Claude.')
                 expect(says).toContain('once you sign in to Claude')

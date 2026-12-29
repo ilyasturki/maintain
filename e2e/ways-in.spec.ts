@@ -268,7 +268,9 @@ test('GitHub connected for one more app leads back to the choice of that app', a
     start,
 }) => {
     const served = await start({ ...house(), hosted: true, app: true })
+    let allows = false
     await githubPage(page, served, () => {
+        if (!allows) return ''
         served.github(true)
         served.outside.github.installations = [
             { id: 42, repositories: ['sam/plant-diary'] },
@@ -276,6 +278,16 @@ test('GitHub connected for one more app leads back to the choice of that app', a
         return 'installation_id=42'
     })
     served.outside.github.installations = []
+    await visit(page, served, 'start/app')
+    await button(page, 'Connect GitHub').click()
+    await expect(link(page, 'Allow')).toBeVisible()
+    await page.goBack()
+    await expect(button(page, 'Connect GitHub')).toBeVisible()
+    // Given up on GitHub, it no longer decides where the home page leads.
+    await visit(page, served, '')
+    await page.reload()
+    await expect(strip(page)).toBeVisible()
+    allows = true
     await visit(page, served, 'start/app')
     await button(page, 'Connect GitHub').click()
     await link(page, 'Allow').click()

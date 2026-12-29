@@ -18,6 +18,8 @@
             )
             if (!url) return changed()
             comeBack.keep()
+            // The browser's own Back, on a page it kept in memory.
+            addEventListener('pageshow', () => comeBack.take(), { once: true })
             location.assign(url)
         })
 </script>

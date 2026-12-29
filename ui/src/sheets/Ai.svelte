@@ -11,6 +11,7 @@
         stop,
         usd,
     } from '../lib/words.ts'
+    import Command from '../parts/Command.svelte'
     import WayIn from '../parts/WayIn.svelte'
 
     let { home }: { home: Home } = $props()
@@ -80,6 +81,10 @@
 <div class="say">
     {#if ai.problem}
         <p>{stop(ai.problem.sentence)}</p>
+        {#if ai.installed && ai.problem.command}
+            <p>Run this in a terminal, then come back here:</p>
+            <Command command={ai.problem.command} />
+        {/if}
     {:else}
         {#if ai.account}<p class="soft">{ai.account}</p>{/if}
         {#if ai.note}<p class="soft">{stop(ai.note)}</p>{/if}
