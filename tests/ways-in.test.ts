@@ -13,10 +13,12 @@ import { dirname, join } from 'node:path'
 import type { Ai, EngineChoice, SignIn, WaysIn } from '../src/api/product.ts'
 import type { QueryEnv } from '../src/api/queries.ts'
 import { startServer } from '../src/api/server.ts'
+import { claudeSecrets, codexSecrets } from '../src/agent/credentials.ts'
 import { realCtx } from '../src/core/ctx.ts'
 import { openDb } from '../src/core/db.ts'
 import { dryCtx } from '../src/core/dry.ts'
 import { scrub } from '../src/core/scrub.ts'
+import { loadGlobalSettings } from '../src/daemon/global.ts'
 import { makeHome } from './kit.ts'
 import {
     CHATGPT_CODE,
@@ -668,7 +670,7 @@ test('removing a key forgets it, and leaves the sign-in that was there before', 
         connected: false,
         billing: null,
     })
-    expect(readFileSync(join(page.configDir, 'keys/claude'), 'utf8')).toBe('')
+    expect(existsSync(join(page.configDir, 'keys/claude'))).toBe(false)
 
     const own = open()
     own.ai.set('in')
@@ -694,6 +696,57 @@ test('signing out also ends the sign-in behind a token of the settings', async (
     expect(readFileSync(page.at('claude.json'), 'utf8')).toContain('false')
 })
 
+test.each([
+    ['claude', CLAUDE_KEY],
+    ['codex', CHATGPT_KEY],
+] as const)(
+    'the key the host set for %s cannot be removed from the page, and pays again once the page’s own is',
+    async (engine, key) => {
+        const page = open({ hosted: true })
+        const host = page.at('host-key')
+        writeFileSync(host, `${key}host`, { mode: 0o600 })
+        writeFileSync(
+            join(page.configDir, 'config.toml'),
+            `[ai]\nengine = "${engine}"\n[ai.${engine}]\napiKeyFile = "${host}"\n`,
+        )
+        const { ai } = await loadGlobalSettings(
+            realCtx({ quiet: true }),
+            page.configDir,
+        )
+        const paysWith = async () =>
+            (
+                await (engine === 'claude' ? claudeSecrets : codexSecrets)(
+                    ai,
+                    page.configDir,
+                )
+            ).secrets.apiKey
+        // Whatever key it runs with, each program says one pays.
+        page.ai.set('key', engine)
+        const signOut = () => page.post('sign-out', { engine })
+
+        expect(await chosenOf(page)).toMatchObject({
+            connected: true,
+            billing: 'key',
+            keyGiven: false,
+        })
+        const refused = await signOut()
+        expect(refused.status).toBe(409)
+        expect(await errorOf(refused)).toContain('not given on this page')
+        expect(await paysWith()).toBe(`${key}host`)
+
+        await page.post('key', { key })
+        expect(await paysWith()).toBe(key)
+        expect(await chosenOf(page)).toMatchObject({ keyGiven: true })
+        expect(await (await signOut()).json()).toMatchObject({
+            connected: true,
+            billing: 'key',
+            keyGiven: false,
+        })
+        expect(await paysWith()).toBe(`${key}host`)
+        expect((await signOut()).status).toBe(409)
+    },
+)
+
 test('removing a key never removes the one given to ChatGPT itself', async () => {
     const page = open()
     page.ai.set('key', 'codex')
@@ -705,7 +758,7 @@ test('removing a key never removes the one given to ChatGPT itself', async () =>
     expect(readFileSync(auth, 'utf8')).toBe(own)
     expect(
         await errorOf(await page.post('sign-out', { engine: 'codex' })),
-    ).toContain('given to ChatGPT itself')
+    ).toContain('not given on this page')
     expect(readFileSync(auth, 'utf8')).toBe(own)
 })
 
@@ -715,6 +768,17 @@ test('a sign-in the host put there is not one the person can end', async () => {
     expect((await page.post('sign-out', { engine: 'claude' })).status).toBe(409)
     expect((await page.post('sign-out', { engine: 'TEST' })).status).toBe(400)
     expect(await chosenOf(page)).toMatchObject({ connected: true })
+})
+
+test('hosted, a refused sign-in asks for the key that is offered', async () => {
+    const page = open({ hosted: true })
+    page.ai.set('in')
+    page.ai.refuse('refused')
+    await page.say()
+    expect((await chosenOf(page)).problem).toEqual({
+        sentence: 'This sign-in no longer works on your plan. Use a key.',
+        command: null,
+    })
 })
 
 test('giving up another ChatGPT account keeps the one that works', async () => {

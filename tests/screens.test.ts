@@ -22,6 +22,7 @@ const ai: Ai = {
     model: 'sonnet',
     connected: true,
     billing: 'plan',
+    keyGiven: false,
     plan: 'max',
     account: null,
     usedPercent: 10,

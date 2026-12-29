@@ -61,6 +61,8 @@ export type Ai = {
     account: string | null
     plan: string | null
     billing: 'plan' | 'key' | null
+    // Only a key given on the page can be removed there.
+    keyGiven: boolean
     model: string
     usedPercent: number | null
     stopAtPercent: number

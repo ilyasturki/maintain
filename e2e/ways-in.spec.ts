@@ -439,9 +439,19 @@ test('hosted, a key that stops working is asked for once, until a new one works'
     await saysNoChore(page)
     await button(page, 'Remove it').click()
     await expect(button(page, 'Give a key')).toBeVisible()
-    expect(
-        readFileSync(fileOf(served, 'config/maintain/keys/claude'), 'utf8'),
-    ).toBe('')
+    expect(existsSync(fileOf(served, 'config/maintain/keys/claude'))).toBe(
+        false,
+    )
+})
+
+test('hosted, the key of the person who hosts it is not offered for removal', async ({
+    page,
+    start,
+}) => {
+    const served = await start({ ...house(), hosted: true, ai: 'key' })
+    await visit(page, served, 'apps/lunchbox?open=ai')
+    await expect(button(page, 'Give another key')).toBeVisible()
+    await expect(button(page, 'Remove the key')).toHaveCount(0)
 })
 
 test('hosted, no page sends the person to a command', async ({

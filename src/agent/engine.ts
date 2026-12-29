@@ -87,8 +87,6 @@ export type EngineStatus = {
 
 export type Engine = {
     id: EngineId
-    // Its key was given to maintain, not to the program itself.
-    givenKey?: boolean
     // Its maker no longer takes the key or sign-in it ran with.
     refused?(): Promise<void>
     // What the engine calls a model asked for by its Claude name.

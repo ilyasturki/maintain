@@ -111,7 +111,6 @@ export async function engineNamed(
     const asked = getMeta(env.db, ASKED(id))
     return {
         ...engine,
-        givenKey: 'apiKey' in secrets,
         async refused() {
             const status = await engine.status()
             const mark = await markOf(env, id, secrets, status)

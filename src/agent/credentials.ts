@@ -84,6 +84,9 @@ export function keepKey(
     renameSync(`${file}.new`, file)
 }
 
+export const forgetKey = (configDir: string, engine: EngineId): void =>
+    rmSync(givenFile(configDir, engine), { force: true })
+
 // The page has the latest word on who pays: a key, or, left empty, the sign-in.
 async function keyOf(
     engine: EngineId,
@@ -97,7 +100,7 @@ async function keyOf(
 }
 
 export function keyGivenOnPage(configDir: string, id: EngineId): boolean {
-    const given = join(configDir, 'keys', id)
+    const given = givenFile(configDir, id)
     return existsSync(given) && readFileSync(given, 'utf8') !== ''
 }
 

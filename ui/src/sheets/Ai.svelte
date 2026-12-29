@@ -250,7 +250,7 @@
                         </button>
                     {/each}
                 </div>
-                {#if paying && ways.includes(paying)}
+                {#if paying && ways.includes(paying) && (paying !== 'key' || ai.keyGiven)}
                     <p class="quiet">
                         <button class="tap" onclick={() => (leaving = true)}>
                             {paying === 'key' ? 'Remove the key' : (

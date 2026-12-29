@@ -1,4 +1,5 @@
 import { ENGINES, type EngineId, type EngineStatus } from '../agent/engine.ts'
+import { keyGivenOnPage } from '../agent/credentials.ts'
 import { IDLE_REFRESH_MS, tryRefresh } from '../agent/allowance.ts'
 import {
     type EngineEnv,
@@ -70,7 +71,16 @@ const byHand = (
     { problem }: EngineStatus,
 ): EngineStatus['problem'] =>
     problem?.command && (hosted || SIGN_IN.test(problem.command)) ?
-        { ...problem, command: null }
+        {
+            sentence:
+                hosted ?
+                    problem.sentence.replace(
+                        'Sign in again, or use a key',
+                        'Use a key',
+                    )
+                :   problem.sentence,
+            command: null,
+        }
     :   problem
 
 const describe = (env: QueryEnv, status: EngineStatus) => ({
@@ -130,6 +140,7 @@ export async function aiOf(
         separation: apart,
         ai: {
             ...describe(env, status),
+            keyGiven: keyGivenOnPage(env.configDir, id),
             model: engine.model?.(AGENT_MODEL) ?? AGENT_MODEL,
             usedPercent: week?.usedPercent ?? null,
             stopAtPercent: stopPercent(env.db),

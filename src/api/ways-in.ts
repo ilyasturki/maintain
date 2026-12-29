@@ -1,5 +1,10 @@
 import { IDLE_REFRESH_MS, tryRefresh } from '../agent/allowance.ts'
-import { besideCodex, keepKey } from '../agent/credentials.ts'
+import {
+    besideCodex,
+    forgetKey,
+    keepKey,
+    keyGivenOnPage,
+} from '../agent/credentials.ts'
 import { ENGINES, type EngineId } from '../agent/engine.ts'
 import {
     type SignIn,
@@ -143,13 +148,14 @@ export async function signOut(env: QueryEnv, body: Body): Promise<Ai> {
         : id === 'claude' ? 'claude'
         : 'chatgpt',
     )
-    if (billing === 'key' && !engine.givenKey)
+    if (billing === 'key' && !keyGivenOnPage(env.configDir, id))
         throw new TransitionError(
-            `This key was given to ${engineName(id)} itself, not here. It has to be removed there`,
+            'This key was not given on this page, so it cannot be removed here',
         )
     stopSignIn(env.db)
-    keepKey(env.configDir, id, '')
-    if (billing === 'plan') {
+    if (billing === 'key') forgetKey(env.configDir, id)
+    else {
+        keepKey(env.configDir, id, '')
         await forgetSignIn(
             { ctx: env.ctx, source: process.env, bin: programOf(id) },
             id,
