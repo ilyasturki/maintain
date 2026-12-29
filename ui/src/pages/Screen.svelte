@@ -17,7 +17,7 @@
         wantChange,
         wantProject,
     } from '../lib/store.svelte.ts'
-    import { count, headline, moment, stop } from '../lib/words.ts'
+    import { count, headline, moment, stop, wrongIn } from '../lib/words.ts'
     import Page from '../parts/Page.svelte'
     import Strip from '../parts/Strip.svelte'
     import Address from '../sheets/Address.svelte'
@@ -398,7 +398,7 @@
             text:
                 tried?.ok ?
                     `Everything works. Checked at ${moment(tried.at, store.now)}`
-                : tried ? 'Something did not open.'
+                : tried ? wrongIn(tried)
                 : 'Nothing needs you.',
             to: sheet('done'),
         }

@@ -742,12 +742,16 @@ test('the app’s picture opens the real app, and words stand in when there is n
     await expect(page.getByRole('main').getByRole('link')).toHaveCount(0)
 })
 
-test('what was tried is said, and what did not open is told apart', async ({
+test('what was tried is said, and what did not work is named', async ({
     page,
     start,
 }) => {
-    const opened = async (ok: boolean): Promise<void> => {
-        const tried = JSON.stringify({ page: { at: ago(5), ok } })
+    const opened = async (ok: boolean, checks = ok): Promise<void> => {
+        const at = ago(5)
+        const tried = JSON.stringify({
+            page: { at, ok },
+            checks: { at, ok: checks },
+        })
         const served = await start(
             house({
                 findings: {},
@@ -760,15 +764,23 @@ test('what was tried is said, and what did not open is told apart', async ({
     await opened(true)
     await expect(strip(page)).toHaveText(/^Everything works\. Checked at /)
     await button(page, /^Everything works/).click()
-    await expect(sheet(page).getByRole('listitem')).toHaveText(
+    await expect(sheet(page).getByRole('listitem')).toHaveText([
         'Your first page opened',
-    )
+        'The checks your app came with passed',
+    ])
     await opened(false)
-    await expect(strip(page)).toHaveText('Something did not open.')
-    await button(page, 'Something did not open.').click()
-    await expect(sheet(page).getByRole('listitem')).toHaveText(
-        /Did not work:\s+Your first page did not open/,
+    await expect(strip(page)).toHaveText('Your first page did not open.')
+    await opened(true, false)
+    const failed = 'The checks your app came with failed.'
+    await expect(strip(page)).toHaveText(failed)
+    await button(page, failed).click()
+    await expect(sheet(page).getByRole('heading', { level: 1 })).toHaveText(
+        failed,
     )
+    await expect(sheet(page).getByRole('listitem')).toHaveText([
+        'Your first page opened',
+        /Did not work:\s+The checks your app came with failed/,
+    ])
 })
 
 test('a setting an app lacks is given, then changed or removed', async ({

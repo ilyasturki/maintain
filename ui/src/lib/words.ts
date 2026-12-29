@@ -1,4 +1,5 @@
 import type {
+    Project,
     Ai,
     Change,
     ChangeState,
@@ -41,6 +42,10 @@ export const stop = (text: string): string =>
 // The program's own words for a repair or a new thing are the same for all of them.
 export const headline = ({ kind, what, says }: Change): string =>
     stop(kind !== 'update' && says.what === stop(what) ? what : says.title)
+
+// The first of what was tried that did not work, as the sheet lists it.
+export const wrongIn = ({ items }: NonNullable<Project['tried']>): string =>
+    stop(items.find(({ ok }) => !ok)?.text ?? 'Something did not work')
 
 export const count = (n: number, one: string, many = `${one}s`): string =>
     `${n} ${n === 1 ? one : many}`

@@ -9,7 +9,7 @@
     import { on } from '../lib/api.ts'
     import { openSheet } from '../lib/router.svelte.ts'
     import { store } from '../lib/store.svelte.ts'
-    import { ENDED, count, day, stop, waitsAs } from '../lib/words.ts'
+    import { ENDED, count, day, stop, waitsAs, wrongIn } from '../lib/words.ts'
     import Command from '../parts/Command.svelte'
     import Resume from '../parts/Resume.svelte'
 
@@ -49,7 +49,7 @@
         : project?.risk ? stop(project.risk)
         : project?.folder ? 'Your folder is behind what is online.'
         : tried?.ok ? 'Everything works.'
-        : tried ? 'Something did not open.'
+        : tried ? wrongIn(tried)
         : elsewhere ? 'Nothing needs you here.'
         : 'Nothing needs you.',
     )
