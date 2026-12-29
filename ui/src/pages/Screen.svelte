@@ -2,7 +2,7 @@
     import { onMount, tick, untrack } from 'svelte'
     import { MediaQuery } from 'svelte/reactivity'
     import type { Change, Home } from '../../../src/api/product.ts'
-    import { tellChange, tellProject } from '../lib/acts.ts'
+    import { jobOf, tellChange, tellProject } from '../lib/acts.ts'
     import { on, post } from '../lib/api.ts'
     import { outage } from '../lib/headline.ts'
     import { keepApp, recall, remember } from '../lib/kept.ts'
@@ -277,7 +277,9 @@
                     await post<'/api/home/resume'>('/api/home/resume', null),
                 )
             else if (project?.focus)
-                await tellProject(here, 'start', { focus: project.focus })
+                await tellProject(here, 'start', {
+                    focus: jobOf(here).value ?? project.focus,
+                })
         })
     const see = (): void => {
         if (deferred.length > 1) return openSheet('waiting')

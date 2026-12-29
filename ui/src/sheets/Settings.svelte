@@ -101,9 +101,9 @@
         {/if}
     </div>
 {/if}
-{#if choice.error ?? act.error}
-    <p class="wrong" role="alert">{stop((choice.error ?? act.error)!)}</p>
-{/if}
+{#each [choice, act] as { error }}
+    {#if error}<p class="wrong" role="alert">{stop(error)}</p>{/if}
+{/each}
 
 <h2 class="sub">The rest</h2>
 {#snippet row(open: string, label: string, value: string)}
@@ -114,7 +114,8 @@
 {@render row(
     'job',
     'Its job',
-    JOBS.find((job) => job.id === project.focus)?.name ?? 'None yet',
+    JOBS.find(({ id }) => id === (job.value ?? project.focus))?.name
+        ?? 'None yet',
 )}
 {@render row(
     'rules',

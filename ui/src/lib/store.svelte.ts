@@ -205,8 +205,7 @@ export class Action {
 const same = (a: unknown, b: unknown): boolean =>
     JSON.stringify(a) === JSON.stringify(b)
 
-// A choice among several: the last one made is shown at once and is the one
-// saved, whatever became of those before it.
+// The last value picked is shown at once and saved, whatever became of the others.
 export class Choice<T> {
     private picked = $state.raw<{ value: T } | null>(null)
     error = $state<string | null>(null)
@@ -257,8 +256,7 @@ export class Choice<T> {
     }
 }
 
-// One for each app, so that a sheet closed and opened again finds what is still
-// being saved.
+// Kept, so that a sheet opened again finds what is still being saved.
 export function perApp<T>(
     make: (id: string) => Choice<T>,
 ): (id: string) => Choice<T> {

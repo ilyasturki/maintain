@@ -154,6 +154,22 @@ test('a person is told on this device and by mail, each turned on and off', asyn
     mail.stop()
 })
 
+test('nothing is said to be sent while the page only looks', async ({
+    page,
+    start,
+}) => {
+    const mail = await mailServer()
+    const served = await start(house())
+    offerMail(served, mail.port)
+    await page.goto(`${served.url}/#/?open=settings`)
+    const row = button(page, /^How it tells you/)
+    await expect(row).toContainText('Not yet')
+    await page.route('**/api/push', () => {})
+    await row.click()
+    await expect(button(page, 'Send me a first mail')).toBeEnabled()
+    mail.stop()
+})
+
 test('a notification shows what needs the person, and leads to it', async ({
     page,
     context,

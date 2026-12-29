@@ -22,6 +22,7 @@
     const WAIT_MS = 3000
     const can = canBeTold()
     const act = new Action()
+    const opening = new Action()
     let { telling } = $derived(store)
     let morning = $derived(summary.value)
     // Undefined until this browser has said it.
@@ -30,7 +31,7 @@
     let changing = $state(false)
 
     onMount(() => {
-        void act.run(async () => {
+        void opening.run(async () => {
             endpoint = await endpointHere()
             await lookTelling()
         })
@@ -220,9 +221,9 @@
     {/if}
 {/if}
 
-{#if act.error ?? summary.error}
-    <p class="wrong" role="alert">{stop((act.error ?? summary.error)!)}</p>
-{/if}
+{#each [opening, act, summary] as { error }}
+    {#if error}<p class="wrong" role="alert">{stop(error)}</p>{/if}
+{/each}
 
 {#if offer && mail?.offered && can !== 'no'}
     <div class="btns">

@@ -62,8 +62,7 @@ export async function lookTelling(): Promise<void> {
     const before = store.telling
     const telling = await get<Telling>('/api/push')
     // Something newer arrived meanwhile, so this answer may undo it.
-    if (store.telling !== before) return lookTelling()
-    store.telling = telling
+    if (store.telling === before) store.telling = telling
 }
 
 type Summary = Telling['summary']

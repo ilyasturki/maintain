@@ -219,6 +219,34 @@ test('a choice made in a sheet opened again wins over the one still being saved'
     await expect(radio(page, /^Nothing/)).toBeChecked()
 })
 
+test('a job chosen while paused is the one Start goes on with', async ({
+    page,
+    start,
+}) => {
+    const served = await start(house())
+    await open(page, served, 'settings')
+    await button(page, 'Pause Lunchbox').click()
+    await expect(sheet(page)).toHaveCount(0)
+    const { sent, release } = await holdFirst(
+        page,
+        '/api/projects/lunchbox/start',
+        (route) => route.continue(),
+    )
+    await open(page, served, 'job')
+    await radio(page, /^Fix/).check()
+    await expect.poll(() => sent.length).toBe(1)
+    await page.evaluate(() => {
+        location.hash = '#/apps/lunchbox?open=settings'
+    })
+    await expect(button(page, /^Its job/)).toContainText('Fix')
+    await button(page, 'Back to the app').click()
+    await button(page, 'Start').click()
+    await expect.poll(() => sent.length).toBe(2)
+    release()
+    expect(sent.at(-1)).toEqual({ focus: 'fix' })
+    await expect.poll(async () => (await project(served)).focus).toBe('fix')
+})
+
 test('a refused choice shows what is in force, and why', async ({
     page,
     start,
