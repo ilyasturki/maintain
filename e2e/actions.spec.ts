@@ -425,6 +425,7 @@ test('rules are added, changed and removed by keyboard alone', async ({
     await expect
         .poll(rules)
         .toEqual(['The week starts on Monday', 'Never change the logo'])
+    await expect(page.getByLabel('New rule')).toHaveValue('')
     await button(page, 'Edit: The week starts on Monday').press('Enter')
     await page
         .getByLabel('Rule', { exact: true })
