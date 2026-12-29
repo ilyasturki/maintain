@@ -866,6 +866,14 @@ test('setup finds the apps of this machine and plans without starting anything',
     expect(requireApp(s.db, started.id).path).toBe(realpathSync(app.path))
     expect((await s.get<Setup>(`/setup?dir=${root}`)).needed).toBe(false)
     expect(s.nudged).toEqual([started.id])
+    // Added a second time, it keeps what it may do alone.
+    await s.post(`/projects/${started.id}/freedom`, { freedom: 'ask' })
+    const again = { path: app.path, focus: 'fix', freedom: 'small' }
+    expect(await s.post<Project>('/setup/start', again)).toMatchObject({
+        id: started.id,
+        focus: 'fix',
+        freedom: 'ask',
+    })
     for (const path of ['relative', '/does/not/exist', join(root, 'notes')])
         expect(
             (await s.send('/setup/start', { path, focus: 'fix' })).status,
