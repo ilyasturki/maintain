@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { changedIn } from '../api/png.ts'
 import type { Pages, Place } from '../api/product.ts'
 import { mkdirSync, rmSync, writeFileSync } from '../core/disk.ts'
 import { getChange, patchChange } from '../core/changes.ts'
@@ -17,7 +18,7 @@ import {
     look,
     stemOf,
 } from './look.ts'
-import { type Band, type Shot, bandOf } from './place.ts'
+import { type Band, type Shot, type Shots, bandOf, movingOf } from './place.ts'
 import { isTestFile } from './proof.ts'
 import { sandboxActive } from './sandbox.ts'
 
@@ -63,20 +64,26 @@ function keepBeside(home: string, name: string, bytes: Buffer): string {
     return name
 }
 
+// Kept with the place: whether the phone's pictures say that nothing changed there.
+export type KeptPlace = Place & { phoneSame: boolean }
+
 function keepPlace(
     home: string,
-    { before, after, route }: Opening,
+    { before, after, route, dark }: Opening,
     afterPicture: string,
     beforePicture: string,
 ): void {
-    const band = (was?: Shot, is?: Shot, scale = 1): Band | null =>
-        was && is ? bandOf(was, is, scale) : null
     const [was, is] = [before?.shots, after?.shots]
-    const computer = band(was?.computer, is?.computer)
-    const phone = band(was?.phone, is?.phone, PHONE_SCALE)
-    if (!computer && !phone) return
+    if (!was || !is) return
+    const moving: [Set<number>, Set<number>] = [movingOf(was), movingOf(is)]
+    const band = (width: keyof Shots, scale = 1): Band | null => {
+        const [one, other] = [was[width], is[width]]
+        return one && other ? bandOf(one, other, moving, scale) : null
+    }
+    const computer = band(dark ? 'dark' : 'computer')
+    const phone = dark ? null : band('phone', PHONE_SCALE)
     const stem = stemOf(afterPicture)
-    const place: Place = {
+    const place: KeptPlace = {
         route,
         computer: computer && {
             before: { ...computer.before, image: beforePicture },
@@ -88,18 +95,18 @@ function keepPlace(
                 image: keepBeside(
                     home,
                     `${stem}-phone-was.png`,
-                    was!.phone!.picture,
+                    was.phone!.picture,
                 ),
             },
             after: {
                 ...phone.after,
-                image: keepBeside(
-                    home,
-                    `${stem}-phone.png`,
-                    is!.phone!.picture,
-                ),
+                image: keepBeside(home, `${stem}-phone.png`, is.phone!.picture),
             },
         },
+        phoneSame:
+            was.phone?.whole === true
+            && is.phone?.whole === true
+            && changedIn(was.phone.picture, is.phone.picture) === 'same',
     }
     keepBeside(home, `${stem}.json`, Buffer.from(JSON.stringify(place)))
 }

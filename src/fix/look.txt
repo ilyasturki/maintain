@@ -16,7 +16,7 @@ const {
     tallest,
     heaviest,
     pages,
-    twin,
+    twins,
     screen,
 } = JSON.parse(process.argv[2])
 const env = appEnv()
@@ -249,6 +249,121 @@ const BOXES = `(() => {
     return [...out.values()]
 })()`
 
+// What the page is made of, in its order: each text and part by what it holds and how it is drawn, then each background and border.
+// Only numbers go back, nothing of the page's own words.
+const BLOCKS = `(() => {
+    const clippedAway = ${CLIPPED_AWAY}
+    const numberOf = (text) => {
+        let mark = 0
+        for (let i = 0; i < text.length; i++) mark = (Math.imul(mark, 31) + text.charCodeAt(i)) | 0
+        return mark
+    }
+    const drawing = (part) => {
+        try {
+            const pen = new OffscreenCanvas(64, 64).getContext('2d')
+            pen.drawImage(part, 0, 0, 64, 64)
+            return pen.getImageData(0, 0, 64, 64).data.join()
+        } catch {
+            return ''
+        }
+    }
+    const heldBy = (part) => {
+        if (part.matches('img')) return part.currentSrc + drawing(part)
+        if (part.matches('canvas')) return 'canvas' + drawing(part)
+        if (part.matches('svg')) return part.innerHTML
+        if (part.matches('video, iframe')) return (part.currentSrc ?? part.src) + part.poster
+        if (part.matches('select')) return [...part.selectedOptions].map((one) => one.text).join()
+        if (part.matches('input, textarea')) return [part.type, part.value || part.placeholder, part.checked].join()
+        return ''
+    }
+    const clear = (color) => /^rgba\\(.*, 0\\)$|\\/ 0\\)$/.test(color)
+    const drawnBy = (part, style) => {
+        const said = []
+        if (!clear(style.backgroundColor)) said.push(style.backgroundColor)
+        if (style.backgroundImage !== 'none') said.push(style.backgroundImage)
+        if (style.boxShadow !== 'none') said.push(style.boxShadow)
+        for (const side of ['Top', 'Right', 'Bottom', 'Left'])
+            if (parseFloat(style['border' + side + 'Width']) > 0 && style['border' + side + 'Style'] !== 'none')
+                said.push(side + style['border' + side + 'Width'] + style['border' + side + 'Style'] + style['border' + side + 'Color'])
+        if (said.length > 0) said.push(style.borderRadius)
+        for (const end of ['::before', '::after']) {
+            const { content, color, backgroundColor, backgroundImage, display } = getComputedStyle(part, end)
+            if (content !== 'none' && content !== 'normal' && display !== 'none') said.push(end + content + color + backgroundColor + backgroundImage)
+        }
+        return said.join(' ')
+    }
+    const lettersOf = (style, opacity) =>
+        [style.color, style.fontFamily, style.fontSize, style.fontWeight, style.fontStyle, style.letterSpacing, style.textTransform, style.textDecorationLine, opacity.toFixed(2)].join(' ')
+    const within = (a, b) => ({ left: Math.max(a.left, b.left), top: Math.max(a.top, b.top), right: Math.min(a.right, b.right), bottom: Math.min(a.bottom, b.bottom) })
+    const everywhere = { left: 0, top: -scrollY, right: innerWidth, bottom: 1e6 }
+    const found = []
+    const add = (kind, where, more) => {
+        const one = { kind, where, says: '', look: '', use: false, box: null, ...more }
+        found.push(one)
+        return one
+    }
+    const cover = (one, box) => {
+        if (box.right - box.left < 2 || box.bottom - box.top < 2) return
+        one.box = one.box ? { left: Math.min(one.box.left, box.left), top: Math.min(one.box.top, box.top), right: Math.max(one.box.right, box.right), bottom: Math.max(one.box.bottom, box.bottom) } : box
+    }
+    const range = document.createRange()
+    // \`owner\` is the block whose lines hold the text; \`held\` is what cuts a part placed out of the flow.
+    const visit = (part, where, above, region, held, owner) => {
+        const style = getComputedStyle(part)
+        const { display, position, overflow } = style
+        if (display !== 'contents' && !part.checkVisibility()) return
+        const opacity = above * style.opacity
+        const box = part.getBoundingClientRect()
+        const page = part === document.body
+        const closed = !page && !/visible/.test(overflow) && (box.width < 2 || box.height < 2)
+        if (opacity < 0.1 || closed || clippedAway(part)) return
+        const from = position === 'fixed' ? everywhere : position === 'absolute' ? held : region
+        const isPart = part.matches('${PARTS}')
+        const shows = style.visibility === 'visible'
+        const drawn = shows ? drawnBy(part, style) : ''
+        const kind = part.parentElement?.tagName + '>' + part.tagName
+        const use = part.matches('button, input, select, textarea, summary, a, [role=button]')
+        if (isPart) {
+            owner = add(kind, where, { use, says: part.tagName + heldBy(part), look: drawn + opacity.toFixed(2), part: true })
+            if (shows) cover(owner, within(from, box))
+        } else if (owner?.part) owner.look += drawn
+        else if (/^(inline|contents)$/.test(display)) owner.look += drawn
+        else {
+            if (drawn) cover(add(kind, where, { look: drawn + opacity.toFixed(2), drawn: true }), page ? within(everywhere, document.documentElement.getBoundingClientRect()) : within(from, box))
+            owner = add(kind, where, { use })
+        }
+        if (part.matches('svg, select, textarea, iframe, video, canvas')) return
+        const inside = page || /visible/.test(overflow) ? from : within(from, box)
+        const holds = position === 'static' ? held : inside
+        let nth = 0
+        for (const child of [...(part.shadowRoot?.childNodes ?? []), ...part.childNodes])
+            if (child.nodeType === Node.ELEMENT_NODE)
+                visit(child, where + '/' + ++nth + child.tagName + '.' + (child.getAttribute('class') ?? ''), opacity, inside, holds, owner)
+            else if (shows && child.nodeType === Node.TEXT_NODE && child.data.trim()) {
+                range.selectNodeContents(child)
+                const lines = [...range.getClientRects()].map((line) => within(inside, line)).filter((line) => line.right > line.left && line.bottom > line.top)
+                if (lines.length === 0) continue
+                owner.says += child.data
+                owner.look += lettersOf(style, opacity)
+                if (!owner.part) for (const line of lines) cover(owner, line)
+            }
+    }
+    if (document.body) visit(document.body, '', 1, everywhere, everywhere, null)
+    return found
+        .filter(({ box, says, drawn }) => box && (says || drawn))
+        .slice(0, 8000)
+        .map(({ kind, where, says, look, use, part, drawn, box }) => ({
+            kind: numberOf(kind),
+            where: numberOf(where),
+            says: numberOf(says.replace(/\\s+/g, ' ').trim()),
+            look: numberOf(look),
+            ...(use && { use }),
+            ...(part && { part }),
+            ...(drawn && { drawn }),
+            box: [Math.floor(box.left), Math.floor(box.top + scrollY), Math.ceil(box.right), Math.ceil(box.bottom + scrollY)],
+        }))
+})()`
+
 const PHONE = { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }
 const COMPUTER = { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false }
 // Far enough from now that a date, a clock or a slide shows something else.
@@ -412,35 +527,43 @@ async function shootWhole(url) {
                 && cssContentSize.width <= metrics.width
             )
         }
-        const boxes = async () => (await evaluate(BOXES)).result.value
-        return { targetId, page, pass, evaluate, snap, boxes }
+        const blocks = () => valueOf(evaluate(BLOCKS))
+        const layout = async () => ({
+            boxes: await valueOf(evaluate(BOXES)),
+            blocks: await blocks(),
+        })
+        return { targetId, page, pass, evaluate, snap, blocks, layout }
     }
-    // What a second look at the same version adds, and the phone's: without them the picture still stands.
-    const also = async () => {
-        const found = {}
-        const shoot = async (name, metrics, later) => {
+    // The same version on another day, and the phone's: without them the picture still stands.
+    const also = async (found) => {
+        const see = async (metrics, later, read) => {
             allow()
             const seen = await visit(metrics, later)
-            await seen.snap(`${picture}.${name}`)
-            if (!later) found[name] = await seen.boxes()
+            const value = await read(seen)
             await send('Target.closeTarget', { targetId: seen.targetId })
+            return value
         }
+        const twin = (metrics) =>
+            see(metrics, ANOTHER_DAY, ({ blocks }) => blocks())
         try {
-            if (twin) await shoot('twin', COMPUTER, ANOTHER_DAY)
-            await shoot('phone', PHONE, 0)
-            if (twin) await shoot('phone.twin', PHONE, ANOTHER_DAY)
+            if (twins > 0) found.computer.twin = await twin(COMPUTER)
+            found.phone = await see(PHONE, 0, async ({ snap, layout }) => ({
+                whole: await snap(`${picture}.phone`),
+                ...(await layout()),
+            }))
+            if (twins > 1) found.phone.twin = await twin(PHONE)
         } catch {}
-        return found.phone
+        return found
     }
     try {
         // Where the pictures are compared, out of the page's reach; opened first so the page's tab is the one in front.
         const { tab: bench } = await open()
         const front = await visit(COMPUTER)
         if (!front) return { drawn: false, whole: false, refused: true }
-        const { page, pass, evaluate, snap, boxes } = front
+        const { page, pass, evaluate, snap, layout } = front
         const { result: sight } = await evaluate(SIGHT)
         const whole = await snap(picture)
-        const computer = pages ? await boxes() : undefined
+        const computer = pages && { whole, ...(await layout()) }
         if (screen) {
             const { data } = await page('Page.captureScreenshot', {
                 format: 'png',
@@ -448,11 +571,13 @@ async function shootWhole(url) {
             writeFileSync(`${picture}.screen`, Buffer.from(data, 'base64'))
         }
         let darkWhole = false
+        let dark
         const errors = [...new Set(thrown.map(errorOf))]
         const lost = [...missing]
         allow()
         const snapDark = async () => {
             darkWhole = await snap(`${picture}.dark`)
+            dark = pages && (await layout())
         }
         const read = screen
             ? null
@@ -463,13 +588,12 @@ async function shootWhole(url) {
                   evaluate,
                   snapDark,
               }).catch(() => null)
-        const phone = pages ? await also() : undefined
+        const layouts = pages ? await also({ computer, dark }) : undefined
         return {
             drawn: true,
             whole,
             darkWhole,
-            boxes: computer,
-            phoneBoxes: phone,
+            layouts,
             shown: sight.value && {
                 ...sight.value,
                 read,

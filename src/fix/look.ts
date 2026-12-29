@@ -18,7 +18,7 @@ import { stillOf } from './git.ts'
 import { START_GATE } from './endings.ts'
 import { INSIDE_DIR, INSIDE_PORT, openNowhere, openOutside } from './outside.ts'
 import { layClean } from './clean.ts'
-import type { Shot } from './place.ts'
+import type { Layout, Shot, Shots } from './place.ts'
 import { appFolder, tail, usesBun } from './proof.ts'
 import {
     LOOK,
@@ -45,7 +45,7 @@ export type Look = Sighted & {
     darkPicture: Buffer | null
     darkWhole: boolean
     // What the place of a change is read from, at each width.
-    shots?: { computer?: Shot; phone?: Shot }
+    shots?: Shots
     // Empty when the run carried a setting: what it printed may hold the value in any shape.
     output: string
     asked: string[]
@@ -203,8 +203,8 @@ export async function look(
         screen?: boolean
         // Also the whole page at both widths, with what a cut must not go through.
         pages?: boolean
-        // Also a second load, to tell what moves by itself.
-        twin?: boolean
+        // How many widths are loaded a second time, the computer's first, to tell what moves by itself.
+        twins?: 0 | 1 | 2
     },
 ): Promise<Look> {
     const { start, page, settings = {} } = options
@@ -254,7 +254,7 @@ export async function look(
                     tallest: options.screen && !options.pages ? 0 : TALLEST,
                     heaviest: PICTURE_LIMIT,
                     pages: options.pages,
-                    twin: options.twin,
+                    twins: options.twins ?? 0,
                     screen: options.screen,
                 }),
             ],
@@ -275,11 +275,7 @@ export async function look(
         return taken
     }
     const [bytes, dark, screen] = [take(), take('.dark'), take('.screen')]
-    const [twin, phone, phoneTwin] = [
-        take('.twin'),
-        take('.phone'),
-        take('.phone.twin'),
-    ]
+    const phone = take('.phone')
     if (closed) discard(scratch)
     type Said = {
         status: number | null
@@ -287,9 +283,8 @@ export async function look(
         whole?: boolean
         darkWhole?: boolean
         refused?: boolean
-        boxes?: Shot['boxes']
-        phoneBoxes?: Shot['boxes']
         sentTo?: string
+        layouts?: Partial<Record<'computer' | 'phone' | 'dark', Layout>>
         served?: Sight
         shown?: Sighted['shown']
         output: string
@@ -302,6 +297,13 @@ export async function look(
         said.status !== null
         && (said.status < 400 || said.status === 401 || said.status === 403)
     const carried = Object.keys(settings).length > 0
+    const shot = (
+        width: 'computer' | 'phone' | 'dark',
+        taken: Buffer | null,
+    ): Shot | undefined => {
+        const layout = said.layouts?.[width]
+        return taken && layout ? { ...layout, picture: taken } : undefined
+    }
     return {
         opens,
         crashed: said.crashed,
@@ -313,22 +315,9 @@ export async function look(
         ...(opens
             && options.pages && {
                 shots: {
-                    ...(bytes
-                        && said.boxes && {
-                            computer: {
-                                picture: bytes,
-                                boxes: said.boxes,
-                                twin,
-                            },
-                        }),
-                    ...(phone
-                        && said.phoneBoxes && {
-                            phone: {
-                                picture: phone,
-                                boxes: said.phoneBoxes,
-                                twin: phoneTwin,
-                            },
-                        }),
+                    computer: shot('computer', bytes),
+                    phone: shot('phone', phone),
+                    dark: shot('dark', dark),
                 },
             }),
         served: said.served ?? { text: '', parts: 0 },
@@ -387,6 +376,8 @@ export type Opening = {
     after: Look | null
     // The one `before` and `after` show.
     route: string
+    // Whether they show it in the visitor's dark mode.
+    dark: boolean
     page: string
     check(page: string, at?: string): Promise<Proof[]>
 }
@@ -407,7 +398,7 @@ export async function openingOf(
     const see = async (
         page: string,
         at = dir,
-        twin = false,
+        twins: 1 | 2 = 1,
     ): Promise<Look | null> => {
         const start = await startOf(env.ctx, stillOf(dir), app.stacks)
         return (
@@ -420,7 +411,7 @@ export async function openingOf(
                 settings,
                 closed: true,
                 pages: true,
-                twin,
+                twins,
             }))
         )
     }
@@ -481,17 +472,18 @@ export async function openingOf(
         before: first,
         after: null,
         route: '/',
+        dark: false,
         page: '/',
         async check(asked, at) {
             const started = env.ctx.now().getTime()
             let page = asked
             let before = first
-            let after = await see(page, at, true)
+            let after = await see(page, at, 2)
             let sight: Omit<Proof, 'durationMs'> | null = null
             let dark = false
             let route = page
             if (page !== '/') {
-                const home = await see('/', at, true)
+                const home = await see('/', at, 2)
                 if (!after?.opens || (opening.opens && !home?.opens)) {
                     page = route = '/'
                     after = home
@@ -530,19 +522,13 @@ export async function openingOf(
                         ...side,
                         picture: side.darkPicture,
                         whole: side.darkWhole,
-                        shots: side.shots?.computer && {
-                            computer: {
-                                ...side.shots.computer,
-                                picture: side.darkPicture,
-                                twin: null,
-                            },
-                        },
                     }
                 :   side
             Object.assign(opening, {
                 before: pictured(before),
                 after: pictured(after),
                 route,
+                dark,
                 page,
             })
             const durationMs = env.ctx.now().getTime() - started
