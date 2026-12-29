@@ -8,7 +8,13 @@
     import { keepApp, recall, remember } from '../lib/kept.ts'
     import { reduced } from '../lib/motion.ts'
     import { type Seen, pageOf, seenOf } from '../lib/place.ts'
-    import { closeSheet, go, openSheet, replace } from '../lib/router.svelte.ts'
+    import {
+        closeSheet,
+        go,
+        openSheet,
+        replace,
+        router,
+    } from '../lib/router.svelte.ts'
     import { type Shot, type Slice, shotOf } from '../lib/shots.svelte.ts'
     import {
         Action,
@@ -176,14 +182,12 @@
             :   null
     })
 
-    let shut = $state<string | null>(null)
-    $effect(() => {
-        if (asked !== shut) shut = null
-    })
+    // Closed until the address moves, even back to the same change.
+    let closedAt = $state.raw<typeof router.route | null>(null)
+    let shut = $derived(closedAt === router.route)
     let calls = $derived(
         asked ?
-            asked === shut ?
-                null
+            shut ? null
             :   asked
         : store.lost || halted || paused || resting || stoppable ? null
         : (next?.changeId ?? broken?.id ?? null),
@@ -232,10 +236,7 @@
     )
     let holding = $derived(
         shot === undefined
-            || (asked !== null
-                && shut !== asked
-                && !shown
-                && !store.missing[asked]),
+            || (asked !== null && !shut && !shown && !store.missing[asked]),
     )
     // Only the first look waits; what comes later is slid in.
     let ready = $state(false)
@@ -258,7 +259,7 @@
             rest()
         }
         if (asked) {
-            shut = asked
+            closedAt = router.route
             replace(`#/apps/${on(here)}`)
         }
     }

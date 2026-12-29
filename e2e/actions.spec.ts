@@ -118,6 +118,26 @@ test('a change opened again while it closes is all there', async ({
     await expect(button(page, 'Bring it back')).toBeEnabled()
 })
 
+test('a change opened again in the very instant it closes is there', async ({
+    page,
+    start,
+}) => {
+    const served = await start(alone('ready'))
+    await visit(page, served)
+    await button(page, 'No thanks').click()
+    await expect(title(page)).toHaveText('You turned this down.')
+    // Both moves of the address happen before the page hears of either.
+    await button(page, 'Close').evaluate((close: HTMLElement) => {
+        const here = location.hash
+        close.click()
+        location.hash = here
+    })
+    await expect(title(page)).toHaveText('You turned this down.')
+    await expect(button(page, 'Bring it back')).toBeEnabled()
+    await button(page, 'Close').click()
+    await expect(title(page)).toHaveText('Lunchbox')
+})
+
 test('what is put off leaves the page, and is one press away', async ({
     page,
     start,
