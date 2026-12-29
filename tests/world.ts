@@ -616,7 +616,7 @@ export function triedApp({ before, after, page }: Tried): World {
                             {
                                 name: 'look',
                                 ok: true,
-                                detail: `its page ${page} answers`,
+                                detail: `the app starts, its page ${page} answers`,
                                 durationMs: 1,
                             },
                         ],

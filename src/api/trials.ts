@@ -49,6 +49,18 @@ const splitHost = (host: string): { name: string; port: string } => {
     return { name: name.toLowerCase().replace(/\.$/, ''), port }
 }
 
+const isHere = (request: Request, server: Server<Line>): boolean =>
+    /^(127\.|::1$|::ffff:127\.)/.test(server.requestIP(request)?.address ?? '')
+
+const nothing = (): Response =>
+    new Response('There is nothing here', {
+        status: 404,
+        headers: {
+            'cache-control': 'no-store',
+            'x-robots-tag': 'noindex, nofollow',
+        },
+    })
+
 export type Trials = ReturnType<typeof createTrials>
 
 // `pattern` is where a hosted one serves them, null when only this computer can open them.
@@ -61,11 +73,6 @@ export function createTrials(
     let last: Promise<void> = Promise.resolve()
     const suffix = pattern && splitHost(new URL(pattern).host).name.slice(1)
     if (!env.ctx.dry) sweepTrial(env.home)
-
-    const isHere = (request: Request, server: Server<Line>): boolean =>
-        /^(127\.|::1$|::ffff:127\.)/.test(
-            server.requestIP(request)?.address ?? '',
-        )
 
     function originFor(request: Request, server: Server<Line>): string | null {
         const { name, port } = splitHost(request.headers.get('host') ?? '')
@@ -198,7 +205,8 @@ export function createTrials(
         const finding = requireChange(env.db, id)
         const here = `/try/${encodeURIComponent(id)}`
         const back = `<p><a class="tap" href="/#/changes/${encodeURIComponent(id)}">Back to the change</a></p>`
-        const again = `<form method="post" action="${here}"><button class="btn main" type="submit">Try it</button></form>`
+        const button = (label: string) =>
+            `<form method="post" action="${here}"><button class="btn main" type="submit">${label}</button></form>`
         const say = (title: string, said: string, more = '', status = 200) =>
             html(
                 `<h1>${title}</h1><p role="status">${escaped(said)}</p>${more}${back}`,
@@ -224,10 +232,14 @@ export function createTrials(
             return say(
                 'It is not open.',
                 `${NOT_KEPT} It stops by itself after 30 minutes.`,
-                again,
+                button('Try it'),
             )
         if (one.state === 'cannot')
-            return say('It cannot be opened.', one.why ?? '', again)
+            return say(
+                'It cannot be opened.',
+                one.why ?? '',
+                button('Try it again'),
+            )
         if (one.state === 'open' && request.method === 'GET') {
             const ticket = randomBytes(32).toString('hex')
             one.tickets.set(ticket, Date.now() + TICKET_MS)
@@ -246,15 +258,6 @@ export function createTrials(
             `<meta http-equiv="refresh" content="2;url=${here}">`,
         )
     }
-
-    const nothing = (): Response =>
-        new Response('There is nothing here', {
-            status: 404,
-            headers: {
-                'cache-control': 'no-store',
-                'x-robots-tag': 'noindex, nofollow',
-            },
-        })
 
     function withTicket(one: Current, ticket: string, secure: boolean) {
         const until = one.tickets.get(ticket)
@@ -296,6 +299,7 @@ export function createTrials(
             .includes(`${cookie}=${one.secret}`)
         if (!holds) return nothing()
         const passage: Passage = {
+            fetch: env.ctx.fetch,
             door: one.door,
             origin:
                 local ?

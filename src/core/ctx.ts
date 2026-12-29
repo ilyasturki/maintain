@@ -65,7 +65,7 @@ export type Ctx = {
         args: readonly string[],
         opts?: ExecOptions,
     ): Promise<ExecResult>
-    fetch(input: string | URL, init?: RequestInit): Promise<Response>
+    fetch(input: string | URL, init?: BunFetchRequestInit): Promise<Response>
     resolve?(host: string): Promise<string[]>
     now(): Date
     load(): { load1: number; cpus: number }

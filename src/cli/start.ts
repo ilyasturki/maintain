@@ -310,7 +310,7 @@ export async function startProgram(
         }
         await announce(io, options, `${url}${link}`, configDir)
         if (runner) await runner.stopped
-        else
+        else if (!controller.signal.aborted)
             await new Promise<void>((resolve) => {
                 controller.signal.addEventListener('abort', () => resolve())
             })

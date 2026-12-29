@@ -1,8 +1,10 @@
 import type { ServerWebSocket } from 'bun'
+import type { Ctx } from '../core/ctx.ts'
 import type { Door } from '../fix/trial.ts'
 
 // What stands between the owner's browser and an app the owner has not said yes to.
 export type Passage = {
+    fetch: Ctx['fetch']
     door: Door
     // Where the browser sees the app, as in `https://name.trial.example.net`.
     origin: string
@@ -159,7 +161,7 @@ export async function pass(
 ): Promise<Response | null> {
     try {
         return answered(
-            await fetch(
+            await passage.fetch(
                 `http://localhost:${passage.door.port}${pathOf(request)}`,
                 {
                     method: request.method,
@@ -198,9 +200,9 @@ export async function openLine(
     request: Request,
     passage: Passage,
 ): Promise<Line | null> {
-    const headers = headersIn(request, passage)
-    for (const name of [...headers.keys()])
-        if (name.startsWith('sec-websocket-')) headers.delete(name)
+    const headers = [...headersIn(request, passage)].filter(
+        ([name]) => !name.startsWith('sec-websocket-'),
+    )
     const asked = request.headers.get('sec-websocket-protocol')
     // The types are the browser's, whose sockets take no headers.
     const app = new WebSocket(

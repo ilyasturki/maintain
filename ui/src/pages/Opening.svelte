@@ -490,6 +490,9 @@
 </Band>
 
 <style>
+    .tap + .tap {
+        margin-left: 10px;
+    }
     form:not(#try) {
         max-width: 36em;
         margin-top: 10px;
