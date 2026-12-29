@@ -122,16 +122,14 @@ chmod 755 /usr/local/bin/trial-certificate
 certbot certonly --dns-ovh --dns-ovh-credentials /root/ovh.ini -d '*.anna.example.net' --deploy-hook /usr/local/bin/trial-certificate
 ```
 
-3. Send those names to the program, and tell it both addresses:
+3. Send those names to the program, and tell it their address, under the page's own of step 4:
 
 ```sh
 printf '*.anna.example.net {\n\ttls /etc/caddy/trial/fullchain.pem /etc/caddy/trial/privkey.pem\n\treverse_proxy 127.0.0.1:4680\n}\n' >> /etc/caddy/Caddyfile
 systemctl reload caddy
-printf '\n[web]\nbaseUrl = "https://anna.example.com"\ntrials = "https://*.anna.example.net"\n' | docker exec -i maintain sh -c 'cat >> /data/config/maintain/config.toml'
+docker exec maintain sed -i '/^baseUrl/a trials = "https://*.anna.example.net"' /data/config/maintain/config.toml
 docker restart maintain
 ```
-
-If `config.toml` already has a `[web]` table, add the two lines to it instead.
 
 Each trial gets a random name, which answers only the browser that opened it from the person's page. It ends when they answer, press stop, or after 30 minutes.
 
