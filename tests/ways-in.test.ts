@@ -14,6 +14,7 @@ import { startServer } from '../src/api/server.ts'
 import { realCtx } from '../src/core/ctx.ts'
 import { openDb } from '../src/core/db.ts'
 import { dryCtx } from '../src/core/dry.ts'
+import { scrub } from '../src/core/scrub.ts'
 import { makeHome } from './kit.ts'
 import {
     CHATGPT_CODE,
@@ -427,10 +428,18 @@ test('a key that is refused, unknown or could not be checked is not kept', async
     expect(kept()).toBe(false)
     const { length } = page.asked
     // The third one is a sign-in, which a host may not take.
-    for (const key of ['', 'hello', 'sk-ant-oat01-TESTTESTTEST', 'sk-a b', 7])
+    for (const key of [
+        '',
+        'TEST words',
+        'sk-ant-oat01-TESTTESTTEST',
+        'sk-a b',
+        7,
+    ])
         expect((await page.post('key', { key })).status).toBe(400)
     expect(page.asked.length).toBe(length)
     expect(kept()).toBe(false)
+    // What was no key stays readable in what other programs say.
+    expect(scrub('hello TEST words')).toBe('hello TEST words')
 })
 
 test('signing in after a key stops the key from paying', async () => {
@@ -439,11 +448,49 @@ test('signing in after a key stops the key from paying', async () => {
     const { attempt } = await page.start('claude')
     await page.post(`${attempt}/code`, { code: CODE })
     await ended(page, attempt)
-    expect(existsSync(join(page.configDir, 'keys/claude'))).toBe(false)
+    expect(readFileSync(join(page.configDir, 'keys/claude'), 'utf8')).toBe('')
     expect((await page.read<EngineChoice[]>('ai'))[0]).toMatchObject({
         connected: true,
         billing: 'plan',
     })
+})
+
+test('signing in stops a key named in the settings from paying too', async () => {
+    const page = open()
+    const file = page.at('TEST-key')
+    writeFileSync(file, CLAUDE_KEY, { mode: 0o600 })
+    writeFileSync(
+        join(page.configDir, 'config.toml'),
+        `[ai.claude]\napiKeyFile = "${file}"\n`,
+    )
+    const claude = async () => (await page.read<EngineChoice[]>('ai'))[0]
+    expect(await claude()).toMatchObject({ billing: 'key' })
+    const { attempt } = await page.start('claude')
+    await page.post(`${attempt}/code`, { code: CODE })
+    await ended(page, attempt)
+    expect(await claude()).toMatchObject({ connected: true, billing: 'plan' })
+})
+
+test('a sign-in that fails leaves the key that was paying', async () => {
+    const page = open({ mode: 'unsure' })
+    await page.post('key', { key: CLAUDE_KEY })
+    const { attempt } = await page.start('claude')
+    await page.post(`${attempt}/code`, { code: CODE })
+    await ended(page, attempt)
+    expect((await page.read<SignIn>(`ways-in/${attempt}`)).step).toBe('failed')
+    expect((await page.read<EngineChoice[]>('ai'))[0]).toMatchObject({
+        connected: true,
+        billing: 'key',
+    })
+})
+
+test('a sign-in that worked is not lost while its account is read slowly', async () => {
+    const page = open({ patience: { checking: 500 } })
+    const { attempt } = await page.start('claude')
+    writeFileSync(page.at('status.slow'), '')
+    await page.post(`${attempt}/code`, { code: CODE })
+    await ended(page, attempt)
+    expect((await page.read<SignIn>(`ways-in/${attempt}`)).step).toBe('done')
 })
 
 test('nothing starts for a stranger, for another site, or in a dry run', async () => {

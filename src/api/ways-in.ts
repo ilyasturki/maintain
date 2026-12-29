@@ -1,5 +1,5 @@
 import { IDLE_REFRESH_MS, tryRefresh } from '../agent/allowance.ts'
-import { dropKey, keepKey } from '../agent/credentials.ts'
+import { keepKey, setKeyAside } from '../agent/credentials.ts'
 import type { EngineId } from '../agent/engine.ts'
 import {
     type SignIn,
@@ -8,7 +8,7 @@ import {
     startSignIn,
     stopSignIn,
 } from '../agent/sign-in.ts'
-import { chooseEngine, connected, statusOf } from '../agent/select.ts'
+import { askAgain, chooseEngine, connected, statusOf } from '../agent/select.ts'
 import { UsageError } from '../core/errors.ts'
 import { TransitionError } from '../core/finding.ts'
 import { rememberSecret } from '../core/scrub.ts'
@@ -82,9 +82,18 @@ export async function startWay(env: QueryEnv, body: Body): Promise<SignIn> {
                 :   process.env.MAINTAIN_CODEX_BIN) || id,
             patience: env.patience,
             async signedIn() {
-                dropKey(env.configDir, id)
-                await use(env, id)
-                return connected(await statusOf(engineEnv(env), id))
+                const undo = setKeyAside(env.configDir, id)
+                askAgain(env.db, id)
+                const status = await statusOf(engineEnv(env), id).catch(
+                    () => null,
+                )
+                if (status && connected(status)) {
+                    await use(env, id)
+                    return true
+                }
+                undo()
+                askAgain(env.db, id)
+                return false
             },
         },
         id,
@@ -92,7 +101,7 @@ export async function startWay(env: QueryEnv, body: Body): Promise<SignIn> {
 }
 
 export const codeOf = (env: QueryEnv, id: string, body: Body): SignIn =>
-    giveCode(env, id, body.code)
+    giveCode(env.db, id, body.code)
 
 export const lookAtWay = (env: QueryEnv, id: string): SignIn =>
     lookAtSignIn(env.db, id)
@@ -131,12 +140,12 @@ const KEYS: {
 export async function giveKey(env: QueryEnv, body: Body): Promise<Ai> {
     await mustOffer(env, 'key')
     const key = typeof body.key === 'string' ? body.key.trim() : ''
-    rememberSecret(key)
     const kind = KEYS.find(({ shape }) => shape.test(key))
     if (!kind)
         throw new UsageError(
             'This does not look like a key. Copy all of it, from its first letters',
         )
+    rememberSecret(key)
     const { engine, maker } = kind
     const program = await statusOf(engineEnv(env), engine)
     if (!program.installed)

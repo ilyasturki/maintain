@@ -66,7 +66,7 @@ const WAYS: Record<EngineId, Way> = {
 
 type Running = {
     told: SignIn
-    write: ((text: string) => void) | null
+    give: ((code: string) => void) | null
     end(sentence: string): void
     heard(): void
 }
@@ -123,13 +123,13 @@ export async function startSignIn(
     const settle = (step: 'done' | 'failed', sentence: string | null): void => {
         if (told.step === 'done' || told.step === 'failed') return
         Object.assign(told, { step, sentence, code: null })
-        entry.write = null
+        entry.give = null
         Object.values(timers).forEach(clearTimeout)
         resolve()
     }
     const entry: Running = {
         told,
-        write: null,
+        give: null,
         end(sentence) {
             settle('failed', sentence)
             over.abort()
@@ -175,10 +175,20 @@ export async function startSignIn(
             signal: over.signal,
             onLine,
             onInput: (write) => {
-                if (!way.code) entry.write = write
+                if (way.code) return
+                entry.give = (code) => {
+                    told.step = 'checking'
+                    write(`${code}\n`)
+                    giveUpIn(
+                        'checking',
+                        patience.checking,
+                        `${way.name} did not answer. Start again`,
+                    )
+                }
             },
         })
         .then(async (result) => {
+            clearTimeout(timers.checking)
             if (result.missing)
                 return entry.end(`${way.name} is not installed here`)
             if (result.timedOut)
@@ -216,26 +226,14 @@ export function lookAtSignIn(db: Db, attempt: string): SignIn {
     return { ...entry.told }
 }
 
-export function giveCode(
-    env: Pick<SignInEnv, 'db' | 'patience'>,
-    attempt: string,
-    code: unknown,
-): SignIn {
-    const entry = wanted(env.db, attempt)
-    if (entry.told.step !== 'waiting' || !entry.write)
+export function giveCode(db: Db, attempt: string, code: unknown): SignIn {
+    const entry = wanted(db, attempt)
+    if (entry.told.step !== 'waiting' || !entry.give)
         throw new TransitionError('This sign-in waits for no code')
     const text = typeof code === 'string' ? code.trim() : ''
     if (!/^[\w.~-]+#[\w.~-]+$/.test(text) || text.length > 2000)
         throw new UsageError('This is not the whole code. Copy all of it')
-    entry.told.step = 'checking'
-    entry.write(`${text}\n`)
-    const late = setTimeout(() => {
-        if (entry.told.step === 'checking')
-            entry.end(
-                `${WAYS[entry.told.engine].name} did not answer. Start again`,
-            )
-    }, env.patience?.checking ?? PATIENCE.checking)
-    late.unref()
+    entry.give(text)
     return { ...entry.told }
 }
 

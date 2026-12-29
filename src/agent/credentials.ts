@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -83,10 +83,18 @@ export function keepKey(
     renameSync(`${file}.new`, file)
 }
 
-export const dropKey = (configDir: string, engine: EngineId): void =>
-    rmSync(givenFile(configDir, engine), { force: true })
+// Until `undo`, no key pays for this AI, not even one from the settings.
+export function setKeyAside(configDir: string, engine: EngineId): () => void {
+    const file = givenFile(configDir, engine)
+    const before = existsSync(file) ? readFileSync(file, 'utf8') : null
+    keepKey(configDir, engine, '')
+    return () =>
+        before === null ?
+            rmSync(file, { force: true })
+        :   keepKey(configDir, engine, before)
+}
 
-// The key given on the page is the latest word on who pays.
+// The page has the latest word on who pays: a key, or, left empty, the sign-in.
 async function keyOf(
     engine: EngineId,
     name: Var,

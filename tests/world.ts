@@ -40,8 +40,9 @@ export type Sorted = {
 export const sortAs = (home: Home, sorted: Sorted): void =>
     writeFileSync(join(home.path, 'sorted.json'), JSON.stringify(sorted))
 
-// `silent` prints nothing, `mute` never says what it makes of the code.
-export type LoginMode = 'in' | 'refuse' | 'silent' | 'mute' | 'elsewhere'
+// `unsure` ends well without a sign-in, `silent` prints nothing, `mute` never says what it makes of the code.
+export type LoginMode =
+    'in' | 'refuse' | 'unsure' | 'silent' | 'mute' | 'elsewhere'
 
 export const CLAUDE_LINK =
     'https://claude.ai/oauth/authorize?code=true&client_id=TEST&state=TEST'
@@ -67,7 +68,7 @@ while read -r code; do
         echo "Couldn't log in: That code wasn't accepted. It may be incomplete, expired, already used, or from an earlier sign-in attempt. Sign in again to get a new code." >&2
         exit 1
     fi
-    echo '${CLAUDE.in}' > '${at('claude.json')}'
+    [ "$mode" = unsure ] || echo '${CLAUDE.in}' > '${at('claude.json')}'
     exit 0
 done
 exec sleep 600`
@@ -108,6 +109,7 @@ ${body}
 --version) echo '2.0.0 (Claude Code)' ;;
 auth)
     if [ "$2" != login ]; then
+        [ -e '${at('status.slow')}' ] && sleep 1
         [ -n "$ANTHROPIC_API_KEY" ] && state='${CLAUDE.key}'
         echo "$state"
         exit 0

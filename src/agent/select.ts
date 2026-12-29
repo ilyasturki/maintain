@@ -30,6 +30,10 @@ const RECHECK_MS = 3_000
 export function chooseEngine(db: Db, id: EngineId): void {
     setMeta(db, CHOICE, id)
     forgetLimit(db)
+    askAgain(db, id)
+}
+
+export function askAgain(db: Db, id: EngineId): void {
     // A replaced setup token changes nothing `signInOf` sees: picking claude again retries it.
     if (id === 'claude') setMeta(db, DROPPED, '')
     seen.get(db)?.delete(id)
