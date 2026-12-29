@@ -128,7 +128,10 @@ export function summaryAt(
         settings.notify.heartbeat
         && (!lastPush
             || at.getTime() - Date.parse(lastPush) >= HEARTBEAT_EVERY_MS)
-    return beats || digestFromState(db, settings) ? at.toISOString() : null
+    const unsent = Number(getMeta(db, 'no_channel_cursor') ?? 0)
+    return beats || digestFromState(db, settings, undefined, unsent) ?
+            at.toISOString()
+        :   null
 }
 
 async function tiers(
