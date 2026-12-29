@@ -133,6 +133,8 @@ If `config.toml` already has a `[web]` table, add the two lines to it instead.
 
 Each trial gets a random name, which answers only the browser that opened it from the person's page. It ends when they answer, press stop, or after 30 minutes.
 
+Tried on one computer with Caddy, two made-up domains and certificates Caddy made itself.
+
 ## Updates
 
 Debian's security updates install themselves. After a new kernel, `reboot`: the program and Caddy come back by themselves, and the person stays signed in.
