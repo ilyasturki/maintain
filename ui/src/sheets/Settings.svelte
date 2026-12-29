@@ -1,7 +1,7 @@
 <script lang="ts">
-    import type { Home, Project } from '../../../src/api/product.ts'
+    import type { GitHub, Home, Project } from '../../../src/api/product.ts'
     import { tellProject } from '../lib/acts.ts'
-    import { on } from '../lib/api.ts'
+    import { get, on } from '../lib/api.ts'
     import { openSheet } from '../lib/router.svelte.ts'
     import { begin } from '../lib/say.ts'
     import { Action } from '../lib/store.svelte.ts'
@@ -17,6 +17,13 @@
     type Props = { home: Home; project: Project; paused: () => void }
     let { home, project, paused }: Props = $props()
 
+    let github = $state.raw<GitHub | null>(null)
+    $effect(
+        () =>
+            void get<GitHub>('/api/github')
+                .then((answer) => (github = answer))
+                .catch(() => {}),
+    )
     const act = new Action()
     let { id, name, freedom, unproven } = $derived(project)
     const pause = (): void =>
@@ -105,6 +112,13 @@
     )}
 {/if}
 {@render row('ai', 'Who does the work', engineName(home.ai))}
+{#if github?.canConnect}
+    {@render row(
+        'github',
+        'GitHub',
+        github.state === 'connected' ? 'Connected' : 'Not connected',
+    )}
+{/if}
 {@render row('how', 'How it works', '')}
 
 <div class="btns">

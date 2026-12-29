@@ -1,23 +1,43 @@
 <script lang="ts">
-    import type { Ai, Home, Plan, Setup } from '../../../src/api/product.ts'
+    import type {
+        EngineChoice,
+        Home,
+        Plan,
+        Setup,
+        WayIn as Way,
+    } from '../../../src/api/product.ts'
     import { get, on, post } from '../lib/api.ts'
     import { Engines } from '../lib/engines.svelte.ts'
+    import { recall, remember } from '../lib/kept.ts'
     import { type Picked, forget, keep, kept } from '../lib/picked.ts'
-    import { START_STEPS, go } from '../lib/router.svelte.ts'
+    import { go } from '../lib/router.svelte.ts'
     import { Action, loadHome } from '../lib/store.svelte.ts'
-    import { JOBS, engineName, limitLine, payLine, stop } from '../lib/words.ts'
-    import Command from '../parts/Command.svelte'
+    import {
+        JOBS,
+        engineName,
+        hostOf,
+        limitLine,
+        payLine,
+        stop,
+    } from '../lib/words.ts'
+    import Band from '../parts/Band.svelte'
     import ChooseApp from '../parts/ChooseApp.svelte'
-    import { BRAND } from '../../../src/core/brand.ts'
+    import Page from '../parts/Page.svelte'
+    import WayIn from '../parts/WayIn.svelte'
 
     let { step, home }: { step: string; home: Home } = $props()
 
-    const NAMES = {
-        ai: 'Your AI',
-        app: 'Your app',
-        job: 'Its job',
-        plan: 'The plan',
-    }
+    const STEPS = [
+        'hello',
+        'ai',
+        'claude',
+        'chatgpt',
+        'key',
+        'neither',
+        'app',
+        'plan',
+    ]
+    const LAST = 'start-at'
     const PLAN_SECONDS = 120
     const COPY_SECONDS = 15 * 60
     let picked = $state<Picked>(kept())
@@ -25,26 +45,58 @@
 
     let ai = $derived(home.ai)
     let fresh = $derived(home.apps.length === 0)
-    let engine = $derived(engineName(ai))
+    let shown = $derived.by(() => {
+        const at = step || recall(LAST, fresh ? 'hello' : 'ai')
+        return (
+            !STEPS.includes(at) ? 'ai'
+            : at === 'plan' && !picked.path ? 'app'
+            : at
+        )
+    })
+    $effect(() => remember(LAST, shown))
 
     const engines = new Engines()
-    $effect(() => (step === 'ai' ? engines.watch() : undefined))
-    let wanted = $state<Ai['engine'] | null>(null)
-    let picking = $derived(
-        engines.list?.find((each) =>
-            wanted ? each.engine === wanted : each.chosen,
-        ) ?? null,
+    let asksAi = $derived(!['hello', 'app', 'plan'].includes(shown))
+    $effect(() => (asksAi ? engines.watch() : undefined))
+    const WAYS: Record<Way, { name: string; title: string }> = {
+        claude: { name: 'Claude', title: 'Sign in to Claude.' },
+        chatgpt: { name: 'ChatGPT', title: 'Sign in to ChatGPT.' },
+        key: { name: 'I have a key', title: 'Give it an AI key.' },
+    }
+    let offered = $derived(engines.ways?.ways.map(({ way }) => way) ?? [])
+    let ready = $derived(engines.list?.filter((each) => each.connected) ?? [])
+    let toGive = $derived(
+        offered.filter(
+            (way) => !ready.some((each) => WAYS[way].name === engineName(each)),
+        ),
     )
-    const useAi = async (id: Ai['engine']): Promise<void> => {
-        if (await engines.use(id)) go('#/start/app')
+    // Where only a key is taken, there is nothing to choose.
+    let way = $derived.by((): Way | null => {
+        if (shown === 'claude' || shown === 'chatgpt' || shown === 'key')
+            return shown
+        const [only, ...others] = offered
+        return (
+                shown === 'ai'
+                    && only === 'key'
+                    && others.length === 0
+                    && ready.length === 0
+            ) ?
+                only
+            :   null
+    })
+    const next = (): void => go(picked.path ? '#/start/plan' : '#/start/app')
+    const useAi = async (id: EngineChoice['engine']): Promise<void> => {
+        if (await engines.use(id)) next()
     }
 
     let plan = $state.raw<Plan | null>(null)
     let planError = $state('')
     let slow = $state(false)
+    let toPlan = $derived(shown === 'plan')
+    let path = $derived(picked.path)
+    let focus = $derived(picked.focus)
     $effect(() => {
-        const { path, focus } = picked
-        if (step !== 'plan' || !path || !focus) return
+        if (!toPlan) return
         plan = null
         planError = ''
         slow = false
@@ -74,253 +126,235 @@
     const starting = new Action()
     const start = () =>
         starting.run(async () => {
-            const { path, address, focus, url, rule } = picked
-            if (!focus) return
+            const { address, url, rule } = picked
             const { id } = await post<'/api/setup/start'>(
                 '/api/setup/start',
-                { address: address || path, focus, url, rule },
+                {
+                    address: address || path,
+                    focus,
+                    freedom: 'small',
+                    url,
+                    rule,
+                },
                 COPY_SECONDS,
             )
+            sessionStorage.removeItem(LAST)
             forget()
             await loadHome()
             go(home.apps.length > 1 ? `#/apps/${on(id)}` : '#/')
         })
 
-    let reach = $derived(
-        !picked.path ? 1
-        : !picked.focus ? 2
-        : 3,
-    )
-    let place = $derived(
-        Math.max(0, START_STEPS.indexOf(step as (typeof START_STEPS)[number])),
-    )
-    let shown = $derived(START_STEPS[Math.min(place, reach)] ?? 'ai')
+    let back = $derived.by((): string | null => {
+        if (shown === 'plan') return '#/start/app'
+        if (shown === 'app') return fresh ? '#/start/ai' : '#/'
+        if (shown === 'ai') return fresh ? '#/start/hello' : '#/'
+        return shown === 'hello' ? null : '#/start/ai'
+    })
 </script>
 
-<main class="wide">
-    <a class="name" href="#/">
-        <i class="mark"></i>{BRAND}{home.status.dry ? ', dry run' : ''}
-    </a>
-    <nav aria-label="Steps">
-        {#each START_STEPS as each, i (each)}
-            {#if i <= reach}
-                <a
-                    href="#/start/{each}"
-                    aria-current={shown === each ? 'step' : undefined}
-                >
-                    {NAMES[each]}
-                </a>
-            {:else}
-                <span>{NAMES[each]}</span>
-            {/if}
-        {/each}
-    </nav>
-    <div class="in">
-        {#if shown === 'ai'}
-            {#if fresh}
-                <h1 class="big" tabindex="-1">An AI looks after your apps.</h1>
-                <p class="lead">
-                    It repairs them, keeps them up to date and builds what you
-                    ask. Nothing goes online without your yes, unless you allow
-                    it.
-                </p>
-                <h2 class="sub">Which AI does the work?</h2>
-            {:else}
-                <h1 class="big" tabindex="-1">Which AI does the work?</h1>
-            {/if}
-            <div class="opt" role="radiogroup" aria-label="Your AI">
-                {#each engines.list ?? [] as each (each.engine)}
-                    <label class="row1 radio">
-                        <input
-                            type="radio"
-                            name="ai"
-                            checked={picking === each}
-                            onchange={() => (wanted = each.engine)}
-                        />
-                        <span>
-                            {engineName(each)}<small>
-                                {each.connected ?
-                                    `${payLine(each)} ${each.account ?? ''}`.trim()
-                                :   stop(
-                                        each.problem?.sentence
-                                            ?? 'Not connected yet',
-                                    )}
-                            </small>
-                        </span>
-                    </label>
-                {:else}
-                    <p role="status">Looking for your AI…</p>
+{#snippet without()}
+    <a class="btn" href="#/start/app">Go on without it for now</a>
+{/snippet}
+
+<main>
+    <Page
+        name={picked.name || hostOf(picked.url) || 'Your app'}
+        url={null}
+        shot={null}
+        band={{ key: shown, at: null }}
+    >
+        {@const no =
+            back === null ? null : { label: 'Back', act: () => go(back ?? '') }}
+        {@const { dry } = home.status}
+        {#if shown === 'hello'}
+            <Band
+                title="An AI looks after your app."
+                {dry}
+                yes={{ label: 'Start', act: () => go('#/start/ai') }}
+            >
+                <p>It repairs your app and keeps it up to date.</p>
+                <p>Only you see this yellow. Your customers never do.</p>
+            </Band>
+        {:else if way}
+            <Band title={WAYS[way].title} {no} {dry}>
+                {#if engines.ways && engines.list}
+                    <WayIn
+                        {way}
+                        ways={engines.ways}
+                        engines={engines.list}
+                        done={next}
+                    />
+                {:else if engines.error}
+                    <p class="wrong" role="alert">{stop(engines.error)}</p>
+                {/if}
+                {#if shown === 'ai'}
+                    <div class="btns">{@render without()}</div>
+                {/if}
+            </Band>
+        {:else if shown === 'ai'}
+            <Band
+                title={ready.length > 0 ?
+                    'Which AI does the work?'
+                :   'Which one do you pay for already?'}
+                error={engines.choosing.error}
+                {no}
+                {dry}
+            >
+                <p>It does the repairs, on your own account.</p>
+                {#each ready as each (each.engine)}
+                    <p role="status">
+                        {engineName(each)} is ready here. {payLine(each)}
+                        {each.account ?? ''}
+                        {each.note ? stop(each.note) : ''}
+                    </p>
                 {/each}
-            </div>
-            {#if picking?.connected}
-                <p class="note" role="status">
-                    {picking.note ? stop(picking.note) : ''}
-                    It works with the {picking.billing === 'key' ?
-                        'key set'
-                    :   'account you are signed in to'} on this computer. {(
-                        picking.engine === ai.engine
-                    ) ?
-                        limitLine(ai)
-                    :   ''}
+                {#if !engines.ways || !engines.list}
+                    <p class:wrong={engines.error} role="status">
+                        {engines.error ?
+                            stop(engines.error)
+                        :   'Looking for your AI…'}
+                    </p>
+                {/if}
+                {#snippet more()}
+                    {#each ready as each (each.engine)}
+                        <button
+                            class="btn main"
+                            disabled={engines.choosing.busy}
+                            onclick={() => useAi(each.engine)}
+                        >
+                            Use {engineName(each)}
+                        </button>
+                    {/each}
+                    {#each toGive as each (each)}
+                        <a
+                            class="btn"
+                            class:main={ready.length === 0 && each !== 'key'}
+                            href="#/start/{each}"
+                        >
+                            {WAYS[each].name}
+                        </a>
+                    {/each}
+                    {#if offered.length > 0 && ready.length === 0}
+                        <a class="btn" href="#/start/neither">Neither</a>
+                    {/if}
+                {/snippet}
+            </Band>
+        {:else if shown === 'neither'}
+            <Band title="You need one of the two." {no} {dry}>
+                <p>
+                    You pay them, not us, and any paid plan will do. Come back
+                    when you have it.
                 </p>
-                <button
-                    class="btn main"
-                    disabled={engines.choosing.busy}
-                    onclick={() => useAi(picking.engine)}
-                >
-                    Use {engineName(picking)}
-                </button>
-                {#if engines.choosing.error}
-                    <p class="wrong" role="alert">
-                        {stop(engines.choosing.error)}
-                    </p>
-                {/if}
-            {:else if picking}
-                {#if picking.problem?.command}
-                    <p class="lead" role="status">
-                        To use {engineName(picking)}, run this in a terminal.
-                        This page sees it by itself.
-                    </p>
-                    <Command command={picking.problem.command} />
-                {/if}
-                <a class="btn later" href="#/start/app">
-                    Go on without it for now
-                </a>
-            {/if}
+                {#snippet more()}
+                    <a
+                        class="btn"
+                        href="https://claude.ai"
+                        target="_blank"
+                        rel="noreferrer"
+                    >
+                        See Claude
+                    </a>
+                    <a
+                        class="btn"
+                        href="https://chatgpt.com"
+                        target="_blank"
+                        rel="noreferrer"
+                    >
+                        See ChatGPT
+                    </a>
+                    <a class="btn main" href="#/start/ai">I have one now</a>
+                    {@render without()}
+                {/snippet}
+            </Band>
         {:else if shown === 'app'}
-            <h1 class="big" tabindex="-1">Which app should it look after?</h1>
-            <ChooseApp bind:picked {home} />
-        {:else if shown === 'job'}
-            <h1 class="big" tabindex="-1">What is its job?</h1>
-            <div class="opt" role="radiogroup" aria-label="Its job">
-                {#each JOBS as job (job.id)}
-                    <label class="row1 radio">
-                        <input
-                            type="radio"
-                            name="job"
-                            checked={picked.focus === job.id}
-                            onchange={() =>
-                                (picked = { ...picked, focus: job.id })}
-                        />
-                        <span>{job.name}<small>{job.line}</small></span>
-                    </label>
-                {/each}
-            </div>
-            {#if picked.focus}
-                <a class="btn main" href="#/start/plan">See the plan</a>
-            {/if}
+            <Band title="Where is your app?" {no} {dry}>
+                <ChooseApp bind:picked {home} />
+            </Band>
         {:else}
-            <h1 class="big" tabindex="-1">Nothing has started yet.</h1>
-            {#if !planError}
-                <p class="lead">
-                    Once you press Start, this happens on {picked.name}, in this
-                    order:
-                </p>
-            {/if}
-            <div class="plan">
+            <Band
+                title="Nothing has started yet."
+                {no}
+                {dry}
+                error={starting.error}
+            >
                 {#if planError}
                     <p class="wrong" role="alert">{stop(planError)}</p>
-                    <a class="btn main" href="#/start/app">
-                        Choose another app
-                    </a>
-                {:else if !plan && slow}
-                    <p role="status">
-                        Looking at {picked.name} to write this list. It can take a
-                        minute.
+                    <div class="btns">
+                        <a class="btn main" href="#/start/app">
+                            Choose another app
+                        </a>
+                    </div>
+                {:else}
+                    <h2 class="sub">Its job</h2>
+                    <div role="radiogroup" aria-label="Its job">
+                        {#each JOBS as job (job.id)}
+                            <label class="row1 radio">
+                                <input
+                                    type="radio"
+                                    name="job"
+                                    value={job.id}
+                                    disabled={starting.busy}
+                                    bind:group={picked.focus}
+                                />
+                                <span>{job.name}<small>{job.line}</small></span>
+                            </label>
+                        {/each}
+                    </div>
+                    <h2 class="sub">First, on {picked.name}</h2>
+                    <div class="plan">
+                        {#if !plan && slow}
+                            <p role="status">
+                                Looking at {picked.name} to write this list. It can
+                                take a minute.
+                            </p>
+                        {/if}
+                        <ol>
+                            {#each plan?.sentences ?? [] as { sentence } (sentence)}
+                                <li>{sentence}</li>
+                            {/each}
+                        </ol>
+                    </div>
+                    <p>
+                        It repairs by itself. New things, payments and personal
+                        details always wait for your yes.
                     </p>
+                    <p>
+                        {plan && plan.mostADay > 0 ?
+                            `It makes ${plan.mostADay} changes a day at most, besides what you ask for.`
+                        :   ''}
+                        {plan?.waits ? plan.waits
+                        : ai.connected ? limitLine(ai)
+                        : `${engineName(ai)} is not connected yet, so only what needs no AI is done.`}
+                    </p>
+                    <label class="rule">
+                        <span>
+                            Something it must never do? Only if you like
+                        </span>
+                        <input
+                            class="field"
+                            autocomplete="off"
+                            maxlength="300"
+                            bind:value={picked.rule}
+                        />
+                    </label>
+                    <div class="btns">
+                        <button
+                            class="btn main"
+                            disabled={starting.busy || !plan}
+                            onclick={start}
+                        >
+                            Start looking after {picked.name}
+                        </button>
+                    </div>
                 {/if}
-                <ol>
-                    {#each plan?.sentences ?? [] as { sentence } (sentence)}
-                        <li>{sentence}</li>
-                    {/each}
-                </ol>
-            </div>
-            {#if !planError}
-                <label class="rule">
-                    <span> Something it must never do? Only if you like </span>
-                    <input
-                        class="field"
-                        autocomplete="off"
-                        maxlength="300"
-                        bind:value={picked.rule}
-                    />
-                </label>
-                <p class="note">
-                    Nothing goes online without your yes.
-                    {plan && plan.mostADay > 0 ?
-                        `It makes ${plan.mostADay} changes a day at most, besides what you ask for.`
-                    :   ''}
-                    {plan?.waits ? plan.waits
-                    : ai.connected ? limitLine(ai)
-                    : `${engine} is not connected yet, so only what needs no AI is done.`}
-                </p>
-                <button
-                    class="btn main"
-                    disabled={starting.busy || !plan}
-                    onclick={start}
-                >
-                    Start looking after {picked.name}
-                </button>
-            {/if}
-            {#if starting.error}
-                <p class="wrong lead" role="alert">
-                    {stop(starting.error)}
-                </p>
-            {/if}
+            </Band>
         {/if}
-    </div>
+    </Page>
 </main>
 
 <style>
-    main {
-        padding-block: 17px 60px;
-    }
-    .name {
-        display: inline-block;
-        padding: 6px 0;
-        text-decoration: none;
-    }
-    nav {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 2px 20px;
-        margin: 14px 0 26px;
-    }
-    nav > * {
-        padding: 10px 0 7px;
-        text-decoration: none;
-        border-bottom: 2px solid transparent;
-    }
-    nav span {
-        color: var(--soft);
-    }
-    nav a:hover,
-    nav [aria-current='step'] {
-        border-color: var(--ink);
-    }
-    .in {
-        max-width: 680px;
-    }
-    .lead {
-        margin: 12px 0;
-        font-size: 1.25rem;
-        line-height: 1.35;
-        text-wrap: pretty;
-    }
-    .opt {
-        margin: 18px 0;
-    }
-    .note {
-        margin-bottom: 18px;
-        text-wrap: pretty;
-    }
-    .rule {
-        display: block;
-        margin-bottom: 18px;
-    }
     .plan {
-        margin: 20px 0;
-        min-height: 15.5rem;
+        min-height: 12rem;
     }
     .plan li {
         padding: 13px 0 10px;
@@ -328,13 +362,13 @@
         font-size: 1.25rem;
         line-height: 1.25;
     }
-    .plan .btn,
-    .later {
-        margin-top: 18px;
+    .rule {
+        display: block;
+        margin-top: 22px;
     }
-    @media (max-width: 700px) {
-        .in :global(.btn.main) {
-            width: 100%;
-        }
+    [role='radiogroup'],
+    .plan,
+    .rule {
+        max-width: 680px;
     }
 </style>

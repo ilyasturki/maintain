@@ -1,6 +1,7 @@
 <script lang="ts">
     import type { Home } from '../../../src/api/product.ts'
     import { post } from '../lib/api.ts'
+    import type { WayIn as Way } from '../../../src/api/product.ts'
     import { Engines } from '../lib/engines.svelte.ts'
     import { Action, putHome, store } from '../lib/store.svelte.ts'
     import {
@@ -11,7 +12,7 @@
         stop,
         usd,
     } from '../lib/words.ts'
-    import Command from '../parts/Command.svelte'
+    import WayIn from '../parts/WayIn.svelte'
 
     let { home }: { home: Home } = $props()
     let ai = $derived(home.ai)
@@ -51,7 +52,23 @@
     let other = $derived(
         engines.list?.find(({ engine }) => engine !== ai.engine) ?? null,
     )
-    let asked = $state(false)
+    let asked = $state<Way | null>(null)
+    const NAMES: Record<Way, string> = {
+        claude: 'Sign in to Claude',
+        chatgpt: 'Sign in to ChatGPT',
+        key: 'Give a key',
+    }
+    let mine = $derived<Way>(ai.engine === 'claude' ? 'claude' : 'chatgpt')
+    let ways = $derived(
+        (engines.ways?.ways ?? [])
+            .filter(({ way, connected }) => way === 'key' || !connected)
+            .map(({ way }) => way)
+            .toSorted((a, b) => Number(b === mine) - Number(a === mine)),
+    )
+    const given = (): void => {
+        asked = null
+        void engines.read().catch(() => {})
+    }
 
     let reached = $derived(
         ai.usedPercent !== null && ai.usedPercent >= ai.stopAtPercent,
@@ -64,10 +81,6 @@
 <div class="say">
     {#if ai.problem}
         <p>{stop(ai.problem.sentence)}</p>
-        {#if ai.problem.command}
-            <p>Run this in a terminal, then come back here:</p>
-            <Command command={ai.problem.command} />
-        {/if}
     {:else}
         {#if ai.account}<p class="soft">{ai.account}</p>{/if}
         {#if ai.note}<p class="soft">{stop(ai.note)}</p>{/if}
@@ -138,39 +151,50 @@
     {#if moving.error}
         <p class="wrong" role="alert">{stop(moving.error)}</p>
     {/if}
-    {#if other}
+    {#if other?.connected}
         <div class="all">
-            <p>
-                {other.connected ?
-                    `${engineName(other)} is ready too, on ${planName(other)}.`
-                : other.installed ?
-                    `${engineName(other)} can do the work instead.`
-                :   `${engineName(other)} can do the work instead, once it is installed on this computer.`}
-            </p>
-            {#if asked && !other.connected && other.problem}
-                <p>
-                    {stop(other.problem.sentence)}
-                    {other.problem.command ?
-                        'Run this in a terminal. This page sees it by itself.'
-                    :   ''}
-                </p>
-                {#if other.problem.command}
-                    <Command command={other.problem.command} />
-                {/if}
-            {:else}
-                <button
-                    class="btn"
-                    disabled={engines.choosing.busy}
-                    onclick={() =>
-                        other?.connected ?
-                            engines.use(other.engine)
-                        :   (asked = true)}
-                >
-                    Use {engineName(other)}
-                </button>
-            {/if}
+            <p>{engineName(other)} is ready too, on {planName(other)}.</p>
+            <button
+                class="btn"
+                disabled={engines.choosing.busy}
+                onclick={() => engines.use(other.engine)}
+            >
+                Use {engineName(other)}
+            </button>
             {#if engines.choosing.error}
                 <p class="wrong" role="alert">{stop(engines.choosing.error)}</p>
+            {/if}
+        </div>
+    {/if}
+    {#if engines.ways && engines.list && ways.length > 0}
+        <div class="all">
+            {#if asked}
+                {#key asked}
+                    <WayIn
+                        way={asked}
+                        ways={engines.ways}
+                        engines={engines.list}
+                        done={given}
+                    />
+                {/key}
+                <button class="btn" onclick={() => (asked = null)}>
+                    Not now
+                </button>
+            {:else}
+                {#if ai.connected}<p>
+                        Something else can pay for the work.
+                    </p>{/if}
+                <div class="btns">
+                    {#each ways as way (way)}
+                        <button
+                            class="btn"
+                            class:main={!ai.connected && way === ways[0]}
+                            onclick={() => (asked = way)}
+                        >
+                            {NAMES[way]}
+                        </button>
+                    {/each}
+                </div>
             {/if}
         </div>
     {/if}
@@ -252,7 +276,7 @@
         padding-top: 6px;
         border-top: 1.5px solid var(--ink);
     }
-    .all .btn {
+    .all > .btn {
         margin-top: 14px;
     }
 </style>

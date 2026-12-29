@@ -61,6 +61,13 @@
 <div class="say">
     {#if wrong?.line}<p>{wrong.line}</p>{/if}
     {#if wrong?.command}<Command command={wrong.command} />{/if}
+    {#if !store.lost && home.status.stoppedBecause === 'no-ai'}
+        <div class="btns">
+            <button class="btn main" onclick={() => openSheet('ai')}>
+                See your AI
+            </button>
+        </div>
+    {/if}
     {#if !store.lost && home.status.running && home.status.paused}
         <div class="btns"><Resume /></div>
     {/if}

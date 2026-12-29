@@ -56,4 +56,12 @@ export const post = <P extends keyof PostRoutes>(
         seconds,
     )
 
+// Leaves with the page: nothing waits for its answer.
+export const farewell = (path: string): void =>
+    void fetch(path, {
+        method: 'POST',
+        headers: { 'x-maintain': '1' },
+        keepalive: true,
+    }).catch(() => {})
+
 export const on = (id: string): string => encodeURIComponent(id)

@@ -2,7 +2,7 @@
     import { onMount, tick } from 'svelte'
     import { BRAND } from '../../src/core/brand.ts'
     import { outage } from './lib/headline.ts'
-    import { lastApp } from './lib/kept.ts'
+    import { comeBack, lastApp } from './lib/kept.ts'
     import { replace, router, watch } from './lib/router.svelte.ts'
     import { follow, store, wantChange } from './lib/store.svelte.ts'
     import Screen from './pages/Screen.svelte'
@@ -12,6 +12,8 @@
     onMount(() => {
         history.scrollRestoration = 'manual'
         const stops = [follow(), watch()]
+        const back = route.page === 'home' ? comeBack.take() : null
+        if (back) replace(back)
         const slow = setTimeout(() => (waited = true), 400)
         return () => {
             clearTimeout(slow)

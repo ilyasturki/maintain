@@ -1,5 +1,3 @@
-export const START_STEPS = ['ai', 'app', 'job', 'plan'] as const
-
 export type Route = {
     page: 'home' | 'app' | 'change' | 'run' | 'start'
     id: string
@@ -18,8 +16,7 @@ export function parse(hash: string): Route {
     if (head === 'changes' && id && part === 'runs' && run)
         return { page: 'run', id, run, open }
     if (head === 'changes' && id) return { page: 'change', id, run: '', open }
-    if (head === 'start')
-        return { page: 'start', id: id || 'ai', run: '', open }
+    if (head === 'start') return { page: 'start', id, run: '', open }
     return { page: 'home', id: '', run: '', open }
 }
 

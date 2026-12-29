@@ -25,6 +25,7 @@
     import Apps from '../sheets/Apps.svelte'
     import Ask from '../sheets/Ask.svelte'
     import Done from '../sheets/Done.svelte'
+    import GitHub from '../sheets/GitHub.svelte'
     import Folder from '../sheets/Folder.svelte'
     import Help from '../sheets/Help.svelte'
     import How from '../sheets/How.svelte'
@@ -488,6 +489,8 @@
         <Apps {home} at={here} />
     {:else if open === 'ai'}
         <Ai {home} />
+    {:else if open === 'github'}
+        <GitHub />
     {:else if open === 'how'}
         <How {home} />
     {:else if open === 'waiting'}

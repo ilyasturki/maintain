@@ -5,7 +5,7 @@ export type Picked = {
     address: string
     name: string
     url: string
-    focus: Focus | null
+    focus: Focus
     rule: string
 }
 
@@ -16,7 +16,7 @@ export const NOTHING: Picked = {
     address: '',
     name: '',
     url: '',
-    focus: null,
+    focus: 'maintain',
     rule: '',
 }
 

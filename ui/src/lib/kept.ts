@@ -16,3 +16,14 @@ export const keepApp = (id: string): void => remember(LAST, id)
 export const forgetApp = (id: string): void => {
     if (lastApp() === id) sessionStorage.removeItem(LAST)
 }
+
+const BACK = 'back'
+// Where the person was before leaving for GitHub, which leads back to the home page.
+export const comeBack = {
+    keep: (): void => remember(BACK, location.hash),
+    take(): string | null {
+        const hash = recall<string | null>(BACK, null)
+        sessionStorage.removeItem(BACK)
+        return hash
+    },
+}
