@@ -51,7 +51,7 @@ export type Served = {
 async function standOutside() {
     const github = fakeGithub()
     const outside = { github, keyAnswer: 200, keys: [] as string[] }
-    const server = createServer((asked, answer) => {
+    const server = createServer(async (asked, answer) => {
         const [, who = '', ...path] = (asked.url ?? '').split('/')
         const { authorization = '', 'x-api-key': key = '' } = asked.headers
         if (who !== 'github') {
@@ -59,13 +59,13 @@ async function standOutside() {
             answer.writeHead(outside.keyAnswer).end('{}')
             return
         }
-        const said = github.answer(
+        const said = await github.answer(
             new Request(`https://api.github.com/${path.join('/')}`, {
                 method: asked.method ?? 'GET',
                 headers: { authorization },
             }),
         )
-        void said.text().then((body) => answer.writeHead(said.status).end(body))
+        answer.writeHead(said.status).end(await said.text())
     })
     server.listen(0, '127.0.0.1')
     await once(server, 'listening')

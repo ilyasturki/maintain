@@ -150,7 +150,7 @@ test('hosted, only a key is asked for until the host turns the rest on', async (
     await button(page, 'Use this key').click()
     await expect(page.getByText(/^This does not look like a key/)).toBeVisible()
     served.outside.keyAnswer = 401
-    await key.fill('sk-ant-api03-TEST-key-of-nobody')
+    await key.fill('sk-ant-api03-TESTnone')
     await button(page, 'Use this key').click()
     await expect(page.getByText(/^Anthropic refused this key/)).toBeVisible()
     served.outside.keyAnswer = 500
@@ -160,10 +160,7 @@ test('hosted, only a key is asked for until the host turns the rest on', async (
     await button(page, 'Use this key').click()
     await expect(title(page)).toHaveText('Where is your app?')
     expect(served.outside.keys).toEqual(
-        Array.from(
-            { length: 3 },
-            () => 'claude sk-ant-api03-TEST-key-of-nobody',
-        ),
+        Array.from({ length: 3 }, () => 'claude sk-ant-api03-TESTnone'),
     )
     const kept = fileOf(served, 'config/maintain/keys/claude')
     expect(statSync(kept).mode & 0o777).toBe(0o600)

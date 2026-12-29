@@ -252,10 +252,10 @@ test('started from its source, nothing pressed on any address changes anything',
                 addressOf(path, { id, run }) + query,
             )
             await answer.body?.cancel()
-            // No picture was taken of this change.
+            // No picture was taken of this change, and no sign-in was started.
             expect([path, answer.status]).toEqual([
                 path,
-                path === 'pictures/:id' ? 404 : 200,
+                ['pictures/:id', 'ways-in/:id'].includes(path) ? 404 : 200,
             ])
         }
     }
