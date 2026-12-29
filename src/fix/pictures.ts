@@ -18,7 +18,14 @@ import {
     look,
     stemOf,
 } from './look.ts'
-import { type Band, type Shot, type Shots, bandOf, movingOf } from './place.ts'
+import {
+    type Band,
+    type Shot,
+    type Shots,
+    bandOf,
+    holdsSame,
+    movingOf,
+} from './place.ts'
 import { isTestFile } from './proof.ts'
 import { sandboxActive } from './sandbox.ts'
 
@@ -64,7 +71,7 @@ function keepBeside(home: string, name: string, bytes: Buffer): string {
     return name
 }
 
-// Kept with the place: whether the phone's pictures say that nothing changed there.
+// Kept with the place: whether nothing changed on a phone, in its picture or past it.
 export type KeptPlace = Place & { phoneSame: boolean }
 
 function keepPlace(
@@ -104,9 +111,10 @@ function keepPlace(
             },
         },
         phoneSame:
-            was.phone?.whole === true
-            && is.phone?.whole === true
-            && changedIn(was.phone.picture, is.phone.picture) === 'same',
+            was.phone !== undefined
+            && is.phone !== undefined
+            && changedIn(was.phone.picture, is.phone.picture) === 'same'
+            && holdsSame(was.phone, is.phone, moving),
     }
     keepBeside(home, `${stem}.json`, Buffer.from(JSON.stringify(place)))
 }

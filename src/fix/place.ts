@@ -211,6 +211,17 @@ function compared(
     return { changed, kept }
 }
 
+// Whether the two pages hold the same, past what their pictures reach too.
+export const holdsSame = (
+    before: Layout,
+    after: Layout,
+    [movedBefore, movedAfter]: [Set<number>, Set<number>],
+): boolean =>
+    compared(
+        { blocks: before.blocks, moving: movedBefore },
+        { blocks: after.blocks, moving: movedAfter },
+    )?.changed.length === 0
+
 const tall = ({ box }: Block): number => box[3] - box[1]
 const area = (block?: Block): number =>
     block ? tall(block) * (block.box[2] - block.box[0]) : 0
