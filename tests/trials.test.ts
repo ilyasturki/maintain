@@ -31,6 +31,11 @@ afterEach(async () => {
 
 const TOKEN = 'TEST-token'
 
+const REAL =
+    'Nothing is kept on this side, but it is connected to the internet, and what it sends to another service is real.'
+const HELD =
+    'Its server has no network, because it holds the settings of your app. Its page is kept from sending elsewhere as far as a browser allows.'
+
 // An app that repeats what it was asked, streams, redirects by its full address and keeps a socket.
 const APP = `const port = Number(process.env.PORT)
 const slow = () => new ReadableStream({
@@ -223,8 +228,9 @@ sandboxed(
         })
         const said = await (await s.try()).text()
         expect(said).toContain('Starting')
-        expect(said).toContain('What you do in it is not kept.')
+        expect(said).toContain(REAL)
         const change = await s.until('open')
+        expect(change.trial?.why).toBe(REAL)
         expect(change.trial?.url).toBe(`/try/${s.id}`)
         const { origin, host } = await s.enter()
         expect(host).toMatch(/^[\da-f]{32}\.localhost:\d+$/)
@@ -389,6 +395,9 @@ async function gone(s: Shop, host: string, cookie: string): Promise<void> {
     while (left(s).length > 0) await Bun.sleep(50)
     const late = await fetch(s.base, { headers: { host, cookie } })
     expect(late.status).toBe(404)
+    const said = await late.text()
+    expect(said).toContain('This trial has ended.')
+    expect(said).toContain(`href="http://${new URL(s.base).host}/"`)
 }
 
 sandboxed(
@@ -478,9 +487,9 @@ sandboxed(
     'with the settings of the owner it reaches nothing, and neither do its pages',
     async () => {
         const s = await shop({ settings: { SHOP_KEY: 'TEST-secret' } })
-        expect(await (await s.try()).text()).toContain('It has no network')
+        expect(await (await s.try()).text()).toContain(HELD)
         const change = await s.until('open')
-        expect(change.trial?.why).toContain('It has no network')
+        expect(change.trial?.why).toContain(HELD)
         const { origin } = await s.enter()
         expect(await (await s.app('/out')).text()).toBe('no network')
         const page = await s.app('/')
@@ -512,7 +521,7 @@ sandboxed(
         await s.try()
         setSetting(s.w.env.home, s.w.app.id, 'SHOP_KEY', 'TEST-secret')
         const change = await s.until('open')
-        expect(change.trial?.why).not.toContain('It has no network')
+        expect(change.trial?.why).toBe(REAL)
         await s.enter()
         expect(await (await s.app('/key')).text()).toBe('none')
     },
@@ -606,7 +615,7 @@ sandboxed(
         })
         await s.try()
         await expect(s.until('open')).rejects.toThrow(
-            "It cannot start until SHOP_KEY is set, which you can add on the app's page.",
+            'It cannot start until SHOP_KEY is set.',
         )
         expect(await (await s.ask(`/try/${s.id}`)).text()).toContain(
             'It cannot start until SHOP_KEY is set',

@@ -130,7 +130,7 @@ async function tryIt(page: Page, context: BrowserContext): Promise<Page> {
     await expect(tab.getByRole('heading', { level: 1 })).toHaveText(
         'Starting Bakery…',
     )
-    await expect(tab.getByText('What you do in it is not kept.')).toBeVisible()
+    await expect(tab.getByText('it is connected to the internet')).toBeVisible()
     await tab.waitForURL(/^http:\/\/[\da-f]{32}\.localhost:\d+\//, {
         timeout: 90_000,
     })
@@ -161,6 +161,10 @@ test('a site is clicked through before the yes, and the yes ends it', async ({
     await expect.poll(() => left(served)).toEqual([])
     const again = await tab.reload()
     expect(again?.status()).toBe(404)
+    await expect(tab.getByRole('heading')).toHaveText('This trial has ended.')
+    await tab.screenshot({ path: info.outputPath('ended.png') })
+    await tab.getByRole('link', { name: 'Back to Maintain' }).click()
+    await expect(tab.getByLabel('Password').or(title(tab))).toBeVisible()
 })
 
 test('an app that is built takes a form and a file', async ({

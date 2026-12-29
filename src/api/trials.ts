@@ -21,8 +21,10 @@ const LASTS_MS = 30 * 60_000
 const TICKET_MS = 60_000
 const LOOK_AGAIN_MS = 1000
 
-const NOT_KEPT = 'What you do in it is not kept.'
-const NO_NETWORK = `${NOT_KEPT} It has no network, because it holds the settings of your app.`
+const REAL =
+    'Nothing is kept on this side, but it is connected to the internet, and what it sends to another service is real.'
+const HELD =
+    'What you do in it is not kept. Its server has no network, because it holds the settings of your app. Its page is kept from sending elsewhere as far as a browser allows.'
 const DRY = 'This is a dry run, so nothing was changed.'
 
 type Current = {
@@ -50,19 +52,30 @@ const splitHost = (host: string): { name: string; port: string } => {
     return { name: name.toLowerCase().replace(/\.$/, ''), port }
 }
 
-const isClosed = (one: Current): boolean => Object.keys(one.settings).length > 0
+const isClosed = (settings: Current['settings']): boolean =>
+    Object.keys(settings).length > 0
+
+const kept = (settings: Current['settings']): string =>
+    isClosed(settings) ? HELD : REAL
 
 const isHere = (request: Request, server: Server<Line>): boolean =>
     /^(127\.|::1$|::ffff:127\.)/.test(server.requestIP(request)?.address ?? '')
 
-const nothing = (): Response =>
-    new Response('There is nothing here', {
-        status: 404,
-        headers: {
-            'cache-control': 'no-store',
-            'x-robots-tag': 'noindex, nofollow',
-        },
-    })
+// Says the same whether a trial of that name was ever open.
+function ended(home: string | null): Response {
+    const back =
+        home ?
+            `<p><a class="tap" href="${escaped(home)}">Back to Maintain</a></p>`
+        :   '<p>Go back to Maintain.</p>'
+    const page = html(
+        `<h1>This trial has ended.</h1>${back}`,
+        404,
+        '',
+        home ?? '/',
+    )
+    page.headers.set('x-robots-tag', 'noindex, nofollow')
+    return page
+}
 
 export type Trials = ReturnType<typeof createTrials>
 
@@ -74,6 +87,7 @@ export function createTrials(
 ) {
     let current: Current | null = null
     let last: Promise<void> = Promise.resolve()
+    let openedFrom: string | null = null
     const suffix = pattern && splitHost(new URL(pattern).host).name.slice(1)
     if (!env.ctx.dry) sweepTrial(env.home)
 
@@ -181,9 +195,6 @@ export function createTrials(
         return one
     }
 
-    const kept = (one: Current): string =>
-        isClosed(one) ? NO_NETWORK : NOT_KEPT
-
     async function shown(
         { trialAt }: QueryEnv,
         finding: Finding,
@@ -199,7 +210,7 @@ export function createTrials(
                 current.state === 'open' ?
                     `/try/${encodeURIComponent(finding.id)}`
                 :   null,
-            why: current.why ?? kept(current),
+            why: current.why ?? kept(current.settings),
         }
     }
 
@@ -229,6 +240,8 @@ export function createTrials(
                 '',
                 409,
             )
+        const { protocol } = new URL(asked.trialAt?.replace('*', 'x') ?? '')
+        openedFrom = `${protocol}//${request.headers.get('host')}/`
         if (request.method === 'POST') {
             if (env.ctx.dry) return say('Nothing was started.', DRY, '', 403)
             start(id)
@@ -237,7 +250,7 @@ export function createTrials(
         if (!one)
             return say(
                 'It is not open.',
-                `${NOT_KEPT} It stops by itself after 30 minutes.`,
+                `${kept(settingsOf(env.home, finding.appId))} It stops by itself after 30 minutes.`,
                 button('Try it'),
             )
         if (one.state === 'cannot')
@@ -259,7 +272,7 @@ export function createTrials(
         }
         const name = requireApp(env.db, one.appId).name
         return html(
-            `<h1>Starting ${escaped(name)}…</h1><p role="status">It opens here with the change in it. It can take a few minutes the first time.</p><p>${kept(one)} It stops by itself after 30 minutes.</p>${back}`,
+            `<h1>Starting ${escaped(name)}…</h1><p role="status">It opens here with the change in it. It can take a few minutes the first time.</p><p>${kept(one.settings)} It stops by itself after 30 minutes.</p>${back}`,
             200,
             `<meta http-equiv="refresh" content="2;url=${here}">`,
         )
@@ -268,7 +281,7 @@ export function createTrials(
     function withTicket(one: Current, ticket: string, secure: boolean) {
         const until = one.tickets.get(ticket)
         one.tickets.delete(ticket)
-        if (!until || until < Date.now()) return nothing()
+        if (!until || until < Date.now()) return null
         return new Response(null, {
             status: 303,
             headers: {
@@ -289,21 +302,28 @@ export function createTrials(
         const { name, port } = splitHost(request.headers.get('host') ?? '')
         const local = TRIED_HERE.test(name)
         if (!local && !(suffix && `.${name}`.endsWith(suffix))) return null
-        if (local && !isHere(request, server)) return nothing()
+        const { pathname } = new URL(request.url)
+        const here = local && isHere(request, server)
+        // Its own stylesheet is left to the server.
+        const over = (): Response | null =>
+            pathname.startsWith('/look/') ? null : (
+                ended(openedFrom ?? (here ? `http://localhost${port}/` : null))
+            )
+        if (local && !here) return over()
         const one = current
         if (!one?.door || name !== one.name + (local ? LOCAL : suffix))
-            return nothing()
-        const { pathname } = new URL(request.url)
+            return over()
         const ticket = /^\/\.maintain\/([\da-f]{64})$/.exec(pathname)?.[1]
         if (ticket)
-            return request.method === 'GET' ?
-                    withTicket(one, ticket, !local)
-                :   nothing()
+            return (
+                (request.method === 'GET' && withTicket(one, ticket, !local))
+                || over()
+            )
         const cookie = `trial_${one.name}`
         const holds = (request.headers.get('cookie') ?? '')
             .split(/;\s*/)
             .includes(`${cookie}=${one.secret}`)
-        if (!holds) return nothing()
+        if (!holds) return over()
         const passage: Passage = {
             fetch: env.ctx.fetch,
             door: one.door,
@@ -312,12 +332,11 @@ export function createTrials(
                     `http://${name}${port}`
                 :   (pattern as string).replace('*', one.name),
             cookie,
-            closed: isClosed(one),
+            closed: isClosed(one.settings),
             signal: one.controller.signal,
         }
         if (request.headers.get('upgrade')?.toLowerCase() === 'websocket') {
-            if (request.headers.get('origin') !== passage.origin)
-                return nothing()
+            if (request.headers.get('origin') !== passage.origin) return over()
             const line = await openLine(request, passage)
             if (!line) return new Response('It did not answer', { status: 502 })
             const { protocol } = line.app
@@ -329,7 +348,7 @@ export function createTrials(
             })
             if (taken) return undefined
             line.app.close()
-            return nothing()
+            return over()
         }
         server.timeout(request, 0)
         return (
