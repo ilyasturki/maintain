@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import type { Server } from 'bun'
 import { type Attempt, listAttempts } from '../core/attempts.ts'
 import { TransitionError, getFinding, type Finding } from '../core/finding.ts'
+import { BRAND } from '../core/brand.ts'
 import { requireApp } from '../core/registry.ts'
 import { sameCookies } from '../core/settings.ts'
 import type { ChangeState } from '../core/types.ts'
@@ -65,8 +66,8 @@ const isHere = (request: Request, server: Server<Line>): boolean =>
 function ended(home: string | null): Response {
     const back =
         home ?
-            `<p><a class="tap" href="${escaped(home)}">Back to Maintain</a></p>`
-        :   '<p>Go back to Maintain.</p>'
+            `<p><a class="tap" href="${escaped(home)}">Back to ${BRAND}</a></p>`
+        :   `<p>Go back to ${BRAND}.</p>`
     const page = html(
         `<h1>This trial has ended.</h1>${back}`,
         404,

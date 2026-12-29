@@ -163,8 +163,10 @@ test('a site is clicked through before the yes, and the yes ends it', async ({
     expect(again?.status()).toBe(404)
     await expect(tab.getByRole('heading')).toHaveText('This trial has ended.')
     await tab.screenshot({ path: info.outputPath('ended.png') })
-    await tab.getByRole('link', { name: 'Back to Maintain' }).click()
-    await expect(tab.getByLabel('Password').or(title(tab))).toBeVisible()
+    await tab.getByRole('link', { name: 'Back to maintain' }).click()
+    await expect(
+        tab.getByLabel('Password').or(title(tab)).first(),
+    ).toBeVisible()
 })
 
 test('an app that is built takes a form and a file', async ({
