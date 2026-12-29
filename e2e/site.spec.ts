@@ -157,3 +157,13 @@ test('once hosted, the field and « Sign in » lead to the app', async ({
     await field.first().press('Enter')
     await expect(page).toHaveURL(`${HOSTED}?app=my-app.com`)
 })
+
+test('the closing words keep their size on a phone', async ({ page }) => {
+    await open(page)
+    for (const width of [390, 320]) {
+        await page.setViewportSize({ width, height: 800 })
+        await expect(
+            page.getByText('It works on the account you already pay for.'),
+        ).toHaveCSS('font-size', '20px')
+    }
+})

@@ -256,6 +256,7 @@ form:has([data-check]) .note {
 .end .how {
     margin-top: 12px;
     max-width: 34em;
+    font-size: 20px;
 }
 .end form {
     margin-top: 40px;
