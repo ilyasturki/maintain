@@ -38,6 +38,7 @@ export type ProdConfig = {
     networkProbe: string
     deployWaitMinutes: number
     hash: string
+    fromPage?: boolean
 }
 
 const APP_KEYS = ['urls', 'paths', 'expect', 'version', 'versionLagHours']
@@ -236,6 +237,10 @@ export async function loadProdGlobal(
     }
 }
 
+// A homepage on one of these is where the code is kept, not the app.
+const CODE_HOSTS =
+    /^(www\.)?(github|gitlab|bitbucket|codeberg|npmjs)\.(com|org)$/
+
 // The address the page knows, watched when no table says otherwise.
 async function pageAddress(
     ctx: Ctx,
@@ -243,7 +248,10 @@ async function pageAddress(
     global: ProdGlobal | null,
 ): Promise<URL | null> {
     if (!app.url || global?.apps[app.id]) return null
-    return (await isPublic(ctx, app.url)) ? new URL(app.url) : null
+    const url = new URL(app.url)
+    // Probes are https only: a plain address would read as down.
+    if (url.protocol !== 'https:' || CODE_HOSTS.test(url.hostname)) return null
+    return (await isPublic(ctx, app.url)) ? url : null
 }
 
 export async function loadProdConfig(
@@ -255,7 +263,7 @@ export async function loadProdConfig(
     if (configDir) global = (await loadProdGlobal(ctx, configDir)).prod
     const address = await pageAddress(ctx, app, global)
     if (!address) return resolveProd(app.id, global)
-    return resolveProd(app.id, {
+    const config = resolveProd(app.id, {
         versionLagHours: global?.versionLagHours ?? null,
         networkProbe: global?.networkProbe ?? null,
         deployWaitMinutes: global?.deployWaitMinutes ?? null,
@@ -266,6 +274,7 @@ export async function loadProdConfig(
             },
         },
     })
+    return config && { ...config, fromPage: true }
 }
 
 export async function watchedFromPage(

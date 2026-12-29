@@ -110,13 +110,17 @@ export function lastEvent(env: Pick<QueryEnv, 'db'>): number {
 export async function toldThisMorning(
     env: QueryEnv,
     cursor: number,
+    until: number,
 ): Promise<Told | null> {
     const events = env.db
-        .query<{ findingId: string; actor: string; action: string }, [number]>(
+        .query<
+            { findingId: string; actor: string; action: string },
+            [number, number]
+        >(
             `SELECT finding_id AS findingId, actor, action FROM events
-             WHERE id > ? AND finding_id IS NOT NULL ORDER BY id`,
+             WHERE id > ? AND id <= ? AND finding_id IS NOT NULL ORDER BY id`,
         )
-        .all(cursor)
+        .all(cursor, until)
     const done = new Set<string>()
     const failed = new Set<string>()
     let fresh = false

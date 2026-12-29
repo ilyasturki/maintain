@@ -5,6 +5,7 @@ import type { RawFinding } from '../../core/finding.ts'
 import { resolvePolicy } from '../../core/policy.ts'
 import { type ProdConfig, loadProdConfig } from '../../core/prod-config.ts'
 import type { App } from '../../core/registry.ts'
+import { publicFetch } from '../../fix/outside.ts'
 import type { Json, Severity, Tier } from '../../core/types.ts'
 import { slow } from './state.ts'
 
@@ -48,7 +49,9 @@ export async function inputFor(app: App, ctx: Ctx): Promise<Input | null> {
         } catch (error) {
             if (!(error instanceof ConfigError)) throw error
         }
-    return { app, ctx, config, tier }
+    // An address nobody may have typed is only dialled where it was checked.
+    const pinned = config.fromPage ? { ...ctx, fetch: publicFetch(ctx) } : ctx
+    return { app, ctx: pinned, config, tier }
 }
 
 export async function isWatched(app: App, ctx: Ctx): Promise<boolean> {

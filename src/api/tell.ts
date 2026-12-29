@@ -40,7 +40,6 @@ export async function tellingOf(env: QueryEnv): Promise<Telling> {
     }
 }
 
-// The address the person's browser showed when it asked.
 function originOf(request: Request): string {
     const given = URL.parse(request.headers.get('origin') ?? request.url)
     return given && /^https?:$/.test(given.protocol) ?

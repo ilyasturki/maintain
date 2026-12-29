@@ -186,6 +186,7 @@ export const notifyPhase: Phase = {
         if (!shared && !listening(env, settings)) {
             // Whoever turns it on later is not told what is already on the screen.
             setMeta(db, 'immediate_cursor', String(lastEvent(env)))
+            setMeta(db, 'digest_cursor', String(lastEvent(env)))
             return { did: [] }
         }
         const now = ctx.now()

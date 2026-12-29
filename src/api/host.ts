@@ -9,15 +9,20 @@ import { workAhead } from './home.ts'
 import type { Idle } from './product.ts'
 import type { QueryEnv } from './queries.ts'
 import { PERSON_KEY, PUSH_KEY } from '../notify/person.ts'
-import { nextMorning } from '../notify/reach.ts'
+import { listening, nextMorning } from '../notify/reach.ts'
+import { isGloballyPaused } from '../core/meta.ts'
 
 export async function idleOf(env: QueryEnv): Promise<Idle> {
     const ahead = await workAhead(env)
     const settings = await loadGlobalSettings(env.ctx, env.configDir)
     const summary = summaryAt(env.db, settings, env.ctx.now())
     const { busy } = ahead
+    const morning =
+        listening(env, settings) && !isGloballyPaused(env.db) ?
+            nextMorning(env)
+        :   null
     const nextAt =
-        [ahead.nextAt, summary, nextMorning(env)]
+        [ahead.nextAt, summary, morning]
             .filter((at): at is string => at !== null)
             .toSorted()[0] ?? null
     return {

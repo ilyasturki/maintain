@@ -14,6 +14,8 @@
     const WAIT_MS = 3000
     const can = canBeTold()
     const act = new Action()
+    // Its own, so that a mail being sent does not swallow a choice.
+    const saves = new Action()
     let telling = $state.raw<Telling | null>(null)
     let endpoint = $state<string | null>(null)
     let typed = $state('')
@@ -70,7 +72,7 @@
     let saved: Promise<unknown> = Promise.resolve()
     const morning = (body: PostRoutes['/api/summary']['body']): void => {
         saved = saved.then(() =>
-            act.run(async () => {
+            saves.run(async () => {
                 telling = await post<'/api/summary'>('/api/summary', body)
             }),
         )
@@ -214,7 +216,9 @@
     {/if}
 {/if}
 
-{#if act.error}<p class="wrong" role="alert">{stop(act.error)}</p>{/if}
+{#if act.error ?? saves.error}
+    <p class="wrong" role="alert">{stop((act.error ?? saves.error)!)}</p>
+{/if}
 
 {#if offer && mail?.offered && can !== 'no'}
     <div class="btns">

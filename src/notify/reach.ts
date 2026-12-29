@@ -107,7 +107,6 @@ const overtaken = (db: QueryEnv['db'], item: Pending): boolean =>
         )
         .get(item.findingId, item.createdAt) !== null
 
-// How one message reaches the person, one sender a device and one for their mail.
 export async function reach(
     env: QueryEnv,
     settings: GlobalSettings,
@@ -213,16 +212,26 @@ export async function queueMorning(
     const { morning, clock } = readPerson(env.db)
     const { day } = localTime(now, clock.zone)
     if (!morning.on || !isDue(morning, now, clock.zone)) return false
-    const told = await toldThisMorning(env, morning.cursor)
+    // What happens while the words are being built is for tomorrow.
     const cursor = lastEvent(env)
+    const told = await toldThisMorning(env, morning.cursor, cursor)
     return env.db.transaction(() => {
-        const current = readPerson(env.db).morning
+        const { morning: current, devices, mail } = readPerson(env.db)
         if (!current.on || current.day === day) return false
         changePerson(env.db, (person) => {
             person.morning.day = day
             person.morning.cursor = cursor
         })
         if (!told || !listening(env, settings)) return false
+        // The way that was chosen may be gone since: it then takes the other.
+        const mailed = Boolean(settings.notify.mail && mail?.confirmed)
+        const by =
+            current.by === 'push' ?
+                devices.length > 0 ?
+                    'push'
+                :   'mail'
+            : mailed ? 'mail'
+            : 'push'
         const message: Message = {
             kind: 'digest',
             title: told.subject,
@@ -232,7 +241,7 @@ export async function queueMorning(
             link: settings.baseUrl ? `${settings.baseUrl}/${told.path}` : null,
             priority: 'default',
             sections: {},
-            only: current.by,
+            only: by,
             told,
         }
         enqueue(env.db, message, now)

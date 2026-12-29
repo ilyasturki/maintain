@@ -107,6 +107,7 @@ import { recoverInterrupted } from '../fix/recover.ts'
 import { listWatchers } from '../daemon/watchers.ts'
 import { channelNames } from '../notify/channels.ts'
 import { flushOutbox, digestFromState, queueDigest } from '../notify/phase.ts'
+import { reach } from '../notify/reach.ts'
 import { TIERS, type Tier } from '../core/types.ts'
 import { existsSync } from 'node:fs'
 import { constants } from 'node:os'
@@ -1794,7 +1795,20 @@ export async function runCli(argv: string[], given: CliIo): Promise<number> {
                             'no channel configured: add [notify.ntfy] or [notify.webhook] to config.toml, or use --print',
                         )
                     const queued = queueDigest(db, settings, now())
-                    const did = await flushOutbox(db, io.ctx, settings.notify)
+                    const env = {
+                        db,
+                        ctx: io.ctx,
+                        home,
+                        configDir: configDirectory,
+                        detectors: DETECTORS,
+                        version: '',
+                    }
+                    const did = await flushOutbox(
+                        db,
+                        io.ctx,
+                        settings.notify,
+                        (item) => reach(env, settings, item),
+                    )
                     print({ queued, did }, () =>
                         queued === 'nothing' ? 'nothing to report' : (
                             did.join('\n')

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Telling } from '../src/api/product.ts'
 import { startServer } from '../src/api/server.ts'
+import { runCli } from '../src/cli/run.ts'
 import { isPlain } from '../src/api/sentences.ts'
 import { fakeCtx, realCtx } from '../src/core/ctx.ts'
 import { type Db, openDb } from '../src/core/db.ts'
@@ -28,6 +29,7 @@ let server: Bun.Server<undefined>
 let ctx: ReturnType<typeof fakeCtx>
 let site: 'up' | 'down'
 let visited: string[]
+let dialled: Set<string>
 
 const EVENING = new Date(2026, 2, 2, 22, 0)
 const NIGHT = new Date(2026, 2, 3, 2, 0)
@@ -44,6 +46,7 @@ beforeEach(async () => {
     pushStatus = 201
     site = 'up'
     visited = []
+    dialled = new Set()
     pushService = Bun.serve({
         port: 0,
         async fetch(request) {
@@ -85,6 +88,7 @@ beforeEach(async () => {
             )
         visited.push(`${host}${asked.pathname}`)
         if (host === 'www.cloudflare.com') return new Response('ok')
+        if (host === 'kiln.example.net') dialled.add(asked.hostname)
         if (site === 'down') throw new Error('connection refused')
         return new Response('<!doctype html><title>Kiln Lane</title>', {
             headers: { 'content-type': 'text/html' },
@@ -506,6 +510,8 @@ test('an app added from the page is watched: down is told once, and back once', 
         new Date(EVENING.getTime() + minutes * 60_000)
     await tick(at(0))
     expect(visited).toContain('kiln.example.net/shop')
+    // Never by its name, which could answer something else a second time.
+    expect([...dialled]).toEqual(['93.184.216.34'])
     site = 'down'
     for (let minute = 6; minute <= 60; minute += 6) await tick(at(minute))
     expect(pushes).toHaveLength(1)
@@ -528,6 +534,9 @@ test('a local or private address is never visited, and a table still wins', asyn
         'http://localhost:3000/',
         'http://192.168.1.9/',
         'https://inside.example.net/',
+        // A plain address would read as down, and a code host is not the app.
+        'http://kiln.example.net/',
+        'https://github.com/me/shop',
     ])
         expect(await config(url)).toBeNull()
     expect((await config('https://kiln.example.net/a?b=1'))!.urls).toEqual([
@@ -578,4 +587,75 @@ test('a serious problem whose change is ready the same night is told once', asyn
     await run()
     expect(pushes).toHaveLength(1)
     expect(mail.mails).toHaveLength(1)
+})
+
+const idle = async () =>
+    (await (await fetch(`${origin()}/api/idle`)).json()) as {
+        idle: boolean
+        nextWorkAt: string | null
+    }
+
+test('a summary nobody can receive keeps no computer awake', async () => {
+    const device = await phone()
+    await run()
+    await post('summary', { on: true, hour: 8 })
+    expect((await idle()).nextWorkAt).not.toBeNull()
+    await post('push', { forget: device.subscription.endpoint })
+    ctx.setNow(new Date(2026, 2, 3, 9, 0))
+    expect(await idle()).toEqual({ idle: true, nextWorkAt: null })
+})
+
+test('a summary whose way is gone takes the other one', async () => {
+    const device = await phone()
+    await confirmed()
+    await run()
+    await post('summary', { on: true, by: 'push', hour: 8 })
+    await post('push', { forget: device.subscription.endpoint })
+    ready('a', NIGHT)
+    ctx.setNow(new Date(2026, 2, 3, 8, 0))
+    await run()
+    expect(
+        mail.mails.map((m) => readMail(m.data).subject).join('\n'),
+    ).toContain('this morning')
+})
+
+test('the digest command also sends what still waits for the phone', async () => {
+    await phone()
+    await run()
+    pushStatus = 500
+    ready('a', NIGHT)
+    ctx.setNow(NIGHT)
+    await run()
+    pushStatus = 201
+    ctx.files[join(dir, 'maintain', 'config.toml')] = configText(
+        '[notify.ntfy]\nurl = "https://ntfy.example.net"\ntopic = "t"\n',
+    )
+    const code = await runCli(['digest'], {
+        env: { MAINTAIN_HOME: dir, XDG_CONFIG_HOME: dir },
+        ctx,
+        out: () => {},
+        err: () => {},
+        color: false,
+        version: 'test',
+        sourceDir: '/$bunfs/root',
+    })
+    expect(code).toBe(0)
+    expect(pushes).toHaveLength(2)
+})
+
+test('a channel set up later does not start with the whole past', async () => {
+    await run()
+    const id = ready('old', NIGHT)
+    transition(db, id, 'merged', { now: NIGHT, actor: 'daemon' })
+    ctx.setNow(NIGHT)
+    await run()
+    ctx.files[join(dir, 'config.toml')] = configText(
+        '[notify.webhook]\nurl = "https://hook.example.net/x"\n',
+    )
+    ctx.setNow(new Date(2026, 2, 20, 10, 0))
+    await run()
+    const sent = db
+        .query<{ body: string }, []>('SELECT body FROM notifications')
+        .all()
+    expect(sent.map((s) => s.body).join('\n')).not.toContain('Done')
 })

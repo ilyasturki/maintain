@@ -16,7 +16,6 @@ export type Letter = {
     heading: string
     blocks: Told['blocks']
     button: { label: string; href: string }
-    // Stops these mails.
     stop: string
     picture: Picture | null
     at: Date
