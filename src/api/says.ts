@@ -35,7 +35,7 @@ const SAYS_DONE =
     /\b(can now|now (can|has|have|works?|shows?)|(is|are) (now )?(online|live|fixed|repaired|added|published)|(has|have|was|were) (been )?(fixed|added|repaired|published|changed)|already|i(’|')ve|(i|we)((’|')ve| have)?( now| also| just)* (added|fixed|repaired|changed|made|built|updated|removed|moved|published)|(i|we)((’|')ve| have)( now| also| just)* put)\b/i
 
 const SAYS_DONE_TOO =
-    /\bworks? again\b|\b(est|sont) (maintenant |désormais |de nouveau )?(en ligne|réparée?s?|corrigée?s?|ajoutée?s?|publiée?s?)(?!\p{L})|\b(fonctionne|marche)(nt)? (à|de) nouveau\b/iu
+    /(?<!\b(make|makes|let|lets|get|gets|help|helps|so that|so it)\b[^.!?,;:]{0,60})\bworks? again\b|\b(est|sont) (maintenant |désormais |de nouveau )?(en ligne|réparée?s?|corrigée?s?|ajoutée?s?|publiée?s?)(?!\p{L})|\b(fonctionne|marche)(nt)? (à|de) nouveau\b/iu
 
 const SAYS_TO_COME = /\b(will|would|once|not yet|waits?|if you)\b|(’|')ll\b/i
 

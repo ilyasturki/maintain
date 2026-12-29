@@ -176,6 +176,17 @@ test('a title too long is left out alone, the rest staying as written', () => {
     expect(says).toMatchObject({ body: GOOD.body, ifNo: GOOD.ifNo })
 })
 
+test('a wish for something to work again is kept, not read as done', () => {
+    for (const what of [
+        'Make the search work again.',
+        'This lets your customers get the menu so it works again.',
+        'Get payments to work again.',
+    ])
+        expect(said({ written: { ...GOOD, what } }).what).toBe(what)
+    for (const body of ['Payments work again.', 'Your search works again.'])
+        expect(said({ written: { ...GOOD, body } }).title).toBe(BUILT)
+})
+
 test('what is only said of the future is kept', () => {
     const ifNo = 'If you say no, we put nothing online.'
     expect(said({ written: { ...GOOD, ifNo } }).ifNo).toBe(ifNo)
