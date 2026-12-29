@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { changeOf } from '../src/api/change.ts'
-import { ON_PHONES, SAME } from '../src/api/pictures.ts'
+import { SAME } from '../src/api/pictures.ts'
 import { saysAbout } from '../src/api/says.ts'
 import type { ChangeSummary, Says } from '../src/api/product.ts'
 import { openDb } from '../src/core/db.ts'
@@ -209,10 +209,6 @@ test('an update nobody would notice says it looks the same, and what it avoids',
     expect(said({ ...update, written: GOOD })).toMatchObject({
         title: 'It looks the same.',
         body: 'The button will work again.',
-    })
-    expect(said({ ...update, told: ON_PHONES })).toMatchObject({
-        title: 'Something may look or work differently.',
-        advice: null,
     })
     expect(said({ ...update, doubted: true }).title).toBe(
         'It should look the same.',

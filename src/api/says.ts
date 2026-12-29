@@ -6,7 +6,7 @@ import { redact } from '../core/secrets.ts'
 import type { ChangeState } from '../core/types.ts'
 import { isBigJump } from '../fix/verdict.ts'
 import { ended } from './headline.ts'
-import { ON_PHONES, SAME } from './pictures.ts'
+import { SAME } from './pictures.ts'
 import type { ChangeSummary, Says } from './product.ts'
 import { isPlain, linksIn } from './sentences.ts'
 
@@ -94,8 +94,7 @@ function titleOf({ state, kind, live, big, told, differs }: Frame): string {
     if (kind === 'update') {
         if (differs) return UNLIKE
         if (told === SAME) return SAME_LOOK
-        if (big || told === ON_PHONES)
-            return 'Something may look or work differently.'
+        if (big) return 'Something may look or work differently.'
         return state === 'online' ? 'Your app is up to date.' : LIKE_BEFORE
     }
     if (kind === 'repair')

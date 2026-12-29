@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deflateSync } from 'node:zlib'
-import { ON_PHONES, SAME, seenOf } from '../src/api/pictures.ts'
+import { SAME, seenOf } from '../src/api/pictures.ts'
 import { changedIn } from '../src/api/png.ts'
 import { type Shape, drawn } from './drawn.ts'
 
@@ -174,10 +174,13 @@ test('a picture that claims no width is never unpacked', () => {
 })
 
 test('the same on a computer is not said the same when a phone shows otherwise', () => {
-    const told = (beside?: object) =>
-        seen(page(), page(), '-whole', beside).told
+    const both = (beside?: object) => seen(page(), page(), '-whole', beside)
+    const told = (beside?: object) => both(beside).told
     expect(told()).toBe(SAME)
     expect(told({ phone: null, phoneSame: true })).toBe(SAME)
-    expect(told({ phone: {}, phoneSame: false })).toBe(ON_PHONES)
+    expect(both({ phone: {}, phoneSame: false })).toMatchObject({
+        told: 'It changes what is seen on a phone.',
+        differs: true,
+    })
     expect(told({ phone: null, phoneSame: false })).not.toBe(SAME)
 })

@@ -117,7 +117,7 @@ function screenOf(
 }
 
 export const SAME = 'Nothing you can see has changed.'
-export const ON_PHONES = 'It changes what is seen on a phone.'
+const ON_PHONES = 'It changes what is seen on a phone.'
 const UNSEEN =
     'The pictures show no change: the page holds more than they can show.'
 const MORE = 'The page may hold more than the pictures show.'
@@ -137,7 +137,7 @@ export function seenOf(
     const none: Seen = { before: null, after: null, spot: null, told: SAME }
     const kept = keptBeside<KeptPlace>(home, afterName)
     const alike: Seen =
-        kept?.phone ? { ...none, told: ON_PHONES }
+        kept?.phone ? { ...none, told: ON_PHONES, differs: true }
             // Past what the pictures hold, something may have changed: the pair would say otherwise.
         : !whole ? { ...plain, before: null, told: UNSEEN }
         : kept?.phoneSame === false ? { ...none, told: MORE }

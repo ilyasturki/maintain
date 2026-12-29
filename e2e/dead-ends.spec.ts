@@ -227,7 +227,7 @@ test('a page that did not open is said even when another app asks', async ({
         }),
     )
     await visit(page, served, 'apps/lunchbox')
-    await expect(strip(page)).toHaveText('Something did not open.')
+    await expect(strip(page)).toHaveText('Your first page did not open.')
     await expect(button(page, 'Apps')).toBeVisible()
 })
 
