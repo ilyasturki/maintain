@@ -100,6 +100,8 @@ export function dryCtx(ctx: Ctx): Ctx {
         cache: { read: ctx.cache.read, write: async () => {} },
         tls: { peer: sending },
         resolve: sending,
+        dial: ({ host }) => sending(host),
+        secure: (_socket, host) => sending(host),
         fetch: (input) => sending(new URL(String(input)).host),
         async exec(cmd, args, opts) {
             const call = allowed(cmd, args, opts)

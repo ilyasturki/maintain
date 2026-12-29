@@ -369,6 +369,7 @@ export async function runInit(
                 webhook: ntfy || !hook ? null : { url: hook },
                 digestHour: 9,
                 heartbeat: false,
+                mail: null,
             }
             const message: Message = {
                 kind: 'heartbeat',

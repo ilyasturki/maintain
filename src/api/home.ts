@@ -12,8 +12,7 @@ import { compareVersions } from '../core/semver.ts'
 import { getMeta, isGloballyPaused, setMeta } from '../core/meta.ts'
 import { onlineState, ownWorkWaiting } from '../core/online.ts'
 import { type App, listApps, addressOf } from '../core/registry.ts'
-import { SCANS_WAITING_KEY } from '../daemon/runner.ts'
-import { dueRows } from '../daemon/scan-phase.ts'
+import { SCANS_WAITING_KEY, dueRows } from '../daemon/scan-phase.ts'
 import { DETECTORS } from '../detectors/index.ts'
 import type { Next } from '../fix/eligibility.ts'
 import { nextCandidates } from '../fix/queue.ts'
@@ -921,6 +920,17 @@ function visit(env: QueryEnv): string {
     setMeta(env.db, 'visit_since', since)
     setMeta(env.db, 'visit_seen', iso(now))
     return since
+}
+
+// Read without counting as a visit, unlike `homeOf`.
+export async function needsOf(env: QueryEnv): Promise<NeedsYou[]> {
+    const asked = askedOf(env, await loadOutlook(env))
+    return asked
+        .filter((each) => !each.extra)
+        .map(({ extra: _extra, group: _group, ...need }) => ({
+            ...need,
+            same: [],
+        }))
 }
 
 export async function homeOf(env: QueryEnv): Promise<Home> {

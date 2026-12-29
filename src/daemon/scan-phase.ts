@@ -21,6 +21,8 @@ import { type DueApp, type DueRow, type RunRow, computeDue } from './due.ts'
 import type { Phase } from './types.ts'
 import { paced } from './woken.ts'
 
+export const SCANS_WAITING_KEY = 'scans_waiting_since'
+
 export function withoutNix(ctx: Ctx): Ctx {
     return {
         ...ctx,

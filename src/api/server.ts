@@ -17,6 +17,7 @@ import { escaped, html } from './plain-page.ts'
 import { productApi } from './product-routes.ts'
 import { type Line, lines } from './passage.ts'
 import type { QueryEnv } from './queries.ts'
+import { mailPage } from './tell.ts'
 
 export type ServerOptions = {
     env: QueryEnv
@@ -70,7 +71,7 @@ const SECURITY_HEADERS: Record<string, string> = {
     'x-content-type-options': 'nosniff',
     'referrer-policy': 'no-referrer',
     'content-security-policy':
-        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
 }
 
 function secured(response: Response): Response {
@@ -293,6 +294,7 @@ const TYPES: Record<string, string> = {
     '.css': 'text/css; charset=utf-8',
     '.svg': 'image/svg+xml',
     '.json': 'application/json',
+    '.webmanifest': 'application/manifest+json',
     '.ico': 'image/x-icon',
     '.png': 'image/png',
     '.txt': 'text/plain; charset=utf-8',
@@ -348,6 +350,11 @@ export function startServer(options: ServerOptions): Bun.Server<Line> {
                     return await connected(options.env, url)
                 if (url.pathname === '/github/authorized')
                     return await authorized(options.env, url)
+            }
+            // Each link of a mail brings its own key.
+            if (url.pathname.startsWith('/mail/')) {
+                const page = mailPage(options.env, request, url)
+                if (page) return page
             }
             if (gate && url.pathname === '/login')
                 return await gate.login(request, url)

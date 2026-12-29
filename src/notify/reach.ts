@@ -1,0 +1,211 @@
+import { readFileSync } from 'node:fs'
+import { extname, join } from 'node:path'
+import type { QueryEnv } from '../api/queries.ts'
+import { BRAND } from '../core/brand.ts'
+import { isLocalHost } from '../core/prod-config.ts'
+import type { GlobalSettings } from '../core/settings.ts'
+import type { Send } from './channels.ts'
+import { type Picture, links, post } from './mail.ts'
+import {
+    type Address,
+    type Device,
+    changePerson,
+    channelOf,
+    forgetDevice,
+    pushKey,
+    readPerson,
+} from './person.ts'
+import { sendPush } from './push.ts'
+import { lastEvent, toldAtOnce, toldThisMorning } from './told.ts'
+import { enqueue, type Pending } from './outbox.ts'
+import type { Message, Told } from './types.ts'
+
+const PICTURES: Record<string, string> = {
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+}
+
+const cut = (text: string, most: number): string =>
+    text.length <= most ? text : `${text.slice(0, most - 1)}…`
+
+// A push service wants a way to reach whoever sends: never a person's address.
+function contact(device: Device, settings: GlobalSettings): string {
+    for (const at of [device.origin, settings.baseUrl]) {
+        const url = URL.parse(at ?? '')
+        if (url?.protocol === 'https:' && !isLocalHost(url.hostname))
+            return url.origin
+    }
+    return `mailto:${BRAND}@example.org`
+}
+
+function pictureOf(home: string, name: string | null): Picture | null {
+    const type = name && PICTURES[extname(name).toLowerCase()]
+    if (!name || !type) return null
+    try {
+        return { type, bytes: readFileSync(join(home, 'pictures', name)) }
+    } catch {
+        return null
+    }
+}
+
+export async function mailTold(
+    env: QueryEnv,
+    settings: GlobalSettings,
+    address: Address,
+    told: Told,
+): Promise<void> {
+    const base = settings.baseUrl ?? address.origin
+    await post(env.ctx, settings.notify.mail!, {
+        to: address.address,
+        subject: told.subject,
+        heading: told.heading,
+        blocks: told.blocks,
+        button: { label: told.button, href: `${base}/${told.path}` },
+        stop: links(base, address).stop,
+        picture: pictureOf(env.home, told.picture),
+        at: env.ctx.now(),
+    })
+}
+
+export const listening = (env: QueryEnv, settings: GlobalSettings): boolean => {
+    const { devices, mail } = readPerson(env.db)
+    return (
+        devices.length > 0 || Boolean(settings.notify.mail && mail?.confirmed)
+    )
+}
+
+async function wording(env: QueryEnv, item: Pending): Promise<Told> {
+    const { message, findingId, reason } = item
+    if (message.told) return message.told
+    const found =
+        findingId && reason ?
+            await toldAtOnce(env, message, findingId, reason)
+        :   null
+    return (
+        found ?? {
+            subject: message.title,
+            heading: message.title,
+            blocks: [{ title: null, lines: [message.body] }],
+            button: 'Open',
+            path: '#/',
+            picture: null,
+        }
+    )
+}
+
+// How one message reaches the person, one sender a device and one for their mail.
+export async function reach(
+    env: QueryEnv,
+    settings: GlobalSettings,
+    item: Pending,
+): Promise<Send[]> {
+    const { message } = item
+    if (message.kind !== 'immediate' && !message.only) return []
+    const person = readPerson(env.db)
+    const devices = message.only === 'mail' ? [] : person.devices
+    const mail =
+        (
+            message.only !== 'push'
+            && settings.notify.mail
+            && person.mail?.confirmed
+        ) ?
+            person.mail
+        :   null
+    if (devices.length === 0 && !mail) return []
+    const told = await wording(env, item)
+    const spoken =
+        told.push
+        ?? `${/[.!?]$/.test(told.subject) ? told.subject : `${told.subject}.`} ${told.heading}`
+    const sends: Send[] = devices.map((device) => ({
+        name: channelOf(device),
+        async send() {
+            const outcome = await sendPush(
+                env.ctx,
+                pushKey(env.db),
+                device,
+                contact(device, settings),
+                {
+                    title: BRAND,
+                    body: cut(spoken, 600),
+                    path: told.path,
+                    tag: cut(told.path, 200),
+                },
+            )
+            if (outcome === 'gone') forgetDevice(env.db, device.endpoint)
+        },
+    }))
+    if (mail)
+        sends.push({
+            name: 'mail',
+            send: () => mailTold(env, settings, mail, told),
+        })
+    return sends
+}
+
+export function noteTrouble(
+    env: Pick<QueryEnv, 'db'>,
+    sends: Send[],
+    errors: Record<string, string>,
+): void {
+    if (sends.length === 0) return
+    const said = sends.map((s) => errors[s.name]).find(Boolean) ?? null
+    changePerson(env.db, (person) => {
+        person.trouble = said
+    })
+}
+
+const pad = (n: number): string => String(n).padStart(2, '0')
+
+export function localDay(now: Date): string {
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+}
+
+// When the next morning summary is due, for a host that sleeps in between.
+export function nextMorning(env: Pick<QueryEnv, 'db' | 'ctx'>): string | null {
+    const { morning } = readPerson(env.db)
+    if (!morning.on) return null
+    const now = env.ctx.now()
+    const at = new Date(now)
+    at.setHours(morning.hour, 0, 0, 0)
+    if (morning.day === localDay(now)) at.setDate(at.getDate() + 1)
+    return (at > now ? at : now).toISOString()
+}
+
+// The day's turn is taken whether or not something is sent, so there is never a second one.
+export async function queueMorning(
+    env: QueryEnv,
+    settings: GlobalSettings,
+): Promise<boolean> {
+    const now = env.ctx.now()
+    const { morning } = readPerson(env.db)
+    const day = localDay(now)
+    if (!morning.on || morning.day === day || now.getHours() < morning.hour)
+        return false
+    const told = await toldThisMorning(env, morning.cursor)
+    const cursor = lastEvent(env)
+    return env.db.transaction(() => {
+        const current = readPerson(env.db).morning
+        if (!current.on || current.day === day) return false
+        changePerson(env.db, (person) => {
+            person.morning.day = day
+            person.morning.cursor = cursor
+        })
+        if (!told || !listening(env, settings)) return false
+        const message: Message = {
+            kind: 'digest',
+            title: told.subject,
+            body: told.blocks
+                .map((b) => [b.title, ...b.lines].filter(Boolean).join('\n'))
+                .join('\n\n'),
+            link: settings.baseUrl ? `${settings.baseUrl}/${told.path}` : null,
+            priority: 'default',
+            sections: {},
+            only: current.by,
+            told,
+        }
+        enqueue(env.db, message, now)
+        return true
+    })()
+}

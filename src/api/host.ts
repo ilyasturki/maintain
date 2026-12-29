@@ -8,6 +8,8 @@ import { summaryAt } from '../notify/phase.ts'
 import { workAhead } from './home.ts'
 import type { Idle } from './product.ts'
 import type { QueryEnv } from './queries.ts'
+import { PERSON_KEY, PUSH_KEY } from '../notify/person.ts'
+import { nextMorning } from '../notify/reach.ts'
 
 export async function idleOf(env: QueryEnv): Promise<Idle> {
     const ahead = await workAhead(env)
@@ -15,7 +17,7 @@ export async function idleOf(env: QueryEnv): Promise<Idle> {
     const summary = summaryAt(env.db, settings, env.ctx.now())
     const { busy } = ahead
     const nextAt =
-        [ahead.nextAt, summary]
+        [ahead.nextAt, summary, nextMorning(env)]
             .filter((at): at is string => at !== null)
             .toSorted()[0] ?? null
     return {
@@ -44,8 +46,8 @@ export async function exportData(env: QueryEnv): Promise<Uint8Array> {
         env.db.query('VACUUM INTO ?').run(snapshot)
         const db = openDatabase(snapshot)
         db.query(
-            "DELETE FROM meta WHERE key = 'web_sessions' OR key GLOB 'github_*'",
-        ).run()
+            "DELETE FROM meta WHERE key IN ('web_sessions', ?, ?) OR key GLOB 'github_*'",
+        ).run(PUSH_KEY, PERSON_KEY)
         db.close()
         const files: Record<string, Uint8Array> = {}
         for (const path of new Bun.Glob('**').scanSync({

@@ -5,6 +5,7 @@ import { clampSections } from './ceiling.ts'
 import { ConfigError } from './errors.ts'
 import { validateProd } from './prod-config.ts'
 import { validateRelease } from './release-config.ts'
+import { isAddress, parseServer } from '../notify/smtp.ts'
 import { type Table, fail, isTable, parseToml, rejectUnknown } from './toml.ts'
 import { WATCHERS, type Watcher } from './types.ts'
 
@@ -54,6 +55,14 @@ export type NotifySettings = {
     heartbeat: boolean
     ntfy: { url: string; topic: string; tokenFile: string | null } | null
     webhook: { url: string } | null
+    // The host's mail server, without which no mail is offered.
+    mail: MailSettings | null
+}
+
+export type MailSettings = {
+    from: string
+    server: string
+    passwordFile: string | null
 }
 
 export type ReviewSettings = {
@@ -209,12 +218,14 @@ function parseNotify(file: string, value: Table): NotifySettings {
         'heartbeat',
         'ntfy',
         'webhook',
+        'mail',
     ])
     const out: NotifySettings = {
         digestHour: 9,
         heartbeat: false,
         ntfy: null,
         webhook: null,
+        mail: null,
     }
     if (value.digestHour !== undefined) {
         const hour = value.digestHour
@@ -248,6 +259,32 @@ function parseNotify(file: string, value: Table): NotifySettings {
     if (webhook) {
         rejectUnknown(file, webhook, 'notify.webhook.', ['url'])
         out.webhook = { url: url(file, 'notify.webhook.url', webhook.url) }
+    }
+    const mail = section(file, value, 'mail')
+    if (mail) {
+        rejectUnknown(file, mail, 'notify.mail.', [
+            'from',
+            'server',
+            'passwordFile',
+        ])
+        const from = string(file, 'notify.mail.from', mail.from)
+        if (!isAddress(from))
+            fail(file, 'notify.mail.from', 'a mail address, without a name')
+        const server = string(file, 'notify.mail.server', mail.server)
+        if (!parseServer(server))
+            fail(
+                file,
+                'notify.mail.server',
+                'such as "smtps://user@host:465" or "smtp://user@host:587"',
+            )
+        out.mail = {
+            from,
+            server,
+            passwordFile:
+                mail.passwordFile === undefined ?
+                    null
+                :   string(file, 'notify.mail.passwordFile', mail.passwordFile),
+        }
     }
     return out
 }
@@ -412,7 +449,13 @@ export const DEFAULT_SETTINGS: GlobalSettings = {
     schedule: {},
     watchers: {},
     detectors: {},
-    notify: { digestHour: 9, heartbeat: false, ntfy: null, webhook: null },
+    notify: {
+        digestHour: 9,
+        heartbeat: false,
+        ntfy: null,
+        webhook: null,
+        mail: null,
+    },
     baseUrl: null,
     trials: null,
     retentionDays: 30,

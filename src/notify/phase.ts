@@ -12,21 +12,30 @@ import {
 import { loadGlobalSettings } from '../daemon/global.ts'
 import type { Phase } from '../daemon/types.ts'
 import type { Tier } from '../core/types.ts'
-import { deliver, channelNames } from './channels.ts'
+import { type Send, deliver, channelNames } from './channels.ts'
 import { baselineOf, markBaselines, newlyWatched } from './baseline.ts'
 import { type Digest, buildDigest } from './digest.ts'
 import { queueImmediate } from './immediate.ts'
-import { drop, enqueue, pending, recordAttempt } from './outbox.ts'
+import {
+    type Pending,
+    drop,
+    enqueue,
+    pending,
+    recordAttempt,
+} from './outbox.ts'
+import {
+    listening,
+    localDay,
+    noteTrouble,
+    queueMorning,
+    reach,
+} from './reach.ts'
+import { lastEvent } from './told.ts'
+import { watchedFromPage } from '../core/prod-config.ts'
 import type { Message } from './types.ts'
 
 const GIVE_UP_AFTER_MS = 2 * DAY_MS
 const HEARTBEAT_EVERY_MS = 7 * DAY_MS
-
-const pad = (n: number): string => String(n).padStart(2, '0')
-
-export function localDay(now: Date): string {
-    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
-}
 
 export function digestFromState(
     db: Db,
@@ -140,6 +149,7 @@ export async function flushOutbox(
     db: Db,
     ctx: Ctx,
     notify: NotifySettings,
+    ownOf: (item: Pending) => Promise<Send[]> = async () => [],
 ): Promise<string[]> {
     const did: string[] = []
     const now = ctx.now()
@@ -149,12 +159,15 @@ export async function flushOutbox(
             did.push(`dropped "${item.message.title}"`)
             continue
         }
+        const own = await ownOf(item)
         const result = await deliver(
             ctx,
             notify,
             item.message,
             item.channelsDone,
+            own,
         )
+        noteTrouble({ db }, own, result.errors)
         const outcome = recordAttempt(db, item, result, ctx.now())
         did.push(
             `${outcome === 'sent' ? 'sent' : 'failed to send'} "${item.message.title}"`,
@@ -165,19 +178,29 @@ export async function flushOutbox(
 
 export const notifyPhase: Phase = {
     name: 'notify',
-    async run({ db, ctx, configDir }) {
+    async run({ db, ctx, home, configDir, detectors }) {
         const settings = await loadGlobalSettings(ctx, configDir)
-        if (channelNames(settings.notify).length === 0) return { did: [] }
+        const env = { db, ctx, home, configDir, detectors, version: '' }
+        markBaselines(db, ctx.now())
+        const shared = channelNames(settings.notify).length > 0
+        if (!shared && !listening(env, settings)) {
+            // Whoever turns it on later is not told what is already on the screen.
+            setMeta(db, 'immediate_cursor', String(lastEvent(env)))
+            return { did: [] }
+        }
         const now = ctx.now()
         const did: string[] = []
         const tierMap = await tiers(db, ctx, configDir)
 
-        markBaselines(db, now)
+        const fromPage = new Set<string>()
+        for (const app of listApps(db))
+            if (await watchedFromPage(ctx, app, configDir)) fromPage.add(app.id)
         const immediate = queueImmediate(db, {
             cursor: Number(getMeta(db, 'immediate_cursor') ?? 0),
             now,
             baseUrl: settings.baseUrl,
             tierOf: (appId) => tierMap.get(appId) ?? 'side',
+            watchedFromPage: (appId) => fromPage.has(appId),
             baselineOf: (appId) => baselineOf(db, appId),
         })
         setMeta(db, 'immediate_cursor', String(immediate.lastEventId))
@@ -186,8 +209,12 @@ export const notifyPhase: Phase = {
             did.push(`queued ${immediate.queued} immediate`)
         }
 
+        if (await queueMorning(env, settings))
+            did.push('queued the morning summary')
+
         if (
-            now.getHours() >= settings.notify.digestHour
+            shared
+            && now.getHours() >= settings.notify.digestHour
             && getMeta(db, 'digest_day') !== localDay(now)
         ) {
             const queued = queueDigest(
@@ -199,7 +226,11 @@ export const notifyPhase: Phase = {
             if (queued !== 'nothing') did.push(`queued a ${queued}`)
         }
 
-        did.push(...(await flushOutbox(db, ctx, settings.notify)))
+        did.push(
+            ...(await flushOutbox(db, ctx, settings.notify, (item) =>
+                reach(env, settings, item),
+            )),
+        )
         return { did }
     },
 }

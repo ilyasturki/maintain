@@ -1,6 +1,7 @@
 import { closeSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { lookup } from 'node:dns/promises'
+import { type Socket, connect as connectPlain, isIP } from 'node:net'
 import { connect, checkServerIdentity } from 'node:tls'
 import { availableParallelism, loadavg } from 'node:os'
 import { join } from 'node:path'
@@ -69,6 +70,14 @@ export type Ctx = {
     ): Promise<ExecResult>
     fetch(input: string | URL, init?: BunFetchRequestInit): Promise<Response>
     resolve?(host: string): Promise<string[]>
+    // A connection to a mail server; `secure` upgrades one, the certificate checked in both.
+    dial?(to: {
+        host: string
+        port: number
+        tls: boolean
+        timeoutMs: number
+    }): Promise<Socket>
+    secure?(socket: Socket, host: string): Promise<Socket>
     now(): Date
     load(): { load1: number; cpus: number }
     readFile(path: string): Promise<string | null>
@@ -168,6 +177,46 @@ export function realCtx(
                     })
                 }),
         },
+        dial: ({ host, port, tls, timeoutMs }) =>
+            new Promise<Socket>((resolve, reject) => {
+                const socket: Socket =
+                    tls ?
+                        connect({
+                            host,
+                            port,
+                            servername: isIP(host) ? undefined : host,
+                        })
+                    :   connectPlain({ host, port })
+                const late = setTimeout(() => {
+                    socket.destroy()
+                    reject(new DOMException('timed out', 'TimeoutError'))
+                }, timeoutMs)
+                socket.once('error', (error) => {
+                    clearTimeout(late)
+                    reject(error)
+                })
+                socket.once(tls ? 'secureConnect' : 'connect', () => {
+                    clearTimeout(late)
+                    resolve(socket)
+                })
+            }),
+        secure: (plain, host) =>
+            new Promise<Socket>((resolve, reject) => {
+                const socket = connect({
+                    socket: plain,
+                    host,
+                    servername: isIP(host) ? undefined : host,
+                })
+                socket.setTimeout(15_000, () => {
+                    socket.destroy()
+                    reject(new Error('timed out'))
+                })
+                socket.once('error', reject)
+                socket.once('secureConnect', () => {
+                    socket.setTimeout(0)
+                    resolve(socket)
+                })
+            }),
         async resolve(host) {
             const found = await lookup(host, { all: true })
             return found.map((entry) => entry.address)

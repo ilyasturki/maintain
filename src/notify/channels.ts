@@ -50,12 +50,15 @@ export function webhookPayload(message: Message): Record<string, unknown> {
     }
 }
 
+export type Send = { name: string; send(): Promise<void> }
+
 // Only the channels not yet done are tried, so a retry never repeats a push that went through.
 export async function deliver(
     ctx: Ctx,
     settings: NotifySettings,
     message: Message,
     alreadyDone: string[],
+    own: Send[] = [],
 ): Promise<{ done: string[]; errors: Record<string, string> }> {
     const done = [...alreadyDone]
     const errors: Record<string, string> = {}
@@ -72,7 +75,8 @@ export async function deliver(
                 error instanceof Error ? error.message : String(error)
         }
     }
-    if (settings.ntfy) {
+    // A message of the person's own goes nowhere else.
+    if (settings.ntfy && !message.only) {
         const ntfy = settings.ntfy
         await attempt('ntfy', async () => {
             const token =
@@ -92,11 +96,12 @@ export async function deliver(
             )
         })
     }
-    if (settings.webhook) {
+    if (settings.webhook && !message.only) {
         const webhook = settings.webhook
         await attempt('webhook', () =>
             post(ctx, webhook.url, webhookPayload(message)),
         )
     }
+    for (const each of own) await attempt(each.name, each.send)
     return { done, errors }
 }

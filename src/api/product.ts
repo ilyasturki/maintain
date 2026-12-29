@@ -438,7 +438,25 @@ export type Idle = { idle: boolean; nextWorkAt: Iso | null }
 // The Last-Event-ID header works as `after`: later events are replayed, then live ones follow.
 export type LiveQuery = { after?: number }
 
+export type Telling = {
+    // The public key this browser subscribes with.
+    key: string
+    // The addresses of the browsers that are told.
+    devices: string[]
+    mail: {
+        // Whether this computer has a mail server to send with.
+        offered: boolean
+        address: string | null
+        // The address is not confirmed yet.
+        waiting: boolean
+    }
+    summary: { on: boolean; by: 'push' | 'mail'; hour: number }
+    // Why the last message did not arrive.
+    trouble: string | null
+}
+
 export type GetRoutes = {
+    '/api/push': Telling
     '/api/home': Home
     '/api/projects/:id': Project
     '/api/changes/:id': Change
@@ -457,6 +475,23 @@ export type GetRoutes = {
 }
 
 export type PostRoutes = {
+    '/api/push': {
+        body:
+            | {
+                  subscription: {
+                      endpoint: string
+                      keys: { p256dh: string; auth: string }
+                  }
+              }
+            | { forget: string }
+        answer: Telling
+    }
+    '/api/summary': {
+        body: Partial<Telling['summary']>
+        answer: Telling
+    }
+    // A null address stops the mails.
+    '/api/mail': { body: { address: string | null }; answer: Telling }
     // The address to lead the person to, or null when that was enough to connect.
     '/api/github/connect': { body: null; answer: { url: string | null } }
     '/api/ai/engine': { body: { engine: EngineChoice['engine'] }; answer: Ai }

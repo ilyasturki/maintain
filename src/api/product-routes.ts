@@ -35,6 +35,7 @@ import {
     waysIn,
 } from './ways-in.ts'
 import { CLOCK_HEADER, readClock } from './when.ts'
+import { keepDevice, setAddress, setMorning, tellingOf } from './tell.ts'
 
 const json = (body: unknown, status = 200): Response =>
     Response.json(body, { status, headers: { 'cache-control': 'no-store' } })
@@ -135,6 +136,10 @@ export const ROUTES: readonly Route[] = [
     changes('ways-in/:id/code', ({ env, id, body }) => codeOf(env, id, body)),
     changes('ways-in/:id/stop', ({ env, id }) => stopWay(env, id)),
     reads('idle', ({ env }) => idleOf(env)),
+    reads('push', ({ env }) => tellingOf(env)),
+    changes('push', ({ env, request, body }) => keepDevice(env, request, body)),
+    changes('summary', ({ env, body }) => setMorning(env, body)),
+    changes('mail', ({ env, request, body }) => setAddress(env, request, body)),
     reads('export', async ({ env }) => archive(await exportData(env))),
     reads('projects/:id', ({ env, id }) => projectOf(env, id)),
     reads('changes/:id', ({ env, id }) => changeOf(env, id)),

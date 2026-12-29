@@ -16,7 +16,7 @@ import { checkAgain, seeApps } from '../fix/starts.ts'
 import { notifyPhase } from '../notify/phase.ts'
 import { reviewPhase } from '../review/phase.ts'
 import { prodPhase } from './prod-phase.ts'
-import { scanPhase } from './scan-phase.ts'
+import { scanPhase, SCANS_WAITING_KEY } from './scan-phase.ts'
 import { describeTick, runTick } from './tick.ts'
 import { type TickEnv, fixEnvOf } from './types.ts'
 
@@ -25,7 +25,7 @@ const MINUTE = 60 * SECOND
 const MAX_SCAN_DELAY = 30 * MINUTE
 const SEEN_AT_ONCE = 2
 
-export const SCANS_WAITING_KEY = 'scans_waiting_since'
+export { SCANS_WAITING_KEY }
 
 export type Level = 'info' | 'warn' | 'error'
 
