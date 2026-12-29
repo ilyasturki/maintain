@@ -1,0 +1,529 @@
+import { afterEach, expect, test } from 'bun:test'
+import {
+    existsSync,
+    mkdirSync,
+    readFileSync,
+    statSync,
+    writeFileSync,
+} from 'node:fs'
+import { spawn } from 'node:child_process'
+import { dirname, join } from 'node:path'
+import type { Ai, EngineChoice, SignIn, WaysIn } from '../src/api/product.ts'
+import type { QueryEnv } from '../src/api/queries.ts'
+import { startServer } from '../src/api/server.ts'
+import { realCtx } from '../src/core/ctx.ts'
+import { openDb } from '../src/core/db.ts'
+import { dryCtx } from '../src/core/dry.ts'
+import { makeHome } from './kit.ts'
+import {
+    CHATGPT_CODE,
+    CHATGPT_LINK,
+    CLAUDE_LINK,
+    type LoginMode,
+    layOut,
+    stubAi,
+} from './world.ts'
+
+const cleanups: (() => unknown)[] = []
+afterEach(async () => {
+    for (const clean of cleanups.splice(0).toReversed()) await clean()
+})
+
+const POSTED = { authorization: 'Bearer TEST-password', 'x-maintain': '1' }
+const CODE = 'TESTcode123#TESTstate456'
+const CLAUDE_KEY = 'sk-ant-api03-TESTTESTTEST'
+const CHATGPT_KEY = 'sk-proj-TESTTESTTEST'
+
+type Options = {
+    config?: string
+    hosted?: boolean
+    dry?: boolean
+    mode?: LoginMode
+    patience?: QueryEnv['patience']
+    answers?: (request: Request) => Response | Promise<Response>
+}
+
+function open(options: Options = {}) {
+    const home = makeHome()
+    const at = (name: string) => join(home.path, name)
+    const configDir = at('settings')
+    mkdirSync(configDir)
+    mkdirSync(at('data'))
+    writeFileSync(join(configDir, 'config.toml'), options.config ?? '')
+    const ai = stubAi(home)
+    ai.set('out')
+    ai.set('out', 'codex')
+    ai.login(options.mode ?? 'in')
+    const before = { ...process.env }
+    for (const name of ['MAINTAIN_CLAUDE_BIN', 'MAINTAIN_CODEX_BIN'])
+        process.env[name] = home.env[name]
+    process.env.HOME = home.path
+    process.env.TEST_UNRELATED = 'TEST-never-given'
+    const db = openDb(at('data/maintain.db'))
+    const said: string[] = []
+    const asked: Request[] = []
+    const real = {
+        ...realCtx({ quiet: true }),
+        log: (_level: string, line: string) => void said.push(line),
+        fetch: async (input: string | URL, init?: RequestInit) => {
+            const request = new Request(input, init)
+            asked.push(request)
+            return (options.answers ?? (() => Response.json({ data: [] })))(
+                request,
+            )
+        },
+    }
+    const env: QueryEnv = {
+        db,
+        ctx: options.dry ? dryCtx(real) : real,
+        configDir,
+        version: '1',
+        home: at('data'),
+        hosted: options.hosted ?? false,
+        patience: options.patience,
+    }
+    let link = ''
+    const server = startServer({
+        env,
+        port: 0,
+        host: '127.0.0.1',
+        uiDir: null,
+        token: 'TEST-password',
+        onLink: (path) => {
+            link = path
+        },
+    })
+    cleanups.push(
+        () => home.cleanup(),
+        () => Object.assign(process.env, before),
+        () => delete process.env.TEST_UNRELATED,
+        () => db.close(),
+        () => server.stop(true),
+        () => post('start', { way: 'chatgpt' }).then(stopOf),
+    )
+    const url = (path: string) => `http://127.0.0.1:${server.port}/api/${path}`
+    const post = async (path: string, body: object = {}, headers = {}) =>
+        fetch(url(`ways-in/${path}`), {
+            method: 'POST',
+            headers: { ...POSTED, ...headers },
+            body: JSON.stringify(body),
+        })
+    const stopOf = async (response: Response) => {
+        if (response.ok)
+            await post(`${((await response.json()) as SignIn).attempt}/stop`)
+    }
+    const read = async <T>(path: string): Promise<T> =>
+        (await (await fetch(url(path), { headers: POSTED })).json()) as T
+    const start = async (way: 'claude' | 'chatgpt') =>
+        (await (await post('start', { way })).json()) as SignIn
+    // As a browser holds it, once its owner opened the link.
+    const cookie = async () => {
+        const opened = await fetch(new URL(link, url('')), {
+            redirect: 'manual',
+        })
+        return (opened.headers.get('set-cookie') ?? '').split(';')[0] as string
+    }
+    const pid = () => Number(readFileSync(at('login.pid'), 'utf8'))
+    return {
+        at,
+        ai,
+        configDir,
+        said,
+        asked,
+        url,
+        post,
+        read,
+        start,
+        cookie,
+        pid,
+        codeGiven: () =>
+            existsSync(at('login.code')) ?
+                readFileSync(at('login.code'), 'utf8')
+            :   '',
+    }
+}
+
+// One that ended stays listed until whoever took it over reads how.
+const isAlive = (pid: number): boolean => {
+    try {
+        const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+        return !/\) [ZX] /.test(stat)
+    } catch {
+        return false
+    }
+}
+
+async function until(check: () => boolean | Promise<boolean>): Promise<void> {
+    while (!(await check())) await Bun.sleep(25)
+}
+
+const errorOf = async (response: Response) =>
+    ((await response.json()) as { error: string }).error
+
+const ended = (page: ReturnType<typeof open>, attempt: string) =>
+    until(async () =>
+        /done|failed/.test(
+            (await page.read<SignIn>(`ways-in/${attempt}`)).step,
+        ),
+    )
+
+test('Claude is signed in from the page: its own link, then the code handed back to it', async () => {
+    const page = open()
+    const told = await page.start('claude')
+    expect(told).toMatchObject({
+        step: 'waiting',
+        link: CLAUDE_LINK,
+        code: null,
+    })
+    const given = readFileSync(page.at('login.env'), 'utf8')
+    expect(given).toContain(`HOME=${page.at('')}`.replace(/\/$/, ''))
+    expect(given).not.toContain('TEST-never-given')
+
+    const response = await page.post(`${told.attempt}/code`, {
+        code: `  ${CODE}\n`,
+    })
+    expect(((await response.json()) as SignIn).step).toBe('checking')
+    await ended(page, told.attempt)
+    expect((await page.read<SignIn>(`ways-in/${told.attempt}`)).step).toBe(
+        'done',
+    )
+    expect(page.codeGiven()).toBe(`${CODE}\n`)
+    const [claude] = await page.read<EngineChoice[]>('ai')
+    expect(claude).toMatchObject({ connected: true, chosen: true })
+})
+
+test('ChatGPT is signed in from the page: its link and its code, then a yes over there', async () => {
+    const page = open()
+    const told = await page.start('chatgpt')
+    expect(told).toMatchObject({ link: CHATGPT_LINK, code: CHATGPT_CODE })
+    expect(
+        (await page.post(`${told.attempt}/code`, { code: CODE })).status,
+    ).toBe(409)
+    page.ai.allow()
+    await ended(page, told.attempt)
+    const last = await page.read<SignIn>(`ways-in/${told.attempt}`)
+    expect(last).toMatchObject({ step: 'done', code: null })
+    const ais = await page.read<EngineChoice[]>('ai')
+    expect(ais.find((one) => one.chosen)).toMatchObject({
+        engine: 'codex',
+        connected: true,
+    })
+})
+
+test('a refused sign-in says so, and another one can start', async () => {
+    const page = open({ mode: 'refuse' })
+    const first = await page.start('claude')
+    await page.post(`${first.attempt}/code`, { code: CODE })
+    await ended(page, first.attempt)
+    expect(await page.read<SignIn>(`ways-in/${first.attempt}`)).toMatchObject({
+        step: 'failed',
+        sentence:
+            'Claude did not accept this sign-in. Start again for a new one',
+    })
+    page.ai.allow()
+    const second = await page.start('chatgpt')
+    await ended(page, second.attempt)
+    expect((await page.read<SignIn>(`ways-in/${second.attempt}`)).step).toBe(
+        'failed',
+    )
+    page.ai.login('in')
+    expect((await page.start('claude')).step).toBe('waiting')
+})
+
+test('half a code is refused before it reaches the program, and the sign-in goes on', async () => {
+    const page = open()
+    const { attempt } = await page.start('claude')
+    for (const code of [
+        '',
+        'TESTcode123',
+        `${CODE}\nmore#x`,
+        '$(id)#`id`',
+        7,
+    ]) {
+        const response = await page.post(`${attempt}/code`, { code })
+        expect(response.status).toBe(400)
+        expect(await errorOf(response)).toContain('not the whole code')
+    }
+    expect(page.codeGiven()).toBe('')
+    expect((await page.read<SignIn>(`ways-in/${attempt}`)).step).toBe('waiting')
+})
+
+test('a code goes only to the sign-in that asked for it', async () => {
+    const page = open()
+    const first = await page.start('claude')
+    const firstPid = page.pid()
+    const second = await page.start('claude')
+    expect(second.attempt).not.toBe(first.attempt)
+    await until(() => !isAlive(firstPid))
+    expect(isAlive(page.pid())).toBe(true)
+    for (const attempt of [first.attempt, 'TEST', '%2e%2e'])
+        expect(
+            (await page.post(`${attempt}/code`, { code: CODE })).status,
+        ).toBe(404)
+    expect(page.codeGiven()).toBe('')
+    // The one replaced cannot stop the one that replaced it.
+    await page.post(`${first.attempt}/stop`)
+    expect(isAlive(page.pid())).toBe(true)
+})
+
+test('the program ends when the page is left', async () => {
+    const page = open()
+    const { attempt } = await page.start('claude')
+    const pid = page.pid()
+    expect(isAlive(pid)).toBe(true)
+    await page.post(`${attempt}/stop`)
+    await until(() => !isAlive(pid))
+    expect((await page.post(`${attempt}/code`, { code: CODE })).status).toBe(
+        404,
+    )
+})
+
+test.each([
+    ['nobody looks at it any more', { silent: 300 }],
+    ['it lasts too long', { whole: 300 }],
+])('the program ends when %s', async (_name, patience) => {
+    const page = open({ patience })
+    const { attempt } = await page.start('chatgpt')
+    const pid = page.pid()
+    await until(() => !isAlive(pid))
+    expect((await page.read<SignIn>(`ways-in/${attempt}`)).step).toBe('failed')
+})
+
+test('a page that keeps looking keeps its sign-in', async () => {
+    const page = open({ patience: { silent: 600 } })
+    const { attempt } = await page.start('chatgpt')
+    const pid = page.pid()
+    const from = Date.now()
+    await until(async () => {
+        await page.read(`ways-in/${attempt}`)
+        return Date.now() - from > 1500
+    })
+    expect(isAlive(pid)).toBe(true)
+})
+
+test('a program that never answers is ended, before its link and after the code', async () => {
+    const page = open({
+        mode: 'silent',
+        patience: { link: 300, checking: 300 },
+    })
+    const response = await page.post('start', { way: 'claude' })
+    expect(response.status).toBe(409)
+    expect(await errorOf(response)).toContain('Claude did not answer')
+    await until(() => !isAlive(page.pid()))
+
+    page.ai.login('mute')
+    const { attempt } = await page.start('claude')
+    await page.post(`${attempt}/code`, { code: CODE })
+    await ended(page, attempt)
+    await until(() => !isAlive(page.pid()))
+})
+
+test('a link to another site is never handed to the page', async () => {
+    const page = open({ mode: 'elsewhere' })
+    for (const way of ['claude', 'chatgpt'] as const) {
+        const response = await page.post('start', { way })
+        expect(response.status).toBe(409)
+        const text = await response.text()
+        expect(text).toContain('not one of')
+        expect(text).not.toContain('example.org')
+        await until(() => !isAlive(page.pid()))
+    }
+})
+
+test('hosted, only a key is offered until the host allows the others', async () => {
+    const hosted = open({ hosted: true })
+    expect(
+        (await hosted.read<WaysIn>('ways-in')).ways.map(({ way }) => way),
+    ).toEqual(['key'])
+    for (const way of ['claude', 'chatgpt'])
+        expect((await hosted.post('start', { way })).status).toBe(409)
+    expect(existsSync(hosted.at('login.pid'))).toBe(false)
+
+    const allowed = open({
+        hosted: true,
+        config: '[ai]\nwaysIn = ["claude", "key"]\n',
+    })
+    expect((await allowed.start('claude')).link).toBe(CLAUDE_LINK)
+    expect((await allowed.post('start', { way: 'chatgpt' })).status).toBe(409)
+
+    const noKey = open({ config: '[ai]\nwaysIn = ["claude"]\n' })
+    expect((await noKey.post('key', { key: CLAUDE_KEY })).status).toBe(409)
+    expect(noKey.asked).toEqual([])
+})
+
+test('on one’s own computer, every way is offered, with what is installed', async () => {
+    const page = open()
+    page.ai.set('absent', 'codex')
+    expect((await page.read<WaysIn>('ways-in')).ways).toEqual([
+        { way: 'claude', connected: false, installed: true },
+        { way: 'chatgpt', connected: false, installed: false },
+        { way: 'key', connected: false, installed: true },
+    ])
+})
+
+test.each([
+    ['claude', CLAUDE_KEY, 'https://api.anthropic.com/v1/models'],
+    ['codex', CHATGPT_KEY, 'https://api.openai.com/v1/models'],
+])(
+    'a key for %s is checked once, kept for its owner alone, and never shown again',
+    async (engine, key, asks) => {
+        const page = open({ hosted: true })
+        const response = await page.post('key', { key: ` ${key} ` })
+        const answer = await response.text()
+        expect(JSON.parse(answer) as Ai).toMatchObject({
+            engine,
+            connected: true,
+            billing: 'key',
+            dailyUsd: 5,
+        })
+        expect(page.asked.map(({ url }) => url)).toEqual([asks])
+        const file = join(page.configDir, 'keys', engine)
+        expect(readFileSync(file, 'utf8')).toBe(key)
+        expect(statSync(file).mode & 0o777).toBe(0o600)
+        expect(statSync(join(file, '..')).mode & 0o777).toBe(0o700)
+
+        const seen = [
+            answer,
+            ...(await Promise.all(
+                ['ai', 'ways-in', 'home', 'setup'].map(async (path) =>
+                    JSON.stringify(await page.read(path)),
+                ),
+            )),
+            ...page.said,
+        ].join('\n')
+        expect(seen).not.toContain(key)
+        const packed = await fetch(page.url('export'), { headers: POSTED })
+        const files = await new Bun.Archive(await packed.bytes()).files()
+        expect([...files.keys()].join('\n')).not.toContain('keys')
+        for (const [, one] of files) expect(await one.text()).not.toContain(key)
+    },
+)
+
+test('a key that is refused, unknown or could not be checked is not kept', async () => {
+    let status = 401
+    const page = open({
+        answers: () => {
+            if (status === 0) throw new Error('no network')
+            return new Response(null, { status })
+        },
+    })
+    const kept = () => existsSync(join(page.configDir, 'keys'))
+    const refused = await page.post('key', { key: CLAUDE_KEY })
+    expect(refused.status).toBe(400)
+    expect(await errorOf(refused)).toContain('Anthropic refused this key')
+    for (status of [500, 0])
+        expect((await page.post('key', { key: CHATGPT_KEY })).status).toBe(409)
+    expect(kept()).toBe(false)
+    const { length } = page.asked
+    // The third one is a sign-in, which a host may not take.
+    for (const key of ['', 'hello', 'sk-ant-oat01-TESTTESTTEST', 'sk-a b', 7])
+        expect((await page.post('key', { key })).status).toBe(400)
+    expect(page.asked.length).toBe(length)
+    expect(kept()).toBe(false)
+})
+
+test('signing in after a key stops the key from paying', async () => {
+    const page = open()
+    await page.post('key', { key: CLAUDE_KEY })
+    const { attempt } = await page.start('claude')
+    await page.post(`${attempt}/code`, { code: CODE })
+    await ended(page, attempt)
+    expect(existsSync(join(page.configDir, 'keys/claude'))).toBe(false)
+    expect((await page.read<EngineChoice[]>('ai'))[0]).toMatchObject({
+        connected: true,
+        billing: 'plan',
+    })
+})
+
+test('nothing starts for a stranger, for another site, or in a dry run', async () => {
+    const page = open()
+    const refusals = [
+        { authorization: '' },
+        { authorization: 'Bearer TEST-wrong' },
+        { authorization: '', origin: 'https://evil.example' },
+    ]
+    for (const headers of refusals)
+        for (const path of ['start', 'key', 'TEST/code', 'TEST/stop'])
+            expect(
+                (await page.post(path, { way: 'claude' }, headers)).status,
+            ).toBeOneOf([401, 403])
+    for (const path of ['ways-in', 'ways-in/TEST'])
+        expect((await fetch(page.url(path))).status).toBe(401)
+    const cookie = await page.cookie()
+    const { origin } = new URL(page.url(''))
+    const signedIn = { authorization: '', cookie, origin }
+    for (const headers of [
+        { ...signedIn, origin: 'https://evil.example' },
+        { ...signedIn, 'x-maintain': '' },
+    ])
+        for (const path of ['start', 'key', 'TEST/code', 'TEST/stop'])
+            expect(
+                (await page.post(path, { way: 'claude' }, headers)).status,
+            ).toBe(403)
+    expect(existsSync(page.at('login.pid'))).toBe(false)
+    expect((await page.post('start', { way: 'claude' }, signedIn)).status).toBe(
+        200,
+    )
+
+    const dry = open({ dry: true })
+    expect((await dry.post('start', { way: 'claude' })).status).toBe(403)
+    expect((await dry.post('key', { key: CLAUDE_KEY })).status).toBe(403)
+    expect(existsSync(dry.at('login.pid'))).toBe(false)
+})
+
+test('neither the link, the code nor the attempt is written down', async () => {
+    const page = open({ mode: 'refuse' })
+    const { attempt } = await page.start('claude')
+    await page.post(`${attempt}/code`, { code: CODE })
+    await ended(page, attempt)
+    const db = readFileSync(page.at('data/maintain.db'), 'latin1')
+    for (const secret of [CODE, 'oauth/authorize', attempt]) {
+        expect(page.said.join('\n')).not.toContain(secret)
+        expect(db).not.toContain(secret)
+    }
+})
+
+const SETPRIV = Bun.which('setpriv')
+
+test.each(['SIGTERM', ...(SETPRIV ? (['SIGKILL'] as const) : [])] as const)(
+    'no sign-in outlives the program, ended by %s',
+    async (signal) => {
+        const { home, setAi } = layOut({ ai: 'out', running: false })
+        cleanups.push(() => home.cleanup())
+        setAi('out', 'codex')
+        const child = spawn(
+            'bun',
+            [
+                join(import.meta.dirname, '../src/cli.ts'),
+                ...'start --live --no-open --port 0'.split(' '),
+            ],
+            {
+                env: {
+                    ...process.env,
+                    ...home.env,
+                    MAINTAIN_TOKEN: 'TEST-password',
+                    PATH: `${home.env.PATH}:${dirname(SETPRIV ?? '')}`,
+                },
+            },
+        )
+        const ended = new Promise((done) => child.on('exit', done))
+        cleanups.push(() => child.kill('SIGKILL'))
+        const base = await new Promise<string>((found) =>
+            child.stdout.on('data', (chunk: Buffer) => {
+                const link = /Open (http:\/\/[^/\s]+)/.exec(chunk.toString())
+                if (link) found(link[1] as string)
+            }),
+        )
+        const response = await fetch(`${base}/api/ways-in/start`, {
+            method: 'POST',
+            headers: POSTED,
+            body: '{"way":"chatgpt"}',
+        })
+        expect(((await response.json()) as SignIn).code).toBe(CHATGPT_CODE)
+        const pid = Number(readFileSync(join(home.path, 'login.pid'), 'utf8'))
+        expect(isAlive(pid)).toBe(true)
+        child.kill(signal)
+        await ended
+        await until(() => !isAlive(pid))
+    },
+)

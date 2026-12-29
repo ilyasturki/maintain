@@ -3,6 +3,7 @@ import { loadProdConfig } from '../core/prod-config.ts'
 import type { Detector } from '../core/detector.ts'
 import { listAttempts } from '../core/attempts.ts'
 import type { Engine } from '../agent/engine.ts'
+import type { Patience } from '../agent/sign-in.ts'
 import type { Ctx } from '../core/ctx.ts'
 import type { Db } from '../core/db.ts'
 import { UsageError, UserError } from '../core/errors.ts'
@@ -55,6 +56,9 @@ export type QueryEnv = {
     trials?: Trials
     // Where the reader's browser reaches a change being tried, `*` standing for its name; null when it cannot.
     trialAt?: string | null
+    // It runs for someone else than who set it up, on a machine they do not hold.
+    hosted?: boolean
+    patience?: Partial<Patience>
     // What the owner types to start this program, as it was started this time.
     startWith?: string
     // What the owner types for another link while it runs.

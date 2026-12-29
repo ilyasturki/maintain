@@ -27,6 +27,7 @@ import type { Ai, EngineChoice } from './product.ts'
 import type { QueryEnv } from './queries.ts'
 
 const FRESH_MS = 60_000
+const SIGN_IN = /^(claude auth|codex) login$/
 
 const separations = new WeakMap<
     Db,
@@ -45,7 +46,7 @@ function separation(env: QueryEnv): Promise<Separation | null> {
     return found
 }
 
-const engineEnv = (env: QueryEnv): EngineEnv => ({
+export const engineEnv = (env: QueryEnv): EngineEnv => ({
     db: env.db,
     ctx: env.ctx,
     configDir: env.configDir,
@@ -53,8 +54,14 @@ const engineEnv = (env: QueryEnv): EngineEnv => ({
     ...(env.engine ? { engine: env.engine } : {}),
 })
 
-const NAMES: Record<EngineId, string> = { claude: 'Claude', codex: 'Codex' }
+const NAMES: Record<EngineId, string> = { claude: 'Claude', codex: 'ChatGPT' }
 export const engineName = (id: EngineId): string => NAMES[id]
+
+// The page signs in by itself: only what it cannot do keeps its command.
+const byHand = ({ problem }: EngineStatus): EngineStatus['problem'] =>
+    problem?.command && SIGN_IN.test(problem.command) ?
+        { ...problem, command: null }
+    :   problem
 
 const describe = (status: EngineStatus) => ({
     engine: status.engine,
@@ -64,7 +71,7 @@ const describe = (status: EngineStatus) => ({
     plan: status.plan,
     billing: status.billing,
     note: status.note ?? null,
-    problem: status.problem,
+    problem: byHand(status),
 })
 
 export async function enginesOf(env: QueryEnv): Promise<EngineChoice[]> {
@@ -135,7 +142,7 @@ export async function setDailyUsd(env: QueryEnv, usd: unknown): Promise<void> {
 
 export async function pickEngine(env: QueryEnv, body: Body): Promise<Ai> {
     const id = ENGINES.find((known) => known === body.engine)
-    if (!id) throw new UsageError('Choose Claude or Codex')
+    if (!id) throw new UsageError('Choose Claude or ChatGPT')
     chooseEngine(env.db, id)
     await tryRefresh(engineEnv(env), IDLE_REFRESH_MS)
     return (await aiOf(env)).ai

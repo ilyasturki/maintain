@@ -26,6 +26,14 @@ import { isPlain } from './sentences.ts'
 import { repositoriesOf } from './repositories.ts'
 import { say, startSaid } from './say.ts'
 import { addProject, chooseApp, setupOf, startSetup } from './setup.ts'
+import {
+    codeOf,
+    giveKey,
+    lookAtWay,
+    startWay,
+    stopWay,
+    waysIn,
+} from './ways-in.ts'
 import { CLOCK_HEADER, readClock } from './when.ts'
 
 const json = (body: unknown, status = 200): Response =>
@@ -120,6 +128,12 @@ export const ROUTES: readonly Route[] = [
         githubOf(env, url.searchParams.get('repository')),
     ),
     changes('github/connect', ({ env }) => connect(env)),
+    reads('ways-in', ({ env }) => waysIn(env)),
+    reads('ways-in/:id', ({ env, id }) => lookAtWay(env, id)),
+    changes('ways-in/start', ({ env, body }) => startWay(env, body)),
+    changes('ways-in/key', ({ env, body }) => giveKey(env, body)),
+    changes('ways-in/:id/code', ({ env, id, body }) => codeOf(env, id, body)),
+    changes('ways-in/:id/stop', ({ env, id }) => stopWay(env, id)),
     reads('idle', ({ env }) => idleOf(env)),
     reads('export', async ({ env }) => archive(await exportData(env))),
     reads('projects/:id', ({ env, id }) => projectOf(env, id)),

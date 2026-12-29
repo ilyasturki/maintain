@@ -78,9 +78,14 @@ export const DEFAULT_REVIEW: ReviewSettings = {
     timeoutMinutes: 20,
 }
 
+export const WAYS_IN = ['claude', 'chatgpt', 'key'] as const
+export type WayIn = (typeof WAYS_IN)[number]
+
 export type AiSettings = {
     engine: 'claude' | 'codex' | null
     dailyUsd: number
+    // null leaves it to where this runs.
+    waysIn: WayIn[] | null
     claude: { apiKeyFile?: string; tokenFile?: string }
     codex: { apiKeyFile?: string }
 }
@@ -88,6 +93,7 @@ export type AiSettings = {
 export const DEFAULT_AI: AiSettings = {
     engine: null,
     dailyUsd: 5,
+    waysIn: null,
     claude: {},
     codex: {},
 }
@@ -296,14 +302,23 @@ function parseAi(file: string, value: Table): AiSettings {
             }),
         ) as Partial<Record<K, string>>
     }
-    const { engine, dailyUsd = DEFAULT_AI.dailyUsd } = value
+    const { engine, dailyUsd = DEFAULT_AI.dailyUsd, waysIn } = value
     if (engine !== undefined && engine !== 'claude' && engine !== 'codex')
         fail(file, 'ai.engine', '"claude" or "codex"')
     if (typeof dailyUsd !== 'number' || !(dailyUsd >= 0))
         fail(file, 'ai.dailyUsd', 'a number of dollars, 0 or more')
+    if (
+        waysIn !== undefined
+        && !(
+            Array.isArray(waysIn)
+            && waysIn.every((way) => WAYS_IN.includes(way as WayIn))
+        )
+    )
+        fail(file, 'ai.waysIn', 'a list of "claude", "chatgpt" and "key"')
     return {
         engine: (engine as AiSettings['engine']) ?? null,
         dailyUsd: dailyUsd as number,
+        waysIn: (waysIn as WayIn[] | undefined) ?? null,
         claude: files('claude', ['apiKeyFile', 'tokenFile']),
         codex: files('codex', ['apiKeyFile']),
     }

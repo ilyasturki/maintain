@@ -27,7 +27,7 @@ import {
 
 export type ClaudeSecrets = { apiKey?: string; setupToken?: string }
 
-const ENV_ALLOW = [
+export const CLAUDE_ENV = [
     'PATH',
     'HOME',
     'CLAUDE_CONFIG_DIR',
@@ -42,7 +42,7 @@ export function agentEnv(
 ): Record<string, string> {
     return {
         CI: '1',
-        ...allowedEnv(source, ENV_ALLOW),
+        ...allowedEnv(source, CLAUDE_ENV),
         ...(secrets.apiKey ? { ANTHROPIC_API_KEY: secrets.apiKey } : {}),
         ...(secrets.setupToken ?
             { CLAUDE_CODE_OAUTH_TOKEN: secrets.setupToken }

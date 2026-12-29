@@ -18,6 +18,8 @@ export type ExecOptions = {
     onLine?: (line: string) => void
     // stdin stays open after `input` until a stdout line satisfies this.
     closeInputOn?: (line: string) => boolean
+    // stdin stays open, for what is only known later.
+    onInput?: (write: (text: string) => void) => void
     // A file the program finds open for reading as descriptor 3.
     fd3?: string
     // The program is not ours: past this many bytes it is stopped, and the system keeps no image of it when it crashes.
@@ -217,7 +219,8 @@ export function realCtx(
                     cwd: opts.cwd,
                     env,
                     stdio: [
-                        opts.input === undefined ? 'ignore'
+                        opts.onInput ? 'pipe'
+                        : opts.input === undefined ? 'ignore'
                         : opts.closeInputOn ? 'pipe'
                         : new Blob([opts.input as BlobPart]),
                         'pipe',
@@ -265,6 +268,11 @@ export function realCtx(
                 :   null
             sink?.write(opts.input as string | Uint8Array)
             void sink?.flush()
+            opts.onInput?.((text) => {
+                const later = proc.stdin as import('bun').FileSink
+                later.write(text)
+                void later.flush()
+            })
             const onLine =
                 sink ?
                     (line: string): void => {

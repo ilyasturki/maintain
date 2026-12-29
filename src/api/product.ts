@@ -1,4 +1,6 @@
 import type { EngineId } from '../agent/engine.ts'
+import type { SignIn } from '../agent/sign-in.ts'
+import type { WayIn } from '../core/settings.ts'
 import type {
     ChangeState,
     Focus,
@@ -6,7 +8,7 @@ import type {
     StepName as Step,
 } from '../core/types.ts'
 
-export type { ChangeState, EngineId, Focus, Freedom, Step }
+export type { ChangeState, EngineId, Focus, Freedom, SignIn, Step, WayIn }
 
 type Iso = string
 
@@ -73,6 +75,13 @@ export type EngineChoice = Pick<
     Ai,
     'engine' | 'connected' | 'account' | 'plan' | 'billing' | 'note' | 'problem'
 > & { chosen: boolean; installed: boolean }
+
+// What the page may offer here to give an AI: hosted, the host decides.
+export type WaysIn = {
+    ways: { way: WayIn; connected: boolean; installed: boolean }[]
+    // What a day may cost at most when a key pays.
+    dailyUsd: number
+}
 
 // `retryAt` is set only while the program that will try again is running.
 export type Delivery = {
@@ -424,6 +433,9 @@ export type GetRoutes = {
     '/api/changes/:id/runs/:run': RunStory
     '/api/setup': Setup
     '/api/ai': EngineChoice[]
+    '/api/ways-in': WaysIn
+    // The id is the attempt that `start` answered.
+    '/api/ways-in/:id': SignIn
     '/api/repositories': Repositories
     // `?repository=owner/name` asks about one more.
     '/api/github': GitHub
@@ -436,6 +448,15 @@ export type PostRoutes = {
     // The address to lead the person to, or null when that was enough to connect.
     '/api/github/connect': { body: null; answer: { url: string | null } }
     '/api/ai/engine': { body: { engine: EngineChoice['engine'] }; answer: Ai }
+    // Answers once the official program gave its address; a second start ends the first.
+    '/api/ways-in/start': {
+        body: { way: Exclude<WayIn, 'key'> }
+        answer: SignIn
+    }
+    '/api/ways-in/:id/code': { body: { code: string }; answer: SignIn }
+    '/api/ways-in/:id/stop': { body: null; answer: { stopped: true } }
+    // Checked once with who made it, kept, and never sent back.
+    '/api/ways-in/key': { body: { key: string }; answer: Ai }
     '/api/setup/start': {
         body: {
             focus: Focus

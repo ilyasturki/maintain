@@ -31,10 +31,8 @@ export function chooseEngine(db: Db, id: EngineId): void {
     setMeta(db, CHOICE, id)
     forgetLimit(db)
     // A replaced setup token changes nothing `signInOf` sees: picking claude again retries it.
-    if (id === 'claude') {
-        setMeta(db, DROPPED, '')
-        seen.get(db)?.delete(id)
-    }
+    if (id === 'claude') setMeta(db, DROPPED, '')
+    seen.get(db)?.delete(id)
 }
 
 export async function engineNamed(
@@ -45,22 +43,26 @@ export async function engineNamed(
     const { ai } = await loadGlobalSettings(env.ctx, env.configDir)
     const made =
         id === 'claude' ?
-            await claudeSecrets(ai).then(({ secrets, problem }) => ({
-                problem,
-                engine: claudeEngine(env.ctx, {
-                    ...(env.claudeBin ? { bin: env.claudeBin } : {}),
-                    secrets,
+            await claudeSecrets(ai, env.configDir).then(
+                ({ secrets, problem }) => ({
+                    problem,
+                    engine: claudeEngine(env.ctx, {
+                        ...(env.claudeBin ? { bin: env.claudeBin } : {}),
+                        secrets,
+                    }),
                 }),
-            }))
-        :   await codexSecrets(ai).then(({ secrets, problem }) => ({
-                problem,
-                engine: codexEngine(env.ctx, {
-                    ...(process.env.MAINTAIN_CODEX_BIN ?
-                        { bin: process.env.MAINTAIN_CODEX_BIN }
-                    :   {}),
-                    secrets,
+            )
+        :   await codexSecrets(ai, env.configDir).then(
+                ({ secrets, problem }) => ({
+                    problem,
+                    engine: codexEngine(env.ctx, {
+                        ...(process.env.MAINTAIN_CODEX_BIN ?
+                            { bin: process.env.MAINTAIN_CODEX_BIN }
+                        :   {}),
+                        secrets,
+                    }),
                 }),
-            }))
+            )
     const { engine, problem } = made
     return {
         ...engine,

@@ -13,6 +13,7 @@ import { createTrials } from '../api/trials.ts'
 import { BRAND } from '../core/brand.ts'
 import { discard } from '../core/discard.ts'
 import { ConfigError, UserError } from '../core/errors.ts'
+import { stopSignIn } from '../agent/sign-in.ts'
 import { readGithubApp } from '../core/github-app.ts'
 import { trialAddress } from '../core/settings.ts'
 import { loadGlobalSettings } from '../daemon/global.ts'
@@ -262,6 +263,7 @@ export async function startProgram(
         const as = await startedAs(io, configDir)
         page = {
             ...env,
+            hosted: Boolean(io.env.MAINTAIN_DATA),
             startWith: startCommand(io, options.port, as),
             signInWith: signInCommand(io, options.port, as),
             // After the answer has left.
@@ -317,6 +319,7 @@ export async function startProgram(
             })
         return 0
     } finally {
+        stopSignIn(db)
         await page?.trials?.close()
         await server?.stop(true)
         lock?.release()

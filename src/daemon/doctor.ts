@@ -116,7 +116,10 @@ async function claudeCheck(env: DoctorEnv): Promise<HealthCheck> {
     } catch {
         // an older claude prints text: the exit code is the answer
     }
-    const { secrets, problem } = await claudeSecrets(await aiSettings(env))
+    const { secrets, problem } = await claudeSecrets(
+        await aiSettings(env),
+        env.configDir,
+    )
     if (problem)
         return {
             ...base,
@@ -150,7 +153,10 @@ async function codexCheck(env: DoctorEnv): Promise<HealthCheck | null> {
     const base = { id: 'codex', label: 'codex', required: false }
     const version = await probe(env.ctx, 'codex', ['--version'])
     if (!version.present) return null
-    const { secrets, problem } = await codexSecrets(await aiSettings(env))
+    const { secrets, problem } = await codexSecrets(
+        await aiSettings(env),
+        env.configDir,
+    )
     if (problem)
         return {
             ...base,

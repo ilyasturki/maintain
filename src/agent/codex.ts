@@ -32,7 +32,14 @@ import {
 
 export type CodexSecrets = { apiKey?: string }
 
-const ENV_ALLOW = ['PATH', 'HOME', 'CODEX_HOME', 'LANG', 'LC_ALL', 'TMPDIR']
+export const CODEX_ENV = [
+    'PATH',
+    'HOME',
+    'CODEX_HOME',
+    'LANG',
+    'LC_ALL',
+    'TMPDIR',
+]
 
 export function codexEnv(
     source: SourceEnv,
@@ -40,7 +47,7 @@ export function codexEnv(
 ): Record<string, string> {
     return {
         CI: '1',
-        ...allowedEnv(source, ENV_ALLOW),
+        ...allowedEnv(source, CODEX_ENV),
         ...(secrets.apiKey ? { CODEX_API_KEY: secrets.apiKey } : {}),
     }
 }
@@ -514,7 +521,8 @@ async function statusOfCodex(
         return {
             ...status,
             problem: {
-                sentence: 'Codex is not installed on this computer.',
+                sentence:
+                    'Codex, the program of ChatGPT, is not installed on this computer.',
                 command: 'curl -fsSL https://chatgpt.com/codex/install.sh | sh',
             },
         }
@@ -534,7 +542,7 @@ async function statusOfCodex(
         return {
             ...status,
             problem: {
-                sentence: 'Codex is installed but not signed in.',
+                sentence: 'ChatGPT is installed but not signed in.',
                 command: LOGIN,
             },
         }

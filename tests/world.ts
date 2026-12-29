@@ -38,7 +38,54 @@ export type Sorted = {
 export const sortAs = (home: Home, sorted: Sorted): void =>
     writeFileSync(join(home.path, 'sorted.json'), JSON.stringify(sorted))
 
-function stubAi(home: Home): (state: AiState, engine?: EngineId) => void {
+// `silent` prints nothing, `mute` never says what it makes of the code.
+export type LoginMode = 'in' | 'refuse' | 'silent' | 'mute' | 'elsewhere'
+
+export const CLAUDE_LINK =
+    'https://claude.ai/oauth/authorize?code=true&client_id=TEST&state=TEST'
+export const CHATGPT_LINK = 'https://auth.openai.com/codex/device'
+export const CHATGPT_CODE = 'TEST-CODE9'
+
+// What the real ones print, read up to the address on 29 December 2026 (claude 2.1.358, codex 0.180.0).
+const login = (
+    at: (name: string) => string,
+): string => `mode=$(cat '${at('login.mode')}')
+echo $$ > '${at('login.pid')}'
+env > '${at('login.env')}'
+[ "$mode" = silent ] && exec sleep 600
+`
+const CLAUDE_LOGIN = (at: (name: string) => string): string => `${login(at)}
+link='${CLAUDE_LINK}'
+[ "$mode" = elsewhere ] && link='https://claude.ai.example.org/oauth/authorize'
+printf 'Opening browser to sign in…\nIf the browser didn'"'"'t open, visit:\n%s\nPaste code here if prompted > ' "$link"
+while read -r code; do
+    printf '%s\n' "$code" >> '${at('login.code')}'
+    [ "$mode" = mute ] && exec sleep 600
+    if [ "$mode" = refuse ]; then
+        echo "Couldn't log in: That code wasn't accepted. It may be incomplete, expired, already used, or from an earlier sign-in attempt. Sign in again to get a new code." >&2
+        exit 1
+    fi
+    echo '${CLAUDE.in}' > '${at('claude.json')}'
+    exit 0
+done
+exec sleep 600`
+const CODEX_LOGIN = (at: (name: string) => string): string => `${login(at)}
+link='${CHATGPT_LINK}'
+[ "$mode" = elsewhere ] && link='https://auth.openai.com.example.org/codex/device'
+printf '\nWelcome to Codex [v\x1b[90m0.180.0\x1b[0m]\n\x1b[90mOpenAI'"'"'s command-line coding agent\x1b[0m\n\nFollow these steps to sign in with ChatGPT using device code authorization:\n\n1. Open this link in your browser and sign in to your account\n   \x1b[94m%s\x1b[0m\n\n2. Enter this one-time code \x1b[90m(expires in 15 minutes)\x1b[0m\n   \x1b[94m${CHATGPT_CODE}\x1b[0m\n\n\x1b[90mContinue only if you started this login in Codex. If a website or another person gave you this code, cancel.\x1b[0m\n\n' "$link"
+while [ ! -e '${at('login.allowed')}' ]; do sleep 0.1; done
+[ "$mode" = refuse ] && exit 1
+echo '${CODEX.in}' > '${at('codex.json')}'
+exit 0`
+
+export type StubAi = {
+    set(state: AiState, engine?: EngineId): void
+    login(mode: LoginMode): void
+    // Says yes on ChatGPT's page.
+    allow(): void
+}
+
+export function stubAi(home: Home): StubAi {
     const at = (name: string) => join(home.path, name)
     const program = (name: string, body: string): string => {
         writeFileSync(
@@ -57,7 +104,13 @@ ${body}
         'claude',
         `case "$1" in
 --version) echo '2.0.0 (Claude Code)' ;;
-auth) echo "$state" ;;
+auth)
+    if [ "$2" != login ]; then
+        [ -n "$ANTHROPIC_API_KEY" ] && state='${CLAUDE.key}'
+        echo "$state"
+        exit 0
+    fi
+    ${CLAUDE_LOGIN(at)} ;;
 -p) printf '{"type":"result","subtype":"success","is_error":false,"structured_output":%s}\\n' "$(cat '${at('sorted.json')}')" ;;
 *) exit 1 ;;
 esac`,
@@ -74,14 +127,24 @@ app-server)
         *rateLimits*) echo '{"id":1,"result":{}}' ;;
         esac
     done ;;
+login)
+    [ "$2" = --device-auth ] || exit 1
+    ${CODEX_LOGIN(at)} ;;
 *) exit 1 ;;
 esac`,
     )
-    return (state, engine = 'claude') =>
-        writeFileSync(
-            at(`${engine}.json`),
-            (engine === 'claude' ? CLAUDE : CODEX)[state],
-        )
+    const loginAs = (mode: LoginMode): void =>
+        writeFileSync(at('login.mode'), mode)
+    loginAs('in')
+    return {
+        set: (state, engine = 'claude') =>
+            writeFileSync(
+                at(`${engine}.json`),
+                (engine === 'claude' ? CLAUDE : CODEX)[state],
+            ),
+        login: loginAs,
+        allow: () => writeFileSync(at('login.allowed'), ''),
+    }
 }
 
 const GH_LIST = (name: string, homepage: string, days: number) => ({
@@ -267,6 +330,7 @@ export type LaidOut = {
     state: string
     ids: Record<string, string>
     setAi(state: AiState, engine?: EngineId): void
+    signIns: Pick<StubAi, 'login' | 'allow'>
     github(signedIn: boolean): void
 }
 
@@ -289,7 +353,8 @@ export function layOut(world: World): LaidOut {
         join(config, 'config.toml'),
         '[fix]\nallowUnsandboxed = true\n',
     )
-    const setAi = stubAi(home)
+    const signIns = stubAi(home)
+    const setAi = signIns.set
     setAi(ai)
     setAi(codex, 'codex')
     const github = stubGithub(home)
@@ -323,6 +388,7 @@ export function layOut(world: World): LaidOut {
             names.map((name, i) => [name, seeded[i] as string]),
         ),
         setAi,
+        signIns,
         github,
     }
 }
