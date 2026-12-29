@@ -89,6 +89,10 @@ At every freedom, a change to what takes payments or holds personal details wait
 
 No freedom skips a proof. A bug the agent found goes alone only when a check shows the bug before the change and not after it.
 
+## Told when it needs you
+
+Press **Tell me when something needs me** and your phone or computer gets a notification; nothing to install. A summary each morning can be turned on, by notification or by mail. [How it works](docs/reference.md#told-on-your-phone-or-by-mail).
+
 ## How a change is proven, and undone
 
 A change is made in the tool's own copy. The app's own checks run before and after it, what it adds is scanned for passwords and keys, and it must bring no new problem. When the app's checks passed before the change and fail after it, the change is thrown away. An app with no checks of its own is installed, started and opened instead, and its changes wait for you unless you chose **Everything**.

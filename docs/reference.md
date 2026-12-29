@@ -307,7 +307,7 @@ The key and the secret of the App are in `$MAINTAIN_HOME/github-app.json` (mode 
 
 ## Production
 
-The `prod` watcher looks at an app's public urls from outside: plain GET and HEAD requests, no SSH, no model call. An app with no table is not watched in production, and `maintain status` says `unwatched` on a `prod` app.
+The `prod` watcher looks at an app's public urls from outside: plain GET and HEAD requests, no SSH, no model call. An app with no table is watched at the web address the page knows, when it has one: that first page only, with the settings below left as they are, and never a local or private address. A corrected address is followed, and a table wins. Such an app is told at once when it goes down and once more when it is back; repairing from production stays for apps with a table. An app with neither is not watched in production, and `maintain status` says `unwatched` on a `prod` app.
 
 ```toml
 # config.toml only: a [prod] table in a repo's .maintain.toml is ignored
@@ -344,7 +344,28 @@ A merge is not finished until production shows it. For an app with a `[prod]` ta
 
 ## Notifications
 
-The first scan of an app is a baseline: it sends nothing at once, and the first digest has at most one line per app plus the three most worthwhile things. After that:
+### Told on your phone or by mail
+
+Nothing to install. On the page, **Tell me when something needs me** turns on the browser's notifications (Web Push); it is offered after the first app, and again under **How it tells you** in the settings. A notification says which app, what it means and opens the question; it never answers it. The page must be served over HTTPS (or opened on `localhost`), otherwise the choice is not there. On an iPhone, add the page to the home screen first (Share, then Add to Home Screen) and turn it on from there. What is sent is encrypted for that one browser (RFC 8291), a push address must be HTTPS and public, and a browser that unsubscribed is forgotten.
+
+A summary each morning is off until turned on, comes by notification or by mail at the hour you pick in your own time zone, and only when something happened: what needs you, what was done, what did not work. A machine asleep at that hour sends it when it wakes, once, and `GET /api/idle` counts it.
+
+Mail is offered once whoever runs the program names a server to send with. The person only types their address, and confirms it from a first mail; every mail has a link that stops them.
+
+```toml
+[notify.mail]
+from = "maintain@example.org"
+server = "smtps://maintain%40example.org@smtp.example.org:465"   # or smtp://user@host:587
+passwordFile = "/run/secrets/mail-password"
+```
+
+`smtp://` goes on only once the server offers STARTTLS, except to this computer itself, and the certificate is always checked. The user name is the part before `@host` (an `@` in it is written `%40`). A link in a mail uses `[web] baseUrl`, or else the address the person was on.
+
+A message that does not arrive is retried like the others, only on the way that failed, and given up after two days; the page says why. A dry run sends nothing.
+
+### The digest and the pushes
+
+The first scan of an app is a baseline: it sends nothing at once, and the first digest has at most one line per app plus the three most worthwhile things. For ntfy and the webhook, after that:
 
 - **Digest:** at most one a day, at `digestHour` local time (default 9), built by code from the events since the last one, ranked by severity then tier, in plain words. Sections: needs you, done, did not work, also found (serious problems), one sentence each with its page. Each section is capped at 5 lines, then "and 12 more" with a link to the web app. A check that could not run is one line ("3 checks could not run on 12 apps: GitHub is not signed in."). Nothing changed means nothing sent.
 - **Immediate pushes:** for a new critical and a revert on any app; a needs_you on a `prod` app or an app with a job (every app added from the page); a change waiting for your yes on an app with a job; grouped per app in each tick, and a finding is pushed once per reason.
@@ -658,7 +679,7 @@ minReleaseAgeDays = 5
 
 ### The API
 
-`maintain start` answers JSON under `/api`: `GET /home`, `/projects/:id`, `/changes/:id`, `/changes/:id/runs/:run`, `/setup`, `/ai`, `/ways-in`, `/ways-in/:id`, `/repositories`, `/github`, `/pictures/:name`, `/idle`, `/export`, and the event streams `/live` and `/changes/:id/live`; `POST` routes do what a button of the web app does, `/together` the same yes on several changes at once. Their shapes are the types of `src/api/product.ts` (`GetRoutes`, `PostRoutes`).
+`maintain start` answers JSON under `/api`: `GET /home`, `/projects/:id`, `/changes/:id`, `/changes/:id/runs/:run`, `/setup`, `/ai`, `/ways-in`, `/ways-in/:id`, `/repositories`, `/github`, `/pictures/:name`, `/idle`, `/push` (whether this browser can be told), `/export`, and the event streams `/live` and `/changes/:id/live`; `POST` routes do what a button of the web app does, `/together` the same yes on several changes at once, `/push`, `/summary` and `/mail` what the page's choices about being told do. Their shapes are the types of `src/api/product.ts` (`GetRoutes`, `PostRoutes`).
 A POST needs the header `x-maintain: 1` and an `Origin` that matches the host, so another site open in the browser cannot trigger one.
 A request whose `Host` is not loopback is refused while the server is bound to loopback, which stops DNS rebinding.
 Errors are `{ "error": "..." }` with 400, 403, 404 or 409.
