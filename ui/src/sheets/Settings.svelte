@@ -1,10 +1,17 @@
 <script lang="ts">
-    import type { GitHub, Home, Project } from '../../../src/api/product.ts'
+    import { onMount } from 'svelte'
+    import type {
+        GitHub,
+        Home,
+        Project,
+        Telling,
+    } from '../../../src/api/product.ts'
     import { tellProject } from '../lib/acts.ts'
     import { get, on } from '../lib/api.ts'
     import { openSheet } from '../lib/router.svelte.ts'
     import { begin } from '../lib/say.ts'
     import { Action } from '../lib/store.svelte.ts'
+    import { canBeTold } from '../lib/tell.ts'
     import {
         FREEDOMS,
         JOBS,
@@ -25,6 +32,23 @@
                 .catch(() => {}),
     )
     const act = new Action()
+    let telling = $state.raw<Telling | null>(null)
+    onMount(() => {
+        void get<Telling>('/api/push')
+            .then((got) => (telling = got))
+            .catch(() => {})
+    })
+    let reached = $derived.by((): string => {
+        if (!telling) return ''
+        const { devices, mail } = telling
+        const mailed = mail.address !== null && !mail.waiting
+        return (
+            devices.length > 0 && mailed ? 'Both'
+            : devices.length > 0 ? 'Notification'
+            : mailed ? 'Mail'
+            : 'Not yet'
+        )
+    })
     let { id, name, freedom, unproven } = $derived(project)
     const pause = (): void =>
         void act.run(async () => {
@@ -110,6 +134,9 @@
         'What it needs to start',
         String(project.settings.length),
     )}
+{/if}
+{#if canBeTold() !== 'no' || telling?.mail.offered}
+    {@render row('tell', 'How it tells you', reached)}
 {/if}
 {@render row('ai', 'Who does the work', engineName(home.ai))}
 {#if github?.canConnect}

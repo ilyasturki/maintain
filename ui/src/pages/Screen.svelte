@@ -36,6 +36,7 @@
     import Secrets from '../sheets/Secrets.svelte'
     import Settings from '../sheets/Settings.svelte'
     import Story from '../sheets/Story.svelte'
+    import Tell from '../sheets/Tell.svelte'
     import Waiting from '../sheets/Waiting.svelte'
     import Opening from './Opening.svelte'
 
@@ -501,6 +502,8 @@
         <GitHub />
     {:else if open === 'how'}
         <How {home} />
+    {:else if open === 'tell' || open === 'offer'}
+        {#key open}<Tell offer={open === 'offer'} close={lower} />{/key}
     {:else if open === 'waiting'}
         <Waiting {home} own={needs} />
     {:else if open?.startsWith('same-')}

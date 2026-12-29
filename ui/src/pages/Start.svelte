@@ -4,6 +4,7 @@
         Home,
         Plan,
         Setup,
+        Telling,
         WayIn as Way,
     } from '../../../src/api/product.ts'
     import { get, on, post } from '../lib/api.ts'
@@ -12,6 +13,7 @@
     import { type Picked, forget, keep, kept } from '../lib/picked.ts'
     import { go } from '../lib/router.svelte.ts'
     import { Action, loadHome } from '../lib/store.svelte.ts'
+    import { canBeTold } from '../lib/tell.ts'
     import {
         JOBS,
         engineName,
@@ -116,10 +118,16 @@
         }
     })
 
+    const worthOffering = async (): Promise<boolean> =>
+        canBeTold() !== 'no'
+        || (await get<Telling>('/api/push').catch(() => null))?.mail.offered
+            === true
+
     const starting = new Action()
     const start = () =>
         starting.run(async () => {
             const { address, url, rule } = picked
+            const first = fresh
             const { id } = await post<'/api/setup/start'>(
                 '/api/setup/start',
                 {
@@ -134,7 +142,8 @@
             sessionStorage.removeItem(LAST)
             forget()
             await loadHome()
-            go(home.apps.length > 1 ? `#/apps/${on(id)}` : '#/')
+            const offer = first && (await worthOffering()) ? '?open=offer' : ''
+            go(`${home.apps.length > 1 ? `#/apps/${on(id)}` : '#/'}${offer}`)
         })
 
     let back = $derived.by((): string | null => {
