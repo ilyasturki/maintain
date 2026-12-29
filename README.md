@@ -85,7 +85,7 @@ How much goes online without asking you:
 - **Small**: updates and repairs that are proven go alone; anything new waits.
 - **Everything**: new things go alone too. An app with no checks of its own goes online alone here, and only here: it has to install, start and open a page that is neither empty nor broken in the ways listed below, and nothing more is proven. That takes Chrome or Chromium on the computer; without one, its changes wait. The app's page says so, and offers to add checks first.
 
-At every freedom, a change to what takes payments or holds personal details waits for your yes. An app added from the page starts on **Small**, called Repairs there.
+At every freedom, a change to what takes payments or holds personal details waits for your yes ([how it is told](docs/reference.md#payments-and-personal-details)). An app added from the page starts on **Small**, called Repairs there.
 
 No freedom skips a proof. A bug the agent found goes alone only when a check shows the bug before the change and not after it.
 

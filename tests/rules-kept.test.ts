@@ -194,6 +194,7 @@ test('a rule broken by what the AI mended keeps no package back', async () => {
         mended,
         async () => ({
             broken: [{ rule: WORDY, how: '', parts: [] }],
+            asks: null,
             costUsd: 0,
             proof: null,
         }),

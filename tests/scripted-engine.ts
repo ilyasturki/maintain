@@ -47,6 +47,7 @@ export function scriptedEngine(...turns: Turn[]): ScriptedEngine {
             summary: 'done',
             filesChanged: [],
             commandsRun: [],
+            touches: { money: 'no', people: 'no' },
             ...(await turn(request, hand)),
         }
         yield {

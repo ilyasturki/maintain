@@ -37,6 +37,7 @@ const done = (ok: boolean, error: string | null): DoneEvent => ({
                 summary: 'VERSION now follows latest.txt.',
                 filesChanged: ['VERSION'],
                 commandsRun: [],
+                touches: { money: 'no', people: 'no' },
             }
         :   null,
     costUsd: 0.1,

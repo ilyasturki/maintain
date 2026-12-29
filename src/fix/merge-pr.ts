@@ -207,8 +207,10 @@ export async function runMergePr(
                 reason: failedWords(a) || a?.reason || 'it is no longer safe',
             })
         if (!app.remote) throw new Error('the app has no GitHub remote')
+        let readAsks: string | null = null
         const broken = async (): Promise<AttemptResult | null> => {
             const read = await readPull(env, app, finding, a)
+            readAsks = read.asks
             const [first] = read.broken
             if (first) {
                 leaveOut(db, app, finding, read.broken, [])
@@ -231,10 +233,16 @@ export async function runMergePr(
         const refused = refusedBy(db, app, finding.id)
         const asks =
             a.action === 'merge' ?
-                alwaysAsks(
+                (alwaysAsks(
                     finding,
                     a.packages.map(({ name }) => name),
-                )
+                    a.files.flatMap(({ path, patch }) =>
+                        (patch ?? '')
+                            .split('\n')
+                            .filter((line) => /^[+-]/.test(line))
+                            .map((text) => ({ path, text })),
+                    ),
+                ) ?? readAsks)
             :   null
         const reasons = [
             ...holdReasons(finding, policy, true),

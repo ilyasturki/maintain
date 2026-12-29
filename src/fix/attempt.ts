@@ -11,7 +11,7 @@ import {
     NIX_HASH_STEP,
 } from '../detectors/deps/nix-hash.ts'
 import { buildFlake, refreshNixHashes, runHashScript } from './nix-hash.ts'
-import type { FixVerdict } from '../agent/schema.ts'
+import type { FixVerdict, Touches } from '../agent/schema.ts'
 import {
     type Attempt,
     type DiffSummary,
@@ -102,7 +102,7 @@ import {
     decide,
     isStillRed,
 } from './verdict.ts'
-import { asksFor } from './always-asks.ts'
+import { asksBy, asksFor } from './always-asks.ts'
 import {
     REDO,
     type Stuck,
@@ -582,6 +582,8 @@ async function runLocked(
     let pushed = false
     let prUrl: string | null = null
     let asks: string | null = null
+    let touches: Touches | undefined
+    let readAsks: string | null = null
     let onlineRed = false
     let doubt: string | null = null
     let strength: string | null = null
@@ -1063,6 +1065,7 @@ async function runLocked(
             const verdict = result.structured as FixVerdict
             summary = verdict.summary
             page = pageOf(verdict.page)
+            touches = verdict.touches
             keepSays(db, finding.id, n, verdict.says)
             keepNoticed(
                 db,
@@ -1537,9 +1540,10 @@ async function runLocked(
             })
             checkPause()
             if (green && (await bugIsGone())) {
-                const { broken, proof } = await judging(() =>
+                const { broken, asks, proof } = await judging(() =>
                     readChange(env, app, finding, dir, base, diff),
                 )
+                readAsks = asks
                 if (proof) add(proof)
                 return broken.length > 0 ? againstRules(broken) : diff
             }
@@ -1658,7 +1662,10 @@ async function runLocked(
         const watch = github && workflow
         onlineRed = mergeBlocked !== null
         doubt = doubtIn(proofs, command.strength !== 'strong')
-        asks = asksFor(finding, diff)
+        asks =
+            asksFor(finding, diff)
+            ?? (agentTouched ? asksBy(touches) : null)
+            ?? readAsks
         const refused = refusedBy(db, app, finding.id)
         const past =
             yes
@@ -1850,8 +1857,14 @@ async function runLocked(
             return waiting
         }
         const stoppedNow = (): Promise<Stuck | null> =>
-            stoppedByRules(env, app, finding, proofs, () =>
-                readChange(env, app, finding, dir, base, diff),
+            stoppedByRules(
+                env,
+                app,
+                finding,
+                proofs,
+                () => readChange(env, app, finding, dir, base, diff),
+                undefined,
+                !isCovered,
             )
         let mergedSha: string
         let place: Place = 'sent'
@@ -1906,6 +1919,7 @@ async function runLocked(
                         watch: watch && !isCovered,
                     })
                 },
+                !isCovered,
             )
             if (!delivered.ok) {
                 // The delivery may have stored what the page shows now, which concluding would write over.

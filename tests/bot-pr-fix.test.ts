@@ -615,3 +615,46 @@ test('a yes on an update the robot has withdrawn leaves nothing to clear away', 
         why: 'The robot that proposed it took it back, so there is nothing to do.',
     })
 })
+
+test('a robot pull request that touches payments waits, by the lines of its files', async () => {
+    const { w, hub, ids } = await setup([PATCH])
+    const id = ids[1] as string
+    hub.state.pullFiles = {
+        1: [
+            { filename: 'package-lock.json', status: 'modified' },
+            {
+                filename: 'package.json',
+                status: 'modified',
+                patch: '@@ -1,3 +1,3 @@\n-"monthlyPrice": 9\n+"monthlyPrice": 12',
+            },
+        ],
+    }
+    hub.state.contents = {
+        ...hub.state.contents,
+        'main:package.json': '{"dependencies":{"shop":"1.0.0"}}',
+        'basesha:package.json': '{"dependencies":{"shop":"1.0.0"}}',
+        'h1:package.json': '{"dependencies":{"shop":"1.0.1"}}',
+    }
+    const done = await attemptFix(w.env, id)
+    expect(done).toMatchObject({ status: 'proposed' })
+    expect(getChange(w.db, id).failure).toContain('it touches payments')
+    expect(hub.merged).toEqual([])
+})
+
+test.each([
+    [{ money: 'yes', people: 'no' }, 'proposed'],
+    [undefined, 'proposed'],
+    [{ money: 'no', people: 'no' }, 'merged'],
+])('a robot pull request read as %p ends %s', async (touches, expected) => {
+    const { w, hub, ids } = await setup([PATCH])
+    const id = ids[1] as string
+    setRules(w.db, w.ctx, w.app, ['Keep the pages in blue'])
+    const engine = scriptedEngine((() => ({
+        broken: [],
+        touches,
+    })) as unknown as Turn)
+    w.env.engine = engine
+    expect((await attemptFix(w.env, id)).status).toBe(expected as 'proposed')
+    expect(hub.merged).toHaveLength(expected === 'merged' ? 1 : 0)
+    expect(engine.runs).toHaveLength(1)
+})

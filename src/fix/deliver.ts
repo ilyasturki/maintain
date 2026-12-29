@@ -134,6 +134,7 @@ export async function deliver(
     attempt: Attempt,
     // Throws when the owner took it back while it was being proven again.
     beforeSending: (sha: string) => void,
+    alone = false,
 ): Promise<Delivered> {
     let last = ''
     let from = attempt.baseSha
@@ -195,6 +196,8 @@ export async function deliver(
                         base,
                         again.diff as Diff,
                     ),
+                undefined,
+                alone,
             )
             if (stuck)
                 return {

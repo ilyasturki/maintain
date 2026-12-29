@@ -41,6 +41,16 @@ export function validate(
     return null
 }
 
+// Whether a change touches what always waits for the owner: only a plain "no" says it does not.
+export type Touches = { money?: string; people?: string }
+
+// Nothing in it is required, so that a missing answer holds the change instead of failing it.
+export const TOUCHES: JsonSchema = {
+    type: 'object',
+    additionalProperties: false,
+    properties: { money: { type: 'string' }, people: { type: 'string' } },
+}
+
 export type FixVerdict = {
     status: 'fixed' | 'cannot_fix' | 'needs_human'
     summary: string
@@ -53,6 +63,7 @@ export type FixVerdict = {
     planted?: string
     noticed?: string[]
     says?: Written
+    touches?: Touches
 }
 
 export const FIX_SCHEMA: JsonSchema = {
@@ -85,5 +96,6 @@ export const FIX_SCHEMA: JsonSchema = {
                 advice: { type: 'string' },
             },
         },
+        touches: TOUCHES,
     },
 }

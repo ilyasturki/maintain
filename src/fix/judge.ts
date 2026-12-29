@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { rulesPrompt } from '../agent/prompt.ts'
 import { runRecorded } from '../agent/record.ts'
-import type { JsonSchema } from '../agent/schema.ts'
+import { type JsonSchema, TOUCHES, type Touches } from '../agent/schema.ts'
 import { engineReady } from '../agent/select.ts'
 import { aiStop, parkAi } from '../core/allowance.ts'
 import { isPlain } from '../api/sentences.ts'
@@ -15,7 +15,8 @@ import { whysOf, withWhys } from '../core/whys.ts'
 import type { Assessment } from '../detectors/ci/bot-pr-gates.ts'
 import type { PackageChange } from '../detectors/ci/bot-pr-versions.ts'
 import { AGENT_MODEL } from './agent-step.ts'
-import { ENDINGS, brokenEnding } from './endings.ts'
+import { asksBy } from './always-asks.ts'
+import { ENDINGS, brokenEnding, heldFor } from './endings.ts'
 import type { FixEnv } from './env.ts'
 import type { Diff } from './gates.ts'
 import { gitOut } from './git.ts'
@@ -240,6 +241,7 @@ const BROKEN: JsonSchema = {
                 },
             },
         },
+        touches: TOUCHES,
     },
 }
 
@@ -267,7 +269,7 @@ async function ask(
     rules: readonly string[],
     { files, moved }: Finished,
     patch: string,
-): Promise<{ broken: Broken[]; costUsd: number }> {
+): Promise<Pick<Reading, 'broken' | 'asks' | 'costUsd'>> {
     const { db, ctx } = env
     const stop = aiStop(db, ctx.now())
     if (stop) throw new Unjudged('the AI is at its limit', true, stop.until)
@@ -275,6 +277,7 @@ async function ask(
         throw new Unjudged('the AI is not signed in', true)
     const result = await runRecorded<{
         broken: { rule: number; moved: number; how: string }[]
+        touches?: Touches
     }>(
         env,
         { appId: finding.appId, changeId: finding.id, purpose: 'rules' },
@@ -319,12 +322,27 @@ async function ask(
             throw new Unjudged('the rules could not be judged')
         return { rule: words, how: howOf(how), parts: name ? [name] : [] }
     })
-    return { broken, costUsd: result.costUsd }
+    return {
+        broken,
+        asks: asksBy(result.structured?.touches),
+        costUsd: result.costUsd,
+    }
 }
 
-type Reading = { broken: Broken[]; costUsd: number; proof: Proof | null }
+type Reading = {
+    broken: Broken[]
+    // Why the change waits for a yes though no rule is broken, or null.
+    asks: string | null
+    costUsd: number
+    proof: Proof | null
+}
 
-const READ_NONE: Reading = { broken: [], costUsd: 0, proof: null }
+const READ_NONE: Reading = {
+    broken: [],
+    asks: null,
+    costUsd: 0,
+    proof: null,
+}
 
 const PIECE = 60_000
 
@@ -357,8 +375,13 @@ async function reading(
     const known = JSON.parse(getMeta(db, readKey(finding.id)) ?? 'null') as {
         exact?: string
         broken: Broken[]
+        asks?: string | null
     } | null
-    let broken = known?.exact === exact ? known.broken : null
+    // One kept by an earlier version was never asked what it touches.
+    const kept =
+        known?.exact === exact && known.asks !== undefined ? known : null
+    let broken = kept?.broken
+    let asks = kept?.asks ?? null
     let costUsd = 0
     if (!broken) {
         broken = []
@@ -367,6 +390,7 @@ async function reading(
                 const said = await ask(env, finding, rules, done, piece)
                 costUsd += said.costUsd
                 broken.push(...said.broken)
+                asks ??= said.asks
             }
         } catch (error) {
             // What was said of one change only guides it: it never waits for the AI.
@@ -374,7 +398,11 @@ async function reading(
                 return READ_NONE
             throw error
         }
-        setMeta(db, readKey(finding.id), JSON.stringify({ exact, broken }))
+        setMeta(
+            db,
+            readKey(finding.id),
+            JSON.stringify({ exact, broken, asks }),
+        )
     }
     const held = new Set(heldOf(db, app, finding).map(({ name }) => name))
     const left = itemsOf(finding).filter(({ name }) => !held.has(name))
@@ -386,6 +414,7 @@ async function reading(
     )
     return {
         broken: against,
+        asks,
         costUsd,
         proof:
             against.length > 0 || standing.length === 0 ?
@@ -527,11 +556,15 @@ export async function stoppedByRules(
     read: () => Promise<Reading>,
     // Whether what the rule keeps can be taken out and the rest made again.
     parts = isUpdate(finding),
+    alone = false,
 ): Promise<Stuck | null> {
     try {
-        const { broken } = await read()
+        const { broken, asks } = await read()
         const [first] = broken
-        if (!first) return null
+        if (!first)
+            return alone && asks !== null ?
+                    { kind: 'wait', ending: heldFor(asks), reason: asks }
+                :   null
         const reason = `the owner's rule "${first.rule}" is broken`
         const mendedByAi = proofs.some(({ name }) => name === 'agent')
         if (

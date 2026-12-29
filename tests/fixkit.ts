@@ -234,7 +234,13 @@ cat "$d/$mode.json"
         'invalid',
         'needs_human_denied',
     ])
-        writeFileSync(join(stubDir, `${name}.json`), fixture(`${name}.jsonl`))
+        writeFileSync(
+            join(stubDir, `${name}.json`),
+            fixture(`${name}.jsonl`).replace(
+                '"structured_output":{',
+                '$&"touches":{"money":"no","people":"no"},',
+            ),
+        )
     const detectors = options.detectors ?? [staleVersion(), noLicense]
     const world: World = {
         home,
