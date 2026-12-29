@@ -49,6 +49,16 @@ test('the place or the name of a change is enough, and other words are not', () 
     expect(asked('uses: actions/checkout@v5', 'ci.yml')).toBeNull()
     expect(asked('"node_modules/stripe": {', 'package-lock.json')).toBeNull()
     expect(asked('const filename = headphones.display()')).toBeNull()
+    expect(
+        alwaysAsks(
+            { title: 'A button broke' },
+            ['a.ts'],
+            [
+                { path: 'a.ts', text: 'const owner = user' },
+                { path: 'a.ts', text: 'name = readConfig()' },
+            ],
+        ),
+    ).toBeNull()
     for (const text of [
         '/* iPhone */ top: 0',
         '<p>Order by phone or in the shop</p>',
@@ -259,7 +269,12 @@ test.each([
         expect(why).toBe(expected)
         expect(engine.runs).toHaveLength(2)
 
-        // Its yes is enough, and nothing is read again.
+        // Its yes is enough, and nothing is read again, even for a reading an earlier version kept.
+        world.db
+            .query(
+                "UPDATE meta SET value = json_remove(value, '$.asks') WHERE key LIKE 'rules_read:%'",
+            )
+            .run()
         setIntent(world.db, id, 'approve', {
             actor: 'user',
             now: world.clock.at,
@@ -315,4 +330,37 @@ test('read again because the app moved online, it still waits on a yes', async (
     expect(status).toBe('proposed')
     expect(why).toBe(waits('payments'))
     expect(world.online('VERSION').trim()).toBe('1.0.0')
+})
+
+test('a yes said before a repair is not lost when the repair alone says no', async () => {
+    const world = (w = await makeWorld({
+        detectors: [staleVersion(undefined, 'agent')],
+    }))
+    setFreedom(
+        world.db,
+        world.ctx,
+        setFocus(world.db, world.ctx, world.app, 'maintain'),
+        'everything',
+    )
+    const engine = scriptedEngine(
+        ({ cwd }) => {
+            writeFileSync(join(cwd, 'VERSION'), '1.0.1\n')
+            writeFileSync(join(cwd, 'test.sh'), 'exit 1\n')
+            return { touches: MONEY }
+        },
+        ({ cwd }) => {
+            writeFileSync(
+                join(cwd, 'test.sh'),
+                world.repo.git('show', 'HEAD:test.sh') + '\n',
+            )
+            return { touches: NO }
+        },
+    )
+    world.env.engine = engine
+    await world.scanAll()
+    const id = world.findingId()
+    const { status } = await attemptFix(world.env, id)
+    expect(engine.runs).toHaveLength(2)
+    expect(status).toBe('proposed')
+    expect(getChange(world.db, id).failure).toBe(waits('payments'))
 })

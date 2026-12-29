@@ -30,4 +30,4 @@ Answer with `broken`, an empty list when every rule is kept. Otherwise one entry
 - `moved`: the number of the package whose move breaks it, or 0 when something else does.
 - `how`: what in the change breaks it, as one short sentence in plain English for someone who does not write code, starting with "It", like "It changes the price of the tart." or "It moves marked to another version." No file paths and no programmer's words.
 
-Whether or not a rule is broken, answer this too. {{touches}} A package that only moves to another version touches one of them only when that package itself takes payments or handles people's details.
+Whether or not a rule is broken, answer this too. {{touches}} A package that only moves to another version touches one of them only when that package itself takes payments or handles people's details. A file that is taken out, or whose content is marked as not shown, is given by its name alone: answer "yes" unless it plainly held neither.

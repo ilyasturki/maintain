@@ -377,11 +377,13 @@ async function reading(
         broken: Broken[]
         asks?: string | null
     } | null
-    // One kept by an earlier version was never asked what it touches.
-    const kept =
-        known?.exact === exact && known.asks !== undefined ? known : null
+    const kept = known?.exact === exact ? known : null
     let broken = kept?.broken
-    let asks = kept?.asks ?? null
+    // One kept by an earlier version was never asked what it touches.
+    let asks =
+        kept && kept.asks === undefined ?
+            asksBy(undefined)
+        :   (kept?.asks ?? null)
     let costUsd = 0
     if (!broken) {
         broken = []

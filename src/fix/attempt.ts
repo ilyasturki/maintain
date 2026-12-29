@@ -11,7 +11,7 @@ import {
     NIX_HASH_STEP,
 } from '../detectors/deps/nix-hash.ts'
 import { buildFlake, refreshNixHashes, runHashScript } from './nix-hash.ts'
-import type { FixVerdict, Touches } from '../agent/schema.ts'
+import type { FixVerdict } from '../agent/schema.ts'
 import {
     type Attempt,
     type DiffSummary,
@@ -582,7 +582,7 @@ async function runLocked(
     let pushed = false
     let prUrl: string | null = null
     let asks: string | null = null
-    let touches: Touches | undefined
+    let madeAsks: string | null = null
     let readAsks: string | null = null
     let onlineRed = false
     let doubt: string | null = null
@@ -1065,7 +1065,6 @@ async function runLocked(
             const verdict = result.structured as FixVerdict
             summary = verdict.summary
             page = pageOf(verdict.page)
-            touches = verdict.touches
             keepSays(db, finding.id, n, verdict.says)
             keepNoticed(
                 db,
@@ -1106,6 +1105,8 @@ async function runLocked(
                     reason: `the agent says ${verdict.status}: ${verdict.summary}`,
                     ending: ENDINGS.impossible,
                 })
+            // Kept from one round to the next: a repair may answer for itself alone.
+            madeAsks ??= asksBy(verdict.touches)
             await refreshManifests()
             return null
         }
@@ -1662,10 +1663,7 @@ async function runLocked(
         const watch = github && workflow
         onlineRed = mergeBlocked !== null
         doubt = doubtIn(proofs, command.strength !== 'strong')
-        asks =
-            asksFor(finding, diff)
-            ?? (agentTouched ? asksBy(touches) : null)
-            ?? readAsks
+        asks = asksFor(finding, diff) ?? madeAsks ?? readAsks
         const refused = refusedBy(db, app, finding.id)
         const past =
             yes

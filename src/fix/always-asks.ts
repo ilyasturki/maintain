@@ -4,7 +4,7 @@ import type { Added, Diff } from './gates.ts'
 import { isLockfile } from './paths.ts'
 
 const PAYMENTS =
-    /\b(pay|pays|paid|paying|payments?|payouts?|paypal|stripe|checkout|billing|invoices?|refunds?|prices?|pricing|iban|cvc|cvv|(credit|debit|bank) cards?|card number|(monthly|yearly|annual|weekly|paid) subscriptions?|subscriptions? (prices?|plans?|fees?)|charg(e|es|ed|ing) (the |a |an |our |your |every |each )?(customers?|clients?|users?|buyers?|cards?)|(cart|basket|order) (total|amount)s?|total amounts?|dollars?|euros?)\b/
+    /\b(pay|pays|paid|paying|payments?|payouts?|paypal|stripe|checkout|billing|invoices?|refunds?|prices?|pricing|iban|cvc|cvv|(credit|debit|bank) cards?|card number|(monthly|yearly|annual|weekly|paid) subscriptions?|subscriptions? (prices?|plans?|fees?)|charg(e|es|ed|ing) (the |a |an |our |your |every |each )?(customers?|clients?|users?|buyers?|cards?)|(cart|basket|order) (total|amount)s?|total amounts?)\b/
 const PERSONAL =
     /\b(e ?mails?|passwords?|phones?|telephone|surname|(first|last|full) ?names?|birth(day|date)?s?|date of birth|(home|postal|street|shipping|delivery) address(es)?|postcode|zip ?code|passport|ssn|social security|(customer|client|user|member|guest|patient)s?( s)? (names?|age|address(es)?)|personal (data|details|information)|gdpr)\b/
 
@@ -30,7 +30,9 @@ export function alwaysAsks(
     lines: readonly Added[] = [],
 ): string | null {
     const own = lines.filter(({ path }) => !isLockfile(path))
-    const text = words([title, ...paths, ...own.map((l) => l.text)].join('\n'))
+    const text = [title, ...paths, ...own.map((l) => l.text)]
+        .map(words)
+        .join('\n')
     const touched = [
         ...(PAYMENTS.test(text) ? ['payments'] : []),
         ...(PERSONAL.test(text) ? ['personal details'] : []),
