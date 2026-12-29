@@ -1,11 +1,14 @@
 import { afterEach, expect, test } from 'bun:test'
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import type { Server } from 'bun'
 import { changeOf } from '../src/api/change.ts'
+import type { Line } from '../src/api/passage.ts'
 import type { Change } from '../src/api/product.ts'
 import type { QueryEnv } from '../src/api/queries.ts'
 import { startServer } from '../src/api/server.ts'
 import { createTrials } from '../src/api/trials.ts'
+import { insertAttempt } from '../src/core/attempts.ts'
 import { createRequest } from '../src/core/changes.ts'
 import { type Ctx, realCtx } from '../src/core/ctx.ts'
 import { setFocus, setFreedom } from '../src/core/registry.ts'
@@ -289,7 +292,7 @@ sandboxed(
                 headers: { host, cookie },
             })
         expect((await go(link.host, '/')).status).toBe(404)
-        expect((await go(`0${link.host.slice(1)}`)).status).toBe(404)
+        expect((await go(`x${link.host.slice(1)}`)).status).toBe(404)
         expect((await go(`x.${link.host}`)).status).toBe(404)
         expect((await go(link.host)).status).toBe(303)
         expect((await go(link.host)).status).toBe(404)
@@ -429,6 +432,26 @@ sandboxed(
 )
 
 sandboxed(
+    'a change made again ends the trial of the one before',
+    async () => {
+        const s = await shop()
+        await s.try()
+        await s.until('open')
+        const { host, cookie } = await s.enter()
+        insertAttempt(s.w.db, {
+            findingId: s.id,
+            startedAt: s.w.clock.at.toISOString(),
+            how: 'agent',
+            outcome: 'proposed',
+            headSha: 'b'.repeat(40),
+        })
+        await gone(s, host, cookie)
+        expect((await s.change()).trial?.state).toBe('can')
+    },
+    60_000,
+)
+
+sandboxed(
     'with the settings of the owner it reaches nothing, and neither do its pages',
     async () => {
         const s = await shop({ settings: { SHOP_KEY: 'TEST-secret' } })
@@ -522,6 +545,14 @@ sandboxed(
             headers: { host: 'anna.example.com' },
         })
         expect(from.status).toBe(409)
+
+        const asking = (address: string) =>
+            env.trials?.originFor(
+                new Request(s.base, { headers: { host: 'localhost:4680' } }),
+                { requestIP: () => ({ address }) } as unknown as Server<Line>,
+            )
+        expect(asking('127.0.0.1')).toBe('http://*.localhost:4680')
+        expect(asking('192.168.1.20')).toBeNull()
     },
     60_000,
 )
