@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -96,11 +96,12 @@ async function keyOf(
     return readFileSync(given, 'utf8') === '' ? { value: '' } : fromFile(given)
 }
 
-// Whether its key was given on the page.
-export function givenHere(configDir: string, id: EngineId): boolean {
+export function keyGivenOnPage(configDir: string, id: EngineId): boolean {
     const given = join(configDir, 'keys', id)
     return existsSync(given) && readFileSync(given, 'utf8') !== ''
 }
+
+const BESIDE = 'maintain-sign-in-'
 
 export const codexHome = (): string =>
     process.env.CODEX_HOME || join(homedir(), '.codex')
@@ -113,7 +114,10 @@ export function besideCodex(): {
 } | null {
     const own = join(codexHome(), 'auth.json')
     if (!existsSync(own)) return null
-    const home = mkdtempSync(join(codexHome(), 'maintain-sign-in-'))
+    for (const left of readdirSync(codexHome()))
+        if (left.startsWith(BESIDE))
+            rmSync(join(codexHome(), left), { recursive: true, force: true })
+    const home = mkdtempSync(join(codexHome(), BESIDE))
     return {
         home,
         keep() {

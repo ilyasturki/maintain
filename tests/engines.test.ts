@@ -460,6 +460,27 @@ test('what a run learnt of one account is not said of the next', async () => {
     expect((await next.status()).signedIn).toBe(false)
 })
 
+test('a refused plan is not taken for another account signed in elsewhere', async () => {
+    let email = 'a@example.org'
+    const env = AI_ENV(
+        {},
+        {
+            'claude auth status': () => ({
+                stdout: JSON.stringify({
+                    loggedIn: true,
+                    authMethod: 'claude.ai',
+                    email,
+                }),
+            }),
+        },
+    )
+    const named = await engineNamed(env, 'claude')
+    await noteOutcome(env.db, named, REFUSAL)
+    expect((await named.status()).signedIn).toBe(false)
+    email = 'b@example.org'
+    expect((await named.status()).signedIn).toBe(true)
+})
+
 test('a refused key of the settings is tried again the next day', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'maintain-key-'))
     const file = join(dir, 'key')

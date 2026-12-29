@@ -143,18 +143,19 @@ export async function signOut(env: QueryEnv, body: Body): Promise<Ai> {
         : id === 'claude' ? 'claude'
         : 'chatgpt',
     )
-    if (billing === 'key' && !engine.held)
+    if (billing === 'key' && !engine.givenKey)
         throw new TransitionError(
             `This key was given to ${engineName(id)} itself, not here. It has to be removed there`,
         )
     stopSignIn(env.db)
-    if (engine.held) keepKey(env.configDir, id, '')
-    else {
+    keepKey(env.configDir, id, '')
+    if (billing === 'plan') {
         await forgetSignIn(
             { ctx: env.ctx, source: process.env, bin: programOf(id) },
             id,
         )
-        if ((await engine.status()).billing)
+        const own = await engineNamed({ ...engineEnv(env), keyless: true }, id)
+        if ((await own.status()).billing === 'plan')
             throw new TransitionError(
                 `${engineName(id)} is still signed in. Try again in a moment`,
             )

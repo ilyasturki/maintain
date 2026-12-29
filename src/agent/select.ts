@@ -12,7 +12,7 @@ import {
     claudeSecrets,
     codexHome,
     codexSecrets,
-    givenHere,
+    keyGivenOnPage,
     ignoredKey,
 } from './credentials.ts'
 import {
@@ -68,9 +68,9 @@ async function markOf(
             String(kept?.mtimeMs ?? '')
         :   createHash('sha256').update(held).digest('hex').slice(0, 16)
     if (status.billing !== 'key')
-        return `plan ${own} ${status.version} ${status.expiresAt}`
+        return `plan ${own} ${status.account} ${status.version} ${status.expiresAt}`
     // Whoever reads the page cannot give again a key that came another way: it is tried again the next day.
-    return givenHere(env.configDir, id) ?
+    return keyGivenOnPage(env.configDir, id) ?
             `key ${own}`
         :   `key ${own} ${env.ctx.now().toISOString().slice(0, 10)}`
 }
@@ -111,7 +111,7 @@ export async function engineNamed(
     const asked = getMeta(env.db, ASKED(id))
     return {
         ...engine,
-        held: Object.keys(secrets).length > 0,
+        givenKey: 'apiKey' in secrets,
         async refused() {
             const status = await engine.status()
             const mark = await markOf(env, id, secrets, status)

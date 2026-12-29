@@ -681,6 +681,19 @@ test('removing a key forgets it, and leaves the sign-in that was there before', 
     })
 })
 
+test('signing out also ends the sign-in behind a token of the settings', async () => {
+    const page = open()
+    writeFileSync(page.at('token'), 'TEST-token', { mode: 0o600 })
+    writeFileSync(
+        join(page.configDir, 'config.toml'),
+        `[ai.claude]\ntokenFile = "${page.at('token')}"\n`,
+    )
+    page.ai.set('in')
+    const out = await page.post('sign-out', { engine: 'claude' })
+    expect(await out.json()).toMatchObject({ connected: false, billing: null })
+    expect(readFileSync(page.at('claude.json'), 'utf8')).toContain('false')
+})
+
 test('removing a key never removes the one given to ChatGPT itself', async () => {
     const page = open()
     page.ai.set('key', 'codex')
@@ -707,6 +720,7 @@ test('a sign-in the host put there is not one the person can end', async () => {
 test('giving up another ChatGPT account keeps the one that works', async () => {
     const page = open()
     page.ai.set('in', 'codex')
+    mkdirSync(page.at('codex-home/maintain-sign-in-crashed'))
     const auth = page.at('codex-home/auth.json')
     const before = readFileSync(auth, 'utf8')
     const { attempt } = await page.start('chatgpt')
