@@ -86,6 +86,8 @@ test('every button of a dry run answers that nothing was changed', async ({
     const app = `#/apps/${APPS[0]?.id}`
     const places = [
         '#/start/ai',
+        '#/start/claude',
+        '#/start/key',
         '#/start/app',
         ...[
             'done',

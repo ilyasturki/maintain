@@ -312,13 +312,14 @@ test('the work goes to the other AI, or to a key with its daily limit', async ({
 }) => {
     const served = await start({ ...house(), codex: 'absent' })
     await visit(page, served, 'apps/lunchbox?open=ai')
-    await button(page, 'Use Codex').click()
-    await expect(sheet(page)).toContainText('Codex is not installed')
+    await button(page, 'Sign in to ChatGPT').click()
+    await expect(sheet(page)).toContainText('is not installed')
+    await button(page, 'Not now').click()
     served.ai('key', 'codex')
     await expect(sheet(page)).toContainText(
-        'Codex is ready too, on your API key.',
+        'ChatGPT is ready too, on your API key.',
     )
-    await button(page, 'Use Codex').click()
+    await button(page, 'Use ChatGPT').click()
     await expect(sheet(page)).toContainText('$0 spent today.')
     await expect(sheet(page)).toContainText('It stops for the day at $5.')
     await expect(page.getByRole('slider')).toHaveCount(0)

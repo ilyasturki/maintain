@@ -52,7 +52,7 @@ const WHOLE: [string, World, RegExp, RegExp][] = [
         'AI signed out',
         { ai: 'out' },
         /Claude is not connected\./,
-        /claude auth login/,
+        /What needs an AI waits\./,
     ],
     [
         'the service stopped',

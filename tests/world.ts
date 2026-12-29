@@ -1,3 +1,5 @@
+import { writeGithubApp } from '../src/core/github-app.ts'
+import { PEM } from './fake-github.ts'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -321,6 +323,11 @@ export type World = Omit<SeedSpec, 'findings'> & {
     codex?: AiState
     running?: boolean
     dry?: boolean
+    // For someone else than who set it up; `ways` is what that person turned on.
+    hosted?: boolean
+    ways?: string[]
+    // The host made its App on GitHub.
+    app?: boolean
     working?: string[]
     pictures?: Record<string, string>
 }
@@ -351,8 +358,19 @@ export function layOut(world: World): LaidOut {
     mkdirSync(config, { recursive: true })
     writeFileSync(
         join(config, 'config.toml'),
-        '[fix]\nallowUnsandboxed = true\n',
+        `[fix]\nallowUnsandboxed = true\n${world.ways ? `[ai]\nwaysIn = ${JSON.stringify(world.ways)}\n` : ''}`,
     )
+    if (world.hosted) home.env.MAINTAIN_DATA = home.path
+    if (world.app)
+        writeGithubApp(state, {
+            appId: 7,
+            slug: 'maintain-test',
+            pem: PEM,
+            webhookSecret: null,
+            public: false,
+            installationId: null,
+            account: null,
+        })
     const signIns = stubAi(home)
     const setAi = signIns.set
     setAi(ai)

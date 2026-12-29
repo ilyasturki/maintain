@@ -1,5 +1,7 @@
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { type Page, test as base, expect } from '@playwright/test'
@@ -12,8 +14,10 @@ import {
     seed,
 } from '../tests/kit.ts'
 import type { SeedMove } from '../tests/seed.ts'
+import { fakeGithub } from '../tests/fake-github.ts'
 import {
     type AiState,
+    type StubAi,
     type EngineId,
     type World,
     layOut,
@@ -32,6 +36,8 @@ export type Served = {
     ids: Record<string, string>
     ai(state: AiState, engine?: EngineId): void
     github(signedIn: boolean): void
+    signIns: Pick<StubAi, 'login' | 'allow'>
+    outside: Outside
     work(app: string): void
     move(id: string, move: Omit<SeedMove, 'id'>): void
     stopServer(): Promise<void>
@@ -40,6 +46,37 @@ export type Served = {
     startService(): void
     close(): Promise<void>
 }
+
+// GitHub, Anthropic and OpenAI, as far as the server asks them something.
+async function standOutside() {
+    const github = fakeGithub()
+    const outside = { github, keyAnswer: 200, keys: [] as string[] }
+    const server = createServer((asked, answer) => {
+        const [, who = '', ...path] = (asked.url ?? '').split('/')
+        const { authorization = '', 'x-api-key': key = '' } = asked.headers
+        if (who !== 'github') {
+            outside.keys.push(`${who} ${String(key) || authorization}`)
+            answer.writeHead(outside.keyAnswer).end('{}')
+            return
+        }
+        const said = github.answer(
+            new Request(`https://api.github.com/${path.join('/')}`, {
+                method: asked.method ?? 'GET',
+                headers: { authorization },
+            }),
+        )
+        void said.text().then((body) => answer.writeHead(said.status).end(body))
+    })
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const at = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    return {
+        outside,
+        env: { MAINTAIN_GITHUB_API: `${at}/github`, MAINTAIN_KEY_CHECK: at },
+        close: () => server.close(),
+    }
+}
+type Outside = Awaited<ReturnType<typeof standOutside>>['outside']
 
 export function startServe(
     home: Home,
@@ -103,7 +140,9 @@ export function onGithub(served: Served, name: string): void {
 }
 
 export async function serve(world: World = {}): Promise<Served> {
-    const { home, state, ids, setAi, github } = layOut(world)
+    const { home, state, ids, setAi, github, signIns } = layOut(world)
+    const around = await standOutside()
+    Object.assign(home.env, around.env)
     let { url, child } = await startServe(home, { dry: world.dry })
     const port = Number(new URL(url).port)
     return {
@@ -113,6 +152,8 @@ export async function serve(world: World = {}): Promise<Served> {
         ids,
         ai: setAi,
         github,
+        signIns,
+        outside: around.outside,
         work: (app) => holdWork(state, app),
         move: (id, move) => void seed(home, { moves: [{ id, ...move }] }),
         stopServer: () => stopServe(child),
@@ -123,6 +164,7 @@ export async function serve(world: World = {}): Promise<Served> {
         startService: () => holdDaemon(state),
         close: async () => {
             await stopServe(child)
+            around.close()
             home.cleanup()
         },
     }

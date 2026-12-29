@@ -47,23 +47,22 @@ test('a newcomer goes from nothing to an undone change, first run by keyboard al
     makeFolder(served, 'recipe-box')
 
     await page.goto(served.url)
-    await expect(heading(page, 'An AI looks after your apps.')).toBeVisible()
-    await expect(page.getByText('Nothing goes online without')).toBeVisible()
-    await expect(
-        page.getByRole('heading', { name: 'Which AI does the work?' }),
-    ).toBeVisible()
+    await expect(heading(page, 'An AI looks after your app.')).toBeVisible()
+    await noSideways(page)
+    await press(page, button(page, 'Start'))
+    await expect(heading(page, 'Which AI does the work?')).toBeVisible()
     await expect(
         page.getByText('Your Max plan, nothing more to pay'),
     ).toBeVisible()
     await noSideways(page)
     await press(page, page.getByRole('button', { name: 'Use Claude' }))
 
-    await expect(heading(page, 'Which app should it look after?')).toBeVisible()
-    await press(
-        page,
-        page.getByRole('radio', { name: /^garden-diary/ }),
-        'Space',
-    )
+    await expect(heading(page, 'Where is your app?')).toBeVisible()
+    const garden = page.getByRole('radio', { name: /^garden-diary/ })
+    await press(page, page.getByRole('radio').first(), 'Space')
+    // Changed in the same second, the two apps come in either order.
+    if (!(await garden.isChecked())) await page.keyboard.press('ArrowDown')
+    await expect(garden).toBeChecked()
     await tabTo(page, page.getByLabel('Its web address, if it has one'))
     await page.keyboard.type('http://localhost:1')
     await noSideways(page)
@@ -77,13 +76,15 @@ test('a newcomer goes from nothing to an undone change, first run by keyboard al
         page.getByRole('button', { name: 'Keep it, and choose garden-diary' }),
     )
 
-    await expect(heading(page, 'What is its job?')).toBeVisible()
-    await page.getByRole('radio', { name: /^Maintain/ }).focus()
+    await expect(heading(page, 'Nothing has started yet.')).toBeVisible()
+    const maintain = page.getByRole('radio', { name: /^Maintain/ })
+    await expect(maintain).toBeChecked()
+    await tabTo(page, maintain)
     for (let i = 0; i < 2; i++) await page.keyboard.press('ArrowDown')
     await expect(page.getByRole('radio', { name: /^Build/ })).toBeChecked()
-    await press(page, page.getByRole('link', { name: 'See the plan' }))
-
-    await expect(heading(page, 'Nothing has started yet.')).toBeVisible()
+    await expect(
+        page.getByText('payments and personal details always wait'),
+    ).toBeVisible()
     await expect(page.getByRole('listitem').first()).toHaveText(
         'Do what you ask for before anything else',
     )
@@ -106,7 +107,7 @@ test('a newcomer goes from nothing to an undone change, first run by keyboard al
     expect(app).toMatchObject({
         name: 'garden-diary',
         focus: 'build',
-        freedom: 'ask',
+        freedom: 'small',
     })
     expect(app?.url).toContain('localhost:1')
 
@@ -166,8 +167,11 @@ test('the page sees by itself that the AI is signed in', async ({
     start,
 }) => {
     const served = await start({ ai: 'out' })
-    await page.goto(served.url)
-    await expect(page.getByText('claude auth login')).toBeVisible()
+    await page.goto(`${served.url}/#/start/ai`)
+    await expect(
+        heading(page, 'Which one do you pay for already?'),
+    ).toBeVisible()
+    await expect(page.getByText(/claude auth login/)).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'Use Claude' })).toHaveCount(
         0,
     )
@@ -175,26 +179,30 @@ test('the page sees by itself that the AI is signed in', async ({
     await expect(page.getByRole('button', { name: 'Use Claude' })).toBeVisible()
 })
 
-test('either AI can be chosen, and a missing one says how to get it', async ({
+test('an AI that is not installed says how to get it, then is signed in and used', async ({
     page,
     start,
 }) => {
     const served = await start({ ai: 'absent' })
-    await page.goto(served.url)
-    const list = page.getByRole('radiogroup', { name: 'Your AI' })
-    await expect(list.getByRole('radio', { name: /^Claude/ })).toBeChecked()
+    await page.goto(`${served.url}/#/start/ai`)
+    await page.getByRole('link', { name: 'Claude', exact: true }).click()
     await expect(page.getByText('claude.ai/install.sh')).toBeVisible()
-    await list.getByRole('radio', { name: /^Codex/ }).click()
+    await noSideways(page)
+    await button(page, 'Back').click()
+    await page.getByRole('link', { name: 'ChatGPT', exact: true }).click()
     await expect(page.getByText('codex/install.sh')).toBeVisible()
     served.ai('out', 'codex')
-    await expect(page.getByText('codex login')).toBeVisible()
+    await expect(
+        page.getByRole('link', { name: 'Open ChatGPT’s page' }),
+    ).toBeVisible()
     served.ai('in', 'codex')
+    await button(page, 'Back').click()
     await expect(
         page.getByText('Your Plus plan, nothing more to pay.'),
     ).toBeVisible()
     await noSideways(page)
-    await page.getByRole('button', { name: 'Use Codex', exact: true }).click()
-    await expect(heading(page, 'Which app should it look after?')).toBeVisible()
+    await button(page, 'Use ChatGPT').click()
+    await expect(heading(page, 'Where is your app?')).toBeVisible()
     expect((await api<Home>(served, '/api/home')).ai).toMatchObject({
         engine: 'codex',
         connected: true,
@@ -210,9 +218,7 @@ test('no app found and a wrong folder both say what to do', async ({
     await expect(
         page.getByText('No app was found on this computer.'),
     ).toBeVisible()
-    await page
-        .getByLabel('Or paste its folder, or its GitHub address')
-        .fill('/nowhere')
+    await page.getByLabel('Or paste its folder').fill('/nowhere')
     await page.getByRole('button', { name: 'Use it' }).click()
     await expect(
         page.getByText('This folder does not exist on this computer.'),
@@ -220,24 +226,18 @@ test('no app found and a wrong folder both say what to do', async ({
     const empty = join(served.home.path, 'empty')
     mkdirSync(join(empty, '.git'), { recursive: true })
     for (const folder of ['/tmp', empty]) {
-        await page
-            .getByLabel('Or paste its folder, or its GitHub address')
-            .fill(folder)
+        await page.getByLabel('Or paste its folder').fill(folder)
         await page.getByRole('button', { name: 'Use it' }).click()
         await expect(
             page.getByText(/^This folder keeps no history of its changes/),
         ).toBeVisible()
-        await expect(
-            heading(page, 'Which app should it look after?'),
-        ).toBeVisible()
+        await expect(heading(page, 'Where is your app?')).toBeVisible()
     }
     await noSideways(page)
     makeFolder(served, 'recipe-box')
-    await page
-        .getByLabel('Or paste its folder, or its GitHub address')
-        .fill('~/recipe-box')
+    await page.getByLabel('Or paste its folder').fill('~/recipe-box')
     await page.getByRole('button', { name: 'Use it' }).click()
-    await expect(heading(page, 'What is its job?')).toBeVisible()
+    await expect(heading(page, 'Nothing has started yet.')).toBeVisible()
 })
 
 test('an app comes from GitHub, once signed in, and nothing starts before Start', async ({
@@ -263,7 +263,7 @@ test('an app comes from GitHub, once signed in, and nothing starts before Start'
         'https://plants.example',
     )
     await page.getByRole('button', { name: 'Choose plant-diary' }).click()
-    await expect(heading(page, 'What is its job?')).toBeVisible()
+    await expect(heading(page, 'Nothing has started yet.')).toBeVisible()
     expect((await api<Home>(served, '/api/home')).apps).toEqual([])
     await page.goto(`${served.url}/#/start/app`)
     await page
@@ -272,7 +272,6 @@ test('an app comes from GitHub, once signed in, and nothing starts before Start'
         .click()
     await page.getByRole('button', { name: 'Choose plant-diary' }).click()
     await page.getByRole('radio', { name: /^Fix/ }).click()
-    await page.getByRole('link', { name: 'See the plan' }).click()
     await page
         .getByRole('button', { name: 'Start looking after plant-diary' })
         .click()
@@ -289,19 +288,21 @@ test('a pasted GitHub address is copied and chosen', async ({
     const served = await start({})
     onGithub(served, 'plant-diary')
     await page.goto(`${served.url}/#/start/app`)
-    const paste = page.getByLabel('Or paste its folder, or its GitHub address')
+    await button(page, 'Somewhere else').click()
+    await expect(page.getByText(/Put my app on GitHub/)).toBeVisible()
+    const paste = page.getByLabel('Paste the link')
     await paste.fill('not an address')
     await paste.press('Enter')
     await expect(page.getByText(/^This is not an address/)).toBeVisible()
     await page.getByRole('button', { name: 'GitHub', exact: true }).click()
     await expect(page.getByText(/^This is not an address/)).toHaveCount(0)
+    await button(page, 'Somewhere else').click()
     await expect(paste).toHaveValue('')
     await paste.fill('https://github.com/sam/plant-diary')
     await paste.press('Enter')
-    await expect(heading(page, 'What is its job?')).toBeVisible()
+    await expect(heading(page, 'Nothing has started yet.')).toBeVisible()
     await page.reload()
-    await page.getByRole('radio', { name: /^Maintain/ }).click()
-    await page.getByRole('link', { name: 'See the plan' }).click()
+    await expect(heading(page, 'Nothing has started yet.')).toBeVisible()
     await expect(page.getByRole('listitem').first()).toBeVisible()
 })
 
@@ -312,12 +313,11 @@ test('without an AI the plan says so, and still starts', async ({
     const served = await start({ ai: 'absent' })
     makeFolder(served, 'garden-diary')
     await page.goto(served.url)
-    await expect(page.getByText('Claude Code is not installed')).toBeVisible()
+    await button(page, 'Start').click()
+    await page.getByRole('link', { name: 'Neither' }).click()
     await page.getByRole('link', { name: 'Go on without it for now' }).click()
     await page.getByRole('radio', { name: /^garden-diary/ }).click()
     await page.getByRole('button', { name: 'Choose garden-diary' }).click()
-    await page.getByRole('radio', { name: /^Maintain/ }).click()
-    await page.getByRole('link', { name: 'See the plan' }).click()
     await expect(page.getByText('Claude is not connected yet')).toBeVisible()
     await page.getByRole('button', { name: /^Start looking after/ }).click()
     await expect(strip(page)).toHaveText('Claude is not connected.')
@@ -338,13 +338,10 @@ test('a plan that takes long says so, and only the last job chosen counts', asyn
     await page.getByRole('radio', { name: /^garden-diary/ }).click()
     await page.getByRole('button', { name: 'Choose garden-diary' }).click()
     await page.getByRole('radio', { name: /^Build/ }).click()
-    await page.getByRole('link', { name: 'See the plan' }).click()
     await expect(page.getByText(/^Looking at garden-diary/)).toBeVisible()
     const go = page.getByRole('button', { name: /^Start looking after/ })
     await expect(go).toBeDisabled()
-    await page.getByRole('link', { name: 'Its job' }).click()
     await page.getByRole('radio', { name: /^Fix/ }).click()
-    await page.getByRole('link', { name: 'See the plan' }).click()
     await expect(
         page.getByText('Repair them, and add nothing new'),
     ).toBeVisible()
