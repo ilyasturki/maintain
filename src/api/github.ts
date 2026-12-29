@@ -113,6 +113,12 @@ function lookAt(env: QueryEnv, repositories: string[]): void {
     }
 }
 
+// Made before a public App kept what its sign-in takes.
+const tooOld = (app: GithubApp | null): boolean =>
+    app !== null && app.public && !app.clientId
+
+const SET_UP_AGAIN = `${BRAND} was set up on GitHub by an older version. The person who runs it has to set it up again`
+
 async function isCovered(
     env: QueryEnv,
     app: GithubApp,
@@ -154,7 +160,7 @@ export async function githubOf(
     const app = await readGithubApp(env.ctx, env.home)
     const answer = {
         through,
-        canConnect: app !== null && through !== 'token',
+        canConnect: app !== null && through !== 'token' && !tooOld(app),
         account: null,
         manage: null,
         uncovered: [],
@@ -167,7 +173,8 @@ export async function githubOf(
             ...answer,
             state: outcome ?? 'none',
             sentence:
-                outcome === 'refused' ?
+                tooOld(app) ? SET_UP_AGAIN
+                : outcome === 'refused' ?
                     'GitHub was not connected. Nothing was changed'
                 : outcome === 'waiting' ?
                     'Someone who runs this account on GitHub has to say yes. Connect again once they have'
@@ -189,13 +196,14 @@ export async function githubOf(
         }
     if (found.status !== 200) {
         const itself = await askGithub(env.ctx, app, 'app')
-        const there = !itself || itself.status === 200
+        const there = (!itself || itself.status === 200) && !tooOld(app)
         return {
             ...mine,
             state: 'removed',
             canConnect: there,
             sentence:
-                there ?
+                tooOld(app) ? SET_UP_AGAIN
+                : there ?
                     `${BRAND} was removed from GitHub. Connect it again to go on`
                 :   `GitHub no longer knows ${BRAND}. The person who runs it has to set it up again`,
         }
@@ -242,6 +250,7 @@ export async function connect(env: QueryEnv): Promise<{ url: string | null }> {
         throw new TransitionError(
             'GitHub cannot be connected yet. The person who runs this has to set it up first',
         )
+    if (tooOld(app)) throw new TransitionError(SET_UP_AGAIN)
     // Allowed on GitHub without coming back here, as when someone else had to say yes.
     if (!app.public) {
         const answer = await askGithub(env.ctx, app, 'app/installations')

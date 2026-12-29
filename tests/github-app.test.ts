@@ -454,6 +454,26 @@ test('on an App anyone may install, a number typed by hand connects nobody else'
     expect((await it.github()).state).toBe('connected')
 })
 
+test('an App anyone may install, made without a sign-in of its own, is to be set up again', async () => {
+    const it = open()
+    await it.setUp('?public')
+    const kept = JSON.parse(readFileSync(it.file, 'utf8')) as object
+    writeFileSync(
+        it.file,
+        JSON.stringify({
+            ...kept,
+            clientId: undefined,
+            clientSecret: undefined,
+        }),
+    )
+    const told = await it.github()
+    expect(told.canConnect).toBe(false)
+    expect(told.sentence).toContain('set it up again')
+    const refused = await it.post('/api/github/connect')
+    expect(refused.status).toBe(409)
+    expect(refused.said.error).toContain('set it up again')
+})
+
 test('a project GitHub does not show is named, and cannot be added', async () => {
     const it = open({ remotes: ['sam/shop', 'sam/blog'] })
     await it.connect(SHOP)
