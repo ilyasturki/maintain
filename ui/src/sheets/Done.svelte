@@ -9,7 +9,7 @@
     import { on } from '../lib/api.ts'
     import { openSheet } from '../lib/router.svelte.ts'
     import { store } from '../lib/store.svelte.ts'
-    import { ENDED, count, day, stop } from '../lib/words.ts'
+    import { ENDED, count, day, stop, waitsAs } from '../lib/words.ts'
     import Command from '../parts/Command.svelte'
     import Resume from '../parts/Resume.svelte'
 
@@ -46,9 +46,11 @@
         : project && !project.focus ? 'Nobody looks after it yet.'
         : project?.needsSetting ? 'It cannot start: something is missing.'
         : project?.trouble ? 'It does not work.'
+        : project?.risk ? stop(project.risk)
         : project?.folder ? 'Your folder is behind what is online.'
         : tried?.ok ? 'Everything works.'
         : tried ? 'Something did not open.'
+        : elsewhere ? 'Nothing needs you here.'
         : 'Nothing needs you.',
     )
     const ending = (change: ChangeSummary): string | null =>
@@ -78,7 +80,10 @@
     <h2 class="sub">Waiting for you</h2>
     {#each needs.slice(0, 3) as need (need.changeId)}
         <a class="row1 one" href="#/changes/{on(need.changeId)}">
-            <u>{need.question?.text ?? need.what}</u>
+            <span>
+                <u>{need.question?.text ?? need.what}</u>
+                {#if need.type === 'failure'}<small>{waitsAs(need)}</small>{/if}
+            </span>
         </a>
     {/each}
     {#if needs.length > 3}
@@ -104,6 +109,7 @@
 {/if}
 
 {#if tried && (!away || !tried.ok)}
+    {#if away && many}<h2 class="sub">{name}</h2>{/if}
     <ul class="lines">
         {#each tried.items as { text, ok } (text)}
             <li class:no={!ok}>

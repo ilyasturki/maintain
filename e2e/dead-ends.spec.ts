@@ -113,7 +113,6 @@ test('a paused app leads to the others, and does not come back first', async ({
     await expect(title(page)).toContainText('Two people can book')
 })
 
-const AWAY = '30 days away, and all is well.'
 const unwell: [string, World][] = [
     ['no check was ever made', {}],
     [
@@ -157,7 +156,7 @@ test('coming back to apps that were all checked, all is well', async ({
     await answering(page, '/api/home', { doneSince: ago(30 * 1440 + 5) })
     await visit(page, served, 'apps/lunchbox')
     await expect(sheet(page).getByRole('heading', { level: 1 })).toHaveText(
-        AWAY,
+        '30 days away, and all is well.',
     )
 })
 
@@ -231,3 +230,48 @@ test('a page that did not open is said even when another app asks', async ({
     await expect(strip(page)).toHaveText('Something did not open.')
     await expect(button(page, 'Apps')).toBeVisible()
 })
+
+const ANSWERING = [
+    [
+        'a secrets file anyone can read',
+        'prod/exposed',
+        'env-file',
+        'lunchbox.example publishes its secrets file (.env)',
+    ],
+    [
+        'a certificate about to run out',
+        'prod/tls',
+        'expiry',
+        'The certificate of lunchbox.example expires in 3 days',
+    ],
+] as const
+for (const [name, detector, kind, said] of ANSWERING)
+    test(`${name} is said, and the app is not called broken`, async ({
+        page,
+        start,
+    }) => {
+        const served = await start(
+            quiet({
+                findings: {
+                    live: {
+                        app: 'lunchbox',
+                        watcher: 'prod',
+                        detector,
+                        kind,
+                        severity: 'high',
+                        fix: 'agent',
+                        title: said,
+                        evidence: { days: 3 },
+                    },
+                },
+            }),
+        )
+        await visit(page, served, 'apps/lunchbox')
+        await expect(strip(page)).toHaveText('Something online is at risk.')
+        await button(page, 'See').click()
+        await expect(sheet(page).getByRole('heading', { level: 1 })).toHaveText(
+            `${said}.`,
+        )
+        await expect(sheet(page)).not.toContainText('does not work')
+        await noSideways(page)
+    })

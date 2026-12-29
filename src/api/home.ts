@@ -409,15 +409,33 @@ function drawnFor(env: QueryEnv, app: App): string | null {
     return 'Its picture comes once it has been opened.'
 }
 
-function broken(env: QueryEnv, app: App): string | null {
-    const row = env.db
+// A public file or a date still ahead leaves the app answering.
+function stops({ detector, kind, evidence }: Finding): boolean {
+    const { days } = (evidence ?? {}) as { days?: number }
+    return (
+        detector !== 'prod/exposed' && !(kind === 'expiry' && (days ?? -1) >= 0)
+    )
+}
+
+function seenOnline(env: QueryEnv, app: App) {
+    const found = env.db
         .query<{ id: string }, [string]>(
             `SELECT id FROM findings WHERE app_id = ? AND watcher = 'prod' AND state = 'open'
-               AND severity IN ('critical', 'high') ORDER BY first_seen LIMIT 1`,
+               AND severity IN ('critical', 'high') ORDER BY first_seen`,
         )
-        .get(app.id)
-    const finding = row && getFinding(env.db, row.id)
-    return finding ? whatOf(finding, getChange(env.db, finding.id)) : null
+        .all(app.id)
+        .flatMap(({ id }) => getFinding(env.db, id) ?? [])
+    const finding = found.find(stops) ?? found[0]
+    return finding ?
+            {
+                what: whatOf(finding, getChange(env.db, finding.id)),
+                stops: stops(finding),
+            }
+        :   null
+}
+
+function broken(env: QueryEnv, app: App): string | null {
+    return seenOnline(env, app)?.what ?? null
 }
 
 const NOTHING: Partial<Record<ReviewKind, string>> = {
@@ -1010,6 +1028,7 @@ export async function projectOf(env: QueryEnv, id: string): Promise<Project> {
         ({ id: each }) => !ideas.some((i) => i.changeId === each),
     )
     const lagging = await laggingOf(env, app)
+    const seen = seenOnline(env, app)
     return {
         ...cardOf(env, outlook, app, now, needsYou, ideas.length),
         pages: pagesOf(env.home, app.picture, addressOf(env.db, app)),
@@ -1033,7 +1052,8 @@ export async function projectOf(env: QueryEnv, id: string): Promise<Project> {
             lostLine(env, outlook, app)
             ?? (startState(env.db, app.id)?.trouble?.setting ?
                 null
-            :   (notStarted(env, app) ?? broken(env, app))),
+            :   (notStarted(env, app) ?? (seen?.stops ? seen.what : null))),
+        risk: seen && !seen.stops ? seen.what : null,
         folder: lagging && folderOf(env, app, lagging),
         settings: Object.keys(settingsOf(env.home, app.id)),
         done: doneSince(

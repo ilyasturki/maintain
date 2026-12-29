@@ -254,7 +254,7 @@ test('back after a month, the page says what was done meanwhile', async ({
     const served = await start(alone('online'))
     await answering(page, '/api/home', { doneSince: ago(31 * 24 * 60) })
     await visit(page, served, 'apps/tidyinvoice')
-    await expect(sheet(page)).toContainText('31 days away, and all is well.')
+    await expect(sheet(page)).toContainText('31 days away.')
     await expect(sheet(page)).toContainText('Closed a security hole')
     await noSideways(page)
     await button(page, 'Back to the app').click()

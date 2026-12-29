@@ -375,6 +375,7 @@
                 press: { label: 'See', act: see },
             }
         if (project?.trouble) return seeing('It does not work.', 'done')
+        if (project?.risk) return seeing('Something online is at risk.', 'done')
         if (project?.folder)
             return seeing('Your folder is behind what is online.', 'folder')
         const tried = project?.tried
