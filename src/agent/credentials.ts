@@ -6,7 +6,6 @@ import {
     chmodSync,
     mkdirSync,
     renameSync,
-    rmSync,
     writeFileSync,
 } from '../core/disk.ts'
 import { rememberSecret } from '../core/scrub.ts'
@@ -83,17 +82,6 @@ export function keepKey(
     renameSync(`${file}.new`, file)
 }
 
-// Until `undo`, no key pays for this AI, not even one from the settings.
-export function setKeyAside(configDir: string, engine: EngineId): () => void {
-    const file = givenFile(configDir, engine)
-    const before = existsSync(file) ? readFileSync(file, 'utf8') : null
-    keepKey(configDir, engine, '')
-    return () =>
-        before === null ?
-            rmSync(file, { force: true })
-        :   keepKey(configDir, engine, before)
-}
-
 // The page has the latest word on who pays: a key, or, left empty, the sign-in.
 async function keyOf(
     engine: EngineId,
@@ -102,22 +90,24 @@ async function keyOf(
     file: string | undefined,
 ): Promise<Read> {
     const given = configDir ? givenFile(configDir, engine) : null
-    return given && existsSync(given) ? fromFile(given) : secret(name, file)
+    if (!given || !existsSync(given)) return secret(name, file)
+    return readFileSync(given, 'utf8') === '' ? { value: '' } : fromFile(given)
 }
 
 export async function claudeSecrets(
     settings: AiSettings,
     configDir?: string,
 ): Promise<{ secrets: ClaudeSecrets; problem: Problem | null }> {
-    const [key, token] = await Promise.all([
-        keyOf(
-            'claude',
-            'ANTHROPIC_API_KEY',
-            configDir,
-            settings.claude.apiKeyFile,
-        ),
-        secret('CLAUDE_CODE_OAUTH_TOKEN', settings.claude.tokenFile),
-    ])
+    const key = await keyOf(
+        'claude',
+        'ANTHROPIC_API_KEY',
+        configDir,
+        settings.claude.apiKeyFile,
+    )
+    const token =
+        key.value === '' ?
+            {}
+        :   await secret('CLAUDE_CODE_OAUTH_TOKEN', settings.claude.tokenFile)
     return {
         secrets: {
             ...(key.value ? { apiKey: key.value } : {}),

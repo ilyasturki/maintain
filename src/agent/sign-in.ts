@@ -92,8 +92,8 @@ export type SignInEnv = {
     source: SourceEnv
     bin: string
     patience?: Partial<Patience>
-    // The program ended well: whether it is signed in now.
-    signedIn(): Promise<boolean>
+    // The program ended well: whether it is signed in now, kept only if `wanted` still says so.
+    signedIn(wanted: () => boolean): Promise<boolean>
 }
 
 const SHORT_WAIT = 'Try again in a moment'
@@ -195,7 +195,8 @@ export async function startSignIn(
                 return entry.end('This sign-in took too long. Start again')
             if (result.code === 0 && told.step !== 'failed') {
                 told.step = 'checking'
-                if (await env.signedIn()) return settle('done', null)
+                if (await env.signedIn(() => told.step === 'checking'))
+                    return settle('done', null)
             }
             entry.end(
                 told.step === 'checking' ?

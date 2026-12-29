@@ -19,6 +19,8 @@ export type EngineEnv = {
     configDir: string
     claudeBin?: string
     engine?: Engine
+    // As if no key nor token was given: what its own sign-in says.
+    keyless?: boolean
 }
 
 const CHOICE = 'ai_engine'
@@ -39,6 +41,8 @@ export function askAgain(db: Db, id: EngineId): void {
     seen.get(db)?.delete(id)
 }
 
+const NONE = Promise.resolve({ secrets: {}, problem: null })
+
 export async function engineNamed(
     env: EngineEnv,
     id: EngineId,
@@ -47,7 +51,7 @@ export async function engineNamed(
     const { ai } = await loadGlobalSettings(env.ctx, env.configDir)
     const made =
         id === 'claude' ?
-            await claudeSecrets(ai, env.configDir).then(
+            await (env.keyless ? NONE : claudeSecrets(ai, env.configDir)).then(
                 ({ secrets, problem }) => ({
                     problem,
                     engine: claudeEngine(env.ctx, {
@@ -56,7 +60,7 @@ export async function engineNamed(
                     }),
                 }),
             )
-        :   await codexSecrets(ai, env.configDir).then(
+        :   await (env.keyless ? NONE : codexSecrets(ai, env.configDir)).then(
                 ({ secrets, problem }) => ({
                     problem,
                     engine: codexEngine(env.ctx, {

@@ -110,6 +110,10 @@ ${body}
 auth)
     if [ "$2" != login ]; then
         [ -e '${at('status.slow')}' ] && sleep 1
+        if [ -e '${at('status.held')}' ]; then
+            touch '${at('status.asked')}'
+            while [ -e '${at('status.held')}' ]; do sleep 0.05; done
+        fi
         [ -n "$ANTHROPIC_API_KEY" ] && state='${CLAUDE.key}'
         echo "$state"
         exit 0

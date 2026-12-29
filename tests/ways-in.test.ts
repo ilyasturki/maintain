@@ -3,6 +3,7 @@ import {
     existsSync,
     mkdirSync,
     readFileSync,
+    rmSync,
     statSync,
     writeFileSync,
 } from 'node:fs'
@@ -34,6 +35,13 @@ const POSTED = { authorization: 'Bearer TEST-password', 'x-maintain': '1' }
 const CODE = 'TESTcode123#TESTstate456'
 const CLAUDE_KEY = 'sk-ant-api03-TESTTESTTEST'
 const CHATGPT_KEY = 'sk-proj-TESTTESTTEST'
+
+const SET = [
+    'MAINTAIN_CLAUDE_BIN',
+    'MAINTAIN_CODEX_BIN',
+    'HOME',
+    'TEST_UNRELATED',
+] as const
 
 type Options = {
     config?: string
@@ -96,8 +104,11 @@ function open(options: Options = {}) {
     })
     cleanups.push(
         () => home.cleanup(),
-        () => Object.assign(process.env, before),
-        () => delete process.env.TEST_UNRELATED,
+        () => {
+            for (const name of SET)
+                if (before[name] === undefined) delete process.env[name]
+                else process.env[name] = before[name]
+        },
         () => db.close(),
         () => server.stop(true),
         () => post('start', { way: 'chatgpt' }).then(stopOf),
@@ -438,7 +449,6 @@ test('a key that is refused, unknown or could not be checked is not kept', async
         expect((await page.post('key', { key })).status).toBe(400)
     expect(page.asked.length).toBe(length)
     expect(kept()).toBe(false)
-    // What was no key stays readable in what other programs say.
     expect(scrub('hello TEST words')).toBe('hello TEST words')
 })
 
@@ -482,6 +492,24 @@ test('a sign-in that fails leaves the key that was paying', async () => {
         connected: true,
         billing: 'key',
     })
+})
+
+test('a key given while a sign-in is being checked is the one that stays', async () => {
+    const page = open()
+    const { attempt } = await page.start('claude')
+    writeFileSync(page.at('status.held'), '')
+    await page.post(`${attempt}/code`, { code: CODE })
+    await until(() => existsSync(page.at('status.asked')))
+    expect((await page.post('key', { key: CHATGPT_KEY })).status).toBe(200)
+    rmSync(page.at('status.held'))
+    const chosen = async () =>
+        (await page.read<EngineChoice[]>('ai')).find((one) => one.chosen)
+    for (let look = 0; look < 3; look++)
+        expect(await chosen()).toMatchObject({
+            engine: 'codex',
+            billing: 'key',
+        })
+    expect(existsSync(join(page.configDir, 'keys/claude'))).toBe(false)
 })
 
 test('a sign-in that worked is not lost while its account is read slowly', async () => {

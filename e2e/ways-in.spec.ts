@@ -283,7 +283,6 @@ test('GitHub connected for one more app leads back to the choice of that app', a
     await expect(link(page, 'Allow')).toBeVisible()
     await page.goBack()
     await expect(button(page, 'Connect GitHub')).toBeVisible()
-    // Given up on GitHub, it no longer decides where the home page leads.
     await visit(page, served, '')
     await page.reload()
     await expect(strip(page)).toBeVisible()

@@ -1,5 +1,5 @@
 import { IDLE_REFRESH_MS, tryRefresh } from '../agent/allowance.ts'
-import { keepKey, setKeyAside } from '../agent/credentials.ts'
+import { keepKey } from '../agent/credentials.ts'
 import type { EngineId } from '../agent/engine.ts'
 import {
     type SignIn,
@@ -8,7 +8,13 @@ import {
     startSignIn,
     stopSignIn,
 } from '../agent/sign-in.ts'
-import { askAgain, chooseEngine, connected, statusOf } from '../agent/select.ts'
+import {
+    askAgain,
+    chooseEngine,
+    connected,
+    engineNamed,
+    statusOf,
+} from '../agent/select.ts'
 import { UsageError } from '../core/errors.ts'
 import { TransitionError } from '../core/finding.ts'
 import { rememberSecret } from '../core/scrub.ts'
@@ -81,19 +87,16 @@ export async function startWay(env: QueryEnv, body: Body): Promise<SignIn> {
                     process.env.MAINTAIN_CLAUDE_BIN
                 :   process.env.MAINTAIN_CODEX_BIN) || id,
             patience: env.patience,
-            async signedIn() {
-                const undo = setKeyAside(env.configDir, id)
+            async signedIn(wanted) {
                 askAgain(env.db, id)
-                const status = await statusOf(engineEnv(env), id).catch(
-                    () => null,
+                const own = await engineNamed(
+                    { ...engineEnv(env), keyless: true },
+                    id,
                 )
-                if (status && connected(status)) {
-                    await use(env, id)
-                    return true
-                }
-                undo()
-                askAgain(env.db, id)
-                return false
+                if (!connected(await own.status()) || !wanted()) return false
+                keepKey(env.configDir, id, '')
+                await use(env, id)
+                return true
             },
         },
         id,
