@@ -9,7 +9,13 @@ export type Shot = {
 }
 
 // A band of a page, in pixels of its picture.
-export type Slice = { shot: Shot; top: number; bottom: number }
+export type Slice = {
+    shot: Shot
+    top: number
+    bottom: number
+    // How wide it is shown at most; as wide as there is room when not said.
+    widest?: number
+}
 
 const known = new SvelteMap<string, Shot | null>()
 const asked = new Set<string>()

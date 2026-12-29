@@ -17,7 +17,7 @@
         role={label ? 'img' : undefined}
         aria-label={label}
         style:aspect-ratio="{shot.width} / {height}"
-        style:max-width="{shot.width * WIDEST}px"
+        style:max-width="{slice.widest ?? shot.width * WIDEST}px"
     >
         <img src={shot.image} alt="" style:top="{(-top / height) * 100}%" />
     </div>

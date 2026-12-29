@@ -8,12 +8,14 @@ export type Seen = { now: Slice; other: Slice }
 
 const DONE = new Set(['online', 'undoing'])
 
-function sliceOf(edge: Edge): Slice | null | undefined {
+const PHONE = 390
+
+function sliceOf(edge: Edge, widest?: number): Slice | null | undefined {
     const shot = shotOf(edge.image)
     if (!shot) return shot
     const top = Math.max(0, Math.min(edge.top, shot.height - 1))
     const bottom = Math.min(shot.height, Math.max(edge.bottom, top + 1))
-    return { shot, top, bottom }
+    return { shot, top, bottom, widest }
 }
 
 // Undefined while the pictures open.
@@ -24,8 +26,9 @@ export function seenOf(change: Change, desk: boolean): Seen | null | undefined {
             (place?.computer ?? place?.phone)
         :   (place?.phone ?? place?.computer)
     if (!pair) return null
-    const before = sliceOf(pair.before)
-    const after = sliceOf(pair.after)
+    const widest = desk && !place?.computer ? PHONE : undefined
+    const before = sliceOf(pair.before, widest)
+    const after = sliceOf(pair.after, widest)
     if (before === null || after === null) return null
     if (!before || !after) return undefined
     return DONE.has(change.state) ?

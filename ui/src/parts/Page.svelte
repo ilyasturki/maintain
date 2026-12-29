@@ -120,6 +120,8 @@
     function fly(before: HTMLElement, piece: DOMRect, was: DOMRect): void {
         const node = hot?.firstElementChild?.cloneNode(true) as HTMLElement
         const now = rect(hot)
+        const scale = piece.width / rect(hot?.firstElementChild).width
+        const inset = rect(hot?.firstElementChild).left - now.left
         const flown = document.createElement('div')
         flown.className = 'fly'
         const old = flown.cloneNode() as HTMLElement
@@ -130,7 +132,7 @@
             .animate(
                 [
                     {
-                        transform: `translate(${piece.left - now.left}px, ${piece.top - was.top}px) scale(${piece.width / now.width})`,
+                        transform: `translate(${piece.left - now.left - inset * scale}px, ${piece.top - was.top}px) scale(${scale})`,
                     },
                     { transform: 'none' },
                 ],

@@ -19,7 +19,11 @@
     }: Props = $props()
 </script>
 
-<div class="offer" class:out>
+<div
+    class="offer"
+    class:out
+    style:max-width={slice.widest ? `${slice.widest}px` : undefined}
+>
     <div class="piece" style:background={slice.shot.ground} data-piece>
         <Cut {slice} {label} />
     </div>

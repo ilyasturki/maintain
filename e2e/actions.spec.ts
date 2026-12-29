@@ -704,6 +704,34 @@ test('the page opens at the place of the change, and the repair goes up into it'
     expect((await change(served, 'small')).state).toBe('going-online')
 })
 
+test('a change seen on phones alone keeps a phone’s width, its button on the first screen', async ({
+    page,
+    start,
+}) => {
+    const phones = {
+        ...SMALL,
+        change: {
+            ...SMALL.change,
+            afterPicture: 'phones-after-whole.png',
+        },
+    }
+    const served = await start(
+        house({ apps: PICTURED, working: [], findings: { phones } }),
+    )
+    await visit(page, served, 'apps/lunchbox')
+    const piece = page.getByRole('img', { name: 'Lunchbox, with this change' })
+    await expect(piece).toBeInViewport()
+    expect((await piece.boundingBox())!.width).toBeLessThanOrEqual(390)
+    await expect(button(page, 'Add it')).toBeInViewport({ ratio: 1 })
+    await noSideways(page)
+    expect((await change(served, 'phones')).proof).toContain(
+        'It changes what is seen on a phone.',
+    )
+    await button(page, 'Add it').click()
+    await expect(piece).toHaveCount(0)
+    await noSideways(page)
+})
+
 test('a change nobody can see stands alone in the page, with its words', async ({
     page,
     start,

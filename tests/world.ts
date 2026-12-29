@@ -186,6 +186,7 @@ const drawings = (): Record<string, Buffer> =>
         'after.png': band([40, 122, 82]),
         'small-before-whole.png': shopPage([205, 210, 216], 120),
         'small-after-whole.png': shopPage([40, 122, 82], 170),
+        'phones-after-whole.png': shopPage([205, 210, 216], 120),
         'online.png': shopPage([205, 210, 216], 120),
         'long-before-whole.png': longPage(4900),
         'long-after-whole.png': longPage(5100, {
@@ -234,6 +235,7 @@ const BESIDE: Record<string, object> = {
             after: { ...onComputer('small-after', 800, 590), bottom: 650 },
         },
     },
+    'phones-after.json': { route: '/', phone: onPhone, computer: null },
     'long-after.json': {
         route: '/',
         phone: null,
