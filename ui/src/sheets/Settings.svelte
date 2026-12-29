@@ -1,8 +1,7 @@
 <script lang="ts">
-    import type { Home } from '../../../src/api/product.ts'
+    import type { Home, Project } from '../../../src/api/product.ts'
     import { tellProject } from '../lib/acts.ts'
     import { on } from '../lib/api.ts'
-    import type { FullProject } from '../lib/contract.ts'
     import { openSheet } from '../lib/router.svelte.ts'
     import { begin } from '../lib/say.ts'
     import { Action } from '../lib/store.svelte.ts'
@@ -15,7 +14,7 @@
         stop,
     } from '../lib/words.ts'
 
-    type Props = { home: Home; project: FullProject; paused: () => void }
+    type Props = { home: Home; project: Project; paused: () => void }
     let { home, project, paused }: Props = $props()
 
     const act = new Action()

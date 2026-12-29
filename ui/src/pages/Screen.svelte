@@ -1,10 +1,9 @@
 <script lang="ts">
     import { onMount, tick, untrack } from 'svelte'
     import { MediaQuery } from 'svelte/reactivity'
-    import type { Home } from '../../../src/api/product.ts'
+    import type { Change, Home } from '../../../src/api/product.ts'
     import { tellChange, tellProject } from '../lib/acts.ts'
     import { on, post } from '../lib/api.ts'
-    import type { FullChange } from '../lib/contract.ts'
     import { outage } from '../lib/headline.ts'
     import { keepApp, recall, remember } from '../lib/kept.ts'
     import { reduced } from '../lib/motion.ts'
@@ -160,7 +159,7 @@
     let stoppable = $derived(Boolean(follow && followed?.canStop))
 
     // Something that does not open now, and is being repaired.
-    let broken = $derived.by((): FullChange | null => {
+    let broken = $derived.by((): Change | null => {
         const now = project?.now?.changeId
         const change = now ? store.changes[now] : null
         return (
@@ -191,9 +190,7 @@
     })
     $effect(() => (opened ? wantChange(opened) : undefined))
 
-    let shown = $state.raw<{ change: FullChange; seen: Seen | null } | null>(
-        null,
-    )
+    let shown = $state.raw<{ change: Change; seen: Seen | null } | null>(null)
     $effect.pre(() => {
         const change = opened ? store.changes[opened] : null
         const seen = change ? seenOf(change, wide.current) : undefined
@@ -260,7 +257,7 @@
             replace(`#/apps/${on(here)}`)
         }
     }
-    const halt = (change: FullChange): void =>
+    const halt = (change: Change): void =>
         void act.run(async () => {
             putOff(change.id, change.made)
             watchOver(change.id)
@@ -308,7 +305,7 @@
         text,
         press: { label: 'See', act: sheet(which) },
     })
-    const motion = (change: FullChange): Said => ({
+    const motion = (change: Change): Said => ({
         text:
             change.stopping ? 'Being stopped.'
             : change.state === 'going-online' ? 'Going online.'

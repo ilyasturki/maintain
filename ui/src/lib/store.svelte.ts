@@ -1,23 +1,24 @@
 import { untrack } from 'svelte'
 import type {
+    Change,
     Home,
     LiveEvent,
+    Project,
     ProjectCard,
     RunStory,
 } from '../../../src/api/product.ts'
 import { Refused, get, on, post } from './api.ts'
-import type { FullChange, FullProject } from './contract.ts'
 
 type Kept = {
-    projects: FullProject
-    changes: FullChange
+    projects: Project
+    changes: Change
     runs: RunStory
 }
 
 class Store {
     home = $state.raw<Home | null>(null)
-    projects = $state.raw<Record<string, FullProject>>({})
-    changes = $state.raw<Record<string, FullChange>>({})
+    projects = $state.raw<Record<string, Project>>({})
+    changes = $state.raw<Record<string, Change>>({})
     runs = $state.raw<Record<string, RunStory>>({})
     // What could not be found, by its path.
     missing = $state.raw<Record<string, string>>({})

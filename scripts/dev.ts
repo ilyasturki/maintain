@@ -2,7 +2,7 @@ import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { APPS, house, layOut } from '../tests/world.ts'
+import { FINDINGS, PICTURED, SMALL, house, layOut } from '../tests/world.ts'
 
 const root = resolve(import.meta.dirname, '..')
 
@@ -22,15 +22,12 @@ const built = spawnSync(
     { cwd: root, stdio: ['ignore', 'ignore', 'inherit'] },
 )
 if (built.status !== 0) process.exit(built.status ?? 1)
-// Lunchbox also has its page as it is online, and a last check.
+// Lunchbox also has its page as it is online, its change at its place, and a last check.
 const at = new Date().toISOString()
 const { home } = layOut(
     house({
-        apps: APPS.map((app) =>
-            app.id === 'lunchbox' ?
-                { ...app, picture: 'small-after-whole.png' }
-            :   app,
-        ),
+        apps: PICTURED,
+        findings: { ...FINDINGS, ready: SMALL },
         meta: {
             'tried:lunchbox': JSON.stringify({
                 page: { at, ok: true },

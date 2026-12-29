@@ -3,9 +3,9 @@
         ChangeSummary,
         Headline,
         Home,
+        Project,
     } from '../../../src/api/product.ts'
     import { on } from '../lib/api.ts'
-    import type { FullProject } from '../lib/contract.ts'
     import { openSheet } from '../lib/router.svelte.ts'
     import { store } from '../lib/store.svelte.ts'
     import { ENDED, count, day, stop } from '../lib/words.ts'
@@ -14,7 +14,7 @@
 
     type Props = {
         home: Home
-        project: FullProject | null
+        project: Project | null
         name: string
         // What stops everything, or this app; null when nothing does.
         wrong: Headline | null

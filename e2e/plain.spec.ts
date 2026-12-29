@@ -1,7 +1,6 @@
 import {
     FINDINGS,
     ago,
-    answering,
     button,
     expect,
     house,
@@ -52,27 +51,15 @@ test('a change far down a long page opens the page there', async ({
     page,
     start,
 }) => {
-    const served = await start(
-        house({ working: [], findings: { low: FINDINGS.ready } }),
-    )
-    const at = (image: string, height: number) => ({
-        image: `/api/pictures/${image}`,
-        width: 1280,
-        height,
-        top: 4800,
-        bottom: 4900,
-    })
-    const whole = {
-        before: at('long-before-whole.png', 4900),
-        after: { ...at('long-after-whole.png', 5100), bottom: 5000 },
-    }
-    await answering(page, `/api/changes/${served.ids.low}`, {
-        place: {
-            route: '/',
-            phone: whole,
-            computer: whole,
+    const low = {
+        ...FINDINGS.ready,
+        change: {
+            ...FINDINGS.ready.change,
+            beforePicture: 'long-before-whole.png',
+            afterPicture: 'long-after-whole.png',
         },
-    })
+    }
+    const served = await start(house({ working: [], findings: { low } }))
     await visit(page, served, 'apps/lunchbox')
     await expect(title(page)).toBeInViewport({ ratio: 1 })
     const piece = page.getByRole('img', { name: 'Lunchbox, with this change' })

@@ -1,11 +1,11 @@
 <script lang="ts">
     import { tellProject } from '../lib/acts.ts'
     import { Refused } from '../lib/api.ts'
-    import type { FullProject } from '../lib/contract.ts'
+    import type { Project } from '../../../src/api/product.ts'
     import { Action } from '../lib/store.svelte.ts'
     import { stop } from '../lib/words.ts'
 
-    type Props = { project: FullProject; close: () => void }
+    type Props = { project: Project; close: () => void }
     let { project, close }: Props = $props()
     const act = new Action()
     let address = $derived(project.url ?? '')

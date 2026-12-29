@@ -1,12 +1,12 @@
 <script lang="ts">
-    import type { FullChange } from '../lib/contract.ts'
+    import type { Change } from '../../../src/api/product.ts'
     import { openSheet } from '../lib/router.svelte.ts'
     import { Action, store } from '../lib/store.svelte.ts'
     import { sayTo } from '../lib/say.ts'
     import { capital, headline, stop } from '../lib/words.ts'
 
     type Props = {
-        change: FullChange
+        change: Change
         // Turns it down for good; null when that is not to choose here.
         never?: (() => void) | null
     }

@@ -1,12 +1,12 @@
 <script lang="ts">
     import { on, post } from '../lib/api.ts'
-    import type { FullProject } from '../lib/contract.ts'
+    import type { Project } from '../../../src/api/product.ts'
     import { forgetApp } from '../lib/kept.ts'
     import { replace } from '../lib/router.svelte.ts'
     import { Action, loadHome } from '../lib/store.svelte.ts'
     import { stop } from '../lib/words.ts'
 
-    type Props = { project: FullProject; close: () => void }
+    type Props = { project: Project; close: () => void }
     let { project, close }: Props = $props()
     const SECONDS = 40
     const act = new Action()

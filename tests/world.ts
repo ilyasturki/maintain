@@ -166,6 +166,7 @@ const DRAWN: Record<string, Buffer> = {
     'after.png': band([40, 122, 82]),
     'small-before-whole.png': shopPage([205, 210, 216], 120),
     'small-after-whole.png': shopPage([40, 122, 82], 170),
+    'online.png': shopPage([205, 210, 216], 120),
     'long-before-whole.png': longPage(4900),
     'long-after-whole.png': longPage(5100, {
         ...TEXT,
@@ -175,14 +176,20 @@ const DRAWN: Record<string, Buffer> = {
     }),
 }
 
-const PHONE = drawn(
-    [
-        { x: 0, y: 0, width: 780, height: 112, color: [32, 82, 122] },
-        { x: 40, y: 1200, width: 700, height: 96, color: [40, 122, 82] },
-    ],
-    780,
-    1688,
-)
+const phonePage = (button: Color) =>
+    drawn(
+        [
+            { x: 0, y: 0, width: 780, height: 112, color: [32, 82, 122] },
+            { x: 40, y: 1200, width: 700, height: 96, color: button },
+        ],
+        780,
+        1688,
+    )
+
+const PHONES: Record<string, Buffer> = {
+    'small-before-phone.png': phonePage([205, 210, 216]),
+    'small-after-phone.png': phonePage([40, 122, 82]),
+}
 
 const rows = (image: string, height: number, top: number, bottom: number) => ({
     image,
@@ -192,22 +199,45 @@ const rows = (image: string, height: number, top: number, bottom: number) => ({
     bottom,
 })
 
+const onPhone = {
+    before: rows('small-before-phone.png', 1688, 1180, 1320),
+    after: rows('small-after-phone.png', 1688, 1180, 1320),
+}
+
+const onComputer = (name: string, height: number, top: number) => ({
+    ...rows(`${name}-whole.png`, height, top, top + 100),
+    width: 1280,
+})
+
 // What the program keeps beside a picture: where a change is, and the app as it is online.
 const BESIDE: Record<string, object> = {
     'after.json': {
         route: '/',
-        phone: {
-            before: rows('small-after-phone.png', 1688, 1180, 1320),
-            after: rows('small-after-phone.png', 1688, 1180, 1320),
-        },
+        phone: onPhone,
         computer: {
             before: rows('before.png', 400, 0, 60),
             after: rows('after.png', 400, 0, 60),
         },
     },
     'small-after.json': {
-        phone: 'small-after-phone.png',
-        computer: 'small-after-whole.png',
+        route: '/',
+        phone: onPhone,
+        computer: {
+            before: { ...onComputer('small-before', 800, 590), bottom: 650 },
+            after: { ...onComputer('small-after', 800, 590), bottom: 650 },
+        },
+    },
+    'long-after.json': {
+        route: '/',
+        phone: null,
+        computer: {
+            before: onComputer('long-before', 4900, 4800),
+            after: { ...onComputer('long-after', 5100, 4800), bottom: 5000 },
+        },
+    },
+    'online.json': {
+        phone: 'small-before-phone.png',
+        computer: 'small-before-whole.png',
         takenAt: '2026-06-01T09:00:00.000Z',
         address: 'https://lunchbox.example',
     },
@@ -271,7 +301,8 @@ export function layOut(world: World): LaidOut {
     mkdirSync(pictures, { recursive: true })
     for (const [name, bytes] of Object.entries(DRAWN))
         writeFileSync(join(pictures, name), bytes)
-    writeFileSync(join(pictures, 'small-after-phone.png'), PHONE)
+    for (const [name, bytes] of Object.entries(PHONES))
+        writeFileSync(join(pictures, name), bytes)
     for (const [name, held] of Object.entries(BESIDE))
         writeFileSync(join(pictures, name), JSON.stringify(held))
     for (const [name, from] of Object.entries(world.pictures ?? {}))
@@ -507,6 +538,21 @@ export const FINDINGS = {
         events: [{ ts: ago(700), action: 'gave_up' }],
     },
 } satisfies Record<string, SeedFinding>
+
+// Lunchbox with its page as it is online.
+export const PICTURED = APPS.map((app) =>
+    app.id === 'lunchbox' ? { ...app, picture: 'online.png' } : app,
+)
+
+// The change of `ready`, pictured where its button appears.
+export const SMALL = {
+    ...FINDINGS.ready,
+    change: {
+        ...FINDINGS.ready.change,
+        beforePicture: 'small-before-whole.png',
+        afterPicture: 'small-after-whole.png',
+    },
+}
 
 export const house = (extra: World = {}): World => ({
     apps: APPS,

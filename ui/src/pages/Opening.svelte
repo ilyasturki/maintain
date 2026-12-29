@@ -1,8 +1,7 @@
 <script lang="ts">
     import { type Snippet, tick } from 'svelte'
-    import type { NeedsYou } from '../../../src/api/product.ts'
+    import type { Change, NeedsYou } from '../../../src/api/product.ts'
     import { tellChange } from '../lib/acts.ts'
-    import type { FullChange } from '../lib/contract.ts'
     import type { Slice } from '../lib/shots.svelte.ts'
     import { Action, reload, sayYes, store } from '../lib/store.svelte.ts'
     import { openSheet } from '../lib/router.svelte.ts'
@@ -20,7 +19,7 @@
     import Live from '../parts/Live.svelte'
 
     type Props = {
-        change: FullChange
+        change: Change
         need: NeedsYou | null
         name: string
         other: Slice | null
@@ -29,7 +28,7 @@
         // `up` when the piece goes into the page.
         close: (how: 'later' | 'done' | 'up') => void
         // « Try it », beside the piece or the answers.
-        trial?: Snippet<[FullChange]>
+        trial?: Snippet<[Change]>
     }
     let { change, need, name, other, waiting, close, trial }: Props = $props()
 

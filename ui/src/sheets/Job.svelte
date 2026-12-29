@@ -1,10 +1,10 @@
 <script lang="ts">
     import { tellProject } from '../lib/acts.ts'
-    import type { FullProject } from '../lib/contract.ts'
+    import type { Project } from '../../../src/api/product.ts'
     import { Action } from '../lib/store.svelte.ts'
     import { JOBS, stop } from '../lib/words.ts'
 
-    let { project }: { project: FullProject } = $props()
+    let { project }: { project: Project } = $props()
     const act = new Action()
 </script>
 

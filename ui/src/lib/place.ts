@@ -1,4 +1,4 @@
-import type { FullChange, FullProject } from './contract.ts'
+import type { Change, Project } from '../../../src/api/product.ts'
 import { type Slice, shotOf } from './shots.svelte.ts'
 
 type Edge = { image: string; top: number; bottom: number }
@@ -16,32 +16,13 @@ function sliceOf(edge: Edge): Slice | null | undefined {
     return { shot, top, bottom }
 }
 
-// Until the API says the place: the frame it already gives, in shares of the width.
-function framed({
-    before,
-    after,
-    spot,
-}: FullChange): { before: Edge; after: Edge } | null {
-    const shot = shotOf(before)
-    if (!before || !after || !spot || !shot) return null
-    const top = spot.y * shot.width
-    const bottom = top + (spot.width / spot.ratio) * shot.width
-    return {
-        before: { image: before, top, bottom },
-        after: { image: after, top, bottom },
-    }
-}
-
 // Undefined while the pictures open.
-export function seenOf(
-    change: FullChange,
-    desk: boolean,
-): Seen | null | undefined {
+export function seenOf(change: Change, desk: boolean): Seen | null | undefined {
     const { place } = change
     const pair =
-        place === undefined ? framed(change)
-        : desk ? (place?.computer ?? place?.phone)
-        : (place?.phone ?? place?.computer)
+        desk ?
+            (place?.computer ?? place?.phone)
+        :   (place?.phone ?? place?.computer)
     if (!pair) return null
     const before = sliceOf(pair.before)
     const after = sliceOf(pair.after)
@@ -52,7 +33,7 @@ export function seenOf(
         :   { now: before, other: after }
 }
 
-export function pageOf(project: FullProject, desk: boolean): string | null {
+export function pageOf(project: Project, desk: boolean): string | null {
     const { pages, picture } = project
     if (!pages) return picture
     return (

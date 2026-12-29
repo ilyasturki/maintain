@@ -1,11 +1,11 @@
 <script lang="ts">
     import { tellProject } from '../lib/acts.ts'
-    import type { FullProject } from '../lib/contract.ts'
+    import type { Project } from '../../../src/api/product.ts'
     import { Action } from '../lib/store.svelte.ts'
     import { stop } from '../lib/words.ts'
 
     type Props = {
-        project: FullProject
+        project: Project
         // The one it cannot start without.
         lacking?: boolean
         close: () => void

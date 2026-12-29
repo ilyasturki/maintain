@@ -4,6 +4,8 @@ import { sortAs } from '../tests/world.ts'
 import {
     APPS,
     FINDINGS,
+    PICTURED,
+    SMALL,
     type Served,
     type World,
     ago,
@@ -662,23 +664,6 @@ test('what the AI did is for someone who builds apps, two presses away', async (
     await expect(sheet(page)).toContainText('This record no longer exists.')
 })
 
-const small = {
-    ...FINDINGS.ready,
-    change: {
-        ...FINDINGS.ready.change,
-        beforePicture: 'small-before-whole.png',
-        afterPicture: 'small-after-whole.png',
-    },
-}
-const AT = { width: 1280, height: 800, top: 590, bottom: 650 }
-const PLACE = {
-    route: '/',
-    phone: null,
-    computer: {
-        before: { image: '/api/pictures/small-before-whole.png', ...AT },
-        after: { image: '/api/pictures/small-after-whole.png', ...AT },
-    },
-}
 const SAYS = {
     title: 'Nobody can pay since 9:02',
     body: 'The repair is ready.',
@@ -691,19 +676,12 @@ test('the page opens at the place of the change, and the repair goes up into it'
     page,
     start,
 }) => {
-    const served = await start(house({ working: [], findings: { small } }))
+    const served = await start(
+        house({ apps: PICTURED, working: [], findings: { small: SMALL } }),
+    )
     await answering(page, `/api/changes/${served.ids.small}`, {
-        place: PLACE,
         says: SAYS,
         kind: 'repair',
-    })
-    await answering(page, '/api/projects/lunchbox', {
-        pages: {
-            phone: null,
-            computer: '/api/pictures/small-before-whole.png',
-            takenAt: ago(5),
-            address: 'https://lunchbox.example',
-        },
     })
     await visit(page, served, 'apps/lunchbox')
     await expect(title(page)).toHaveText('Nobody can pay since 9:02.')
@@ -728,8 +706,15 @@ test('a change nobody can see stands alone in the page, with its words', async (
     page,
     start,
 }) => {
-    const served = await start(house({ working: [], findings: { small } }))
-    await answering(page, `/api/changes/${served.ids.small}`, { place: null })
+    // Two pictures that do not differ: no place to open at.
+    const same = {
+        ...SMALL,
+        change: {
+            ...SMALL.change,
+            afterPicture: SMALL.change.beforePicture,
+        },
+    }
+    const served = await start(house({ working: [], findings: { same } }))
     await visit(page, served, 'apps/lunchbox')
     await expect(title(page)).toHaveText('Sign in with Google.')
     await expect(page.getByRole('main').getByRole('img')).toHaveCount(0)
@@ -759,31 +744,28 @@ test('what was tried is said, and what did not open is told apart', async ({
     page,
     start,
 }) => {
-    const served = await start(house({ findings: {}, working: [] }))
-    const tried = {
-        at: ago(5),
-        ok: true,
-        items: [{ text: 'Every page opened', ok: true }],
+    const opened = async (ok: boolean): Promise<void> => {
+        const tried = JSON.stringify({ page: { at: ago(5), ok } })
+        const served = await start(
+            house({
+                findings: {},
+                working: [],
+                meta: { 'tried:lunchbox': tried },
+            }),
+        )
+        await visit(page, served, 'apps/lunchbox')
     }
-    await answering(page, '/api/projects/lunchbox', { tried })
-    await visit(page, served, 'apps/lunchbox')
+    await opened(true)
     await expect(strip(page)).toHaveText(/^Everything works\. Checked at /)
     await button(page, /^Everything works/).click()
     await expect(sheet(page).getByRole('listitem')).toHaveText(
-        'Every page opened',
+        'Your first page opened',
     )
-    await answering(page, '/api/projects/lunchbox', {
-        tried: {
-            ...tried,
-            ok: false,
-            items: [{ text: 'The list of classes', ok: false }],
-        },
-    })
-    await visit(page, served, 'apps/lunchbox')
+    await opened(false)
     await expect(strip(page)).toHaveText('Something did not open.')
     await button(page, 'Something did not open.').click()
     await expect(sheet(page).getByRole('listitem')).toHaveText(
-        /Did not work:\s+The list of classes/,
+        /Did not work:\s+Your first page did not open/,
     )
 })
 

@@ -1,6 +1,5 @@
 <script lang="ts">
-    import type { Said } from '../../../src/api/product.ts'
-    import type { FullProject } from '../lib/contract.ts'
+    import type { Project, Said } from '../../../src/api/product.ts'
     import { recall, remember } from '../lib/kept.ts'
     import { openSheet } from '../lib/router.svelte.ts'
     import { begin, sayTo } from '../lib/say.ts'
@@ -8,7 +7,7 @@
     import { stop } from '../lib/words.ts'
 
     type Props = {
-        project: FullProject
+        project: Project
         begun: (changeId: string) => void
     }
     let { project, begun }: Props = $props()
