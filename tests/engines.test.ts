@@ -1,9 +1,11 @@
 import { expect, test } from 'bun:test'
 import {
     chmodSync,
+    mkdirSync,
     mkdtempSync,
     readFileSync,
     rmSync,
+    utimesSync,
     writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -336,10 +338,18 @@ test('an optional field codex leaves empty is left out of the answer', () => {
     })
 })
 
-const AI_ENV = (files: Record<string, string> = {}) => {
+const SIGNED_IN = {
+    stdout: '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max"}',
+}
+const AI_ENV = (
+    files: Record<string, string> = {},
+    exec: Record<string, FakeExecHandler> = {},
+    now?: string,
+) => {
     const db = openDb(':memory:')
     const ctx = fakeCtx({
         files,
+        ...(now ? { now } : {}),
         exec: {
             'claude --version': { stdout: '2.1.0' },
             'claude auth status': {
@@ -348,6 +358,7 @@ const AI_ENV = (files: Record<string, string> = {}) => {
             },
             'codex --version': { stdout: 'codex-cli 1' },
             'codex app-server': { code: 1 },
+            ...exec,
         },
     })
     return { db, ctx, configDir: '/c' }
@@ -412,24 +423,11 @@ test('keys in the environment are taken out before anything else is started', as
     })
 })
 
+const REFUSAL = { ok: false, failure: 'signed-out' }
+
 test('a claude that drops the plan sign-in is said in plain words until it changes', async () => {
     let version = '9.0.0'
     const env = AI_ENV()
-    const engine: Engine = {
-        ...claudeEngine(env.ctx),
-        status: async () => ({
-            engine: 'claude',
-            installed: true,
-            version,
-            signedIn: true,
-            account: null,
-            plan: 'max',
-            billing: 'plan',
-            models: [],
-            expiresAt: null,
-            problem: null,
-        }),
-    }
     const ctx = fakeCtx({
         exec: {
             'claude --version': () => ({ stdout: version }),
@@ -438,8 +436,8 @@ test('a claude that drops the plan sign-in is said in plain words until it chang
             },
         },
     })
-    await noteOutcome(env.db, engine, { ok: false, failure: 'signed-out' })
     const named = await engineNamed({ ...env, ctx }, 'claude')
+    await noteOutcome(env.db, named, REFUSAL)
     const before = await named.status()
     expect(before.signedIn).toBe(false)
     expect(before.problem?.sentence).toContain('no longer works on your plan')
@@ -449,6 +447,76 @@ test('a claude that drops the plan sign-in is said in plain words until it chang
     expect((await named.status()).signedIn).toBe(false)
     chooseEngine(env.db, 'claude')
     expect((await named.status()).signedIn).toBe(true)
+})
+
+test('what a run learnt of one account is not said of the next', async () => {
+    const env = AI_ENV({}, { 'claude auth status': SIGNED_IN })
+    const running = await engineNamed(env, 'claude')
+    chooseEngine(env.db, 'claude')
+    await noteOutcome(env.db, running, REFUSAL)
+    const next = await engineNamed(env, 'claude')
+    expect((await next.status()).signedIn).toBe(true)
+    await noteOutcome(env.db, next, REFUSAL)
+    expect((await next.status()).signedIn).toBe(false)
+})
+
+test('a refused key of the settings is tried again the next day', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'maintain-key-'))
+    const file = join(dir, 'key')
+    writeFileSync(file, 'TEST-key', { mode: 0o600 })
+    const db = openDb(':memory:')
+    const on = async (day: string) => {
+        const { ctx, configDir } = AI_ENV(
+            { '/c/config.toml': `[ai.claude]\napiKeyFile = "${file}"\n` },
+            {
+                'claude auth status': {
+                    stdout: '{"loggedIn":true,"authMethod":"api_key"}',
+                },
+            },
+            `${day}T12:00:00.000Z`,
+        )
+        return engineNamed({ db, ctx, configDir }, 'claude')
+    }
+    try {
+        await noteOutcome(db, await on('2026-12-29'), REFUSAL)
+        const refused = await (await on('2026-12-29')).status()
+        expect(refused).toMatchObject({ signedIn: false, billing: 'key' })
+        expect((await (await on('2026-12-30')).status()).signedIn).toBe(true)
+    } finally {
+        rmSync(dir, { recursive: true })
+    }
+})
+
+test('a ChatGPT sign-in its program rewrote during the run is still the refused one', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'maintain-codex-'))
+    const auth = join(home, 'auth.json')
+    writeFileSync(auth, '{}')
+    mkdirSync(join(home, 'keys'))
+    writeFileSync(join(home, 'keys/codex'), '')
+    const before = process.env.CODEX_HOME
+    process.env.CODEX_HOME = home
+    try {
+        const made = AI_ENV(
+            {},
+            {
+                'codex app-server': {
+                    stdout: '{"id":1,"result":{"account":{"type":"chatgpt","email":"a@example.org","planType":"plus"}}}\n{"id":2,"result":{"data":[]}}\n',
+                },
+            },
+        )
+        const env = { ...made, configDir: home }
+        const running = await engineNamed(env, 'codex')
+        utimesSync(auth, 1, 1)
+        await noteOutcome(env.db, running, REFUSAL)
+        const next = await engineNamed(env, 'codex')
+        expect((await next.status()).signedIn).toBe(false)
+        utimesSync(auth, 2, 2)
+        expect((await next.status()).signedIn).toBe(true)
+    } finally {
+        if (before === undefined) delete process.env.CODEX_HOME
+        else process.env.CODEX_HOME = before
+        rmSync(home, { recursive: true })
+    }
 })
 
 const saidOf = (name: string, target: string | null) =>

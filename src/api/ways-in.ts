@@ -96,6 +96,7 @@ export async function startWay(env: QueryEnv, body: Body): Promise<SignIn> {
             },
             bin: programOf(id),
             patience: env.patience,
+            ...(beside ? { over: beside.drop } : {}),
             async signedIn(wanted) {
                 if (beside && !(wanted() && beside.keep())) return false
                 askAgain(env.db, id)
@@ -132,9 +133,8 @@ export function leaveWay(env: QueryEnv, id: string): { left: true } {
 export async function signOut(env: QueryEnv, body: Body): Promise<Ai> {
     const id = ENGINES.find((known) => known === body.engine)
     if (!id) throw new UsageError('Choose Claude or ChatGPT')
-    const statusNow = async (keyless: boolean) =>
-        (await engineNamed({ ...engineEnv(env), keyless }, id)).status()
-    const { billing } = await statusNow(false)
+    const engine = await engineNamed(engineEnv(env), id)
+    const { billing } = await engine.status()
     if (!billing)
         throw new TransitionError(`${engineName(id)} is already signed out`)
     await mustOffer(
@@ -143,18 +143,23 @@ export async function signOut(env: QueryEnv, body: Body): Promise<Ai> {
         : id === 'claude' ? 'claude'
         : 'chatgpt',
     )
+    if (billing === 'key' && !engine.held)
+        throw new TransitionError(
+            `This key was given to ${engineName(id)} itself, not here. It has to be removed there`,
+        )
     stopSignIn(env.db)
-    keepKey(env.configDir, id, '')
-    if ((await statusNow(true)).billing === billing)
+    if (engine.held) keepKey(env.configDir, id, '')
+    else {
         await forgetSignIn(
             { ctx: env.ctx, source: process.env, bin: programOf(id) },
             id,
         )
+        if ((await engine.status()).billing)
+            throw new TransitionError(
+                `${engineName(id)} is still signed in. Try again in a moment`,
+            )
+    }
     askAgain(env.db, id)
-    if ((await statusNow(true)).billing === billing)
-        throw new TransitionError(
-            `${engineName(id)} is still signed in. Try again in a moment`,
-        )
     return (await aiOf(env)).ai
 }
 

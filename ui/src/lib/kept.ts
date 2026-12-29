@@ -18,9 +18,11 @@ export const forgetApp = (id: string): void => {
 }
 
 const START = 'start'
-export const startWith = (): string | null => recall<string | null>(START, null)
+// Undefined until a page was read here: hosted or not is not known.
+export const startWith = (): string | null | undefined =>
+    recall<{ command: string | null } | null>(START, null)?.command
 export const keepStart = (command: string | null): void =>
-    remember(START, command)
+    remember(START, { command })
 
 const BACK = 'back'
 // Where the person was before leaving for GitHub, which leads back to the home page.

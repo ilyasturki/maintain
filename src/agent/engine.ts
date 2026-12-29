@@ -87,7 +87,9 @@ export type EngineStatus = {
 
 export type Engine = {
     id: EngineId
-    mark?: string
+    held?: boolean
+    // Its maker no longer takes the key or sign-in it ran with.
+    refused?(): Promise<void>
     // What the engine calls a model asked for by its Claude name.
     model?(name: string): string
     // The stream always ends with exactly one `done`.

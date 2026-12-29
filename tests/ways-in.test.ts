@@ -681,6 +681,21 @@ test('removing a key forgets it, and leaves the sign-in that was there before', 
     })
 })
 
+test('removing a key never removes the one given to ChatGPT itself', async () => {
+    const page = open()
+    page.ai.set('key', 'codex')
+    const auth = page.at('codex-home/auth.json')
+    const own = readFileSync(auth, 'utf8')
+    await page.post('key', { key: CHATGPT_KEY })
+    const left = await page.post('sign-out', { engine: 'codex' })
+    expect(await left.json()).toMatchObject({ connected: true, billing: 'key' })
+    expect(readFileSync(auth, 'utf8')).toBe(own)
+    expect(
+        await errorOf(await page.post('sign-out', { engine: 'codex' })),
+    ).toContain('given to ChatGPT itself')
+    expect(readFileSync(auth, 'utf8')).toBe(own)
+})
+
 test('a sign-in the host put there is not one the person can end', async () => {
     const page = open({ hosted: true })
     page.ai.set('in')
@@ -698,6 +713,7 @@ test('giving up another ChatGPT account keeps the one that works', async () => {
     expect(readFileSync(auth, 'utf8')).toBe(before)
     await page.post(`${attempt}/stop`)
     await until(() => !isAlive(page.pid()))
+    await until(() => readdirSync(page.at('codex-home')).length === 1)
     expect(await chosenOf(page)).toMatchObject({
         engine: 'codex',
         connected: true,
@@ -711,7 +727,7 @@ test('giving up another ChatGPT account keeps the one that works', async () => {
         'done',
     )
     expect(readFileSync(auth, 'utf8').trim()).toBe(before)
-    expect(readdirSync(page.at('codex-home'))).toEqual(['auth.json'])
+    await until(() => readdirSync(page.at('codex-home')).length === 1)
 })
 
 test('a page that is reloaded finds its sign-in, one that is left ends it', async () => {

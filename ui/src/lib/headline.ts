@@ -7,12 +7,16 @@ export function outage(
     lost: 'service' | 'network',
     answeredAt: number | null,
     now: number,
-    startWith: string | null,
+    startWith: string | null | undefined,
 ): Headline {
     const seen =
         answeredAt === null ? '' : (
             `This is what it showed at ${moment(new Date(answeredAt).toISOString(), now)}. `
         )
+    const how =
+        startWith === undefined ? 'It has to be started again'
+        : startWith === null ? 'The person who hosts it can start it again'
+        : 'Start it again on its computer'
     return lost === 'network' ?
             {
                 head: 'No connection.',
@@ -21,7 +25,7 @@ export function outage(
             }
         :   {
                 head: `${capital(BRAND)} no longer answers.`,
-                line: `${seen}${startWith ? 'Start it again on its computer' : 'The person who hosts it can start it again'}, and this page goes on by itself.`,
-                command: startWith,
+                line: `${seen}${how}, and this page goes on by itself.`,
+                command: startWith ?? null,
             }
 }

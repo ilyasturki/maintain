@@ -101,6 +101,7 @@ export type SignInEnv = {
     patience?: Partial<Patience>
     // The program ended well: whether it is signed in now, kept only if `wanted` still says so.
     signedIn(wanted: () => boolean): Promise<boolean>
+    over?(): void
 }
 
 const SHORT_WAIT = 'Try again in a moment'
@@ -211,6 +212,7 @@ export async function startSignIn(
         })
         // What it printed holds the address and the code: only that it failed is told.
         .catch(() => entry.end(`${way.name} did not start. ${SHORT_WAIT}`))
+        .finally(() => env.over?.())
     await promise
     if (told.step === 'failed') {
         if (running.get(env.db) === entry) running.delete(env.db)

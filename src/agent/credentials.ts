@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import {
     chmodSync,
     mkdirSync,
+    mkdtempSync,
     renameSync,
     rmSync,
     writeFileSync,
@@ -95,25 +96,33 @@ async function keyOf(
     return readFileSync(given, 'utf8') === '' ? { value: '' } : fromFile(given)
 }
 
+// Whether its key was given on the page.
+export function givenHere(configDir: string, id: EngineId): boolean {
+    const given = join(configDir, 'keys', id)
+    return existsSync(given) && readFileSync(given, 'utf8') !== ''
+}
+
 export const codexHome = (): string =>
     process.env.CODEX_HOME || join(homedir(), '.codex')
 
 // `codex login` forgets the account it has before it knows the next one: with one there, it runs in a folder of its own.
-export function besideCodex(): { home: string; keep(): boolean } | null {
+export function besideCodex(): {
+    home: string
+    keep(): boolean
+    drop(): void
+} | null {
     const own = join(codexHome(), 'auth.json')
     if (!existsSync(own)) return null
-    const home = join(codexHome(), 'maintain-sign-in')
-    rmSync(home, { recursive: true, force: true })
-    mkdirSync(home, { mode: 0o700 })
+    const home = mkdtempSync(join(codexHome(), 'maintain-sign-in-'))
     return {
         home,
         keep() {
             const made = join(home, 'auth.json')
             if (!existsSync(made)) return false
             renameSync(made, own)
-            rmSync(home, { recursive: true, force: true })
             return true
         },
+        drop: () => rmSync(home, { recursive: true, force: true }),
     }
 }
 

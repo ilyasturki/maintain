@@ -162,6 +162,9 @@ test('an outage says what the page shows and never that it runs', () => {
         line: expect.stringContaining('The person who hosts it can start it'),
         command: null,
     })
+    const unknown = outage('service', null, NOW, undefined)
+    expect(unknown.command).toBeNull()
+    expect(unknown.line).not.toContain('hosts')
     expect(outage('network', null, NOW, null)).toMatchObject({
         head: 'No connection.',
         line: 'This page goes on by itself once you are back online.',

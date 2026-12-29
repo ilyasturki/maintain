@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { loadGlobalSettings } from '../daemon/global.ts'
@@ -12,6 +12,7 @@ import {
     claudeSecrets,
     codexHome,
     codexSecrets,
+    givenHere,
     ignoredKey,
 } from './credentials.ts'
 import {
@@ -45,19 +46,33 @@ export function chooseEngine(db: Db, id: EngineId): void {
 
 export function askAgain(db: Db, id: EngineId): void {
     setMeta(db, REFUSED(id), null)
+    setMeta(db, ASKED(id), randomUUID())
     seen.get(db)?.delete(id)
 }
 
 // Tells one key or sign-in from the next, which the program itself does not.
-async function markOf(id: EngineId, secrets: object): Promise<string> {
-    if (Object.keys(secrets).length > 0)
-        return createHash('sha256')
-            .update(JSON.stringify(secrets))
-            .digest('hex')
-            .slice(0, 16)
-    if (id === 'claude') return ''
-    const kept = await stat(join(codexHome(), 'auth.json')).catch(() => null)
-    return String(kept?.mtimeMs ?? '')
+async function markOf(
+    env: EngineEnv,
+    id: EngineId,
+    secrets: object,
+    status: EngineStatus,
+): Promise<string> {
+    const [held, kept] = await Promise.all([
+        JSON.stringify(secrets),
+        id === 'codex' ?
+            stat(join(codexHome(), 'auth.json')).catch(() => null)
+        :   null,
+    ])
+    const own =
+        held === '{}' ?
+            String(kept?.mtimeMs ?? '')
+        :   createHash('sha256').update(held).digest('hex').slice(0, 16)
+    if (status.billing !== 'key')
+        return `plan ${own} ${status.version} ${status.expiresAt}`
+    // Whoever reads the page cannot give again a key that came another way: it is tried again the next day.
+    return givenHere(env.configDir, id) ?
+            `key ${own}`
+        :   `key ${own} ${env.ctx.now().toISOString().slice(0, 10)}`
 }
 
 const NONE = Promise.resolve({ secrets: {}, problem: null })
@@ -93,12 +108,27 @@ export async function engineNamed(
                 }),
             )
     const { engine, problem, secrets } = made
-    const mark = await markOf(id, secrets)
+    const asked = getMeta(env.db, ASKED(id))
     return {
         ...engine,
-        mark,
+        held: Object.keys(secrets).length > 0,
+        async refused() {
+            const status = await engine.status()
+            const mark = await markOf(env, id, secrets, status)
+            // Another key or sign-in may have come while this one was running.
+            if (status.signedIn && getMeta(env.db, ASKED(id)) === asked)
+                setMeta(env.db, REFUSED(id), mark)
+        },
         async status() {
-            const status = withRefused(env.db, mark, await engine.status())
+            const said = await engine.status()
+            const status =
+                (
+                    said.signedIn
+                    && getMeta(env.db, REFUSED(id))
+                        === (await markOf(env, id, secrets, said))
+                ) ?
+                    refusedStatus(said)
+                :   said
             if (problem) return { ...status, problem }
             if (id === 'codex' && !status.signedIn && ignoredKey())
                 return {
@@ -163,10 +193,7 @@ export function statusOf(env: EngineEnv, id: EngineId): Promise<EngineStatus> {
 }
 
 const REFUSED = (id: EngineId): string => `ai_refused:${id}`
-const signInOf = (mark: string, status: EngineStatus): string =>
-    status.billing === 'key' ?
-        `key ${mark}`
-    :   `plan ${mark} ${status.version} ${status.expiresAt}`
+const ASKED = (id: EngineId): string => `ai_asked:${id}`
 
 // A program goes on saying it is signed in with what its maker no longer takes: only a run tells.
 export async function noteOutcome(
@@ -176,9 +203,7 @@ export async function noteOutcome(
 ): Promise<void> {
     if (outcome.ok) return setMeta(db, REFUSED(engine.id), null)
     if (outcome.failure !== 'signed-out') return
-    const status = await engine.status()
-    if (status.signedIn)
-        setMeta(db, REFUSED(engine.id), signInOf(engine.mark ?? '', status))
+    await engine.refused?.()
     seen.get(db)?.delete(engine.id)
 }
 
@@ -187,12 +212,7 @@ export const MAKERS: Record<EngineId, string> = {
     codex: 'OpenAI',
 }
 
-function withRefused(db: Db, mark: string, status: EngineStatus): EngineStatus {
-    if (
-        !status.signedIn
-        || getMeta(db, REFUSED(status.engine)) !== signInOf(mark, status)
-    )
-        return status
+function refusedStatus(status: EngineStatus): EngineStatus {
     return {
         ...status,
         signedIn: false,
