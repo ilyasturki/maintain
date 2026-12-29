@@ -272,6 +272,12 @@ function blockEvents(
     })
 }
 
+const REFUSED = new Set([
+    'authentication_failed',
+    'billing_error',
+    'oauth_org_not_allowed',
+])
+
 async function* runClaude(
     ctx: Ctx,
     request: RunRequest,
@@ -296,7 +302,7 @@ async function* runClaude(
     let sessionId: string | null = null
     let last: Line | null = null
     let lastText = ''
-    let signedOut = false
+    let refused = false
     const running = new Map<string, string>()
     let next = await stream.next()
     for (; !next.done; next = await stream.next()) {
@@ -312,7 +318,9 @@ async function* runClaude(
             sessionId = line.session_id ?? null
             yield { type: 'started', sessionId }
         }
-        if (line.error === 'authentication_failed') signedOut = true
+        // A retry that then works says the same error, on a `system` line.
+        if (line.type === 'assistant' && REFUSED.has(line.error ?? ''))
+            refused = true
         if (line.type === 'rate_limit_event' && line.rate_limit_info)
             yield* limitEvents(line.rate_limit_info)
         yield* blockEvents(line, request.cwd, running)
@@ -340,7 +348,8 @@ async function* runClaude(
         }
         return
     }
-    if (signedOut) {
+    const failed = !last || last.is_error === true || result.code !== 0
+    if (refused && failed) {
         yield {
             ...done,
             failure: 'signed-out',
@@ -348,7 +357,6 @@ async function* runClaude(
         }
         return
     }
-    const failed = !last || last.is_error === true || result.code !== 0
     const text = `${last?.result ?? ''}\n${result.stderr}\n${last ? '' : result.stdout.slice(0, 2000)}`
     if (last?.api_error_status === 429 || (failed && LIMIT.test(text))) {
         yield {

@@ -454,6 +454,57 @@ test('a claude that drops the plan sign-in is said in plain words until it chang
 const saidOf = (name: string, target: string | null) =>
     sentenceOf({ type: 'tool', name, target })?.sentence
 
+test('only a refusal the run ended on means the way in no longer works', async () => {
+    const wentWell = fixture('claude-stream.jsonl')
+    const claude = async (stdout: string, code = 1) =>
+        done(await events(claudeEngine(fakeCtx(replay(stdout, { code })))))
+    expect((await claude(fixture('claude-refused.jsonl'))).failure).toBe(
+        'signed-out',
+    )
+    const retried =
+        '{"type":"system","subtype":"api_retry","error":"authentication_failed"}\n'
+    const gotOver = await claude(retried + wentWell, 0)
+    expect(gotOver.failure).toBeUndefined()
+    expect(gotOver.ok).toBe(
+        done(await events(claudeEngine(fakeCtx(replay(wentWell))))).ok,
+    )
+
+    const codex = async (last: string, stderr = '') =>
+        done(
+            await events(
+                codexEngine(
+                    fakeCtx(
+                        replay(
+                            last.startsWith('{') ? last : (
+                                JSON.stringify({
+                                    type: 'turn.failed',
+                                    error: { message: last },
+                                })
+                            ),
+                            { code: 1, stderr },
+                        ),
+                    ),
+                ),
+            ),
+        ).failure
+    expect(await codex(fixture('codex-refused.jsonl'))).toBe('signed-out')
+    for (const refusal of [
+        'Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again.',
+        'Quota exceeded. Check your plan and billing details.',
+        'To use Codex with your ChatGPT plan, upgrade to Plus: https://chatgpt.com/explore/plus.',
+    ])
+        expect(await codex(refusal)).toBe('signed-out')
+    for (const passing of [
+        'stream disconnected before completion: error sending request',
+        'You’ve hit your usage limit. Upgrade to Pro or try again in 3 days.',
+        'unexpected status 503 Service Unavailable',
+        'exceeded retry limit, last status: 429 Too Many Requests',
+    ])
+        expect(
+            await codex(passing, 'ERROR unexpected status 401 Unauthorized'),
+        ).toBeUndefined()
+})
+
 test('every tool is said in a few plain words from what it touches', () => {
     expect(saidOf('Read', 'src/routes/login/+page.svelte')).toBe(
         'Reading the sign-in page',

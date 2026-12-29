@@ -131,6 +131,17 @@ function open(options: Options = {}) {
     }
     const read = async <T>(path: string): Promise<T> =>
         (await (await fetch(url(path), { headers: POSTED })).json()) as T
+    // What a message meets: 200 or 409, once the AI has been asked.
+    const say = async () => {
+        db.run(
+            `INSERT OR IGNORE INTO apps (id, name, path, default_branch, added_at) VALUES ('a', 'a', '${home.path}', 'main', '2026-01-01T00:00:00.000Z')`,
+        )
+        return fetch(url('projects/a/say'), {
+            method: 'POST',
+            headers: POSTED,
+            body: JSON.stringify({ text: 'TEST add a map' }),
+        })
+    }
     const start = async (way: 'claude' | 'chatgpt') =>
         (await (await post('start', { way })).json()) as SignIn
     // As a browser holds it, once its owner opened the link.
@@ -150,6 +161,7 @@ function open(options: Options = {}) {
         url,
         post,
         read,
+        say,
         start,
         cookie,
         pid,
@@ -525,6 +537,95 @@ test('a sign-in that worked is not lost while its account is read slowly', async
     await ended(page, attempt)
     expect((await page.read<SignIn>(`ways-in/${attempt}`)).step).toBe('done')
 })
+
+test.each([
+    ['claude', CLAUDE_KEY, 'Anthropic'],
+    ['codex', CHATGPT_KEY, 'OpenAI'],
+] as const)(
+    'a key of %s that stops working is asked for once, until one works',
+    async (engine, key, maker) => {
+        for (const why of ['refused', 'no credit'] as const) {
+            const page = open({ hosted: true })
+            const ai = async () => (await page.read<{ ai: Ai }>('home')).ai
+            await page.post('key', { key })
+            page.ai.refuse('unreachable', engine)
+            expect((await page.say()).status).toBe(409)
+            expect(await ai()).toMatchObject({ connected: true, problem: null })
+
+            page.ai.refuse(why, engine)
+            expect(await errorOf(await page.say())).toContain('signed out')
+            const refused = await ai()
+            expect(refused).toMatchObject({ engine, connected: false })
+            expect(refused.problem?.sentence).toStartWith(
+                `${maker} no longer takes this key`,
+            )
+            expect(refused.problem?.command).toBeNull()
+            expect((await page.read<WaysIn>('ways-in')).ways).toMatchObject([
+                { way: 'key', connected: false },
+            ])
+
+            page.ai.refuse(null, engine)
+            const other = await page.post('key', { key: `${key}2` })
+            expect(await other.json()).toMatchObject({
+                engine,
+                connected: true,
+                problem: null,
+            })
+        }
+    },
+)
+
+test('a key given again once it has credit is taken', async () => {
+    const page = open({ hosted: true })
+    await page.post('key', { key: CLAUDE_KEY })
+    page.ai.refuse('no credit')
+    await page.say()
+    expect((await page.read<{ ai: Ai }>('home')).ai.connected).toBe(false)
+    page.ai.refuse(null)
+    const again = await page.post('key', { key: CLAUDE_KEY })
+    expect(await again.json()).toMatchObject({ connected: true })
+})
+
+test.each([
+    ['claude', 'claude'],
+    ['chatgpt', 'codex'],
+] as const)(
+    'a sign-in to %s that is refused is asked for once, and a new one that fails changes nothing',
+    async (way, engine) => {
+        const page = open()
+        const ai = async () => (await page.read<{ ai: Ai }>('home')).ai
+        const signIn = async () => {
+            const { attempt } = await page.start(way)
+            if (way === 'claude')
+                await page.post(`${attempt}/code`, { code: CODE })
+            else page.ai.allow()
+            await ended(page, attempt)
+        }
+        await signIn()
+        expect(await ai()).toMatchObject({ engine, connected: true })
+        page.ai.refuse('unreachable', engine)
+        await page.say()
+        expect(await ai()).toMatchObject({ connected: true })
+
+        page.ai.refuse('refused', engine)
+        await page.say()
+        const refused = await ai()
+        expect(refused).toMatchObject({ engine, connected: false })
+        expect(refused.problem?.sentence).toContain('Sign in again')
+
+        page.ai.login('refuse')
+        await signIn()
+        expect(await ai()).toMatchObject({ connected: false })
+        page.ai.login('in')
+        page.ai.refuse(null, engine)
+        await signIn()
+        expect(await ai()).toMatchObject({
+            engine,
+            connected: true,
+            problem: null,
+        })
+    },
+)
 
 test('nothing starts for a stranger, for another site, or in a dry run', async () => {
     const page = open()

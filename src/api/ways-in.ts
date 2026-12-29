@@ -9,6 +9,7 @@ import {
     stopSignIn,
 } from '../agent/sign-in.ts'
 import {
+    MAKERS,
     askAgain,
     chooseEngine,
     connected,
@@ -116,14 +117,12 @@ export function stopWay(env: QueryEnv, id: string): { stopped: true } {
 
 const KEYS: {
     engine: EngineId
-    maker: string
     shape: RegExp
     ask: string
     headers(key: string): Record<string, string>
 }[] = [
     {
         engine: 'claude',
-        maker: 'Anthropic',
         shape: /^sk-ant-api[\w-]{10,300}$/,
         ask: 'https://api.anthropic.com/v1/models',
         headers: (key) => ({
@@ -133,7 +132,6 @@ const KEYS: {
     },
     {
         engine: 'codex',
-        maker: 'OpenAI',
         shape: /^sk-(?!ant-)[\w-]{10,300}$/,
         ask: 'https://api.openai.com/v1/models',
         headers: (key) => ({ authorization: `Bearer ${key}` }),
@@ -149,7 +147,8 @@ export async function giveKey(env: QueryEnv, body: Body): Promise<Ai> {
             'This does not look like a key. Copy all of it, from its first letters',
         )
     rememberSecret(key)
-    const { engine, maker } = kind
+    const { engine } = kind
+    const maker = MAKERS[engine]
     const program = await statusOf(engineEnv(env), engine)
     if (!program.installed)
         throw new TransitionError(

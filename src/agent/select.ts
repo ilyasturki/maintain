@@ -1,3 +1,7 @@
+import { createHash } from 'node:crypto'
+import { stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { loadGlobalSettings } from '../daemon/global.ts'
 import { forgetLimit } from '../core/allowance.ts'
 import type { Ctx } from '../core/ctx.ts'
@@ -36,9 +40,21 @@ export function chooseEngine(db: Db, id: EngineId): void {
 }
 
 export function askAgain(db: Db, id: EngineId): void {
-    // A replaced setup token changes nothing `signInOf` sees: picking claude again retries it.
-    if (id === 'claude') setMeta(db, DROPPED, '')
+    setMeta(db, REFUSED(id), null)
     seen.get(db)?.delete(id)
+}
+
+// Tells one key or sign-in from the next, which the program itself does not.
+async function markOf(id: EngineId, secrets: object): Promise<string> {
+    if (Object.keys(secrets).length > 0)
+        return createHash('sha256')
+            .update(JSON.stringify(secrets))
+            .digest('hex')
+            .slice(0, 16)
+    if (id === 'claude') return ''
+    const own = process.env.CODEX_HOME || join(homedir(), '.codex')
+    const kept = await stat(join(own, 'auth.json')).catch(() => null)
+    return String(kept?.mtimeMs ?? '')
 }
 
 const NONE = Promise.resolve({ secrets: {}, problem: null })
@@ -54,6 +70,7 @@ export async function engineNamed(
             await (env.keyless ? NONE : claudeSecrets(ai, env.configDir)).then(
                 ({ secrets, problem }) => ({
                     problem,
+                    secrets,
                     engine: claudeEngine(env.ctx, {
                         ...(env.claudeBin ? { bin: env.claudeBin } : {}),
                         secrets,
@@ -63,6 +80,7 @@ export async function engineNamed(
         :   await (env.keyless ? NONE : codexSecrets(ai, env.configDir)).then(
                 ({ secrets, problem }) => ({
                     problem,
+                    secrets,
                     engine: codexEngine(env.ctx, {
                         ...(process.env.MAINTAIN_CODEX_BIN ?
                             { bin: process.env.MAINTAIN_CODEX_BIN }
@@ -71,12 +89,13 @@ export async function engineNamed(
                     }),
                 }),
             )
-    const { engine, problem } = made
+    const { engine, problem, secrets } = made
+    const mark = await markOf(id, secrets)
     return {
         ...engine,
+        mark,
         async status() {
-            const found = await engine.status()
-            const status = id === 'claude' ? withDropped(env.db, found) : found
+            const status = withRefused(env.db, mark, await engine.status())
             if (problem) return { ...status, problem }
             if (id === 'codex' && !status.signedIn && ignoredKey())
                 return {
@@ -140,36 +159,54 @@ export function statusOf(env: EngineEnv, id: EngineId): Promise<EngineStatus> {
     return ready ? Promise.resolve(entry.last as EngineStatus) : next.status
 }
 
-const DROPPED = 'ai_plan_dropped'
-const signInOf = (status: EngineStatus): string =>
-    `${status.version} ${status.expiresAt}`
+const REFUSED = (id: EngineId): string => `ai_refused:${id}`
+const signInOf = (mark: string, status: EngineStatus): string =>
+    status.billing === 'key' ?
+        `key ${mark}`
+    :   `plan ${mark} ${status.version} ${status.expiresAt}`
 
-// A claude that says it is signed in by plan and then refuses to work on it: `-p` no longer takes the sign-in.
+// A program goes on saying it is signed in with what its maker no longer takes: only a run tells.
 export async function noteOutcome(
     db: Db,
     engine: Engine,
     outcome: { ok: boolean; failure?: string },
 ): Promise<void> {
-    if (engine.id !== 'claude') return
-    if (outcome.ok) return void setMeta(db, DROPPED, '')
+    if (outcome.ok) return setMeta(db, REFUSED(engine.id), null)
     if (outcome.failure !== 'signed-out') return
     const status = await engine.status()
-    if (status.billing === 'plan' && status.signedIn)
-        setMeta(db, DROPPED, signInOf(status))
-    seen.get(db)?.delete('claude')
+    if (status.signedIn)
+        setMeta(db, REFUSED(engine.id), signInOf(engine.mark ?? '', status))
+    seen.get(db)?.delete(engine.id)
 }
 
-function withDropped(db: Db, status: EngineStatus): EngineStatus {
-    if (getMeta(db, DROPPED) !== signInOf(status) || status.billing !== 'plan')
+export const MAKERS: Record<EngineId, string> = {
+    claude: 'Anthropic',
+    codex: 'OpenAI',
+}
+
+function withRefused(db: Db, mark: string, status: EngineStatus): EngineStatus {
+    if (
+        !status.signedIn
+        || getMeta(db, REFUSED(status.engine)) !== signInOf(mark, status)
+    )
         return status
     return {
         ...status,
         signedIn: false,
-        problem: {
-            sentence:
-                'This version of Claude no longer works on your plan here. Sign in again, or use an API key.',
-            command: 'claude auth login',
-        },
+        problem:
+            status.billing === 'key' ?
+                {
+                    sentence: `${MAKERS[status.engine]} no longer takes this key, or it has no credit left. Give another one, or add credit there and give this one again.`,
+                    command: null,
+                }
+            :   {
+                    sentence:
+                        'This sign-in no longer works on your plan. Sign in again, or use a key.',
+                    command:
+                        status.engine === 'claude' ?
+                            'claude auth login'
+                        :   'codex login',
+                },
     }
 }
 

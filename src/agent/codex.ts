@@ -273,6 +273,9 @@ export function parseRetry(text: string, now: Date): string | null {
     return ms ? new Date(now.getTime() + ms).toISOString() : null
 }
 
+const REFUSED =
+    /not logged in|401 unauthorized|invalid_api_key|insufficient_quota|exceeded your current quota|quota exceeded\. check your plan|log out and sign in again|to use codex with your chatgpt plan/i
+
 async function* runCodex(
     ctx: Ctx,
     request: RunRequest,
@@ -382,7 +385,8 @@ async function* execCodex(
             }
             return
         }
-        if (/not logged in|401 unauthorized|invalid_api_key/i.test(text)) {
+        // What it logs holds every refusal it got over: only its last word counts.
+        if (REFUSED.test(said || result.stderr)) {
             yield {
                 ...done,
                 failure: 'signed-out',

@@ -1,0 +1,3 @@
+{"type":"thread.started","thread_id":"01a2c010-100c-7462-b281-18473c161d46"}
+{"type":"error","message":"Reconnecting... 2/5 (unexpected status 401 Unauthorized: Incorrect API key provided: sk-proj-********TEST. You can find your API key at https://platform.openai.com/account/api-keys., url: wss://api.openai.com/v1/responses, auth error: 401, auth error code: invalid_api_key)"}
+{"type":"turn.failed","error":{"message":"unexpected status 401 Unauthorized: Incorrect API key provided: sk-proj-********TEST. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses, auth error: 401, auth error code: invalid_api_key"}}
