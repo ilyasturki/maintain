@@ -7,6 +7,7 @@ import { startServer } from '../src/api/server.ts'
 import { runCli } from '../src/cli/run.ts'
 import { isPlain } from '../src/api/sentences.ts'
 import { fakeCtx, realCtx } from '../src/core/ctx.ts'
+import { dryCtx } from '../src/core/dry.ts'
 import { type Db, openDb } from '../src/core/db.ts'
 import { transition, upsertDetected } from '../src/core/finding.ts'
 import type { Severity } from '../src/core/types.ts'
@@ -680,4 +681,58 @@ test('a channel set up later does not start with the whole past', async () => {
         .query<{ body: string }, []>('SELECT body FROM notifications')
         .all()
     expect(sent.map((s) => s.body).join('\n')).not.toContain('Done')
+})
+
+// Paris goes back from 03:00 to 02:00 on 25 October, and skips 02:00 on 29 March.
+test('a change of clock brings one summary that day, never two or none', async () => {
+    const device = await phone()
+    await run()
+    ctx.setNow(new Date('2026-03-27T12:00:00Z'))
+    await post('summary', { on: true, by: 'push', hour: 2 }, '24 Europe/Paris')
+    const mornings = async (...times: string[]) => {
+        pushes.length = 0
+        for (const [index, time] of times.entries()) {
+            ready(`at-${time}`, new Date(Date.parse(time) - 60_000))
+            ctx.setNow(new Date(time))
+            await run()
+            if (index === 0) await run()
+        }
+        return pushes.filter((each) =>
+            /needs? you\./.test(device.read(each.body).body),
+        ).length
+    }
+    // There is no 02:00 on the spring night.
+    expect(await mornings('2026-03-29T01:05:00Z')).toBe(1)
+    // 02:30 is met twice on the autumn night.
+    expect(await mornings('2026-10-25T00:30:00Z', '2026-10-25T01:30:00Z')).toBe(
+        1,
+    )
+})
+
+test('a dry run sends nothing, to a phone or by mail', async () => {
+    await phone()
+    await confirmed()
+    await run()
+    mail.mails.length = 0
+    ready('a', NIGHT)
+    ctx.setNow(NIGHT)
+    ctx = dryCtx(ctx) as typeof ctx
+    await run()
+    expect(pushes).toHaveLength(0)
+    expect(mail.mails).toHaveLength(0)
+})
+
+test('what could not go through for two days is given up', async () => {
+    await phone()
+    await run()
+    pushStatus = 500
+    ready('a', NIGHT)
+    ctx.setNow(NIGHT)
+    await run()
+    ctx.setNow(new Date(NIGHT.getTime() + 49 * 60 * 60_000))
+    pushStatus = 201
+    pushes.length = 0
+    await run()
+    await run()
+    expect(pushes).toHaveLength(0)
 })
