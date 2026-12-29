@@ -236,11 +236,11 @@ test('the first app brings the offer once, and never a question of the browser',
     makeFolder(served, 'garden-diary')
     await signIn(page, served)
     await page.goto(served.url)
+    await button(page, 'Start').click()
     await button(page, 'Use Claude').click()
     await page.getByRole('radio', { name: /^garden-diary/ }).check()
     await button(page, 'Choose garden-diary').click()
     await page.getByRole('radio', { name: /^Maintain/ }).check()
-    await page.getByRole('link', { name: 'See the plan' }).click()
     await button(page, 'Start looking after garden-diary').click()
 
     await expect(

@@ -124,6 +124,7 @@ test('hosted, from nothing to an app looked after, without a terminal', async ({
     await noSideways(page)
     expect((await homeOf(served)).apps).toEqual([])
     await button(page, 'Start looking after plant-diary').click()
+    await button(page, 'Back to the app').click()
     await expect(title(page)).toHaveText('plant-diary')
     expect(await homeOf(served)).toMatchObject({
         ai: { engine: 'claude', connected: true, billing: 'plan' },
@@ -322,6 +323,7 @@ test('a sign-in that expired is asked again from the app’s page', async ({
     await page.getByRole('radio', { name: /^garden-diary/ }).click()
     await button(page, 'Choose garden-diary').click()
     await button(page, /^Start looking after/).click()
+    await button(page, 'Back to the app').click()
     await expect(strip(page)).toBeVisible()
     expect(path).toContain('garden-diary')
 
