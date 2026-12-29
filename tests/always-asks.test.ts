@@ -6,7 +6,7 @@ import type { Freedom } from '../src/core/types.ts'
 import { alwaysAsks } from '../src/fix/always-asks.ts'
 import { attemptFix } from '../src/fix/index.ts'
 import type { Touches } from '../src/agent/schema.ts'
-import { getChange } from '../src/core/changes.ts'
+import { answerQuestion, getChange, openQuestion } from '../src/core/changes.ts'
 import { getFinding, setIntent } from '../src/core/finding.ts'
 import { setRules } from '../src/core/registry.ts'
 import { processIntent } from '../src/fix/index.ts'
@@ -52,13 +52,13 @@ test('the place or the name of a change is enough, and other words are not', () 
     expect(
         alwaysAsks(
             { title: 'A button broke' },
-            ['a.ts'],
+            ['a.html'],
             [
-                { path: 'a.ts', text: 'const owner = user' },
-                { path: 'a.ts', text: 'name = readConfig()' },
+                { path: 'a.html', text: '<p>Enter your date of' },
+                { path: 'a.html', text: 'birth</p>' },
             ],
         ),
-    ).toBeNull()
+    ).toContain('personal details')
     for (const text of [
         '/* iPhone */ top: 0',
         '<p>Order by phone or in the shop</p>',
@@ -364,3 +364,46 @@ test('a yes said before a repair is not lost when the repair alone says no', asy
     expect(status).toBe('proposed')
     expect(getChange(world.db, id).failure).toBe(waits('payments'))
 })
+
+test.each([
+    ['a question it then waits on', 'Which amount do you want?', true],
+    ['a question asked again at once', '', false],
+])(
+    'a yes said with %s is not lost when the end of the work says no',
+    async (_, question, stops) => {
+        const world = (w = await makeWorld({
+            detectors: [staleVersion(undefined, 'agent')],
+        }))
+        setFreedom(
+            world.db,
+            world.ctx,
+            setFocus(world.db, world.ctx, world.app, 'maintain'),
+            'everything',
+        )
+        const engine = scriptedEngine(
+            ({ cwd }) => {
+                writeFileSync(join(cwd, 'VERSION'), '1.0.1\n')
+                return {
+                    status: 'needs_human',
+                    question,
+                    answers: ['3', '4'],
+                    touches: MONEY,
+                }
+            },
+            () => ({ touches: NO }),
+        )
+        world.env.engine = engine
+        await world.scanAll()
+        const id = world.findingId()
+        let { status } = await attemptFix(world.env, id)
+        if (stops) {
+            expect(status).toBe('needs_you')
+            const asked = openQuestion(world.db, id)
+            answerQuestion(world.db, id, asked?.id ?? 0, '3', world.clock.at)
+            status = (await attemptFix(world.env, id)).status
+        }
+        expect(engine.runs).toHaveLength(2)
+        expect(status).toBe('proposed')
+        expect(getChange(world.db, id).failure).toBe(waits('payments'))
+    },
+)

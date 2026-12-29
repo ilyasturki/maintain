@@ -30,9 +30,7 @@ export function alwaysAsks(
     lines: readonly Added[] = [],
 ): string | null {
     const own = lines.filter(({ path }) => !isLockfile(path))
-    const text = [title, ...paths, ...own.map((l) => l.text)]
-        .map(words)
-        .join('\n')
+    const text = words([title, ...paths, ...own.map((l) => l.text)].join('\n'))
     const touched = [
         ...(PAYMENTS.test(text) ? ['payments'] : []),
         ...(PERSONAL.test(text) ? ['personal details'] : []),

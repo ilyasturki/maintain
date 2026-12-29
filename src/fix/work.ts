@@ -1,6 +1,7 @@
 import { existsSync, statSync } from 'node:fs'
 import { rmSync } from '../core/disk.ts'
 import { getChange, patchChange } from '../core/changes.ts'
+import { getMeta, setMeta } from '../core/meta.ts'
 import { FixError, type FixEnv } from './env.ts'
 import {
     addAuthored,
@@ -14,6 +15,15 @@ import { deskOf } from './hands.ts'
 
 const patchOf = (home: string, id: string): string =>
     `${deskOf(home, id)}.patch`
+
+const asksKey = (id: string): string => `work_asks:${id}`
+
+// Why the work so far waits for a yes: whoever goes on with it may answer for the rest alone.
+export const workAsks = (env: FixEnv, id: string): string | null =>
+    getMeta(env.db, asksKey(id))
+
+export const keepWorkAsks = (env: FixEnv, id: string, asks: string): void =>
+    setMeta(env.db, asksKey(id), asks)
 
 export async function saveWork(
     env: FixEnv,
@@ -63,6 +73,7 @@ export async function restoreWork(
 export function forgetWork(env: FixEnv, id: string): void {
     rmSync(patchOf(env.home, id), { force: true })
     rmSync(deskOf(env.home, id), { recursive: true, force: true })
+    setMeta(env.db, asksKey(id), null)
     if (getChange(env.db, id).resume !== null)
         patchChange(env.db, id, { resume: null })
 }

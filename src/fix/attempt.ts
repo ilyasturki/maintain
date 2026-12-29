@@ -83,7 +83,14 @@ import {
 import { LOCKFILES } from './reinstall.ts'
 import { installDependencies } from './install.ts'
 import { type Opening, openingOf, pageOf } from './look.ts'
-import { forgetWork, rescueWork, restoreWork, saveWork } from './work.ts'
+import {
+    forgetWork,
+    keepWorkAsks,
+    rescueWork,
+    restoreWork,
+    saveWork,
+    workAsks,
+} from './work.ts'
 import { isPaused, nextStep, tierDefaults, usesAi } from './eligibility.ts'
 import { waitsToRetry } from '../core/online.ts'
 import { CI_ENV, FixError, type FixEnv } from './env.ts'
@@ -1065,6 +1072,9 @@ async function runLocked(
             const verdict = result.structured as FixVerdict
             summary = verdict.summary
             page = pageOf(verdict.page)
+            if (verdict.status === 'fixed' || verdict.touches)
+                madeAsks ??= asksBy(verdict.touches)
+            if (madeAsks) keepWorkAsks(env, finding.id, madeAsks)
             keepSays(db, finding.id, n, verdict.says)
             keepNoticed(
                 db,
@@ -1105,8 +1115,6 @@ async function runLocked(
                     reason: `the agent says ${verdict.status}: ${verdict.summary}`,
                     ending: ENDINGS.impossible,
                 })
-            // Kept from one round to the next: a repair may answer for itself alone.
-            madeAsks ??= asksBy(verdict.touches)
             await refreshManifests()
             return null
         }
@@ -1577,6 +1585,7 @@ async function runLocked(
             continued =
                 (await restoreWork(env, dir, base, finding.id))
                 || getChange(db, finding.id).resume !== null
+        if (continued) madeAsks = workAsks(env, finding.id)
 
         const forgetProofs = (also?: string): void => {
             proofs.splice(
