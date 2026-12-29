@@ -272,14 +272,16 @@ test('an address for trials that shares cookies with the page is refused, and sa
         join(config, 'config.toml'),
         '[web]\nbaseUrl = "https://anna.example.com"\ntrials = "https://*.trial.example.com"\n',
     )
-    const program = await start(home, 'start', '--page-only')
+    const program = await start(home, 'start', '--no-open')
     expect(program.output()).toContain(
         'web.trials is under the same domain as the page (anna.example.com)',
     )
     expect(program.output()).toContain('Until then no change can be tried')
-    const cookie = await signIn(program.address)
-    const page = await fetch(new URL('/api/home', program.address), {
-        headers: { cookie },
-    })
-    expect(page.status).toBe(200)
+    const { url } = JSON.parse(
+        readFileSync(
+            join(home.env.MAINTAIN_HOME as string, 'daemon.lock'),
+            'utf8',
+        ),
+    )
+    await logIn(`${url}${new URL(program.address).pathname}`)
 })
