@@ -194,7 +194,7 @@ export function trialAddress({
         throw new ConfigError(
             `${file}: web.trials is under the same domain as the page (${page}), and browsers share cookies under one domain: a change being tried could reach the sign-in. Give it another domain`,
         )
-    return `https://*.${domain}`
+    return `https://*.${domain.replace(/:443$/, '')}`
 }
 
 function parseNotify(file: string, value: Table): NotifySettings {

@@ -277,7 +277,7 @@ The web app and the JSON API in [The API](#the-api) are one server. The server a
 
 ### Trying a change
 
-On a change waiting for a yes, "Try it" opens the changed app in a new tab: the exact commit, on its own copy, in the sandbox. What is done there is not kept, and an app that runs with its settings has no network. Its pages can load and send nothing elsewhere either, though a browser cannot stop one from leading its own tab to another site. One trial runs at a time. It ends with your answer, "Stop trying", 30 minutes, a new version of the change, or the end of the program, and its copy is deleted.
+On a change waiting for a yes, "Try it" opens the changed app in a new tab: the exact commit, on its own copy, in the sandbox. What is done there is not kept, and an app that runs with its settings has no network. Its pages are kept from loading or sending elsewhere too, as far as a browser allows: one can still lead its tab to another site, or name one the browser looks up. One trial runs at a time. It ends with your answer, "Stop trying", 30 minutes, a new version of the change, or the end of the program, and its copy is deleted.
 
 The app is served by the same server under a random host name, `<random>.localhost` on your own computer, so it shares no cookie with the page. The page opens it with a ticket that works once; without the cookie it is exchanged for, that name answers nothing. On a machine you host, give trials a wildcard address on another domain than the page's; without one the button is absent ([the steps](hosting.md#6-trying-a-change-before-saying-yes-optional)):
 

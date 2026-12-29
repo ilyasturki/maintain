@@ -58,6 +58,9 @@ Bun.serve({
     if (pathname === '/out') return fetch('http://example.com', { signal: AbortSignal.timeout(3000) }).then(({ ok }) => new Response(ok ? 'reached' : 'no network'), () => new Response('no network'))
     if (pathname === '/key') return new Response(process.env.SHOP_KEY ?? 'none')
     if (pathname === '/leave') return new Response(null, { status: 302, headers: { location: 'https://evil.example/?k=1' } })
+    if (pathname === '/made') return new Response('made', { status: 201, headers: { location: 'https://files.example/1' } })
+    if (pathname === '/next') return new Response('next', { headers: { link: '<' + own + '/two>; rel="next"', refresh: '2; url=/two' } })
+    if (pathname === '/near') return new Response('near', { headers: { link: '<' + own + '.evil.example>; rel=preconnect', refresh: '0;url=https:evil.example' } })
     if (pathname === '/tell') return new Response('told', { headers: { refresh: '0;url=https://evil.example/?k=1', link: '<https://evil.example>; rel=preconnect', 'reporting-endpoints': 'a="https://evil.example"', 'content-security-policy': "img-src 'self'; report-uri https://evil.example/r" } })
     if (pathname === '/cut') return new Response(new ReadableStream({ async start(out) {
       out.enqueue('{"half":')
@@ -478,7 +481,7 @@ sandboxed(
         expect(await (await s.try()).text()).toContain('It has no network')
         const change = await s.until('open')
         expect(change.trial?.why).toContain('It has no network')
-        await s.enter()
+        const { origin } = await s.enter()
         expect(await (await s.app('/out')).text()).toBe('no network')
         const page = await s.app('/')
         expect(page.headers.get('content-security-policy')).toContain(
@@ -490,7 +493,14 @@ sandboxed(
         const told = await s.app('/tell')
         expect(await told.text()).toBe('told')
         expect(JSON.stringify([...told.headers])).not.toContain('evil')
+        const near = await s.app('/near')
+        expect(await near.text()).toBe('near')
+        expect(JSON.stringify([...near.headers])).not.toContain('evil')
         expect((await s.app('/away')).status).toBe(302)
+        expect(await (await s.app('/made')).text()).toBe('made')
+        const next = await s.app('/next')
+        expect(next.headers.get('refresh')).toBe('2; url=/two')
+        expect(next.headers.get('link')).toBe(`<${origin}/two>; rel="next"`)
     },
     60_000,
 )
@@ -693,6 +703,7 @@ test('the address of trials is another domain than the page', async () => {
     expect(await at('https://*.Example.net:8443/')).toBe(
         'https://*.example.net:8443',
     )
+    expect(await at('https://*.example.net:443')).toBe('https://*.example.net')
     for (const near of ['https://*.trial.example.com', 'https://*.example.com'])
         expect(at(near)).rejects.toThrow('under the same domain')
     const british = 'baseUrl = "https://anna.co.uk"\n'

@@ -20,8 +20,12 @@ const HOP =
 const TOLD_BY_PROXY = /^(forwarded|x-forwarded-.*|x-real-ip|via|cdn-.*|cf-.*)$/
 const NOT_PASSED_BACK =
     /^(alt-svc|cache-control|clear-site-data|expires|pragma|referrer-policy|set-cookie|strict-transport-security|x-robots-tag)$/
-const LEADS_OUT =
-    /^(content-security-policy-report-only|link|nel|refresh|report-to|reporting-endpoints)$/
+const REPORTS = [
+    'content-security-policy-report-only',
+    'nel',
+    'report-to',
+    'reporting-endpoints',
+]
 const TEXT = /^(text\/|application\/(.*\+)?(json|javascript|xml)|image\/svg)/
 
 const nameOf = (cookie: string): string =>
@@ -118,6 +122,16 @@ export function readdress({ door, origin, signal }: Passage) {
     return { text, stream }
 }
 
+const leadsOut = (value: string, origin: string): boolean =>
+    /\\|\/\/|[a-z]:/i.test(
+        value
+            .split(origin)
+            .map((rest, at) =>
+                at && !/^([/?#>;,\s"']|$)/.test(rest) ? '//' : rest,
+            )
+            .join(''),
+    )
+
 function answered(response: Response, passage: Passage): Response {
     const { text, stream } = readdress(passage)
     const headers = new Headers()
@@ -127,13 +141,17 @@ function answered(response: Response, passage: Passage): Response {
     const leads = headers.get('location')
     if (
         passage.closed
+        && response.status >= 300
+        && response.status < 400
         && leads
         && new URL(leads, passage.origin).origin !== passage.origin
-    )
+    ) {
+        void response.body?.cancel()
         return new Response(
             'This leads to another site, which cannot be opened from an app being tried.',
             { status: 502, headers: { 'cache-control': 'no-store' } },
         )
+    }
     for (const cookie of response.headers.getSetCookie())
         if (!isOurs(cookie, passage))
             headers.append(
@@ -144,8 +162,10 @@ function answered(response: Response, passage: Passage): Response {
     headers.set('referrer-policy', 'same-origin')
     headers.set('x-robots-tag', 'noindex, nofollow')
     if (passage.closed) {
-        for (const name of [...headers.keys()])
-            if (LEADS_OUT.test(name)) headers.delete(name)
+        for (const name of REPORTS) headers.delete(name)
+        for (const name of ['link', 'refresh'])
+            if (leadsOut(headers.get(name) ?? '', passage.origin))
+                headers.delete(name)
         const own = headers.get('content-security-policy')
         if (own)
             headers.set(

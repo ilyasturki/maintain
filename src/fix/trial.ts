@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, readdirSync } from 'node:fs'
+import { closeSync, constants, fstatSync, opendirSync } from 'node:fs'
 import { join } from 'node:path'
 import { discard } from '../core/discard.ts'
 import { mkdirSync, openSync } from '../core/disk.ts'
@@ -18,6 +18,7 @@ const INSTALL_MS = 10 * 60_000
 const START_SECONDS = 5 * 60
 const NO_PAGE = 'It showed no page in the time it was given.'
 const DOOR = '/tmp/.maintain-door'
+const MOST_IN_DOOR = 50
 const O_PATH = 0x200000
 
 const deskOf = (home: string): string => join(home, 'desks', 'trial')
@@ -31,8 +32,12 @@ export type Door = { unix: string; port: number }
 
 // The app can write in this folder, so what it holds is opened once, never followed, and used through that.
 function openDoor(folder: string): { door: Door; fd: number } | null {
+    let listing: ReturnType<typeof opendirSync> | undefined
     try {
-        for (const name of readdirSync(folder)) {
+        listing = opendirSync(folder)
+        for (let seen = 0; seen < MOST_IN_DOOR; seen++) {
+            const name = listing.readSync()?.name
+            if (!name) break
             if (!/^\d{1,5}$/.test(name)) continue
             const fd = openSync(
                 join(folder, name),
@@ -45,7 +50,10 @@ function openDoor(folder: string): { door: Door; fd: number } | null {
                 }
             closeSync(fd)
         }
-    } catch {}
+    } catch {
+    } finally {
+        listing?.closeSync()
+    }
     return null
 }
 
