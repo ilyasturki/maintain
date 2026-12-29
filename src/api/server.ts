@@ -85,8 +85,13 @@ function secured(response: Response): Response {
     })
 }
 
-const loginForm = (env: QueryEnv, title: string, said = ''): string =>
-    `<h1>${title}</h1>${said ? `<p role="alert">${said}</p>` : ''}<p>Type the password you set for ${BRAND}, or run <code>${escaped(env.signInWith ?? `${BRAND} start`)}</code> on its computer and open the link it gives.</p><form method="post" action="/login"><label>Password <input class="field" type="password" name="token" autocomplete="current-password" autofocus required></label><button class="btn main" type="submit">Open</button></form>`
+function loginForm(env: QueryEnv, title: string, wrong = false): string {
+    const alert = wrong ? '<p role="alert">This is not the password.</p>' : ''
+    const form = `<form method="post" action="/login"><label>Password <input class="field" type="password" name="token" autocomplete="current-password" ${env.hosted && !wrong ? '' : 'autofocus '}required></label><button class="btn main" type="submit">Open</button></form>`
+    return env.hosted ?
+            `<h1>${title}</h1><p>A link opens ${BRAND} once, then for 30 days on that device. Ask the person who hosts it for a new one.</p><details${wrong ? ' open' : ''}><summary class="tap">I have the password</summary>${alert}${form}</details>`
+        :   `<h1>${title}</h1>${alert}<p>Type the password you set for ${BRAND}, or run <code>${escaped(env.signInWith ?? `${BRAND} start`)}</code> on its computer and open the link it gives.</p>${form}`
+}
 
 async function givenToken(request: Request): Promise<string> {
     const type = request.headers.get('content-type') ?? ''
@@ -178,7 +183,15 @@ function createGate(token: string, env: QueryEnv) {
     function useLink(request: Request, url: URL): Response {
         const nonce = url.pathname.slice('/login/'.length)
         if (request.method !== 'GET' || !links.delete(nonce))
-            return html(loginForm(env, 'This link has already been used.'), 401)
+            return html(
+                loginForm(
+                    env,
+                    env.hosted ?
+                        'This link has already been used, or is over.'
+                    :   'This link has already been used.',
+                ),
+                401,
+            )
         return open(request, url, env.ctx.now().getTime())
     }
 
@@ -224,10 +237,7 @@ function createGate(token: string, env: QueryEnv) {
         }
         attempts.push(now)
         if (!equal(await givenToken(request), token))
-            return html(
-                loginForm(env, `Open ${BRAND}`, 'This is not the password.'),
-                401,
-            )
+            return html(loginForm(env, `Open ${BRAND}`, true), 401)
         sessions.prune(now)
         return open(request, url, now)
     }

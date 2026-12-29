@@ -79,6 +79,11 @@ test('the headline never says running when it is not', () => {
         head: 'Stopped.',
         command: './dist/maintain start',
     })
+    expect(said({ running: false, startWith: null })).toEqual({
+        head: 'Stopped.',
+        line: 'Nothing is being done. The person who hosts it can start it again, and it goes on where it was.',
+        command: null,
+    })
     expect(said({ paused: true })).toMatchObject({
         head: 'Paused by you.',
         command: null,
@@ -153,7 +158,11 @@ test('an outage says what the page shows and never that it runs', () => {
         head: 'Maintain no longer answers.',
         command: 'bun cli.ts start',
     })
-    expect(outage('network', null, NOW)).toMatchObject({
+    expect(outage('service', NOW, NOW, null)).toMatchObject({
+        line: expect.stringContaining('The person who hosts it can start it'),
+        command: null,
+    })
+    expect(outage('network', null, NOW, null)).toMatchObject({
         head: 'No connection.',
         line: 'This page goes on by itself once you are back online.',
         command: null,

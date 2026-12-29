@@ -7,7 +7,7 @@ export function outage(
     lost: 'service' | 'network',
     answeredAt: number | null,
     now: number,
-    startWith = `${BRAND} start`,
+    startWith: string | null,
 ): Headline {
     const seen =
         answeredAt === null ? '' : (
@@ -21,7 +21,7 @@ export function outage(
             }
         :   {
                 head: `${capital(BRAND)} no longer answers.`,
-                line: `${seen}Start it again on its computer, and this page goes on by itself.`,
+                line: `${seen}${startWith ? 'Start it again on its computer' : 'The person who hosts it can start it again'}, and this page goes on by itself.`,
                 command: startWith,
             }
 }

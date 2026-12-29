@@ -16,6 +16,7 @@ function setup(
     host = '127.0.0.1',
     onLink?: (path: string) => void,
     uiDir: string | null = null,
+    hosted = false,
 ) {
     const ctx = fakeCtx({ now: NOW })
     const server = startServer({
@@ -26,6 +27,8 @@ function setup(
             version: '1',
             home: makeHome().path,
             engine: stubEngine(),
+            hosted,
+            signInWith: 'TEST-exec maintain start',
         },
         port: 0,
         host,
@@ -247,6 +250,55 @@ test('a one-time login link opens a session once, and a bearer token works for s
             })
         expect((await bearer('s3cret')).status).toBe(200)
         expect((await bearer('wrong')).status).toBe(401)
+    } finally {
+        server.stop(true)
+    }
+})
+
+test('hosted, someone without a session is sent to the person who hosts it, never to a command', async () => {
+    let link = ''
+    const { server, base } = setup(
+        's3cret',
+        '127.0.0.1',
+        (path) => {
+            link = path
+        },
+        null,
+        true,
+    )
+    try {
+        await fetch(base + link, { redirect: 'manual' })
+        const pages = await Promise.all(
+            [
+                fetch(base + link),
+                fetch(`${base}/login`),
+                fetch(base),
+                fetch(`${base}/login`, form('nope')),
+            ].map(async (asked) => (await asked).text()),
+        )
+        for (const page of pages) {
+            expect(page).toContain('Ask the person who hosts it for a new one')
+            expect(page).not.toMatch(/<code|TEST-exec|start|its computer/)
+            expect(page).toMatch(
+                /<details[^>]*>.*I have the password.*name="token".*<\/details>/s,
+            )
+        }
+        expect(pages[0]).toContain('already been used')
+        expect(pages[1]).not.toContain('<details open')
+        expect(pages[3]).toContain('<details open')
+        expect(pages[3]).toContain('This is not the password.')
+        expect((await fetch(`${base}/login`, form('s3cret'))).status).toBe(303)
+    } finally {
+        server.stop(true)
+    }
+})
+
+test('on one’s own computer, a used link still says what to run', async () => {
+    const { server, base } = setup('s3cret')
+    try {
+        const page = await (await fetch(`${base}/login/used`)).text()
+        expect(page).toContain('<code>TEST-exec maintain start</code>')
+        expect(page).not.toContain('<details')
     } finally {
         server.stop(true)
     }

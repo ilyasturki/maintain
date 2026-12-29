@@ -34,12 +34,19 @@ const separations = new WeakMap<
     { at: number; found: Promise<Separation | null> }
 >()
 
+const HOSTED: Separation = {
+    now: 'the person who hosts it has to let it keep the work away from your files',
+    waits: 'the person who hosts it lets it keep the work away from your files',
+}
+
 function separation(env: QueryEnv): Promise<Separation | null> {
     const now = env.ctx.now().getTime()
     const known = separations.get(env.db)
     if (known && now - known.at < FRESH_MS) return known.found
     const found = sandboxRefusal(fixEnv(env)).then((why) =>
-        why === null ? null : separationTrouble(env.ctx),
+        why === null ? null
+        : env.hosted ? HOSTED
+        : separationTrouble(env.ctx),
     )
     separations.set(env.db, { at: now, found })
     found.catch(() => separations.delete(env.db))

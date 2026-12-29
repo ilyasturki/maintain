@@ -299,6 +299,17 @@ textarea.field {
     gap: 16px;
     justify-items: start;
 }
+.gate summary {
+    width: fit-content;
+    cursor: pointer;
+    list-style: none;
+}
+.gate summary::-webkit-details-marker {
+    display: none;
+}
+.gate details {
+    width: 100%;
+}
 .gate form,
 .gate label {
     display: grid;

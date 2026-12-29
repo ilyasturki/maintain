@@ -2,7 +2,7 @@
     import { onMount, tick } from 'svelte'
     import { BRAND } from '../../src/core/brand.ts'
     import { outage } from './lib/headline.ts'
-    import { comeBack, lastApp } from './lib/kept.ts'
+    import { comeBack, lastApp, startWith } from './lib/kept.ts'
     import { replace, router, watch } from './lib/router.svelte.ts'
     import { follow, store, wantChange } from './lib/store.svelte.ts'
     import Screen from './pages/Screen.svelte'
@@ -99,7 +99,9 @@
     })
 
     let gone = $derived(
-        store.lost && !home ? outage(store.lost, null, store.now) : null,
+        store.lost && !home ?
+            outage(store.lost, null, store.now, startWith())
+        :   null,
     )
 </script>
 

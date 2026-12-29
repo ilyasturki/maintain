@@ -65,8 +65,9 @@ export type QueryEnv = {
     signInWith?: string
 }
 
-export const startWith = (env: Pick<QueryEnv, 'startWith'>): string =>
-    env.startWith ?? `${BRAND} start`
+// Null when hosted: whoever reads the page has no computer to type it on.
+export const startWith = (env: QueryEnv): string | null =>
+    env.hosted ? null : (env.startWith ?? `${BRAND} start`)
 
 function emptyCounts(): SeverityCounts {
     return { critical: 0, high: 0, medium: 0, low: 0, info: 0 }

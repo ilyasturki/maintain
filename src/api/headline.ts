@@ -17,7 +17,7 @@ export type Told = {
     engine: string
     spare: string | null
     separation: Separation | null
-    startWith: string
+    startWith: string | null
 }
 
 export const capital = (text: string): string =>
@@ -44,7 +44,7 @@ export function headlineOf(told: Told, when: When, now: number): Headline {
     if (!told.running)
         return say(
             'Stopped.',
-            'Nothing is being done. Start it, and it goes on where it was.',
+            `Nothing is being done. ${told.startWith ? 'Start it' : 'The person who hosts it can start it again'}, and it goes on where it was.`,
             told.startWith,
         )
     if (told.paused) return say('Paused by you.', ONLINE)

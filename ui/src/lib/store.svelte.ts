@@ -8,6 +8,7 @@ import type {
     RunStory,
 } from '../../../src/api/product.ts'
 import { Refused, get, on, post } from './api.ts'
+import { keepStart } from './kept.ts'
 
 type Kept = {
     projects: Project
@@ -62,6 +63,7 @@ export function putHome(home: Home): void {
     store.skew = Date.parse(home.now) - Date.now()
     store.answeredAt = Date.now()
     store.lost = null
+    keepStart(home.startWith)
 }
 
 export function put<K extends keyof Kept>(

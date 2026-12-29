@@ -182,7 +182,7 @@ export type Home = {
     apps: ProjectCard[]
     done: ChangeSummary[]
     doneSince: Iso
-    startWith: string
+    startWith: string | null
 }
 
 // The whole page's picture, and the rows of it that differ.

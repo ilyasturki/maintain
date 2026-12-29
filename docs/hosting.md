@@ -101,7 +101,7 @@ Send the person the `https://anna.example.com/login/…` address it prints.
 - The page then asks which AI they use, where their app is, and shows what it will do before anything starts.
 - It signs in once, then that browser stays signed in for 30 days. They have nothing else to install or type. After that, or on a second device, make another.
 - It stops working when the program restarts.
-- An app that previews links may open it first and use it up. If the person sees "This link has already been used", make another.
+- An app that previews links may open it first and use it up. If the person sees "This link has already been used, or is over", make another.
 
 ## 6. Trying a change before saying yes (optional)
 

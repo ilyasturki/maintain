@@ -17,6 +17,11 @@ export const forgetApp = (id: string): void => {
     if (lastApp() === id) sessionStorage.removeItem(LAST)
 }
 
+const START = 'start'
+export const startWith = (): string | null => recall<string | null>(START, null)
+export const keepStart = (command: string | null): void =>
+    remember(START, command)
+
 const BACK = 'back'
 // Where the person was before leaving for GitHub, which leads back to the home page.
 export const comeBack = {
