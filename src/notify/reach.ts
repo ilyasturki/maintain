@@ -9,6 +9,7 @@ import { type Picture, links, post } from './mail.ts'
 import {
     type Address,
     type Device,
+    type Morning,
     changePerson,
     channelOf,
     forgetDevice,
@@ -156,21 +157,39 @@ export function noteTrouble(
     })
 }
 
-const pad = (n: number): string => String(n).padStart(2, '0')
+const QUARTER_MS = 15 * 60_000
 
-export function localDay(now: Date): string {
-    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+// The date and the hour where the person is, not where this computer is.
+export function localTime(
+    now: Date,
+    zone?: string,
+): { day: string; hour: number } {
+    const [date = '', hour] = new Intl.DateTimeFormat('en-CA', {
+        timeZone: zone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        hourCycle: 'h23',
+    })
+        .format(now)
+        .split(', ')
+    return { day: date, hour: Number(hour) }
+}
+
+function isDue(morning: Morning, at: Date, zone?: string): boolean {
+    const { day, hour } = localTime(at, zone)
+    return hour >= morning.hour && (morning.day === null || day > morning.day)
 }
 
 // When the next morning summary is due, for a host that sleeps in between.
 export function nextMorning(env: Pick<QueryEnv, 'db' | 'ctx'>): string | null {
-    const { morning } = readPerson(env.db)
+    const { morning, clock } = readPerson(env.db)
     if (!morning.on) return null
-    const now = env.ctx.now()
-    const at = new Date(now)
-    at.setHours(morning.hour, 0, 0, 0)
-    if (morning.day === localDay(now)) at.setDate(at.getDate() + 1)
-    return (at > now ? at : now).toISOString()
+    let at = env.ctx.now().getTime()
+    while (!isDue(morning, new Date(at), clock.zone))
+        at = (Math.floor(at / QUARTER_MS) + 1) * QUARTER_MS
+    return new Date(at).toISOString()
 }
 
 // The day's turn is taken whether or not something is sent, so there is never a second one.
@@ -179,10 +198,9 @@ export async function queueMorning(
     settings: GlobalSettings,
 ): Promise<boolean> {
     const now = env.ctx.now()
-    const { morning } = readPerson(env.db)
-    const day = localDay(now)
-    if (!morning.on || morning.day === day || now.getHours() < morning.hour)
-        return false
+    const { morning, clock } = readPerson(env.db)
+    const { day } = localTime(now, clock.zone)
+    if (!morning.on || !isDue(morning, now, clock.zone)) return false
     const told = await toldThisMorning(env, morning.cursor)
     const cursor = lastEvent(env)
     return env.db.transaction(() => {

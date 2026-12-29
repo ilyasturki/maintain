@@ -11,7 +11,7 @@ import {
     readPerson,
 } from '../notify/person.ts'
 import { publicKey, pushable, encrypt } from '../notify/push.ts'
-import { localDay } from '../notify/reach.ts'
+import { localTime } from '../notify/reach.ts'
 import { MailError, isAddress } from '../notify/smtp.ts'
 import { lastEvent } from '../notify/told.ts'
 import { loadGlobalSettings } from '../daemon/global.ts'
@@ -48,6 +48,14 @@ function originOf(request: Request): string {
         :   new URL(request.url).origin
 }
 
+function keepClock(env: QueryEnv): void {
+    const { clock } = env
+    if (clock?.zone)
+        changePerson(env.db, (person) => {
+            person.clock = clock
+        })
+}
+
 export async function keepDevice(
     env: QueryEnv,
     request: Request,
@@ -77,6 +85,7 @@ export async function keepDevice(
     }
     if (!(await pushable(env.ctx, endpoint))) throw unusable
     addDevice(env.db, { ...device, origin: originOf(request) })
+    keepClock(env)
     return tellingOf(env)
 }
 
@@ -97,8 +106,10 @@ export function setMorning(env: QueryEnv, body: Body): Promise<Telling> {
             ))
     )
         throw new UsageError('This request could not be read')
+    keepClock(env)
     const now = env.ctx.now()
-    changePerson(env.db, ({ morning }) => {
+    changePerson(env.db, ({ morning, clock }) => {
+        const here = localTime(now, clock.zone)
         const was = morning.on
         if (by !== undefined) morning.by = by
         if (hour !== undefined) morning.hour = hour as number
@@ -106,12 +117,8 @@ export function setMorning(env: QueryEnv, body: Body): Promise<Telling> {
         if (!morning.on) return
         if (!was) morning.cursor = lastEvent(env)
         // Turned on or moved to an hour already past: it starts tomorrow.
-        if (
-            (!was || hour !== undefined)
-            && now.getHours() >= morning.hour
-            && morning.day !== localDay(now)
-        )
-            morning.day = localDay(now)
+        if ((!was || hour !== undefined) && here.hour >= morning.hour)
+            morning.day = here.day
     })
     return tellingOf(env)
 }
@@ -171,6 +178,7 @@ export async function setAddress(
         person.mail = kept
         person.trouble = null
     })
+    keepClock(env)
     return tellingOf(env)
 }
 

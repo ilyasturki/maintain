@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
+import type { Clock } from '../api/when.ts'
 import type { Db } from '../core/db.ts'
 import { getMeta, setMeta } from '../core/meta.ts'
 import { type PushKey, type Subscription, newKey } from './push.ts'
@@ -29,6 +30,8 @@ export type Person = {
     devices: Device[]
     mail: Address | null
     morning: Morning
+    // The clock of the browser that last set something up here.
+    clock: Clock
     // Why the last message did not arrive, null once one did.
     trouble: string | null
 }
@@ -41,6 +44,7 @@ const NOBODY: Person = {
     devices: [],
     mail: null,
     morning: { on: false, by: 'push', hour: 8, day: null, cursor: 0 },
+    clock: { twelve: false },
     trouble: null,
 }
 

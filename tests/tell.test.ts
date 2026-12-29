@@ -108,10 +108,10 @@ afterEach(async () => {
 
 const origin = () => `http://127.0.0.1:${server.port}`
 
-async function post(path: string, body: unknown) {
+async function post(path: string, body: unknown, clock = '') {
     const response = await fetch(`${origin()}/api/${path}`, {
         method: 'POST',
-        headers: { 'x-maintain': '1', origin: origin() },
+        headers: { 'x-maintain': '1', origin: origin(), 'x-clock': clock },
         body: JSON.stringify(body),
     })
     return {
@@ -419,6 +419,25 @@ test('the morning summary comes once, at its hour, only when something happened'
     ctx.setNow(new Date(2026, 2, 5, 8, 1))
     await run()
     expect(mornings()).toHaveLength(2)
+})
+
+test('the morning hour is the one where the person is', async () => {
+    const device = await phone()
+    await run()
+    ctx.setNow(new Date('2026-03-02T12:00:00Z'))
+    await post('summary', { on: true, by: 'push', hour: 8 }, '24 Asia/Tokyo')
+    const work = await (await fetch(`${origin()}/api/idle`)).json()
+    expect(work.nextWorkAt).toBe('2026-03-02T23:00:00.000Z')
+    ready('night', new Date('2026-03-02T13:00:00Z'))
+    await run()
+    pushes.length = 0
+    ctx.setNow(new Date('2026-03-02T22:59:00Z'))
+    await run()
+    expect(pushes).toHaveLength(0)
+    ctx.setNow(new Date('2026-03-02T23:00:00Z'))
+    await run()
+    expect(pushes).toHaveLength(1)
+    expect(device.read(pushes[0]!.body).body).toStartWith('1 thing needs you.')
 })
 
 test('the morning summary by notification, and none where it is off', async () => {

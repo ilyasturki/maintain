@@ -2,9 +2,11 @@ import { changeOf } from '../api/change.ts'
 import { needsOf } from '../api/home.ts'
 import type { NeedsYou } from '../api/product.ts'
 import type { QueryEnv } from '../api/queries.ts'
+import { whenOf } from '../api/when.ts'
 import { BRAND } from '../core/brand.ts'
 import { getFinding } from '../core/finding.ts'
 import { type App, findApp } from '../core/registry.ts'
+import { readPerson } from './person.ts'
 import type { Message, Told } from './types.ts'
 
 const LISTED = 5
@@ -12,8 +14,6 @@ const LISTED = 5
 const bare = (text: string): string => text.replace(/\.$/, '')
 const ended = (text: string): string =>
     /[.!?]$/.test(text) ? text : `${text}.`
-const pad = (n: number): string => String(n).padStart(2, '0')
-const clock = (at: Date): string => `${at.getHours()}:${pad(at.getMinutes())}`
 
 const named = (app: App | null, id: string): string => app?.name ?? id
 
@@ -43,7 +43,7 @@ export async function toldAtOnce(
     const titled = message.title.replace(finding.appId, () => name)
     if (reason.startsWith('down:'))
         return {
-            subject: `${name} is down since ${clock(new Date(reason.slice(5)))}`,
+            subject: `${name} is down since ${whenOf(readPerson(env.db).clock).hour(reason.slice(5))}`,
             heading: 'Your customers cannot open it.',
             blocks: block(['Nothing answers at its address.']),
             button: 'Open',

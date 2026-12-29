@@ -23,16 +23,16 @@ import {
     pending,
     recordAttempt,
 } from './outbox.ts'
-import {
-    listening,
-    localDay,
-    noteTrouble,
-    queueMorning,
-    reach,
-} from './reach.ts'
+import { listening, noteTrouble, queueMorning, reach } from './reach.ts'
 import { lastEvent } from './told.ts'
 import { watchedFromPage } from '../core/prod-config.ts'
 import type { Message } from './types.ts'
+
+const pad = (n: number): string => String(n).padStart(2, '0')
+
+function localDay(now: Date): string {
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+}
 
 const GIVE_UP_AFTER_MS = 2 * DAY_MS
 const HEARTBEAT_EVERY_MS = 7 * DAY_MS
