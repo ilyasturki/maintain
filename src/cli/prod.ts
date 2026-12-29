@@ -14,6 +14,7 @@ import {
 } from '../core/prod-config.ts'
 import type { App } from '../core/registry.ts'
 import { parseToml } from '../core/toml.ts'
+import { dialling } from '../detectors/prod/common.ts'
 import { PROD_CHECKS } from '../detectors/prod/index.ts'
 import type { RawFinding } from '../core/finding.ts'
 
@@ -140,7 +141,12 @@ export async function checkProd(
             note = 'no version set'
         } else
             try {
-                findings = await check.run({ app, ctx, config, tier })
+                findings = await check.run({
+                    app,
+                    ctx: dialling(ctx, config),
+                    config,
+                    tier,
+                })
             } catch (error) {
                 note = error instanceof Error ? error.message : String(error)
             }

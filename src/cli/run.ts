@@ -1809,10 +1809,9 @@ export async function runCli(argv: string[], given: CliIo): Promise<number> {
                         settings.notify,
                         (item) => reach(env, settings, item),
                     )
-                    print({ queued, did }, () =>
-                        queued === 'nothing' ? 'nothing to report' : (
-                            did.join('\n')
-                        ),
+                    print(
+                        { queued, did },
+                        () => did.join('\n') || 'nothing to report',
                     )
                     return 0
                 }

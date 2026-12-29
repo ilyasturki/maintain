@@ -49,9 +49,30 @@ export async function inputFor(app: App, ctx: Ctx): Promise<Input | null> {
         } catch (error) {
             if (!(error instanceof ConfigError)) throw error
         }
-    // An address nobody may have typed is only dialled where it was checked.
-    const pinned = config.fromPage ? { ...ctx, fetch: publicFetch(ctx) } : ctx
-    return { app, ctx: pinned, config, tier }
+    return { app, ctx: dialling(ctx, config), config, tier }
+}
+
+// One per context, so that the detectors of a tick share one visit of the site.
+const checked = new WeakMap<Ctx, Ctx>()
+
+// An address nobody may have typed is only dialled where it was checked.
+export function dialling(ctx: Ctx, config: ProdConfig): Ctx {
+    if (!config.fromPage) return ctx
+    let pinned = checked.get(ctx)
+    if (!pinned) {
+        const outside = publicFetch(ctx)
+        const probe = new URL(config.networkProbe).href
+        pinned = {
+            ...ctx,
+            // The probe is the host's own choice, private or not.
+            fetch: (input, init) =>
+                new URL(String(input)).href === probe ?
+                    ctx.fetch(input, init)
+                :   outside(String(input), init),
+        }
+        checked.set(ctx, pinned)
+    }
+    return pinned
 }
 
 export async function isWatched(app: App, ctx: Ctx): Promise<boolean> {

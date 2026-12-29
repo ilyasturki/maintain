@@ -151,7 +151,8 @@ async function visit(
     const headers = new Headers(init.headers)
     headers.set('host', url.host)
     let failed: unknown
-    for (const address of found) {
+    // A broken IPv6 route hangs until the deadline, leaving none for IPv4.
+    for (const address of found.toSorted((a, b) => isIP(a) - isIP(b))) {
         const pinned = new URL(url)
         pinned.hostname = isIPv6(address) ? `[${address}]` : address
         try {

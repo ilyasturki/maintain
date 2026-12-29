@@ -75,7 +75,9 @@ beforeEach(async () => {
     ctx.dial = real.dial
     ctx.secure = real.secure
     ctx.resolve = async (name) =>
-        name === 'inside.example.net' ? ['10.0.0.4'] : ['93.184.216.34']
+        name === 'inside.example.net' ? ['10.0.0.4']
+        : name === 'kiln.example.net' ? ['2606:2800:220:1::1', '93.184.216.34']
+        : ['93.184.216.34']
     // Only the fakes are reached: what would leave the machine fails here.
     ctx.fetch = async (input, init) => {
         const asked = new URL(String(input))
@@ -87,7 +89,8 @@ beforeEach(async () => {
                 { method: 'POST', headers, body: init?.body },
             )
         visited.push(`${host}${asked.pathname}`)
-        if (host === 'www.cloudflare.com') return new Response('ok')
+        if (host === 'www.cloudflare.com' || host === '192.168.1.1')
+            return new Response('ok')
         if (host === 'kiln.example.net') dialled.add(asked.hostname)
         if (site === 'down') throw new Error('connection refused')
         return new Response('<!doctype html><title>Kiln Lane</title>', {
@@ -489,6 +492,9 @@ test('an app added from the page is watched: down is told once, and back once', 
         'https://kiln.example.net/shop',
         'side',
     )
+    ctx.files[join(dir, 'config.toml')] = configText(
+        '[prod]\nnetworkProbe = "https://192.168.1.1/"\n',
+    )
     const device = await phone()
     const { scanPhase } = await import('../src/daemon/scan-phase.ts')
     const { DETECTORS } = await import('../src/detectors/index.ts')
@@ -509,7 +515,9 @@ test('an app added from the page is watched: down is told once, and back once', 
     const at = (minutes: number) =>
         new Date(EVENING.getTime() + minutes * 60_000)
     await tick(at(0))
-    expect(visited).toContain('kiln.example.net/shop')
+    expect(
+        visited.filter((each) => each === 'kiln.example.net/shop'),
+    ).toHaveLength(1)
     // Never by its name, which could answer something else a second time.
     expect([...dialled]).toEqual(['93.184.216.34'])
     site = 'down'
@@ -644,11 +652,25 @@ test('the digest command also sends what still waits for the phone', async () =>
 })
 
 test('a channel set up later does not start with the whole past', async () => {
+    await phone()
     await run()
     const id = ready('old', NIGHT)
     transition(db, id, 'merged', { now: NIGHT, actor: 'daemon' })
     ctx.setNow(NIGHT)
     await run()
+    // What was never sent anywhere is still there to be read.
+    ctx.files[join(dir, 'maintain', 'config.toml')] = configText()
+    let printed = ''
+    await runCli(['digest', '--print'], {
+        env: { MAINTAIN_HOME: dir, XDG_CONFIG_HOME: dir },
+        ctx,
+        out: (text) => (printed += text),
+        err: () => {},
+        color: false,
+        version: 'test',
+        sourceDir: '/$bunfs/root',
+    })
+    expect(printed).toContain('Done')
     ctx.files[join(dir, 'config.toml')] = configText(
         '[notify.webhook]\nurl = "https://hook.example.net/x"\n',
     )

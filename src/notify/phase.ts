@@ -41,10 +41,11 @@ export function digestFromState(
     db: Db,
     settings: GlobalSettings,
     tierOf: (appId: string) => Tier = () => 'side',
+    after = 0,
 ): Digest | null {
     const sinceIso = getMeta(db, 'digest_at')
     return buildDigest(db, {
-        cursor: Number(getMeta(db, 'digest_cursor') ?? 0),
+        cursor: Math.max(Number(getMeta(db, 'digest_cursor') ?? 0), after),
         sinceIso,
         baseUrl: settings.baseUrl,
         newApps: newlyWatched(db, sinceIso),
@@ -70,7 +71,8 @@ export function queueDigest(
     now: Date,
     tierOf: (appId: string) => Tier = () => 'side',
 ): 'digest' | 'heartbeat' | 'nothing' {
-    const digest = digestFromState(db, settings, tierOf)
+    const unsent = Number(getMeta(db, 'no_channel_cursor') ?? 0)
+    const digest = digestFromState(db, settings, tierOf, unsent)
     const firstPush = getMeta(db, 'last_push_at') === null
     const maxEvent =
         db
@@ -183,10 +185,11 @@ export const notifyPhase: Phase = {
         const env = { db, ctx, home, configDir, detectors, version: '' }
         markBaselines(db, ctx.now())
         const shared = channelNames(settings.notify).length > 0
+        // A channel added later starts from here, not from the whole past.
+        if (!shared) setMeta(db, 'no_channel_cursor', String(lastEvent(env)))
         if (!shared && !listening(env, settings)) {
             // Whoever turns it on later is not told what is already on the screen.
             setMeta(db, 'immediate_cursor', String(lastEvent(env)))
-            setMeta(db, 'digest_cursor', String(lastEvent(env)))
             return { did: [] }
         }
         const now = ctx.now()
