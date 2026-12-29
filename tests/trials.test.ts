@@ -8,10 +8,11 @@ import type { Change } from '../src/api/product.ts'
 import type { QueryEnv } from '../src/api/queries.ts'
 import { startServer } from '../src/api/server.ts'
 import { createTrials } from '../src/api/trials.ts'
-import { insertAttempt } from '../src/core/attempts.ts'
+import { insertAttempt, listAttempts } from '../src/core/attempts.ts'
 import { createRequest } from '../src/core/changes.ts'
 import { type Ctx, realCtx } from '../src/core/ctx.ts'
 import { setFocus, setFreedom } from '../src/core/registry.ts'
+import { trialAddress } from '../src/core/settings.ts'
 import { loadGlobalSettings } from '../src/daemon/global.ts'
 import { attemptFix } from '../src/fix/index.ts'
 import { sandboxAvailable } from '../src/fix/sandbox.ts'
@@ -55,6 +56,14 @@ Bun.serve({
     if (pathname === '/away') return Response.redirect(own + '/landed', 302)
     if (pathname === '/upload') return Response.json({ size: (await request.arrayBuffer()).byteLength })
     if (pathname === '/out') return fetch('http://example.com', { signal: AbortSignal.timeout(3000) }).then(({ ok }) => new Response(ok ? 'reached' : 'no network'), () => new Response('no network'))
+    if (pathname === '/key') return new Response(process.env.SHOP_KEY ?? 'none')
+    if (pathname === '/leave') return new Response(null, { status: 302, headers: { location: 'https://evil.example/?k=1' } })
+    if (pathname === '/tell') return new Response('told', { headers: { refresh: '0;url=https://evil.example/?k=1', link: '<https://evil.example>; rel=preconnect', 'reporting-endpoints': 'a="https://evil.example"', 'content-security-policy': "img-src 'self'; report-uri https://evil.example/r" } })
+    if (pathname === '/cut') return new Response(new ReadableStream({ async start(out) {
+      out.enqueue('{"half":')
+      await Bun.sleep(300)
+      process.exit(1)
+    } }), { headers: { 'content-type': 'application/json' } })
     if (pathname === '/stop') process.exit(0)
     if (pathname === '/seen') return Response.json(Object.fromEntries(request.headers), { headers: [
       ['set-cookie', 'mine=1; Path=/; Domain=localhost'],
@@ -292,8 +301,15 @@ sandboxed(
                 headers: { host, cookie },
             })
         expect((await go(link.host, '/')).status).toBe(404)
-        expect((await go(`x${link.host.slice(1)}`)).status).toBe(404)
-        expect((await go(`x.${link.host}`)).status).toBe(404)
+        const [first] = link.host
+        const near = `${first === '0' ? '1' : '0'}${link.host.slice(1)}`
+        expect((await go(near)).status).toBe(404)
+        expect((await go(`x.${link.host}`)).status).not.toBe(303)
+        // The tool itself may be opened under a name of this computer.
+        const own = await fetch(`${s.base}/healthz`, {
+            headers: { host: 'maintain.localhost' },
+        })
+        expect(own.status).toBe(200)
         expect((await go(link.host)).status).toBe(303)
         expect((await go(link.host)).status).toBe(404)
 
@@ -310,6 +326,10 @@ sandboxed(
             headers: { 'sec-fetch-site': 'cross-site' },
         })
         expect(forged.status).toBe(403)
+        const from = (origin: string) =>
+            s.ask(`/try/${s.id}`, { method: 'POST', headers: { origin } })
+        expect((await from('http://elsewhere.example')).status).toBe(403)
+        expect((await from(s.base)).status).toBe(200)
         const stranger = await fetch(`${s.base}/try/${s.id}`)
         expect(stranger.status).toBe(401)
     },
@@ -464,6 +484,106 @@ sandboxed(
         expect(page.headers.get('content-security-policy')).toContain(
             "default-src 'self'",
         )
+        const left = await s.app('/leave')
+        expect(left.headers.get('location')).toBeNull()
+        expect(await left.text()).toContain('leads to another site')
+        const told = await s.app('/tell')
+        expect(await told.text()).toBe('told')
+        expect(JSON.stringify([...told.headers])).not.toContain('evil')
+        expect((await s.app('/away')).status).toBe(302)
+    },
+    60_000,
+)
+
+sandboxed(
+    'a setting given once it is starting waits for the next trial',
+    async () => {
+        const s = await shop()
+        await s.try()
+        setSetting(s.w.env.home, s.w.app.id, 'SHOP_KEY', 'TEST-secret')
+        const change = await s.until('open')
+        expect(change.trial?.why).not.toContain('It has no network')
+        await s.enter()
+        expect(await (await s.app('/key')).text()).toBe('none')
+    },
+    60_000,
+)
+
+sandboxed(
+    'an app that meddles with its way out harms only itself',
+    async () => {
+        const meddling = (act: string) =>
+            `import { chmodSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs'\n${act}\n${APP}`
+        const crowded = await shop({
+            server: meddling(
+                "const strew = () => ['0', 'x'].forEach((name) => writeFileSync('/tmp/.maintain-door/' + name, ''))\nstrew()\nconst seen = setInterval(() => { if (readdirSync('/tmp/.maintain-door').length < 3) return; clearInterval(seen); for (const name of ['0', 'x']) unlinkSync('/tmp/.maintain-door/' + name); strew() }, 2)",
+            ),
+        })
+        await crowded.try()
+        await crowded.until('open')
+        await crowded.enter()
+        expect((await crowded.app('/')).status).toBe(200)
+
+        const shut = await shop({
+            server: meddling("chmodSync('/tmp/.maintain-door', 0)"),
+        })
+        await shut.try()
+        await expect(shut.until('open')).rejects.toThrow('It does not start.')
+        while (left(shut).length > 0) await Bun.sleep(50)
+    },
+    60_000,
+)
+
+sandboxed(
+    'what the app leaves half said is not passed off as whole',
+    async () => {
+        const s = await shop()
+        await s.try()
+        await s.until('open')
+        await s.enter()
+        const cut = await s.app('/cut')
+        await expect(cut.text()).rejects.toThrow()
+    },
+    60_000,
+)
+
+sandboxed(
+    'it opens on the page the change was seen on, whatever was tried since',
+    async () => {
+        const s = await shop()
+        const made = listAttempts(s.w.db, s.id).at(-1)
+        const startedAt = s.w.clock.at.toISOString()
+        insertAttempt(s.w.db, {
+            findingId: s.id,
+            startedAt,
+            how: 'agent',
+            outcome: 'proposed',
+            headSha: made?.headSha as string,
+            branch: made?.branch as string,
+            proofs: [
+                {
+                    name: 'look',
+                    ok: true,
+                    detail: 'the app starts, its page /landed answers',
+                    durationMs: 1,
+                },
+            ],
+        })
+        insertAttempt(s.w.db, {
+            findingId: s.id,
+            startedAt,
+            how: 'agent',
+            outcome: 'failed_gate',
+        })
+        await s.try()
+        await s.until('open')
+        const led = await s.ask(`/try/${s.id}`)
+        const link = new URL(led.headers.get('location') as string)
+        const opened = await fetch(s.base + link.pathname, {
+            redirect: 'manual',
+            headers: { host: link.host },
+        })
+        expect(opened.headers.get('location')).toBe('/landed')
     },
     60_000,
 )
@@ -559,11 +679,11 @@ sandboxed(
 
 test('the address of trials is another domain than the page', async () => {
     const read = async (web: string) => {
-        const { trials } = await loadGlobalSettings(
+        const settings = await loadGlobalSettings(
             { readFile: async () => `[web]\n${web}` } as unknown as Ctx,
             '/nowhere',
         )
-        return trials
+        return trialAddress(settings)
     }
     const page = 'baseUrl = "https://anna.example.com"\n'
     const at = (address: string) => read(`${page}trials = "${address}"`)

@@ -100,7 +100,7 @@ async function givenToken(request: Request): Promise<string> {
     }
 }
 
-function loginOriginOk(request: Request): boolean {
+function fromOwnPage(request: Request): boolean {
     const site = request.headers.get('sec-fetch-site')
     if (site) return site === 'same-origin' || site === 'none'
     return !request.headers.get('origin') || sameOrigin(request)
@@ -206,7 +206,7 @@ function createGate(token: string, env: QueryEnv) {
             return html(loginForm(env, `Open ${BRAND}`))
         if (request.method !== 'POST')
             return new Response('Method not allowed', { status: 405 })
-        if (!loginOriginOk(request))
+        if (!fromOwnPage(request))
             return new Response('Forbidden', { status: 403 })
         const now = env.ctx.now().getTime()
         attempts = attempts.filter((at) => at > now - LOGIN_WINDOW_MS)
@@ -391,10 +391,7 @@ export function startServer(options: ServerOptions): Bun.Server<Line> {
             }
             const tried = /^\/try\/([^/]+)$/.exec(url.pathname)?.[1]
             if (tried && env.trials) {
-                if (
-                    request.method === 'POST'
-                    && request.headers.get('sec-fetch-site') !== 'same-origin'
-                )
+                if (request.method === 'POST' && !fromOwnPage(request))
                     return new Response('Forbidden', { status: 403 })
                 if (request.method === 'GET' || request.method === 'POST')
                     return await env.trials.entrance(

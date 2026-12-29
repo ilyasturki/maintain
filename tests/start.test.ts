@@ -277,5 +277,9 @@ test('an address for trials that shares cookies with the page is refused, and sa
         'web.trials is under the same domain as the page (anna.example.com)',
     )
     expect(program.output()).toContain('Until then no change can be tried')
-    expect(await signIn(program.address)).toContain('session=')
+    const cookie = await signIn(program.address)
+    const page = await fetch(new URL('/api/home', program.address), {
+        headers: { cookie },
+    })
+    expect(page.status).toBe(200)
 })

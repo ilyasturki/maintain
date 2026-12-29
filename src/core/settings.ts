@@ -96,7 +96,6 @@ export type GlobalSettings = Sections & {
     ai: AiSettings
     notify: NotifySettings
     baseUrl: string | null
-    // `https://*.` and the domain changes are tried under.
     trials: string | null
     retentionDays: number
     appsAtOnce: number
@@ -169,11 +168,16 @@ function sharedDomain(host: string): string {
 export const sameCookies = (a: string, b: string): boolean =>
     sharedDomain(a.toLowerCase()) === sharedDomain(b.toLowerCase())
 
-function trials(file: string, value: unknown, baseUrl: string | null): string {
-    const given = typeof value === 'string' ? value.toLowerCase() : ''
+// `https://*.` and the domain changes are tried under.
+export function trialAddress({
+    trials,
+    baseUrl,
+}: Pick<GlobalSettings, 'trials' | 'baseUrl'>): string | null {
+    if (trials === null) return null
+    const file = 'config.toml'
     const domain =
         /^https:\/\/\*\.([a-z\d-]+(?:\.[a-z\d-]+)+(?::\d+)?)\/?$/.exec(
-            given,
+            trials.toLowerCase(),
         )?.[1]
     if (!domain)
         return fail(
@@ -346,7 +350,7 @@ export function parseSections(
         if (web.baseUrl !== undefined)
             out.baseUrl = url(file, 'web.baseUrl', web.baseUrl)
         if (web.trials !== undefined)
-            out.trials = trials(file, web.trials, out.baseUrl ?? null)
+            out.trials = string(file, 'web.trials', web.trials)
     }
     const review = section(file, table, 'review')
     if (review) out.review = parseReview(file, review)

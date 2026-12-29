@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import type { Server } from 'bun'
-import { listAttempts } from '../core/attempts.ts'
+import { type Attempt, listAttempts } from '../core/attempts.ts'
 import { TransitionError, getFinding, type Finding } from '../core/finding.ts'
 import { requireApp } from '../core/registry.ts'
 import { sameCookies } from '../core/settings.ts'
@@ -29,12 +29,13 @@ type Current = {
     id: string
     appId: string
     made: string | null
+    attempt: Attempt | undefined
     page: string
     state: 'starting' | 'open' | 'cannot'
     why: string | null
     name: string
     secret: string
-    closed: boolean
+    settings: Record<string, string>
     door: Door | null
     tickets: Map<string, number>
     controller: AbortController
@@ -42,11 +43,14 @@ type Current = {
 
 const LOOPBACK = /^(localhost|127\.0\.0\.1|\[::1\])$/
 const LOCAL = '.localhost'
+const TRIED_HERE = /^[\da-f]{32}\.localhost$/
 
 const splitHost = (host: string): { name: string; port: string } => {
     const [, name = '', port = ''] = /^(.*?)(:\d+)?$/.exec(host) ?? []
     return { name: name.toLowerCase().replace(/\.$/, ''), port }
 }
+
+const isClosed = (one: Current): boolean => Object.keys(one.settings).length > 0
 
 const isHere = (request: Request, server: Server<Line>): boolean =>
     /^(127\.|::1$|::ffff:127\.)/.test(server.requestIP(request)?.address ?? '')
@@ -102,18 +106,16 @@ export function createTrials(
     async function run(one: Current, before: Promise<void>) {
         await before
         const { signal } = one.controller
-        const attempt = listAttempts(env.db, one.id).findLast(
-            ({ headSha }) => headSha === one.made,
-        )
+        const { attempt } = one
         if (signal.aborted) return
-        const app = requireApp(env.db, one.appId)
         let timer: ReturnType<typeof setTimeout> | undefined
         const why =
             attempt?.headSha && attempt.branch ?
-                await tryOut(fixEnv(env), app, {
+                await tryOut(fixEnv(env), requireApp(env.db, one.appId), {
                     sha: attempt.headSha,
                     branch: attempt.branch,
                     page: one.page,
+                    settings: one.settings,
                     signal,
                     opened(door) {
                         one.door = door
@@ -124,7 +126,11 @@ export function createTrials(
                 })
             :   'The copy that holds this change is gone.'
         clearTimeout(timer)
-        if (!isCurrent(one) || why === null) return
+        if (why !== null) fail(one, why)
+    }
+
+    function fail(one: Current, why: string): void {
+        if (!isCurrent(one)) return
         one.controller.abort()
         one.door = null
         one.state = 'cannot'
@@ -148,17 +154,20 @@ export function createTrials(
         if (current?.id === id && current.made === made)
             if (current.state !== 'cannot') return current
         end(current)
-        const proofs = listAttempts(env.db, id).at(-1)?.proofs ?? []
+        const attempt = listAttempts(env.db, id).findLast(
+            ({ headSha }) => headSha === made,
+        )
         const one: Current = {
             id,
             appId: finding.appId,
             made,
-            page: pageProven(proofs),
+            attempt,
+            page: pageProven(attempt?.proofs ?? []),
             state: 'starting',
             why: null,
             name: randomBytes(16).toString('hex'),
             secret: randomBytes(32).toString('hex'),
-            closed: Object.keys(settingsOf(env.home, finding.appId)).length > 0,
+            settings: settingsOf(env.home, finding.appId),
             door: null,
             tickets: new Map(),
             controller: new AbortController(),
@@ -166,14 +175,14 @@ export function createTrials(
         current = one
         last = run(one, last).catch((error: unknown) => {
             env.ctx.log('error', `trial: ${String(error)}`)
-            one.state = 'cannot'
-            one.why = 'It could not be started.'
+            fail(one, 'It could not be started.')
         })
         tell(env, one.appId, 'Starting, to be tried')
         return one
     }
 
-    const kept = (one: Current): string => (one.closed ? NO_NETWORK : NOT_KEPT)
+    const kept = (one: Current): string =>
+        isClosed(one) ? NO_NETWORK : NOT_KEPT
 
     async function shown(
         { trialAt }: QueryEnv,
@@ -278,7 +287,7 @@ export function createTrials(
         server: Server<Line>,
     ): Promise<Response | null | undefined> {
         const { name, port } = splitHost(request.headers.get('host') ?? '')
-        const local = name.endsWith(LOCAL)
+        const local = TRIED_HERE.test(name)
         if (!local && !(suffix && `.${name}`.endsWith(suffix))) return null
         if (local && !isHere(request, server)) return nothing()
         const one = current
@@ -303,7 +312,7 @@ export function createTrials(
                     `http://${name}${port}`
                 :   (pattern as string).replace('*', one.name),
             cookie,
-            closed: one.closed,
+            closed: isClosed(one),
             signal: one.controller.signal,
         }
         if (request.headers.get('upgrade')?.toLowerCase() === 'websocket') {

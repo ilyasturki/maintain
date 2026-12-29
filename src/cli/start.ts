@@ -14,6 +14,7 @@ import { BRAND } from '../core/brand.ts'
 import { discard } from '../core/discard.ts'
 import { ConfigError, UserError } from '../core/errors.ts'
 import { readGithubApp } from '../core/github-app.ts'
+import { trialAddress } from '../core/settings.ts'
 import { loadGlobalSettings } from '../daemon/global.ts'
 import {
     type LockInfo,
@@ -193,7 +194,7 @@ async function trialsAt(
     log: (level: Level, line: string) => void,
 ): Promise<string | null> {
     try {
-        return (await loadGlobalSettings(io.ctx, configDir)).trials
+        return trialAddress(await loadGlobalSettings(io.ctx, configDir))
     } catch (error) {
         if (!(error instanceof ConfigError)) throw error
         log('warn', `${error.message}. Until then no change can be tried`)

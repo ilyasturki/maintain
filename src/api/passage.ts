@@ -20,6 +20,8 @@ const HOP =
 const TOLD_BY_PROXY = /^(forwarded|x-forwarded-.*|x-real-ip|via|cdn-.*|cf-.*)$/
 const NOT_PASSED_BACK =
     /^(alt-svc|cache-control|clear-site-data|expires|pragma|referrer-policy|set-cookie|strict-transport-security|x-robots-tag)$/
+const LEADS_OUT =
+    /^(content-security-policy-report-only|link|nel|refresh|report-to|reporting-endpoints)$/
 const TEXT = /^(text\/|application\/(.*\+)?(json|javascript|xml)|image\/svg)/
 
 const nameOf = (cookie: string): string =>
@@ -55,7 +57,7 @@ const HOSTS = ['localhost', '127.0.0.1', '0.0.0.0', '[::1]']
 const SCHEMES = ['http:', 'https:', 'ws:', 'wss:', '']
 
 // Turns the address the app thinks it has into the one the browser knows.
-export function readdress({ door, origin }: Passage) {
+export function readdress({ door, origin, signal }: Passage) {
     const { host, protocol } = new URL(origin)
     const own = HOSTS.map((name) => `${name}:${door.port}`)
     const found = new RegExp(
@@ -97,7 +99,10 @@ export function readdress({ door, origin }: Passage) {
                 for (;;) {
                     const { done, value } = await reader
                         .read()
-                        .catch(() => ({ done: true, value: undefined }))
+                        .catch((error: unknown) => {
+                            if (!signal.aborted) throw error
+                            return { done: true, value: undefined }
+                        })
                     if (value) held += Buffer.from(value).toString('latin1')
                     const at = done ? held.length : cutAt(held)
                     const said = text(held.slice(0, at))
@@ -119,6 +124,16 @@ function answered(response: Response, passage: Passage): Response {
     for (const [name, value] of response.headers)
         if (!HOP.test(name) && !NOT_PASSED_BACK.test(name))
             headers.append(name, text(value))
+    const leads = headers.get('location')
+    if (
+        passage.closed
+        && leads
+        && new URL(leads, passage.origin).origin !== passage.origin
+    )
+        return new Response(
+            'This leads to another site, which cannot be opened from an app being tried.',
+            { status: 502, headers: { 'cache-control': 'no-store' } },
+        )
     for (const cookie of response.headers.getSetCookie())
         if (!isOurs(cookie, passage))
             headers.append(
@@ -129,6 +144,14 @@ function answered(response: Response, passage: Passage): Response {
     headers.set('referrer-policy', 'same-origin')
     headers.set('x-robots-tag', 'noindex, nofollow')
     if (passage.closed) {
+        for (const name of [...headers.keys()])
+            if (LEADS_OUT.test(name)) headers.delete(name)
+        const own = headers.get('content-security-policy')
+        if (own)
+            headers.set(
+                'content-security-policy',
+                own.replace(/\breport-(uri|to)\b[^;,]*/gi, ''),
+            )
         const { host, protocol } = new URL(passage.origin)
         const socket = protocol === 'https:' ? 'wss:' : 'ws:'
         headers.append(
