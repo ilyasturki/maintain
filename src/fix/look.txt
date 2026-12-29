@@ -1,8 +1,7 @@
 // Runs inside the sandbox, by the tool's own executable: starts the app, opens a page, takes its picture.
 import { spawn } from 'node:child_process'
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:http'
-import { extname, join, normalize } from 'node:path'
+import { existsSync, writeFileSync } from 'node:fs'
+import { appEnv, ask, openApp } from './open.js'
 import { reading } from './read.js'
 
 // `tallest` is 0 when only the first screen is wanted.
@@ -20,145 +19,13 @@ const {
     twin,
     screen,
 } = JSON.parse(process.argv[2])
-const env = { ...process.env, PORT: '4173', BROWSER: 'none' }
-delete env.BUN_BE_BUN
+const env = appEnv()
 const remote = /^https?:/.test(page)
 const through = `http://127.0.0.1:${proxyPort}`
 if (remote) delete process.env.NO_PROXY
 if (remote) delete process.env.no_proxy
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const end = Date.now() + seconds * 1000
-let output = ''
-
-const TYPES = {
-    '.html': 'text/html; charset=utf-8',
-    '.css': 'text/css',
-    '.js': 'text/javascript',
-    '.mjs': 'text/javascript',
-    '.svg': 'image/svg+xml',
-    '.png': 'image/png',
-    '.jpg': 'image/jpeg',
-    '.webp': 'image/webp',
-    '.json': 'application/json',
-}
-
-function serveFiles(root) {
-    createServer((request, response) => {
-        const path = decodeURIComponent(
-            new URL(request.url, 'http://x').pathname,
-        )
-        const file = [path, `${path}.html`, join(path, 'index.html')]
-            .map((name) => join(root, normalize(join('/', name))))
-            .find((name) => existsSync(name) && statSync(name).isFile())
-        if (!file) return response.writeHead(404).end('not found')
-        response
-            .writeHead(200, {
-                'content-type':
-                    TYPES[extname(file)] ?? 'application/octet-stream',
-            })
-            .end(readFileSync(file))
-    }).listen(4173, '127.0.0.1')
-}
-
-function listening() {
-    const ports = new Set()
-    for (const file of ['/proc/net/tcp', '/proc/net/tcp6']) {
-        if (!existsSync(file)) continue
-        for (const line of readFileSync(file, 'utf8').split('\n').slice(1)) {
-            const cells = line.trim().split(/\s+/)
-            if (cells[3] === '0A')
-                ports.add(parseInt(cells[1].split(':').pop(), 16))
-        }
-    }
-    ports.delete(proxyPort)
-    return [...ports].toSorted((a, b) => a - b)
-}
-
-const PARTS = 'img, svg, canvas, video, iframe, input, button, select, textarea'
-const LONGEST = 200_000
-
-function sightOf(text, html) {
-    if (!html) return { text: text.slice(0, LONGEST), parts: 0 }
-    const body = text
-        .replace(/<!--[\s\S]*?-->/g, ' ')
-        .replace(
-            /<(script|style|noscript|template|head)\b[\s\S]*?<\/\1\s*>/gi,
-            ' ',
-        )
-    const parts = new RegExp(`<(?:${PARTS.replaceAll(', ', '|')})\\b`, 'gi')
-    return {
-        text: body.replace(/<[^>]*>/g, ' ').slice(0, LONGEST),
-        parts: body.match(parts)?.length ?? 0,
-    }
-}
-
-async function ask(url) {
-    try {
-        const response = await fetch(url, {
-            signal: AbortSignal.timeout(20_000),
-            headers: { accept: 'text/html' },
-            ...(remote ? { proxy: through } : {}),
-        })
-        const text = await response.text()
-        const html =
-            /html/.test(response.headers.get('content-type') ?? '')
-            || /^\s*<(!doctype|html)/i.test(text)
-        return { status: response.status, html, served: sightOf(text, html) }
-    } catch {
-        // The first page stays one that did not open: its picture would be the browser's error page.
-        return remote || page === '/' ? null : sentAway(url)
-    }
-}
-
-// A redirect that leads nowhere from here is still the page's answer: the browser says what it makes of it.
-async function sentAway(url) {
-    try {
-        const response = await fetch(url, {
-            redirect: 'manual',
-            signal: AbortSignal.timeout(20_000),
-            headers: { accept: 'text/html' },
-        })
-        const sentTo = response.headers.get('location')
-        if (response.status < 300 || response.status >= 400 || !sentTo)
-            return null
-        const served = sightOf('', true)
-        return { status: response.status, html: true, served, sentTo }
-    } catch {
-        return null
-    }
-}
-
-async function findPage(until, gone) {
-    while (Date.now() < until) {
-        const stopped = gone()
-        let other = null
-        for (const port of listening())
-            for (const host of ['127.0.0.1', '[::1]']) {
-                const base = `http://${host}:${port}`
-                const answer = await ask(base + page)
-                if (!answer) continue
-                const { status, served } = answer
-                const found = { base, status, served, sentTo: answer.sentTo }
-                if (answer.html && answer.status < 400) return found
-                other ??= found
-            }
-        if (other && Date.now() > until - 1000) return other
-        if (other) {
-            await sleep(3000)
-            if (gone()) return null
-            const again = await ask(other.base + page)
-            if (again)
-                return {
-                    base: other.base,
-                    status: again.status,
-                    served: again.served,
-                }
-        }
-        if (stopped) return null
-        await sleep(300)
-    }
-    return null
-}
+let said = () => ''
 
 const run = (command, args, options) =>
     new Promise((resolve) => {
@@ -638,38 +505,17 @@ async function shootScreen(url) {
 let found = null
 let crashed = false
 if (remote) {
-    const answer = await ask(page)
+    const answer = await ask(page, through)
     found = answer && { base: '', status: answer.status }
 } else
-    for (const way of ways) {
-        let gone = false
-        let child = null
-        if (way === 'files') serveFiles(join(process.cwd(), folder))
-        else {
-            child = spawn('sh', ['-c', way], {
-                cwd: join(process.cwd(), folder),
-                env,
-                detached: true,
-                stdio: ['ignore', 'pipe', 'pipe'],
-            })
-            const keep = (chunk) => {
-                output = (output + chunk).slice(-6000)
-            }
-            child.stdout.on('data', keep)
-            child.stderr.on('data', keep)
-            child.on('exit', (code) => {
-                gone = true
-                crashed ||= code !== 0
-            })
-        }
-        found = await findPage(end, () => gone)
-        if (found) break
-        if (child && !gone)
-            try {
-                process.kill(-child.pid, 'SIGKILL')
-            } catch {}
-        if (Date.now() >= end) break
-    }
+    ({ found, crashed, said } = await openApp({
+        ways,
+        folder,
+        page,
+        proxyPort,
+        env,
+        until: end,
+    }))
 
 const url = found && found.base + page
 const seen =
@@ -684,7 +530,7 @@ process.stdout.write(
         served: found?.served,
         sentTo: found?.sentTo,
         ...seen,
-        output,
+        output: said(),
     })}\n`,
 )
 process.exit(0)

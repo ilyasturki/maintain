@@ -208,6 +208,28 @@ export async function copyHeld(
     ])
 }
 
+// The commit of a change, wherever it is still held: the clone it was made in, the app, or online.
+export async function fetchMade(
+    env: FixEnv,
+    app: App,
+    dir: string,
+    branch: string,
+    sha: string,
+): Promise<boolean> {
+    await openVault(env, app, dir)
+    for (const from of [
+        vaultOf(workDir(env, app)),
+        app.path,
+        await remoteUrl(env, app),
+    ]) {
+        if (!from) continue
+        const ref = `+refs/heads/${branch}:refs/heads/${branch}`
+        await git(env, dir, [...FETCH, from, ref])
+        if (await commitOf(env, dir, sha)) return true
+    }
+    return false
+}
+
 export async function syncClone(
     env: FixEnv,
     app: App,

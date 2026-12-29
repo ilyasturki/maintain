@@ -1,0 +1,48 @@
+// Runs inside the sandbox: keeps the app open for a person, behind a socket named after its port.
+import { connect, createServer } from 'node:net'
+import { appEnv, openApp, opens } from './open.js'
+
+const { ways, folder, page, proxyPort, seconds, door } = JSON.parse(
+    process.argv[2],
+)
+const { found, crashed, said } = await openApp({
+    ways,
+    folder,
+    page,
+    proxyPort,
+    env: appEnv(),
+    until: Date.now() + seconds * 1000,
+})
+if (!found || !opens(found.status)) {
+    process.stdout.write(
+        `\n${JSON.stringify({ status: found?.status ?? null, crashed, output: said() })}\n`,
+    )
+    process.exit(0)
+}
+const { hostname, port } = new URL(found.base)
+const reach = () => connect(Number(port), hostname.replace(/^\[|\]$/g, ''))
+
+createServer((person) => {
+    const app = reach()
+    const close = () => {
+        person.destroy()
+        app.destroy()
+    }
+    person.on('error', close).on('close', close)
+    app.on('error', close).on('close', close)
+    person.pipe(app)
+    app.pipe(person)
+}).listen(`${door}/${port}`)
+
+// A dev server may start again by itself; one that stays gone is over.
+let missed = 0
+setInterval(() => {
+    const asked = reach()
+    asked.on('connect', () => {
+        missed = 0
+        asked.destroy()
+    })
+    asked.on('error', () => {
+        if (++missed >= 5) process.exit(1)
+    })
+}, 2000)

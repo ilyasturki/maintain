@@ -456,6 +456,8 @@ export async function changeOf(env: QueryEnv, id: string): Promise<Change> {
         warning: planted ? PLANTED : null,
         before: seen.before,
         after: seen.after,
+        trial:
+            (await env.trials?.shown(env, finding, summary.state)) ?? null,
         spot: seen.spot,
         place: placeOf(env.home, change.afterPicture),
         costShare: sum(runs.map((run) => run.weekShare)),

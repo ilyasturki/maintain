@@ -31,7 +31,7 @@ export type Reproof = {
     opening?: Opening | null
 }
 
-const pageProven = (proofs: readonly Proof[]): string =>
+export const pageProven = (proofs: readonly Proof[]): string =>
     pageOf(
         proofs
             .map(({ detail }) => / its page (\S+) answers$/.exec(detail)?.[1])

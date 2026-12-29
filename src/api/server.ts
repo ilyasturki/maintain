@@ -15,6 +15,7 @@ import {
 } from './github.ts'
 import { escaped, html } from './plain-page.ts'
 import { productApi } from './product-routes.ts'
+import { type Line, lines } from './passage.ts'
 import type { QueryEnv } from './queries.ts'
 
 export type ServerOptions = {
@@ -326,11 +327,11 @@ function serveUi(uiDir: string | null, pathname: string): Response {
 
 const LONG = /\/(live|setup|choose|add|start|export|folder|say)$/
 
-export function startServer(options: ServerOptions): Bun.Server<undefined> {
+export function startServer(options: ServerOptions): Bun.Server<Line> {
     requireTokenFor(options.host, options.token ?? null)
     const gate = options.token ? createGate(options.token, options.env) : null
     if (gate) options.onLink?.(gate.issueLink())
-    async function handle(request: Request): Promise<Response> {
+    async function handle(request: Request, env: QueryEnv): Promise<Response> {
         const url = new URL(request.url)
         try {
             if (url.pathname === '/healthz') {
@@ -384,9 +385,23 @@ export function startServer(options: ServerOptions): Bun.Server<undefined> {
                 return await api(
                     request,
                     url,
-                    options.env,
+                    env,
                     gate?.bearer(request) ?? false,
                 )
+            }
+            const tried = /^\/try\/([^/]+)$/.exec(url.pathname)?.[1]
+            if (tried && env.trials) {
+                if (
+                    request.method === 'POST'
+                    && request.headers.get('sec-fetch-site') !== 'same-origin'
+                )
+                    return new Response('Forbidden', { status: 403 })
+                if (request.method === 'GET' || request.method === 'POST')
+                    return await env.trials.entrance(
+                        env,
+                        request,
+                        decodeURIComponent(tried),
+                    )
             }
             if (request.method !== 'GET' && request.method !== 'HEAD')
                 return new Response('Method not allowed', { status: 405 })
@@ -412,14 +427,20 @@ export function startServer(options: ServerOptions): Bun.Server<undefined> {
         }
     }
 
-    return Bun.serve({
+    return Bun.serve<Line>({
         port: options.port,
         hostname: options.host,
+        websocket: lines,
         async fetch(request, server) {
+            const { trials } = options.env
+            // An app being tried is never answered by the tool's own pages, nor the other way round.
+            const trial = await trials?.answer(request, server)
+            if (trial !== null && trials) return trial
             // Live feeds stay open, and copying or reading an app can take minutes.
             if (LONG.test(new URL(request.url).pathname))
                 server.timeout(request, 0)
-            return secured(await handle(request))
+            const trialAt = trials?.originFor(request, server) ?? null
+            return secured(await handle(request, { ...options.env, trialAt }))
         },
     })
 }

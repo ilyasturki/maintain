@@ -154,7 +154,7 @@ const PROJECT: Record<string, ProjectAction> = {
 }
 
 // Every open page reads again as soon as one of them changes something.
-const tell = (env: QueryEnv, appId: string | null, sentence: string): void =>
+export const tell = (env: QueryEnv, appId: string | null, sentence: string): void =>
     void recordRunEvent(env.db, {
         ts: env.ctx.now().toISOString(),
         appId,

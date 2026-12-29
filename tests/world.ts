@@ -2,7 +2,14 @@ import { execFileSync } from 'node:child_process'
 import { chmodSync, copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type Color, type Shape, drawn } from './drawn.ts'
-import { type Home, holdDaemon, holdWork, makeHome, seed } from './kit.ts'
+import {
+    type Home,
+    holdDaemon,
+    holdWork,
+    makeHome,
+    makeRepo,
+    seed,
+} from './kit.ts'
 import type { SeedApp, SeedFinding, SeedSpec } from './seed.ts'
 
 export type AiState = 'in' | 'key' | 'out' | 'absent'
@@ -559,3 +566,63 @@ export const house = (extra: World = {}): World => ({
     allowance: allowance(38),
     ...extra,
 })
+
+export type Tried = {
+    before: Record<string, string>
+    after: Record<string, string>
+    page: string
+}
+
+// An app that is really there, with a change to it waiting for a yes.
+export function triedApp({ before, after, page }: Tried): World {
+    const repo = makeRepo({ name: 'bakery', files: before })
+    repo.git('checkout', '-q', '-b', 'maintain/bread')
+    const headSha = repo.commit('feat: bread', after)
+    repo.git('checkout', '-q', 'main')
+    return {
+        apps: [
+            {
+                id: 'bakery',
+                name: 'Bakery',
+                path: repo.path,
+                focus: 'build',
+                freedom: 'ask',
+                startedAt: ago(9000),
+            },
+        ],
+        findings: {
+            bread: {
+                app: 'bakery',
+                watcher: 'review',
+                detector: 'request',
+                title: 'Show the bread of the day',
+                fix: 'feature',
+                state: 'proposed',
+                branch: 'maintain/bread',
+                change: {
+                    asked: 'Show the bread of the day',
+                    what: 'Show the bread of the day',
+                    why: 'People ask for it.',
+                    acceptedAt: ago(60),
+                },
+                attempts: [
+                    {
+                        how: 'agent',
+                        outcome: 'proposed',
+                        branch: 'maintain/bread',
+                        headSha,
+                        proofs: [
+                            ...passed(3),
+                            {
+                                name: 'look',
+                                ok: true,
+                                detail: `its page ${page} answers`,
+                                durationMs: 1,
+                            },
+                        ],
+                    },
+                ],
+            },
+        },
+    }
+}

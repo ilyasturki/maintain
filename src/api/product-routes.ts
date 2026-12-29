@@ -154,6 +154,10 @@ export const ROUTES: readonly Route[] = [
             actOnProject(env, id, action, body),
         ),
     ),
+    changes('changes/:id/try/stop', ({ env, id }) => {
+        env.trials?.stop(id)
+        return changeOf(env, id)
+    }),
     ...CHANGE_ACTIONS.map((action) =>
         changes(`changes/:id/${action}`, ({ env, id, body }) =>
             actOnChange(env, id, action, body),

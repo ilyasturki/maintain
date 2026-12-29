@@ -14,7 +14,9 @@ import type { Ctx } from '../core/ctx.ts'
 import { isPrivateHost } from '../detectors/prod/net.ts'
 import inner from './inner.txt' with { type: 'text' }
 import look from './look.txt' with { type: 'text' }
+import open from './open.txt' with { type: 'text' }
 import read from './read.txt' with { type: 'text' }
+import trial from './trial.txt' with { type: 'text' }
 
 const PORTS = new Set([80, 443])
 const HEAD_LIMIT = 64 * 1024
@@ -254,7 +256,9 @@ export async function openOutside(options: OutsideOptions): Promise<Outside> {
     const dir = mkdtempSync(join(tmpdir(), 'maintain-net-'))
     writeFileSync(join(dir, 'inner.js'), inner)
     writeFileSync(join(dir, 'look.js'), look)
+    writeFileSync(join(dir, 'open.js'), open)
     writeFileSync(join(dir, 'read.js'), read)
+    writeFileSync(join(dir, 'trial.js'), trial)
     const server: Server = createServer((client) => serve(client, options))
     await new Promise<void>((resolve, reject) => {
         server.once('error', reject)
@@ -274,6 +278,10 @@ export async function openOutside(options: OutsideOptions): Promise<Outside> {
         },
     }
 }
+
+// Leads nowhere: for code the AI wrote, run with the owner's settings.
+export const openNowhere = (): Promise<Outside> =>
+    openOutside({ resolve: () => Promise.resolve([]), blocked: () => true })
 
 const opened = new WeakMap<object, Promise<Outside>>()
 

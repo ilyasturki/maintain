@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { type Snippet, tick } from 'svelte'
+    import { tick } from 'svelte'
     import type { Change, NeedsYou } from '../../../src/api/product.ts'
     import { tellChange } from '../lib/acts.ts'
     import type { Slice } from '../lib/shots.svelte.ts'
@@ -28,10 +28,8 @@
         waiting: number
         // `up` when the piece goes into the page.
         close: (how: 'later' | 'done' | 'up') => void
-        // « Try it », beside the piece or the answers.
-        trial?: Snippet<[Change]>
     }
-    let { change, need, name, other, waiting, close, trial }: Props = $props()
+    let { change, need, name, other, waiting, close }: Props = $props()
 
     const WEEK = 7 * 24 * 60 * 60_000
 
@@ -49,6 +47,8 @@
     let group = $derived(stage === 'ready' ? (need?.same ?? []) : [])
     let went = $derived(change.delivery?.at ?? change.at)
     let dead = $derived(act.busy || store.lost !== null)
+
+    let trial = $derived(stage === 'ready' ? change.trial : null)
 
     let does = $derived(
         change.kind === 'repair' || need?.noticed ? 'Repair it'
@@ -270,8 +270,21 @@
     }
 </script>
 
+{#snippet tryIt(label: string)}
+    {#if store.home?.status.dry}
+        <button
+            class="tap"
+            disabled={dead}
+            onclick={() => send('try/stop', null)}
+        >
+            {label}
+        </button>
+    {:else}
+        <button class="tap" form="try" disabled={dead}>{label}</button>
+    {/if}
+{/snippet}
+
 {#snippet more()}
-    {#if trial && stage === 'ready'}{@render trial(change)}{/if}
     {#if group.length > 0}
         <button class="btn" onclick={() => openSheet(`same-${change.id}`)}>
             Choose
@@ -354,7 +367,48 @@
             {#if advice}<b>{advice}</b>{/if}
             {#if change.warning}<b>{stop(change.warning)}</b>{/if}
             <button class="tap" onclick={explain}>What is this?</button>
+            {#if trial?.state === 'can'}{@render tryIt('Try it')}{/if}
         </p>
+    {/if}
+    {#if trial}
+        <form
+            id="try"
+            method="post"
+            action="/try/{encodeURIComponent(change.id)}"
+            target="_blank"
+            rel="noopener"
+        ></form>
+        {#if trial.state !== 'can'}
+            <p role="status">
+                {trial.state === 'starting' ? 'Starting it.'
+                : trial.state === 'open' ? 'It is open to be tried.'
+                : ''}
+                {trial.why}
+                {#if trial.state === 'open'}
+                    <a
+                        class="tap"
+                        href={trial.url}
+                        target="_blank"
+                        rel="noopener"
+                    >
+                        Open it
+                    </a>
+                {/if}
+                {#if trial.state === 'cannot'}
+                    {@render tryIt('Try it again')}
+                {:else}
+                    <button
+                        class="tap"
+                        disabled={dead}
+                        onclick={() => send('try/stop', null)}
+                    >
+                        Stop trying
+                    </button>
+                {/if}
+            </p>
+        {:else if asked}
+            <p>{@render tryIt('Try it')}</p>
+        {/if}
     {/if}
     {#if stage === 'working'}
         {@const step = STEPS.find(({ id }) => id === change.step)}
@@ -436,7 +490,7 @@
 </Band>
 
 <style>
-    form {
+    form:not(#try) {
         max-width: 36em;
         margin-top: 10px;
     }

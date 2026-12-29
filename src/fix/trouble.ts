@@ -44,7 +44,7 @@ const WHY: [RegExp, string][] = [
 export async function troubleOf(
     env: FixEnv,
     dir: string,
-    look: Look,
+    look: Pick<Look, 'opens' | 'crashed' | 'status' | 'output' | 'asked'>,
 ): Promise<Trouble | null> {
     const failed = look.status === null ? look.crashed : look.status >= 500
     if (look.opens || !failed) return null

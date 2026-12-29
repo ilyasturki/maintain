@@ -286,6 +286,12 @@ export type Said =
     | { kind: 'answer' | 'refused'; text: string }
     | { kind: 'repeat'; text: string; token: string }
 
+export type Trial = {
+    state: 'can' | 'starting' | 'open' | 'cannot'
+    url: string | null
+    why: string | null
+}
+
 export type Change = ChangeSummary & {
     // Never empty: built by the program when the AI wrote nothing that holds.
     says: Says
@@ -309,6 +315,8 @@ export type Change = ChangeSummary & {
     warning: string | null
     before: string | null
     after: string | null
+    // Opening the changed app before saying yes; null where it cannot be offered. `why` is one sentence.
+    trial: Trial | null
     // The part of the page to open on, as shares of the pictures' width since their heights may differ; null for the top.
     spot: { x: number; y: number; width: number; ratio: number } | null
     // Where on the page it happens; null when nothing is seen to change.
@@ -505,6 +513,7 @@ export type PostRoutes = {
     }
     '/api/changes/:id/undo': { body: { reason?: string }; answer: Change }
     '/api/changes/:id/retry': { body: null; answer: Change }
+    '/api/changes/:id/try/stop': { body: null; answer: Change }
     '/api/ai/stop': { body: { percent: number }; answer: Home }
     '/api/ai/daily': { body: { usd: number }; answer: Home }
     '/api/home/pause': { body: null; answer: Home }

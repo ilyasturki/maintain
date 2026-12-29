@@ -275,6 +275,18 @@ maintain start            # prints the address to open, http://127.0.0.1:4680, w
 
 The web app and the JSON API in [The API](#the-api) are one server. The server always asks for a token, on loopback too, so a reverse proxy to `127.0.0.1` gets no free pass. The token is `MAINTAIN_TOKEN`, then `[web] token` (the path of a file holding it), then one generated on first start and kept in `$MAINTAIN_HOME/web-token` (mode 600; code run in the sandbox cannot see that folder). `maintain start` prints a one-time login link and opens your browser (`--no-open` keeps it closed): open it and you are in, once; the link dies when used or when the program stops, and running `maintain start` again gives a new one. Otherwise open `/login` and submit the token (`POST /login`; `/login?token=` does not work), or send `Authorization: Bearer <token>` from a script. The browser then holds a random session id in an `HttpOnly`, `SameSite=Strict` cookie (30 days, never the token itself) and every response carries `nosniff`, `no-referrer` and a strict `Content-Security-Policy`. Login is limited to 5 attempts a minute; the 6th gets 429.
 
+### Trying a change
+
+On a change waiting for a yes, "Try it" opens the changed app in a new tab: the exact commit, on its own copy, in the sandbox. What is done there is not kept, and an app that runs with its settings has no network. One trial runs at a time. It ends with your answer, "Stop trying", 30 minutes, a new version of the change, or the end of the program, and its copy is deleted.
+
+The app is served by the same server under a random host name, `<random>.localhost` on your own computer, so it shares no cookie with the page. The page opens it with a ticket that works once; without the cookie it is exchanged for, that name answers nothing. On a machine you host, give trials a wildcard address on another domain than the page's; without one the button is absent ([the steps](hosting.md#6-trying-a-change-before-saying-yes-optional)):
+
+```toml
+[web]
+baseUrl = "https://maintain.example.org"
+trials = "https://*.trial.example.net"      # config.toml only
+```
+
 ### A GitHub App
 
 GitHub is reached with, in this order: the token of a [setting](../README.md), a GitHub App once it is connected, the `gh` sign-in of the computer. An App suits a machine you host: it sees only the repositories chosen on GitHub, its tokens last an hour, and its pull requests carry its own name.
@@ -553,7 +565,7 @@ timeoutMinutes = 20
 src/core/       the shared contract: db, finding state machine, detector type, scan, registry, policy, ctx, events, attempts, meta, recipe
 src/detectors/  one folder per watcher (hygiene, security); index.ts lists every detector, one line each
 src/review/     the agent reviews: dossier, prompts, grounding, dedupe, schedule, run, build prompt
-src/api/        product.ts (every answer the pages get), home.ts, change.ts, setup.ts (reads), actions.ts (what a button does), server.ts (routes); types.ts and queries.ts serve the CLI
+src/api/        product.ts (every answer the pages get), home.ts, change.ts, setup.ts (reads), actions.ts (what a button does), trials.ts and passage.ts (a change tried in the browser), server.ts (routes); types.ts and queries.ts serve the CLI
 src/cli.ts      entry; src/cli/ holds the command dispatch and output formatting
 ui/             Svelte + Vite SPA; imports types from src/api/product.ts
 tests/          kit.ts (repos, homes, fake ctx, seeding), seed.ts and the unit tests

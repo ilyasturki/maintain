@@ -13,6 +13,7 @@ import { DEFAULT_POLICY, resolvePolicy } from '../core/policy.ts'
 import { type Effective, effective, loadAppSettings } from '../core/settings.ts'
 import { loadGlobalSettings } from '../daemon/global.ts'
 import type { Runner } from '../daemon/runner.ts'
+import type { Trials } from './trials.ts'
 import type { Clock } from './when.ts'
 import { type App, listApps } from '../core/registry.ts'
 import {
@@ -51,6 +52,9 @@ export type QueryEnv = {
     erase?: () => void
     // How the reader's device writes an hour; this computer's own when nobody said.
     clock?: Clock
+    trials?: Trials
+    // Where the reader's browser reaches a change being tried, `*` standing for its name; null when it cannot.
+    trialAt?: string | null
     // What the owner types to start this program, as it was started this time.
     startWith?: string
     // What the owner types for another link while it runs.

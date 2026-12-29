@@ -16,7 +16,7 @@ import type { App } from '../core/registry.ts'
 import { FixError, type FixEnv } from './env.ts'
 import { stillOf } from './git.ts'
 import { START_GATE } from './endings.ts'
-import { INSIDE_DIR, INSIDE_PORT, openOutside } from './outside.ts'
+import { INSIDE_DIR, INSIDE_PORT, openNowhere, openOutside } from './outside.ts'
 import { layClean } from './clean.ts'
 import type { Shot } from './place.ts'
 import { appFolder, tail, usesBun } from './proof.ts'
@@ -219,11 +219,7 @@ export async function look(
     const picture = join(scratch, `${randomUUID()}.png`)
     const { resolve } = env.ctx
     const outside =
-        closed ?
-            await openOutside({
-                resolve: () => Promise.resolve([]),
-                blocked: () => true,
-            })
+        closed ? await openNowhere()
         : !start && resolve ?
             await openOutside({
                 resolve,

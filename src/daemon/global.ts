@@ -23,6 +23,7 @@ export async function loadGlobalSettings(
         detectors: parsed.detectors,
         notify: parsed.notify ?? DEFAULT_SETTINGS.notify,
         baseUrl: parsed.baseUrl ?? null,
+        trials: parsed.trials ?? null,
         retentionDays: parsed.retentionDays ?? DEFAULT_SETTINGS.retentionDays,
         appsAtOnce: parsed.appsAtOnce ?? DEFAULT_SETTINGS.appsAtOnce,
         dryRun: parsed.dryRun ?? DEFAULT_SETTINGS.dryRun,

@@ -9,9 +9,10 @@ import {
     startServer,
 } from '../api/server.ts'
 import { loadToken } from '../api/token.ts'
+import { createTrials } from '../api/trials.ts'
 import { BRAND } from '../core/brand.ts'
 import { discard } from '../core/discard.ts'
-import { UserError } from '../core/errors.ts'
+import { ConfigError, UserError } from '../core/errors.ts'
 import { readGithubApp } from '../core/github-app.ts'
 import { loadGlobalSettings } from '../daemon/global.ts'
 import {
@@ -155,7 +156,7 @@ async function freshLink(
 function listen(
     options: ServerOptions,
     anyPort: boolean,
-): Bun.Server<undefined> {
+): ReturnType<typeof startServer> {
     try {
         return startServer(options)
     } catch (error) {
@@ -183,6 +184,20 @@ async function eraseData(
         // Outside a data directory, never take the whole home folder with it.
         if (full === '/' || (!data && full === homedir())) continue
         discard(full)
+    }
+}
+
+async function trialsAt(
+    io: CliIo,
+    configDir: string,
+    log: (level: Level, line: string) => void,
+): Promise<string | null> {
+    try {
+        return (await loadGlobalSettings(io.ctx, configDir)).trials
+    } catch (error) {
+        if (!(error instanceof ConfigError)) throw error
+        log('warn', `${error.message}. Until then no change can be tried`)
+        return null
     }
 }
 
@@ -237,13 +252,14 @@ export async function startProgram(
     // The sandbox hides the home folder, and cannot when an empty data volume has none yet.
     if (!ctx.dry && io.env.MAINTAIN_DATA && io.env.HOME)
         mkdirSync(io.env.HOME, { recursive: true })
-    let server: Bun.Server<undefined> | null = null
+    let page: QueryEnv | null = null
+    let server: ReturnType<typeof startServer> | null = null
     let erase = false
     let runner: Runner | null = null
     try {
         let link = ''
         const as = await startedAs(io, configDir)
-        const page: QueryEnv = {
+        page = {
             ...env,
             startWith: startCommand(io, options.port, as),
             signInWith: signInCommand(io, options.port, as),
@@ -253,6 +269,7 @@ export async function startProgram(
                 setTimeout(stop, 200)
             },
         }
+        page.trials = createTrials(page, await trialsAt(io, configDir, log))
         server = listen(
             {
                 env: page,
@@ -299,6 +316,7 @@ export async function startProgram(
             })
         return 0
     } finally {
+        await page?.trials?.close()
         await server?.stop(true)
         lock?.release()
         // Signalled again, a dry run would leave its copy behind.

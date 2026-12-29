@@ -1,0 +1,561 @@
+import { afterEach, expect, test } from 'bun:test'
+import { existsSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { changeOf } from '../src/api/change.ts'
+import type { Change } from '../src/api/product.ts'
+import type { QueryEnv } from '../src/api/queries.ts'
+import { startServer } from '../src/api/server.ts'
+import { createTrials } from '../src/api/trials.ts'
+import { createRequest } from '../src/core/changes.ts'
+import { type Ctx, realCtx } from '../src/core/ctx.ts'
+import { setFocus, setFreedom } from '../src/core/registry.ts'
+import { loadGlobalSettings } from '../src/daemon/global.ts'
+import { attemptFix } from '../src/fix/index.ts'
+import { sandboxAvailable } from '../src/fix/sandbox.ts'
+import { setSetting } from '../src/fix/settings.ts'
+import { type World, makeWorld } from './fixkit.ts'
+import { scriptedEngine } from './scripted-engine.ts'
+
+const sandboxed = test.skipIf(
+    !(await sandboxAvailable(realCtx({ quiet: true }))),
+)
+
+const cleanups: (() => unknown)[] = []
+afterEach(async () => {
+    for (const clean of cleanups.splice(0).toReversed()) await clean()
+})
+
+const TOKEN = 'TEST-token'
+
+// An app that repeats what it was asked, streams, redirects by its full address and keeps a socket.
+const APP = `const port = Number(process.env.PORT)
+const slow = () => new ReadableStream({
+  async start(out) {
+    out.enqueue('data: see http://local')
+    await Bun.sleep(300)
+    out.enqueue('host:' + port + '/one\\n\\n')
+    await Bun.sleep(5000)
+    out.close()
+  },
+})
+Bun.serve({
+  port,
+  async fetch(request, server) {
+    const { pathname } = new URL(request.url)
+    const own = 'http://localhost:' + port
+    if (pathname === '/socket') {
+      const headers = { 'sec-websocket-protocol': 'hello' }
+      return server.upgrade(request, { headers }) ? undefined : new Response('no', { status: 400 })
+    }
+    if (pathname === '/slow') return new Response(slow(), { headers: { 'content-type': 'text/event-stream' } })
+    if (pathname === '/film') return new Response(slow(), { headers: { 'content-type': 'video/mp4' } })
+    if (pathname === '/away') return Response.redirect(own + '/landed', 302)
+    if (pathname === '/upload') return Response.json({ size: (await request.arrayBuffer()).byteLength })
+    if (pathname === '/out') return fetch('http://example.com', { signal: AbortSignal.timeout(3000) }).then(({ ok }) => new Response(ok ? 'reached' : 'no network'), () => new Response('no network'))
+    if (pathname === '/stop') process.exit(0)
+    if (pathname === '/seen') return Response.json(Object.fromEntries(request.headers), { headers: [
+      ['set-cookie', 'mine=1; Path=/; Domain=localhost'],
+      ['set-cookie', 'maintain_session=stolen; Path=/'],
+      ['strict-transport-security', 'max-age=1'],
+      ['cache-control', 'public, max-age=99'],
+    ] })
+    return new Response('<a href="' + own + '/seen">Shop</a><p>' + await Bun.file('note.txt').text() + '</p>', { headers: { 'content-type': 'text/html' } })
+  },
+  websocket: {
+    open(socket) { socket.send('first') },
+    message(socket, said) { said === 'bye' ? socket.close(4001, 'as asked') : socket.send(said) },
+  },
+})
+`
+
+type Shop = {
+    w: World
+    id: string
+    env: QueryEnv
+    base: string
+    port: number
+    change(): Promise<Change>
+    until(state: string): Promise<Change>
+    ask(path: string, init?: RequestInit): Promise<Response>
+    try(id?: string): Promise<Response>
+    enter(): Promise<{ origin: string; host: string; cookie: string }>
+    app(path: string, init?: RequestInit): Promise<Response>
+}
+
+async function ready(w: World, words: string): Promise<string> {
+    w.env.engine = scriptedEngine(async (_, hand) => {
+        await hand('write', { path: 'note.txt', content: `${words}\n` })
+        return {}
+    })
+    const id = createRequest(w.db, w.app.id, words, w.clock.at)
+    expect((await attemptFix(w.env, id)).status).toBe('proposed')
+    return id
+}
+
+async function shop(
+    options: {
+        server?: string
+        files?: Record<string, string>
+        settings?: Record<string, string>
+        pattern?: string
+        lastsMs?: number
+    } = {},
+): Promise<Shop> {
+    const w = await makeWorld({
+        detectors: [],
+        config: '',
+        files: {
+            'package.json':
+                '{"name":"shop","scripts":{"start":"bun server.js"}}',
+            'server.js': options.server ?? APP,
+            'note.txt': 'as it was\n',
+            ...options.files,
+        },
+    })
+    w.env.sandbox = undefined
+    w.env.allowUnsandboxed = undefined
+    w.app = setFocus(w.db, w.ctx, w.app, 'maintain')
+    w.app = setFreedom(w.db, w.ctx, w.app, 'ask')
+    for (const [name, value] of Object.entries(options.settings ?? {}))
+        setSetting(w.env.home, w.app.id, name, value)
+    const id = await ready(w, 'with the change')
+    const env = { ...w.env, version: '1' } as unknown as QueryEnv
+    env.trials = createTrials(env, options.pattern ?? null, options.lastsMs)
+    const server = startServer({
+        env,
+        port: 0,
+        host: '127.0.0.1',
+        uiDir: null,
+        token: TOKEN,
+    })
+    cleanups.push(
+        () => w.cleanup(),
+        async () => {
+            await env.trials?.close()
+            await server.stop(true)
+        },
+    )
+    const base = `http://127.0.0.1:${server.port}`
+    const signed = { authorization: `Bearer ${TOKEN}` }
+    let inside = { origin: '', host: '', cookie: '' }
+    const me: Shop = {
+        w,
+        id,
+        env,
+        base,
+        port: server.port as number,
+        change: async () =>
+            (await (await me.ask(`/api/changes/${id}`)).json()) as Change,
+        async until(state) {
+            for (;;) {
+                const change = await me.change()
+                if (change.trial?.state === state) return change
+                if (change.trial?.state === 'cannot')
+                    throw new Error(change.trial.why ?? '')
+                await Bun.sleep(100)
+            }
+        },
+        ask: (path, init = {}) =>
+            fetch(base + path, {
+                redirect: 'manual',
+                ...init,
+                headers: { ...signed, ...init.headers },
+            }),
+        try: (which = id) =>
+            me.ask(`/try/${which}`, {
+                method: 'POST',
+                headers: { 'sec-fetch-site': 'same-origin' },
+            }),
+        async enter() {
+            const led = await me.ask(`/try/${id}`)
+            const link = new URL(led.headers.get('location') as string)
+            const opened = await fetch(base + link.pathname, {
+                redirect: 'manual',
+                headers: { host: link.host },
+            })
+            expect(opened.status).toBe(303)
+            expect(opened.headers.get('location')).toBe('/')
+            const cookie = opened.headers.get('set-cookie') as string
+            inside = {
+                origin: link.origin,
+                host: link.host,
+                cookie: cookie.split(';')[0] as string,
+            }
+            return inside
+        },
+        app: (path, init = {}) =>
+            fetch(base + path, {
+                redirect: 'manual',
+                ...init,
+                headers: {
+                    host: inside.host,
+                    cookie: inside.cookie,
+                    ...init.headers,
+                },
+            }),
+    }
+    return me
+}
+
+sandboxed(
+    'the changed app opens under its own name, and all it answers passes',
+    async () => {
+        const s = await shop()
+        expect((await s.change()).trial).toEqual({
+            state: 'can',
+            url: null,
+            why: null,
+        })
+        const said = await (await s.try()).text()
+        expect(said).toContain('Starting')
+        expect(said).toContain('What you do in it is not kept.')
+        const change = await s.until('open')
+        expect(change.trial?.url).toBe(`/try/${s.id}`)
+        const { origin, host } = await s.enter()
+        expect(host).toMatch(/^[\da-f]{32}\.localhost:\d+$/)
+
+        const page = await (await s.app('/')).text()
+        expect(page).toContain('with the change')
+        expect(page).toContain(`href="${origin}/seen"`)
+
+        const away = await s.app('/away')
+        expect(away.status).toBe(302)
+        expect(away.headers.get('location')).toBe(`${origin}/landed`)
+
+        const sent = await s.app('/upload', {
+            method: 'POST',
+            body: new Uint8Array(3_000_000),
+        })
+        expect(await sent.json()).toEqual({ size: 3_000_000 })
+
+        const began = Date.now()
+        const reader = (await s.app('/slow')).body!.getReader()
+        const words = new TextDecoder()
+        let streamed = ''
+        while (!streamed.includes('/one\n\n'))
+            streamed += words.decode((await reader.read()).value)
+        expect(streamed).toBe(`data: see ${origin}/one\n\n`)
+        expect(Date.now() - began).toBeLessThan(4000)
+        // One left open as the trial ends takes nothing else down with it.
+        const film = (await s.app('/film')).body!.getReader()
+        await film.read()
+        s.env.trials?.stop(s.id)
+        const rest = async () => {
+            while (!(await film.read()).done);
+        }
+        await rest().catch(() => {})
+        await reader.cancel().catch(() => {})
+        expect((await s.change()).trial?.state).toBe('can')
+    },
+    60_000,
+)
+
+sandboxed(
+    'the sign-in of the tool and the app never meet',
+    async () => {
+        const s = await shop()
+        await s.try()
+        await s.until('open')
+        const { cookie } = await s.enter()
+        const answer = await s.app('/seen', {
+            headers: {
+                cookie: `maintain_session=mine; ${cookie}; theirs=2; maintain_dry_session=x`,
+                'x-forwarded-for': '10.0.0.1',
+            },
+        })
+        const seen = (await answer.json()) as Record<string, string>
+        expect(seen.cookie).toBe('theirs=2')
+        expect(seen.host).toMatch(/^localhost:\d+$/)
+        expect(seen['x-forwarded-for']).toBeUndefined()
+        expect(answer.headers.getSetCookie()).toEqual(['mine=1; Path=/'])
+        expect(answer.headers.get('strict-transport-security')).toBeNull()
+        expect(answer.headers.get('cache-control')).toBe('no-store')
+        expect(answer.headers.get('x-robots-tag')).toContain('noindex')
+    },
+    60_000,
+)
+
+sandboxed(
+    'only who was let in is answered, once for each way in',
+    async () => {
+        const s = await shop()
+        await s.try()
+        await s.until('open')
+        const led = await s.ask(`/try/${s.id}`)
+        const link = new URL(led.headers.get('location') as string)
+        const go = (host: string, path = link.pathname, cookie = '') =>
+            fetch(s.base + path, {
+                redirect: 'manual',
+                headers: { host, cookie },
+            })
+        expect((await go(link.host, '/')).status).toBe(404)
+        expect((await go(`0${link.host.slice(1)}`)).status).toBe(404)
+        expect((await go(`x.${link.host}`)).status).toBe(404)
+        expect((await go(link.host)).status).toBe(303)
+        expect((await go(link.host)).status).toBe(404)
+
+        const { host, cookie } = await s.enter()
+        expect((await go(host, '/', cookie)).status).toBe(200)
+        expect((await go(host, '/', `${cookie}0`)).status).toBe(404)
+        // The tool's own addresses are not there, even to someone signed in.
+        const signed = { host, authorization: `Bearer ${TOKEN}` }
+        const api = await fetch(`${s.base}/api/home`, { headers: signed })
+        expect(api.status).toBe(404)
+        // Nor can another page press the button.
+        const forged = await s.ask(`/try/${s.id}`, {
+            method: 'POST',
+            headers: { 'sec-fetch-site': 'cross-site' },
+        })
+        expect(forged.status).toBe(403)
+        const stranger = await fetch(`${s.base}/try/${s.id}`)
+        expect(stranger.status).toBe(401)
+    },
+    60_000,
+)
+
+sandboxed(
+    'a socket passes both ways, and only from the page of the app',
+    async () => {
+        const s = await shop()
+        await s.try()
+        await s.until('open')
+        const { origin, host, cookie } = await s.enter()
+        const open = (from: string) =>
+            new WebSocket(`ws://127.0.0.1:${s.port}/socket?a=b:c`, {
+                headers: { host, cookie, origin: from },
+                protocols: ['hello'],
+            } as unknown as string[])
+        const heard: unknown[] = []
+        const socket = open(origin)
+        socket.binaryType = 'arraybuffer'
+        const over = new Promise<CloseEvent>((done) =>
+            socket.addEventListener('close', done),
+        )
+        socket.addEventListener('message', ({ data }) => {
+            heard.push(typeof data === 'string' ? data : data.byteLength)
+            if (heard.length === 1) socket.send('again')
+            if (heard.length === 2) socket.send(new Uint8Array(9))
+            if (heard.length === 3) socket.send('bye')
+        })
+        const { code, reason } = await over
+        expect(heard).toEqual(['first', 'again', 9])
+        expect(socket.protocol).toBe('hello')
+        expect([code, reason]).toEqual([4001, 'as asked'])
+
+        const refused = open('http://elsewhere.example')
+        const what = await new Promise((done) => {
+            refused.addEventListener('open', () => done('open'))
+            refused.addEventListener('error', () => done('refused'))
+        })
+        expect(what).toBe('refused')
+    },
+    60_000,
+)
+
+const left = (s: Shop): string[] => {
+    const desks = join(s.w.env.home, 'desks')
+    return existsSync(desks) ?
+            readdirSync(desks).filter((name) => name.startsWith('trial'))
+        :   []
+}
+
+async function gone(s: Shop, host: string, cookie: string): Promise<void> {
+    while (left(s).length > 0) await Bun.sleep(50)
+    const late = await fetch(s.base, { headers: { host, cookie } })
+    expect(late.status).toBe(404)
+}
+
+sandboxed(
+    'it ends when it is stopped, when another starts, and by itself',
+    async () => {
+        const s = await shop({ lastsMs: 3000 })
+        await s.try()
+        await s.until('open')
+        expect(left(s).length).toBeGreaterThan(0)
+        const first = await s.enter()
+        const stop = await s.ask(`/api/changes/${s.id}/try/stop`, {
+            method: 'POST',
+        })
+        expect(((await stop.json()) as Change).trial?.state).toBe('can')
+        await gone(s, first.host, first.cookie)
+
+        await s.try()
+        await s.until('open')
+        const second = await s.enter()
+        expect(second.host).not.toBe(first.host)
+        const other = await ready(s.w, 'another one')
+        await s.try(other)
+        expect((await s.change()).trial?.state).toBe('can')
+        const late = await fetch(s.base, { headers: { ...second } })
+        expect(late.status).toBe(404)
+        const now = () => changeOf({ ...s.env, trialAt: 'http://*.x' }, other)
+        while ((await now()).trial?.state !== 'open') await Bun.sleep(100)
+        while ((await now()).trial?.state !== 'can') await Bun.sleep(100)
+        while (left(s).length > 0) await Bun.sleep(50)
+    },
+    60_000,
+)
+
+sandboxed(
+    'a no ends it, and an app that stops is said',
+    async () => {
+        const s = await shop()
+        await s.try()
+        await s.until('open')
+        await s.enter()
+        await s.app('/stop').catch(() => {})
+        let trial = (await s.change()).trial
+        while (trial?.state === 'open') {
+            await Bun.sleep(200)
+            trial = (await s.change()).trial
+        }
+        expect(trial).toEqual({
+            state: 'cannot',
+            url: null,
+            why: 'It stopped by itself.',
+        })
+
+        await s.try()
+        await s.until('open')
+        const { host, cookie } = await s.enter()
+        await s.ask(`/api/changes/${s.id}/refuse`, {
+            method: 'POST',
+            body: '{}',
+        })
+        await gone(s, host, cookie)
+        expect((await s.change()).trial).toBeNull()
+    },
+    60_000,
+)
+
+sandboxed(
+    'with the settings of the owner it reaches nothing, and neither do its pages',
+    async () => {
+        const s = await shop({ settings: { SHOP_KEY: 'TEST-secret' } })
+        expect(await (await s.try()).text()).toContain('It has no network')
+        const change = await s.until('open')
+        expect(change.trial?.why).toContain('It has no network')
+        await s.enter()
+        expect(await (await s.app('/out')).text()).toBe('no network')
+        const page = await s.app('/')
+        expect(page.headers.get('content-security-policy')).toContain(
+            "default-src 'self'",
+        )
+    },
+    60_000,
+)
+
+sandboxed(
+    'an app that cannot start says why, and yes and no stay possible',
+    async () => {
+        const s = await shop({
+            server: `if (!process.env.SHOP_KEY) throw new Error('SHOP_KEY is not set')\n${APP}`,
+        })
+        await s.try()
+        await expect(s.until('open')).rejects.toThrow(
+            "It cannot start until SHOP_KEY is set, which you can add on the app's page.",
+        )
+        expect(await (await s.ask(`/try/${s.id}`)).text()).toContain(
+            'It cannot start until SHOP_KEY is set',
+        )
+        expect((await s.change()).state).toBe('ready')
+    },
+    60_000,
+)
+
+sandboxed(
+    'hosted, it is served under its own domain, or not at all',
+    async () => {
+        const s = await shop({ pattern: 'https://*.trial.example.net' })
+        const at = (host: string) => ({ headers: { host } })
+        const from = async (host: string) =>
+            (
+                (await (
+                    await s.ask(`/api/changes/${s.id}`, at(host))
+                ).json()) as Change
+            ).trial
+        // The page itself opened under the domain of trials would share its cookies.
+        const near = await s.ask(`/try/${s.id}`, {
+            ...at('page.example.net'),
+        })
+        expect(near.status).toBe(409)
+        await s.ask(`/try/${s.id}`, {
+            method: 'POST',
+            headers: {
+                host: 'anna.example.com',
+                'sec-fetch-site': 'same-origin',
+            },
+        })
+        await s.until('open')
+        expect(await from('127.0.0.1')).not.toBeNull()
+        const led = await s.ask(`/try/${s.id}`, at('anna.example.com'))
+        const link = new URL(led.headers.get('location') as string)
+        expect(link.host).toMatch(/^[\da-f]{32}\.trial\.example\.net$/)
+        expect(link.protocol).toBe('https:')
+        const opened = await fetch(s.base + link.pathname, {
+            redirect: 'manual',
+            headers: { host: link.host },
+        })
+        const cookie = opened.headers.get('set-cookie') as string
+        expect(cookie).toContain('; Secure')
+        const page = await fetch(s.base, {
+            headers: {
+                host: link.host,
+                cookie: cookie.split(';')[0] as string,
+            },
+        })
+        expect(await page.text()).toContain(`href="${link.origin}/seen"`)
+        const bare = await fetch(s.base, at('trial.example.net'))
+        expect(bare.status).toBe(404)
+    },
+    60_000,
+)
+
+sandboxed(
+    'without that domain, a page opened from elsewhere does not offer it',
+    async () => {
+        const s = await shop()
+        const { env } = s
+        const asked = { ...env, trialAt: null }
+        expect((await changeOf(asked, s.id)).trial).toBeNull()
+        const from = await s.ask(`/try/${s.id}`, {
+            headers: { host: 'anna.example.com' },
+        })
+        expect(from.status).toBe(409)
+    },
+    60_000,
+)
+
+test('the address of trials is another domain than the page', async () => {
+    const read = async (web: string) => {
+        const { trials } = await loadGlobalSettings(
+            { readFile: async () => `[web]\n${web}` } as unknown as Ctx,
+            '/nowhere',
+        )
+        return trials
+    }
+    const page = 'baseUrl = "https://anna.example.com"\n'
+    const at = (address: string) => read(`${page}trials = "${address}"`)
+    expect(await at('https://*.trial.example.net')).toBe(
+        'https://*.trial.example.net',
+    )
+    expect(await at('https://*.Example.net:8443/')).toBe(
+        'https://*.example.net:8443',
+    )
+    for (const near of ['https://*.trial.example.com', 'https://*.example.com'])
+        expect(at(near)).rejects.toThrow('under the same domain')
+    const british = 'baseUrl = "https://anna.co.uk"\n'
+    expect(await read(`${british}trials = "https://*.bob.co.uk"`)).toBe(
+        'https://*.bob.co.uk',
+    )
+    expect(read('trials = "https://*.example.net"')).rejects.toThrow(
+        'needs web.baseUrl',
+    )
+    for (const odd of [
+        'http://*.example.net',
+        'https://example.net',
+        'https://*.net',
+        'https://*.example.net/path',
+    ])
+        expect(at(odd)).rejects.toThrow('an address like')
+})

@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import type { Ctx } from './ctx.ts'
 import type { App } from './registry.ts'
 import { clampSections } from './ceiling.ts'
+import { ConfigError } from './errors.ts'
 import { validateProd } from './prod-config.ts'
 import { validateRelease } from './release-config.ts'
 import { type Table, fail, isTable, parseToml, rejectUnknown } from './toml.ts'
@@ -95,6 +96,8 @@ export type GlobalSettings = Sections & {
     ai: AiSettings
     notify: NotifySettings
     baseUrl: string | null
+    // `https://*.` and the domain changes are tried under.
+    trials: string | null
     retentionDays: number
     appsAtOnce: number
     dryRun: boolean
@@ -151,6 +154,43 @@ function url(file: string, key: string, value: unknown): string {
             return text.replace(/\/+$/, '')
     } catch {}
     return fail(file, key, 'an http or https URL')
+}
+
+// Browsers share cookies under this much of a name. A country's second level, as in `co.uk`, counts for nothing.
+function sharedDomain(host: string): string {
+    if (/^[\d.]+$|:/.test(host)) return host
+    const second = /(^|\.)(ac|co|com|edu|gob|gouv|gov|net|org)\.[a-z]{2}$/
+    return host
+        .split('.')
+        .slice(second.test(host) ? -3 : -2)
+        .join('.')
+}
+
+export const sameCookies = (a: string, b: string): boolean =>
+    sharedDomain(a.toLowerCase()) === sharedDomain(b.toLowerCase())
+
+function trials(file: string, value: unknown, baseUrl: string | null): string {
+    const given = typeof value === 'string' ? value.toLowerCase() : ''
+    const domain =
+        /^https:\/\/\*\.([a-z\d-]+(?:\.[a-z\d-]+)+(?::\d+)?)\/?$/.exec(
+            given,
+        )?.[1]
+    if (!domain)
+        return fail(
+            file,
+            'web.trials',
+            'an address like "https://*.trial.example.net"',
+        )
+    if (!baseUrl)
+        throw new ConfigError(
+            `${file}: web.trials needs web.baseUrl, the address of the page, to be sure the two share no cookie`,
+        )
+    const page = new URL(baseUrl).hostname
+    if (sameCookies(domain.replace(/:\d+$/, ''), page))
+        throw new ConfigError(
+            `${file}: web.trials is under the same domain as the page (${page}), and browsers share cookies under one domain: a change being tried could reach the sign-in. Give it another domain`,
+        )
+    return `https://*.${domain}`
 }
 
 function parseNotify(file: string, value: Table): NotifySettings {
@@ -302,9 +342,11 @@ export function parseSections(
     if (notify) out.notify = parseNotify(file, notify)
     const web = section(file, table, 'web')
     if (web) {
-        rejectUnknown(file, web, 'web.', ['baseUrl', 'token'])
+        rejectUnknown(file, web, 'web.', ['baseUrl', 'token', 'trials'])
         if (web.baseUrl !== undefined)
             out.baseUrl = url(file, 'web.baseUrl', web.baseUrl)
+        if (web.trials !== undefined)
+            out.trials = trials(file, web.trials, out.baseUrl ?? null)
     }
     const review = section(file, table, 'review')
     if (review) out.review = parseReview(file, review)
@@ -353,6 +395,7 @@ export const DEFAULT_SETTINGS: GlobalSettings = {
     detectors: {},
     notify: { digestHour: 9, heartbeat: false, ntfy: null, webhook: null },
     baseUrl: null,
+    trials: null,
     retentionDays: 30,
     appsAtOnce: 2,
     dryRun: false,
