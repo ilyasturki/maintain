@@ -105,7 +105,8 @@ async function ask(url) {
             || /^\s*<(!doctype|html)/i.test(text)
         return { status: response.status, html, served: sightOf(text, html) }
     } catch {
-        return sentAway(url)
+        // The first page stays one that did not open: its picture would be the browser's error page.
+        return remote || page === '/' ? null : sentAway(url)
     }
 }
 

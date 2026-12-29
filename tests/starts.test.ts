@@ -378,3 +378,22 @@ sandboxed.skipIf(!findBrowser({} as FixEnv))(
     },
     90_000,
 )
+
+sandboxed.skipIf(!findBrowser({} as FixEnv))(
+    'a first page that sends to a dead address is not pictured',
+    async () => {
+        const w =
+            await shop(`Bun.serve({ port: Number(process.env.PORT ?? 3000),
+  fetch: () => Response.redirect('http://127.0.0.1:1/') })
+setTimeout(() => process.exit(0), 8000)`)
+        const start = await startOf(realCtx({ quiet: true }), w.repo.path)
+        const seen = await look(w.env, {
+            dir: w.repo.path,
+            start,
+            page: '/',
+            screen: true,
+        })
+        expect(seen).toMatchObject({ opens: false, picture: null })
+    },
+    120_000,
+)
