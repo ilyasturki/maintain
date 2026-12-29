@@ -57,13 +57,16 @@ export const engineEnv = (env: QueryEnv): EngineEnv => ({
 const NAMES: Record<EngineId, string> = { claude: 'Claude', codex: 'ChatGPT' }
 export const engineName = (id: EngineId): string => NAMES[id]
 
-// The page signs in by itself: only what it cannot do keeps its command.
-const byHand = ({ problem }: EngineStatus): EngineStatus['problem'] =>
-    problem?.command && SIGN_IN.test(problem.command) ?
+// The page signs in by itself, and hosted, nobody reading it has the terminal.
+const byHand = (
+    { hosted }: QueryEnv,
+    { problem }: EngineStatus,
+): EngineStatus['problem'] =>
+    problem?.command && (hosted || SIGN_IN.test(problem.command)) ?
         { ...problem, command: null }
     :   problem
 
-const describe = (status: EngineStatus) => ({
+const describe = (env: QueryEnv, status: EngineStatus) => ({
     engine: status.engine,
     installed: status.installed,
     connected: connected(status),
@@ -71,7 +74,7 @@ const describe = (status: EngineStatus) => ({
     plan: status.plan,
     billing: status.billing,
     note: status.note ?? null,
-    problem: byHand(status),
+    problem: byHand(env, status),
 })
 
 export async function enginesOf(env: QueryEnv): Promise<EngineChoice[]> {
@@ -87,7 +90,7 @@ export async function enginesOf(env: QueryEnv): Promise<EngineChoice[]> {
     }
     return Promise.all(
         ENGINES.map(async (id) => ({
-            ...describe(await statusOf(asked, id)),
+            ...describe(env, await statusOf(asked, id)),
             ...(env.ctx.dry && id !== chosen ? other : {}),
             engine: id,
             chosen: id === chosen,
@@ -119,7 +122,7 @@ export async function aiOf(
     return {
         separation: apart,
         ai: {
-            ...describe(status),
+            ...describe(env, status),
             model: engine.model?.(AGENT_MODEL) ?? AGENT_MODEL,
             usedPercent: week?.usedPercent ?? null,
             stopAtPercent: stopPercent(env.db),

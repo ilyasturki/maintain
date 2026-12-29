@@ -330,6 +330,17 @@ test('a link to another site is never handed to the page', async () => {
     }
 })
 
+test('an AI that is not installed gives its command here, and none when hosted', async () => {
+    for (const hosted of [false, true]) {
+        const page = open({ hosted })
+        page.ai.set('absent')
+        const [claude] = await page.read<EngineChoice[]>('ai')
+        expect(claude?.installed).toBe(false)
+        expect(claude?.problem?.sentence).toContain('not installed')
+        expect(claude?.problem?.command === null).toBe(hosted)
+    }
+})
+
 test('hosted, only a key is offered until the host allows the others', async () => {
     const hosted = open({ hosted: true })
     expect(

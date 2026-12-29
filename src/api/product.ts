@@ -81,6 +81,8 @@ export type WaysIn = {
     ways: { way: WayIn; connected: boolean; installed: boolean }[]
     // What a day may cost at most when a key pays.
     dailyUsd: number
+    // On a machine the person does not hold: no folder, no command.
+    hosted: boolean
 }
 
 // `retryAt` is set only while the program that will try again is running.

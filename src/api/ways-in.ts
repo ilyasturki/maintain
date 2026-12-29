@@ -64,6 +64,7 @@ export async function waysIn(env: QueryEnv): Promise<WaysIn> {
                     ),
         })),
         dailyUsd: ai.dailyUsd,
+        hosted: env.hosted === true,
     }
 }
 

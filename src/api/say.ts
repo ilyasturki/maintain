@@ -146,7 +146,7 @@ async function knownOf(
         ...(app.rules?.length ?
             [`The owner's rules: ${app.rules.join(' ; ')}`]
         :   []),
-        `The AI that does the work: ${ai.engine === 'codex' ? 'Codex, by OpenAI' : 'Claude, by Anthropic'} (${ai.model})${ai.plan ? `, plan ${ai.plan}` : ''}`,
+        `The AI that does the work: ${ai.engine === 'codex' ? 'ChatGPT, by OpenAI' : 'Claude, by Anthropic'} (${ai.model})${ai.plan ? `, plan ${ai.plan}` : ''}`,
         ai.billing === 'key' ?
             `Paid by the owner's own key: at most ${ai.dailyUsd} US dollars a day, ${ai.spentTodayUsd} spent today`
         :   `Paid by the owner's subscription. Used this week: ${ai.usedPercent ?? 'unknown'} %. ${BRAND} stops at ${ai.stopAtPercent} %`,
