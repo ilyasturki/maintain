@@ -1,7 +1,7 @@
 <script lang="ts">
     import type { Home, ProjectCard } from '../../../src/api/product.ts'
     import { on } from '../lib/api.ts'
-    import { openSheet } from '../lib/router.svelte.ts'
+    import { closeSheet, openSheet } from '../lib/router.svelte.ts'
 
     let { home, at }: { home: Home; at: string } = $props()
 
@@ -29,17 +29,21 @@
             href="#/apps/{on(app.id)}"
             aria-current={app.id === at ? 'page' : undefined}
             onclick={(event) => {
-                // Its own row leads on, to what was done and its settings.
                 if (app.id !== at) return
                 event.preventDefault()
-                openSheet('done')
+                closeSheet()
             }}
         >
             <u>{app.name}</u><span>{says(app)}</span>
         </a>
     {/each}
 </div>
-<div class="btns"><a class="btn" href="#/start/app">Add an app</a></div>
+<div class="btns">
+    <button class="btn" onclick={() => openSheet('done')}>
+        History and settings
+    </button>
+    <a class="btn" href="#/start/app">Add an app</a>
+</div>
 
 <style>
     .list {

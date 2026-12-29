@@ -275,3 +275,123 @@ for (const [name, detector, kind, said] of ANSWERING)
         await expect(sheet(page)).not.toContainText('does not work')
         await noSideways(page)
     })
+
+const HOLE: SeedFinding = {
+    ...BROKEN,
+    watcher: 'security',
+    detector: 'security/vuln',
+    kind: 'vuln',
+    title: 'Close a hole in the PDF export',
+    change: {
+        what: 'Close a hole in the PDF export',
+        why: 'Someone could read another person’s invoice.',
+    },
+}
+
+test('a repair that failed on an app that works is not called broken', async ({
+    page,
+    start,
+}) => {
+    const served = await start(
+        quiet({ findings: { broken: HOLE }, meta: checked('lunchbox') }),
+    )
+    await visit(page, served, 'apps/lunchbox')
+    await button(page, 'Close').click()
+    const said = 'A repair didn’t work. It needs a person.'
+    await expect(strip(page)).toHaveText(said)
+    await noSideways(page)
+    await page.reload()
+    await expect(strip(page)).toHaveText(said)
+})
+
+test('an update put off is said to wait', async ({ page, start }) => {
+    const update: SeedFinding = {
+        ...FINDINGS.ready,
+        watcher: 'deps',
+        detector: 'deps/outdated',
+        kind: 'outdated',
+        fix: 'deterministic',
+        title: 'Update the ready-made parts',
+        change: {
+            what: 'Update the ready-made parts',
+            why: 'Newer versions are out.',
+        },
+    }
+    const served = await start(quiet({ findings: { update } }))
+    await visit(page, served, 'apps/lunchbox')
+    await button(page, 'Not now').click()
+    await expect(strip(page)).toHaveText('An update waits for you.')
+    await noSideways(page)
+})
+
+test('coming back, the other app whose check failed is named', async ({
+    page,
+    start,
+}) => {
+    const apps = APPS.filter((app) => !app.paused).map((app) => ({
+        ...app,
+        url: `https://${app.id}.example`,
+    }))
+    const served = await start(
+        quiet({
+            apps,
+            meta: {
+                ...checked('lunchbox', 'clubcalendar'),
+                'tried:tidyinvoice': JSON.stringify({
+                    page: { at: ago(20), ok: false },
+                }),
+            },
+        }),
+    )
+    await answering(page, '/api/home', { doneSince: ago(30 * 1440 + 5) })
+    await visit(page, served, 'apps/lunchbox')
+    await expect(sheet(page).getByRole('heading', { level: 1 })).toHaveText(
+        '30 days away.',
+    )
+    await noSideways(page)
+    await sheet(page)
+        .getByRole('link', { name: 'Tidy Invoice Its last check failed' })
+        .click()
+    await expect(page).toHaveURL(/apps\/tidyinvoice/)
+})
+
+test('the app one is on, pressed among the apps, is gone back to', async ({
+    page,
+    start,
+}) => {
+    const served = await start(quiet())
+    await visit(page, served, 'apps/lunchbox?open=apps')
+    await sheet(page)
+        .getByRole('link', { name: /^Lunchbox/ })
+        .click()
+    await expect(sheet(page)).toHaveCount(0)
+    await expect(page).toHaveURL(/apps\/lunchbox$/)
+
+    await visit(page, served, 'apps/lunchbox?open=apps')
+    await button(page, 'History and settings').click()
+    await expect(button(page, 'Settings of Lunchbox')).toBeVisible()
+    await noSideways(page)
+})
+
+test('a missing secret is said once, and names no page that is not there', async ({
+    page,
+    start,
+}) => {
+    const served = await start(
+        quiet({
+            meta: {
+                'start:lunchbox': JSON.stringify({
+                    at: ago(5),
+                    key: 'seed',
+                    trouble: { why: null, setting: 'BOOKING_API_KEY' },
+                }),
+            },
+        }),
+    )
+    await visit(page, served, 'apps/lunchbox?open=done')
+    await expect(button(page, 'Give it BOOKING_API_KEY')).toBeVisible()
+    await expect(sheet(page)).not.toContainText('app’s page')
+    await expect(sheet(page)).not.toContainText("app's page")
+    await expect(sheet(page)).not.toContainText('cannot start until')
+    await noSideways(page)
+})

@@ -57,12 +57,11 @@ export async function troubleOf(
 }
 
 export const notStarting = ({ why, setting }: Trouble): string =>
-    setting ?
-        `It cannot start until ${setting} is set, which you can add on the app's page.`
+    setting ? `It cannot start until ${setting} is set.`
     : why ? `It does not start: ${why}.`
     : 'It does not start.'
 
 export const notOpened = (setting: string | null): string =>
     setting ?
-        `It could not be opened to be looked at until ${setting} is set, which you can add on the app's page.`
+        `It could not be opened to be looked at until ${setting} is set.`
     :   'It could not be opened to be looked at.'

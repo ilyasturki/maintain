@@ -36,7 +36,7 @@
     const act = new Action()
     let words = $state('')
     let why = $state('')
-    let ruled = $state('')
+    let kept = $state<{ text: string; always: boolean } | null>(null)
     let copied = $state(false)
     let asked = $state(false)
 
@@ -204,7 +204,7 @@
             if (!text) return
             await tellChange(change.id, 'why', { text, always })
             why = ''
-            ruled = always ? text : ''
+            kept = { text, always }
         })
 
     const note = (): string =>
@@ -444,9 +444,11 @@
             {/if}
         </form>
     {:else if stage === 'refused'}
-        {#if ruled}
+        {#if kept}
             <p role="status">
-                “{ruled}” is now a rule of {name}, kept by every change.
+                “{kept.text}” is {kept.always ?
+                    `now a rule of ${name}, kept by every change`
+                :   'kept for the next try'}.
             </p>
         {/if}
         <form

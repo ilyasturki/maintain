@@ -861,7 +861,7 @@ test('a change says it could not be opened, and that the app gave orders', async
     start,
 }) => {
     const unopened =
-        "It could not be opened to be looked at until MAPS_API_KEY is set, which you can add on the app's page."
+        'It could not be opened to be looked at until MAPS_API_KEY is set.'
     const told = (name: string, detail: string) => ({
         name,
         ok: true,

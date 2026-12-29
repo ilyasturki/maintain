@@ -329,8 +329,12 @@
         return (
             all.length > 1 ? `${count(all.length, 'thing')} wait for you.`
             : all[0]?.type === 'failure' && first?.kind === 'repair' ?
-                'Still broken. It needs a person.'
+                project?.trouble || project?.tried?.ok === false ?
+                    'Still broken. It needs a person.'
+                :   'A repair didn’t work. It needs a person.'
             : all[0]?.question ? 'A question waits for you.'
+            : first?.kind === 'update' && all[0]?.type === 'ready' ?
+                'An update waits for you.'
             : first ? headline(first)
             : 'One thing waits for you.'
         )

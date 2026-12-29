@@ -119,9 +119,7 @@ sandboxed(
         expect(found(w)).toEqual([])
         const project = await projectOf(api(w), w.app.id)
         expect(project.needsSetting).toBe('SHOP_API_KEY')
-        expect(project.line).toBe(
-            "It cannot start until SHOP_API_KEY is set, which you can add on the app's page.",
-        )
+        expect(project.line).toBe('It cannot start until SHOP_API_KEY is set.')
 
         const prompts: string[] = []
         w.env.engine = scriptedEngine(async (request, hand) => {
@@ -133,7 +131,7 @@ sandboxed(
         const id = createRequest(w.db, w.app.id, 'Add a page', w.clock.at)
         expect((await attemptFix(w.env, id)).status).toBe('proposed')
         expect((await changeOf(api(w), id)).seen).toBe(
-            "It could not be opened to be looked at until SHOP_API_KEY is set, which you can add on the app's page.",
+            'It could not be opened to be looked at until SHOP_API_KEY is set.',
         )
 
         const value = 'sk-test-very-secret-1234'

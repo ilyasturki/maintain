@@ -35,6 +35,18 @@
     let folder = $derived(away ? null : (project?.folder ?? null))
     let done = $derived(away ? home.done : (project?.done ?? []))
     let many = $derived(home.apps.length > 1)
+    let unwell = $derived(
+        away ?
+            home.apps.filter(
+                (app) =>
+                    app.id !== project?.id
+                    && app.id !== elsewhere?.id
+                    && app.state !== 'paused'
+                    && (app.checked === false
+                        || (app.state === 'resting' && !app.quiet)),
+            )
+        :   [],
+    )
     let allWell = $derived(home.apps.every((app) => app.quiet && app.checked))
     let head = $derived(
         wrong ? wrong.head
@@ -76,14 +88,14 @@
     {/if}
     {#if !wrong && project?.trouble}
         <p>{stop(project.trouble)}</p>
-    {:else if !wrong && !away && !tried && project?.says}
+    {:else if !wrong && !away && !tried && !setting && project?.says}
         <p>{project.says}</p>
     {/if}
     {#if !away}
         {#each project?.notes ?? [] as note (note)}<p>{note}</p>{/each}
     {/if}
 </div>
-{#if needs.length > 0 || setting || folder || elsewhere}
+{#if needs.length > 0 || setting || folder || elsewhere || unwell.length > 0}
     <h2 class="sub">Waiting for you</h2>
     {#each needs.slice(0, 3) as need (need.changeId)}
         <a class="row1 one" href="#/changes/{on(need.changeId)}">
@@ -113,6 +125,18 @@
             <u>{elsewhere.name} has a question</u>
         </a>
     {/if}
+    {#each unwell as app (app.id)}
+        <a class="row1 one" href="#/apps/{on(app.id)}">
+            <span>
+                <u>{app.name}</u>
+                <small>
+                    {app.checked === false ?
+                        'Its last check failed'
+                    :   stop(app.line)}
+                </small>
+            </span>
+        </a>
+    {/each}
 {/if}
 
 {#if tried && (!away || !tried.ok)}

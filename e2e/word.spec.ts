@@ -217,6 +217,9 @@ test('no to a change can say why, for the next try or always', async ({
     await why.fill('Too much for one page')
     await button(page, 'For the next try').click()
     await expect(why).toHaveValue('')
+    await expect(page.getByRole('main')).toContainText(
+        '“Too much for one page” is kept for the next try.',
+    )
     await why.fill('Never add accounts')
     await button(page, 'Always').click()
     await expect(page.getByRole('main')).toContainText(
