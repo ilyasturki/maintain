@@ -10,9 +10,9 @@ const PERSONAL =
 // The word here is the one of git, not of a shop.
 const GIT = /\b(actions\/|git )checkout\b/g
 
-// The word here is a small screen, not somebody's number.
+// The word here is a small screen or a call, not somebody's number.
 const SCREEN =
-    /\biphones?\b|\bon (a |the |your )?phones?\b|\bphones? (screens?|layout|width|size)\b|\bphone:(?=[a-z\d-])|\bphone:\s*\d+(px|r?em)|[=!]==? ?["']phone["']/gi
+    /\biphones?\b|\b(on|by) (a |the |your )?phones?\b|\bphones? (screens?|layout|width|size)\b|\bphone:(?=[a-z\d-])|\bphone:\s*\d+(px|r?em)|[=!]==? ?["']phone["']/gi
 
 const words = (text: string): string =>
     text

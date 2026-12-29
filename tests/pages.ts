@@ -53,7 +53,7 @@ const STACKED_CSS =
 const MENU = `<button aria-expanded="false" onclick="document.querySelector('nav').hidden = !document.querySelector('nav').hidden">Menu</button><nav hidden><a href="#bread">Our bread</a> <a href="#hours">Hours</a></nav><dialog><p>Order your cake two days before, by phone or here in the shop.</p><button>Close</button></dialog>`
 
 const LOGIN =
-    '<main style="max-width: 320px; margin: 160px auto"><h1>Sign in</h1><form><input name="mail" placeholder="Email"><button>Go</button></form></main>'
+    '<main style="max-width: 320px; margin: 160px auto"><h1>Sign in</h1><form><input name="who" placeholder="Your name"><button>Go</button></form></main>'
 
 const CLOCK = `${HEADER}<p id="clock"></p><blockquote id="quote"></blockquote>${SECTIONS}${script('clock')}`
 const CLOCK_JS =

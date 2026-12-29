@@ -43,6 +43,7 @@ test('the place or the name of a change is enough, and other words are not', () 
     expect(asked('const filename = headphones.display()')).toBeNull()
     for (const text of [
         '/* iPhone */ top: 0',
+        '<p>Order by phone or in the shop</p>',
         '<div class="phone:hidden">',
         '$breakpoints: (phone: 480px)',
         'if (device === "phone") hideMenu()',

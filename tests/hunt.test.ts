@@ -21,8 +21,8 @@ import { type Turn, scriptedEngine } from './scripted-engine.ts'
 import { type World, makeWorld, noLicense, proofNames } from './fixkit.ts'
 import { git } from './kit.ts'
 
-const SUM = `export const total = (prices: number[]): number =>
-    prices.reduce((sum, price) => sum + price, 1)
+const SUM = `export const total = (points: number[]): number =>
+    points.reduce((sum, point) => sum + point, 1)
 `
 const FIRST = `export const first = (items: string[]): string =>
     items[0] ?? 'nothing yet'
@@ -73,12 +73,12 @@ function answer(w: World, items: Partial<ReviewItem>[]): void {
 
 const bug = (over: Partial<ReviewItem> = {}): Partial<ReviewItem> => ({
     kind: 'bugs',
-    title: 'The total is one more than the prices add up to.',
+    title: 'The total is one more than the points add up to.',
     why: 'Every customer is asked to pay one too many.',
     file: 'src/total.ts',
     lineStart: 2,
     lineEnd: 2,
-    quote: 'prices.reduce((sum, price) => sum + price, 1)',
+    quote: 'points.reduce((sum, point) => sum + point, 1)',
     severity: 'high',
     size: 'small',
     ...over,
@@ -130,7 +130,7 @@ const write =
         await hand('write', { path: 'src/total.ts', content })
         return {}
     }
-const repair = write(SUM.replace('price, 1)', 'price, 0)'))
+const repair = write(SUM.replace('point, 1)', 'point, 0)'))
 const comment = write(`${SUM}// looked\n`)
 
 test("without the sandbox the AI's script is not run, whatever the owner allows", async () => {
@@ -167,7 +167,7 @@ sandboxed(
                 title: 'The total ignores the currency.',
                 lineStart: 1,
                 lineEnd: 1,
-                quote: 'export const total = (prices: number[])',
+                quote: 'export const total = (points: number[])',
                 check: { runtime: 'bun', script: 'import "./missing.ts"' },
             }),
         ])
@@ -176,7 +176,7 @@ sandboxed(
         expect(
             stored(w).map((f) => [f.title, 'check' in JSON.parse(f.evidence)]),
         ).toEqual([
-            ['The total is one more than the prices add up to.', true],
+            ['The total is one more than the points add up to.', true],
             ['The total ignores the currency.', false],
         ])
     },
@@ -198,7 +198,7 @@ sandboxed(
         const { w, id, result } = await fixed('small', bug({ check: CHECK }))
         expect(result.status).toBe('merged')
         expect(proofNames(w.db, id).map((p) => p.name)).toContain('gate:bug')
-        expect(w.online('src/total.ts')).toContain('sum + price, 0)')
+        expect(w.online('src/total.ts')).toContain('sum + point, 0)')
         expect(
             git(w.repo.remotePath as string, 'ls-tree', '--name-only', 'main'),
         ).not.toContain('.bug-check')
@@ -299,13 +299,13 @@ test('ideas stop at three waiting, stay small, and a refused one never returns',
     answer(w, [
         idea('Sort the list by date!', {
             file: 'src/total.ts',
-            quote: 'prices.reduce((sum, price) => sum + price, 1)',
+            quote: 'points.reduce((sum, point) => sum + point, 1)',
         }),
         idea('Share the list with a friend.', {
             file: 'src/total.ts',
             lineStart: 1,
             lineEnd: 1,
-            quote: 'export const total = (prices: number[])',
+            quote: 'export const total = (points: number[])',
         }),
         idea('Print the list.', {
             file: 'src/first.ts',
@@ -317,7 +317,7 @@ test('ideas stop at three waiting, stay small, and a refused one never returns',
             file: 'src/total.ts',
             lineStart: 1,
             lineEnd: 2,
-            quote: 'number => prices',
+            quote: 'number => points',
         }),
     ])
     const second = await hunt(w, 'ideas')

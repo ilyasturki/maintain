@@ -1988,9 +1988,9 @@ function heldBack(
             isNoticed(finding) ? 'what was seen on the way always waits for you'
             :   'what a review of your app found always waits for you'
         : onlineRed ? 'its checks have not passed'
-        : asks !== null ? asks
         : doubted ? 'you said no to it before, so it waits for your yes'
         : refusedRule !== null ? refusedBefore(refusedRule)
+        : asks !== null ? asks
         : unlike ? 'its page needs your eyes first'
         : heldBySettings ?
             'your settings keep what the AI wrote waiting for you'
