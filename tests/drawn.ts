@@ -20,34 +20,42 @@ function chunk(type: string, data: Buffer): Buffer {
 
 // A white page with these shapes on it, drawn here so that no picture has to live in the tree.
 export function drawn(shapes: Shape[], width = 640, height = 400): Buffer {
-    const stride = width * 3 + 1
-    const rows = Buffer.alloc(stride * height, 0xff)
-    for (const shape of shapes)
-        for (let y = shape.y; y < shape.y + shape.height; y++)
-            for (let x = shape.x; x < shape.x + shape.width; x++)
-                rows.set(shape.color, y * stride + 1 + x * 3)
-    // Each row takes the next of the five filters, as a browser's own pictures do.
-    const plain = Buffer.from(rows)
-    const at = (x: number, y: number): number =>
-        x < 0 || y < 0 ? 0 : (plain[y * stride + 1 + x] as number)
+    const wide = width * 3
+    const rows = Buffer.alloc((wide + 1) * height)
+    let above = Buffer.alloc(wide)
     for (let y = 0; y < height; y++) {
-        rows[y * stride] = y % 5
-        for (let x = 0; x < stride - 1; x++) {
-            const [left, up, corner] = [
-                at(x - 3, y),
-                at(x, y - 1),
-                at(x - 3, y - 1),
-            ]
-            const nearest = [left, up, corner].toSorted(
-                (a, b) =>
-                    Math.abs(left + up - corner - a)
-                    - Math.abs(left + up - corner - b),
-            )[0] as number
-            const guess = [0, left, up, (left + up) >> 1, nearest][
-                y % 5
-            ] as number
-            rows[y * stride + 1 + x] = at(x, y) - guess
+        const plain = Buffer.alloc(wide, 0xff)
+        for (const shape of shapes)
+            if (y >= shape.y && y < shape.y + shape.height)
+                plain.fill(
+                    Buffer.from(shape.color),
+                    shape.x * 3,
+                    (shape.x + shape.width) * 3,
+                )
+        // Each row takes the next of the five filters, as a browser's own pictures do.
+        const filter = y % 5
+        const from = y * (wide + 1)
+        rows[from] = filter
+        for (let x = 0; x < wide; x++) {
+            const left = x >= 3 ? (plain[x - 3] as number) : 0
+            const up = above[x] as number
+            const corner = x >= 3 ? (above[x - 3] as number) : 0
+            let guess = 0
+            if (filter === 1) guess = left
+            else if (filter === 2) guess = up
+            else if (filter === 3) guess = (left + up) >> 1
+            else if (filter === 4) {
+                const toLeft = Math.abs(up - corner)
+                const toUp = Math.abs(left - corner)
+                const toCorner = Math.abs(left + up - 2 * corner)
+                guess =
+                    toLeft <= toUp && toLeft <= toCorner ? left
+                    : toUp <= toCorner ? up
+                    : corner
+            }
+            rows[from + 1 + x] = (plain[x] as number) - guess
         }
+        above = plain
     }
     const head = Buffer.alloc(13)
     head.writeUInt32BE(width, 0)

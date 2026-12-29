@@ -161,21 +161,6 @@ const longPage = (height: number, ...shapes: Shape[]) =>
         height,
     )
 
-const DRAWN: Record<string, Buffer> = {
-    'before.png': band([32, 82, 122]),
-    'after.png': band([40, 122, 82]),
-    'small-before-whole.png': shopPage([205, 210, 216], 120),
-    'small-after-whole.png': shopPage([40, 122, 82], 170),
-    'online.png': shopPage([205, 210, 216], 120),
-    'long-before-whole.png': longPage(4900),
-    'long-after-whole.png': longPage(5100, {
-        ...TEXT,
-        y: 4950,
-        height: 40,
-        color: [40, 122, 82],
-    }),
-}
-
 const phonePage = (button: Color) =>
     drawn(
         [
@@ -186,10 +171,25 @@ const phonePage = (button: Color) =>
         1688,
     )
 
-const PHONES: Record<string, Buffer> = {
-    'small-before-phone.png': phonePage([205, 210, 216]),
-    'small-after-phone.png': phonePage([40, 122, 82]),
-}
+// Drawn when first laid out: the long pages are slow to draw, and most imports need none.
+let kept: Record<string, Buffer> | undefined
+const drawings = (): Record<string, Buffer> =>
+    (kept ??= {
+        'before.png': band([32, 82, 122]),
+        'after.png': band([40, 122, 82]),
+        'small-before-whole.png': shopPage([205, 210, 216], 120),
+        'small-after-whole.png': shopPage([40, 122, 82], 170),
+        'online.png': shopPage([205, 210, 216], 120),
+        'long-before-whole.png': longPage(4900),
+        'long-after-whole.png': longPage(5100, {
+            ...TEXT,
+            y: 4950,
+            height: 40,
+            color: [40, 122, 82],
+        }),
+        'small-before-phone.png': phonePage([205, 210, 216]),
+        'small-after-phone.png': phonePage([40, 122, 82]),
+    })
 
 const rows = (image: string, height: number, top: number, bottom: number) => ({
     image,
@@ -299,9 +299,7 @@ export function layOut(world: World): LaidOut {
     })
     const pictures = join(state, 'pictures')
     mkdirSync(pictures, { recursive: true })
-    for (const [name, bytes] of Object.entries(DRAWN))
-        writeFileSync(join(pictures, name), bytes)
-    for (const [name, bytes] of Object.entries(PHONES))
+    for (const [name, bytes] of Object.entries(drawings()))
         writeFileSync(join(pictures, name), bytes)
     for (const [name, held] of Object.entries(BESIDE))
         writeFileSync(join(pictures, name), JSON.stringify(held))
