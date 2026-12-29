@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
+import { isPublic } from '../fix/outside.ts'
 import type { Ctx } from './ctx.ts'
 import type { App } from './registry.ts'
 import { type Table, fail, isTable, parseToml, rejectUnknown } from './toml.ts'
@@ -235,6 +236,16 @@ export async function loadProdGlobal(
     }
 }
 
+// The address the page knows, watched when no table says otherwise.
+async function pageAddress(
+    ctx: Ctx,
+    app: App,
+    global: ProdGlobal | null,
+): Promise<URL | null> {
+    if (!app.url || global?.apps[app.id]) return null
+    return (await isPublic(ctx, app.url)) ? new URL(app.url) : null
+}
+
 export async function loadProdConfig(
     ctx: Ctx,
     app: App,
@@ -242,7 +253,28 @@ export async function loadProdConfig(
 ): Promise<ProdConfig | null> {
     let global: ProdGlobal | null = null
     if (configDir) global = (await loadProdGlobal(ctx, configDir)).prod
-    return resolveProd(app.id, global)
+    const address = await pageAddress(ctx, app, global)
+    if (!address) return resolveProd(app.id, global)
+    return resolveProd(app.id, {
+        versionLagHours: global?.versionLagHours ?? null,
+        networkProbe: global?.networkProbe ?? null,
+        deployWaitMinutes: global?.deployWaitMinutes ?? null,
+        apps: {
+            [app.id]: {
+                urls: [address.origin],
+                paths: [`${address.pathname}${address.search}`],
+            },
+        },
+    })
+}
+
+export async function watchedFromPage(
+    ctx: Ctx,
+    app: App,
+    configDir: string,
+): Promise<boolean> {
+    const { prod } = await loadProdGlobal(ctx, configDir)
+    return (await pageAddress(ctx, app, prod)) !== null
 }
 
 function tomlString(value: string): string {

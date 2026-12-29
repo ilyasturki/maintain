@@ -75,6 +75,7 @@ function immediateMessage(
         link: alone ? findingLink(baseUrl, first.id) : appLink(baseUrl, appId),
         priority: 'high',
         sections: {},
+        members: members.length,
     }
 }
 
@@ -140,6 +141,8 @@ export function queueImmediate(
         now: Date
         baseUrl: string | null
         tierOf(appId: string): Tier
+        // Watched from the address the page knows: its owner hears it is down.
+        watchedFromPage?(appId: string): boolean
         baselineOf?(appId: string | null): number
     },
 ): { queued: number; lastEventId: number } {
@@ -159,7 +162,11 @@ export function queueImmediate(
         if (event.findingId && PROD_ACTIONS.has(event.action)) {
             const subject = getFinding(db, event.findingId)
             if (subject?.detector === 'prod/down') {
-                if (options.tierOf(subject.appId) !== 'prod') continue
+                if (
+                    options.tierOf(subject.appId) !== 'prod'
+                    && !options.watchedFromPage?.(subject.appId)
+                )
+                    continue
                 const prod = prodMessage(db, event, subject, options.baseUrl)
                 if (
                     prod
