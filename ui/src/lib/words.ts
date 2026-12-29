@@ -43,7 +43,6 @@ export const stop = (text: string): string =>
 export const headline = ({ kind, what, says }: Change): string =>
     stop(kind !== 'update' && says.what === stop(what) ? what : says.title)
 
-// The first of what was tried that did not work, as the sheet lists it.
 export const wrongIn = ({ items }: NonNullable<Project['tried']>): string =>
     stop(items.find(({ ok }) => !ok)?.text ?? 'Something did not work')
 

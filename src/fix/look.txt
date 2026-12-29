@@ -547,10 +547,10 @@ async function shootWhole(url) {
             see(metrics, ANOTHER_DAY, ({ blocks }) => blocks())
         try {
             if (twins > 0) found.computer.twin = await twin(COMPUTER)
-            found.phone = await see(PHONE, 0, async ({ snap, layout }) => ({
-                whole: await snap(`${picture}.phone`),
-                ...(await layout()),
-            }))
+            found.phone = await see(PHONE, 0, async ({ snap, layout }) => {
+                await snap(`${picture}.phone`)
+                return layout()
+            })
             if (twins > 1) found.phone.twin = await twin(PHONE)
         } catch {}
         return found
@@ -563,7 +563,7 @@ async function shootWhole(url) {
         const { page, pass, evaluate, snap, layout } = front
         const { result: sight } = await evaluate(SIGHT)
         const whole = await snap(picture)
-        const computer = pages && { whole, ...(await layout()) }
+        const computer = pages && (await layout())
         if (screen) {
             const { data } = await page('Page.captureScreenshot', {
                 format: 'png',

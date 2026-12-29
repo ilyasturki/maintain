@@ -18,7 +18,6 @@ export type Block = {
     box: [number, number, number, number]
 }
 export type Layout = {
-    whole?: boolean
     // The top and bottom of each block and line of text.
     boxes: [number, number][]
     blocks: Block[]
@@ -49,7 +48,7 @@ const MOST_EDITS = 4000
 const MOST_OF_PAGE = 0.5
 // In the page's own pixels: a block taller than this holds other blocks, and a piece taller than that no screen shows.
 const BLOCK = 480
-const BLOCKS = [BLOCK, BLOCK / 2, BLOCK / 4]
+const BLOCKS = [BLOCK, BLOCK / 2]
 const PIECE = 1000
 // Changes closer than this are one place.
 const NEAR = 32
@@ -451,17 +450,19 @@ export function bandOf(
         )
         return { from, to, over: top - from, under: to - bottom }
     }
-    const pieces = BLOCKS.map((tallest) => ({
-        was: pieceOf(sides.was, before, tallest),
-        is: pieceOf(sides.is, after, tallest),
-    }))
+    const pieces = BLOCKS.map((tallest) => {
+        const was = pieceOf(sides.was, before, tallest)
+        const is = pieceOf(sides.is, after, tallest)
+        const apart = Math.max(
+            Math.abs(was.over - is.over),
+            Math.abs(was.under - is.under),
+        )
+        return { was, is, apart: apart > NEAR ? apart : 0 }
+    })
     // What fits whole on one side alone would open the two pieces at different places.
-    const { was, is } =
-        pieces.find(
-            (piece) =>
-                Math.abs(piece.was.over - piece.is.over) <= NEAR
-                && Math.abs(piece.was.under - piece.is.under) <= NEAR,
-        ) ?? pieces.at(-1)!
+    const { was, is } = pieces.reduce((best, piece) =>
+        piece.apart < best.apart ? piece : best,
+    )
     const side = (
         { width, height }: Image,
         { from, to }: { from: number; to: number },
