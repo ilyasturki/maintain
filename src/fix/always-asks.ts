@@ -5,14 +5,18 @@ import { isLockfile } from './paths.ts'
 const PAYMENTS =
     /\b(pay|pays|paid|paying|payments?|payouts?|paypal|stripe|checkout|billing|invoices?|refunds?|prices?|pricing|iban|cvc|cvv|(credit|debit|bank) cards?|card number)\b/
 const PERSONAL =
-    /\b(e ?mails?|passwords?|phones?|telephone|surname|(first|last|full) ?names?|birth(day|date)?s?|date of birth|(home|postal|street|shipping|delivery) address(es)?|postcode|zip ?code|passport|ssn|social security|personal (data|details|information)|gdpr)\b/
+    /\b(e ?mails?|passwords?|phone (numbers?|field)|telephone|surname|(first|last|full) ?names?|birth(day|date)?s?|date of birth|(home|postal|street|shipping|delivery) address(es)?|postcode|zip ?code|passport|ssn|social security|personal (data|details|information)|gdpr)\b/
 
 // The word here is the one of git, not of a shop.
 const GIT = /\b(actions\/|git )checkout\b/g
 
+// Alone, the word is more often a small screen than somebody's number.
+const PHONE = /(?<=\w\.)phone\b|(?<=["'`])phone(?=["'`])|\bphone(?=\s*[:=])/gi
+
 const words = (text: string): string =>
     text
         .replace(GIT, '')
+        .replace(PHONE, 'telephone')
         .replace(/([a-z\d])([A-Z])/g, '$1 $2')
         .replace(/[^\p{L}\p{N}]+/gu, ' ')
         .toLowerCase()

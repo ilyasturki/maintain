@@ -21,6 +21,8 @@ test.each([
     ['await stripe.confirmCardPayment(secret)', 'payments'],
     ['<input name="email">', 'personal details'],
     ['user.first_name', 'personal details'],
+    ['<input name="phone">', 'personal details'],
+    ['save(user.phone, phoneNumber)', 'personal details'],
     ['const { emails, invoiceNumber } = user', 'payments and personal details'],
 ])('%s touches %s', (text, what) => {
     expect(asked(text)).toBe(
@@ -36,6 +38,13 @@ test('the place or the name of a change is enough, and other words are not', () 
     expect(asked('uses: actions/checkout@v5', 'ci.yml')).toBeNull()
     expect(asked('"node_modules/stripe": {', 'package-lock.json')).toBeNull()
     expect(asked('const filename = headphones.display()')).toBeNull()
+    expect(
+        asked(
+            '/* iPhone */ top: 0',
+            'menu.css',
+            'The menu is cut off on phones',
+        ),
+    ).toBeNull()
 })
 
 const REPAIR = 'cat latest.txt > VERSION'
