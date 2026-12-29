@@ -79,7 +79,9 @@ while read -r code; do
 done
 exec sleep 600`
 // The real one forgets the account it has as soon as it starts.
-const CODEX_LOGIN = (at: (name: string) => string): string => `mv "$auth" '${at('forgotten.json')}' 2>/dev/null
+const CODEX_LOGIN = (
+    at: (name: string) => string,
+): string => `mv "$auth" '${at('forgotten.json')}' 2>/dev/null
 ${login(at)}
 link='${CHATGPT_LINK}'
 [ "$mode" = elsewhere ] && link='https://auth.openai.com.example.org/codex/device'
