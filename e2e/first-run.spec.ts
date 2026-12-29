@@ -102,6 +102,7 @@ test('a newcomer goes from nothing to an undone change, first run by keyboard al
     )
 
     await expect(heading(page, 'garden-diary')).toBeVisible()
+    await press(page, page.getByRole('button', { name: 'Back to the app' }))
     await expect(strip(page)).toBeVisible()
     const [app] = (await api<Home>(served, '/api/home')).apps
     expect(app).toMatchObject({
@@ -320,6 +321,7 @@ test('without an AI the plan says so, and still starts', async ({
     await page.getByRole('button', { name: 'Choose garden-diary' }).click()
     await expect(page.getByText('Claude is not connected yet')).toBeVisible()
     await page.getByRole('button', { name: /^Start looking after/ }).click()
+    await page.getByRole('button', { name: 'Back to the app' }).click()
     await expect(strip(page)).toHaveText('Claude is not connected.')
 })
 
