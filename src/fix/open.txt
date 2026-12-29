@@ -56,8 +56,9 @@ function listening(besides) {
     return [...ports].toSorted((a, b) => a - b)
 }
 
-const PARTS = 'img, svg, canvas, video, iframe, input, button, select, textarea'
-const LONGEST = 200_000
+export const PARTS =
+    'img, svg, canvas, video, iframe, input, button, select, textarea'
+export const LONGEST = 200_000
 
 function sightOf(text, html) {
     if (!html) return { text: text.slice(0, LONGEST), parts: 0 }

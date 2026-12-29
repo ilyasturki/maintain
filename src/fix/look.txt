@@ -1,7 +1,7 @@
 // Runs inside the sandbox, by the tool's own executable: starts the app, opens a page, takes its picture.
 import { spawn } from 'node:child_process'
 import { existsSync, writeFileSync } from 'node:fs'
-import { appEnv, ask, openApp } from './open.js'
+import { LONGEST, PARTS, appEnv, ask, openApp } from './open.js'
 import { reading } from './read.js'
 
 // `tallest` is 0 when only the first screen is wanted.
