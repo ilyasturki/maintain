@@ -82,7 +82,11 @@ function want<K extends keyof Kept>(
 ): () => void {
     const load = async (): Promise<void> => {
         try {
-            put(kind, key, await get<Kept[K]>(path))
+            const before = store[kind][key]
+            const value = await get<Kept[K]>(path)
+            // Something newer arrived meanwhile, so this answer may undo it.
+            if (store[kind][key] !== before) return load()
+            put(kind, key, value)
         } catch (error) {
             if (!(error instanceof Refused) || error.status !== 404) throw error
             store.missing = { ...store.missing, [key]: error.message }

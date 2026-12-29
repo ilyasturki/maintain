@@ -451,6 +451,44 @@ test('rules are added, changed and removed by keyboard alone', async ({
     expect(await rules()).toEqual([])
 })
 
+test('an answer asked before a removal does not bring the rule back', async ({
+    page,
+    start,
+}) => {
+    const served = await start(house())
+    await visit(page, served, 'apps/lunchbox?open=rules')
+    const remove = button(page, 'Remove: The week starts on Monday')
+    await expect(remove).toBeVisible()
+    let release = (): void => {}
+    const released = new Promise<void>((resolve) => (release = resolve))
+    let asked = 0
+    let read = false
+    // The first question gets what was true before, but late; later ones, nothing.
+    await page.route('**/api/projects/lunchbox', async (route) => {
+        if (asked++ > 0) return
+        const before = await route.fetch()
+        read = true
+        await released
+        await route.fulfill({ response: before })
+    })
+    await page.evaluate(() =>
+        document.dispatchEvent(new Event('visibilitychange')),
+    )
+    await expect.poll(() => read).toBe(true)
+    await remove.press('Enter')
+    await expect(remove).toHaveCount(0)
+    const late = page.waitForResponse('**/api/projects/lunchbox')
+    release()
+    await (await late).finished()
+    await page.evaluate(
+        () =>
+            new Promise((done) =>
+                requestAnimationFrame(() => requestAnimationFrame(done)),
+            ),
+    )
+    await expect(remove).toHaveCount(0, { timeout: 0 })
+})
+
 test('what is asked is said back first, then made and followed', async ({
     page,
     start,
