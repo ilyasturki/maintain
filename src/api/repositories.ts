@@ -43,7 +43,9 @@ async function pages(env: QueryEnv, installed: boolean): Promise<Read> {
         })
         if (result.missing)
             return problem(
-                'The GitHub command line tool is not installed here. Paste the address of your app instead',
+                env.hosted ?
+                    'GitHub is not connected'
+                :   'The GitHub command line tool is not installed here. Paste the address of your app instead',
                 null,
             )
         if (result.code !== 0) {
@@ -55,7 +57,7 @@ async function pages(env: QueryEnv, installed: boolean): Promise<Read> {
             env.ctx.log('warn', `GitHub list: ${result.stderr.trim()}`)
             return (
                 /gh auth login|not logged in|HTTP 401/i.test(result.stderr) ?
-                    (await readGithubApp(env.ctx, env.home)) ?
+                    env.hosted || (await readGithubApp(env.ctx, env.home)) ?
                         problem('GitHub is not connected', null)
                     :   problem(
                             'GitHub is not connected on this computer',

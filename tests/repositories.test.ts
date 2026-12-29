@@ -11,11 +11,12 @@ const recorded = (name: string): string =>
 
 const LIST = 'gh api user/repos?sort=pushed&per_page=100&page=1'
 
-const env = (exec: FakeCtxOptions['exec']): QueryEnv =>
+const env = (exec: FakeCtxOptions['exec'], hosted = false): QueryEnv =>
     ({
         db: openDb(':memory:'),
         ctx: fakeCtx({ exec }),
         home: '/home',
+        hosted,
     }) as unknown as QueryEnv
 
 test('the list is what GitHub answers, most recent first, searchable', async () => {
@@ -41,4 +42,14 @@ test('a signed-out gh says how to sign in', async () => {
         problem: { command: 'gh auth login' },
         repositories: [],
     })
+})
+
+test('hosted, GitHub not being connected names neither a computer nor a program', async () => {
+    for (const said of [
+        { code: 4, stderr: recorded('signed-out.txt') },
+        { code: 127, missing: 'gh' },
+    ])
+        expect(
+            (await repositoriesOf(env({ [LIST]: said }, true), '')).problem,
+        ).toEqual({ sentence: 'GitHub is not connected', command: null })
 })
