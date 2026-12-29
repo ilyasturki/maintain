@@ -129,7 +129,6 @@ export function leaveWay(env: QueryEnv, id: string): { left: true } {
     return { left: true }
 }
 
-// Forgets what pays for this AI: the key, or the sign-in.
 export async function signOut(env: QueryEnv, body: Body): Promise<Ai> {
     const id = ENGINES.find((known) => known === body.engine)
     if (!id) throw new UsageError('Choose Claude or ChatGPT')
