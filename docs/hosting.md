@@ -101,6 +101,38 @@ Send the person the `https://anna.example.com/login/…` address it prints.
 - It stops working when the program restarts.
 - An app that previews links may open it first and use it up. If the person sees "This link has already been used", make another.
 
+## 6. Trying a change before saying yes (optional)
+
+The page of a change that is ready can open the changed app, so the person clicks in it before answering. Hosted, that app needs an address of its own. Without this step the "Try it" button is absent and everything else works.
+
+It takes a second domain, not a name under the first: the app being tried is code nobody has approved yet, and a browser shares cookies between the names of one domain. The program refuses a trial address under the domain of its own page: it says so in `docker logs maintain` and leaves the button out.
+
+For that second domain, `example.net` below:
+
+1. Add a DNS `A` record for `*.anna.example.net` with the server's address.
+2. Get a certificate for all those names. Let's Encrypt gives one only to someone who can write in the domain's DNS, so Certbot needs a key from your DNS provider. With OVHcloud, whose key goes in `/root/ovh.ini` ([how to make it](https://certbot-dns-ovh.readthedocs.io)); other providers have [their own plugin](https://eff-certbot.readthedocs.io/en/stable/using.html#dns-plugins):
+
+```sh
+apt install -y certbot python3-certbot-dns-ovh
+chmod 600 /root/ovh.ini
+printf '#!/bin/sh\nset -e\ninstall -d -o caddy -g caddy -m 700 /etc/caddy/trial\ninstall -o caddy -g caddy -m 600 "$RENEWED_LINEAGE/fullchain.pem" "$RENEWED_LINEAGE/privkey.pem" /etc/caddy/trial/\nsystemctl reload caddy\n' > /usr/local/bin/trial-certificate
+chmod 755 /usr/local/bin/trial-certificate
+certbot certonly --dns-ovh --dns-ovh-credentials /root/ovh.ini -d '*.anna.example.net' --deploy-hook /usr/local/bin/trial-certificate
+```
+
+3. Send those names to the program, and tell it both addresses:
+
+```sh
+printf '*.anna.example.net {\n\ttls /etc/caddy/trial/fullchain.pem /etc/caddy/trial/privkey.pem\n\treverse_proxy 127.0.0.1:4680\n}\n' >> /etc/caddy/Caddyfile
+systemctl reload caddy
+printf '\n[web]\nbaseUrl = "https://anna.example.com"\ntrials = "https://*.anna.example.net"\n' | docker exec -i maintain sh -c 'cat >> /data/config/maintain/config.toml'
+docker restart maintain
+```
+
+If `config.toml` already has a `[web]` table, add the two lines to it instead.
+
+Each trial gets a random name, which answers only the browser that opened it from the person's page. It ends when they answer, press stop, or after 30 minutes.
+
 ## Updates
 
 Debian's security updates install themselves. After a new kernel, `reboot`: the program and Caddy come back by themselves, and the person stays signed in.
@@ -176,6 +208,7 @@ Then delete the server at the provider, the DNS name, and your backups. Ask the 
 
 - A rented server: OVHcloud, Hetzner or any other. Everything ran in a virtual machine on one computer.
 - A real domain and certificate, and the provider's firewall.
+- Step 6 on a server: the second domain, its DNS key and its certificate.
 - A real AI key or sign-in, and a finished GitHub sign-in.
 - Weeks of running, and whether 4 GB is enough to build a large app.
 - An Arm server.
