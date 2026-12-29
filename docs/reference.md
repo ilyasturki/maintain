@@ -212,7 +212,7 @@ The unit's `PATH` holds only the folders where `doctor` found each tool (`git`, 
 
 ## The AI: Claude, Codex or a key
 
-The agent work runs on your own Claude Code or Codex, installed and signed in by you; the tool offers no sign-in of its own. It takes the first one that is ready (Claude first), or the one named here or chosen in the app.
+The agent work runs on your own Claude Code or Codex, the unmodified programs, signed in to your own account or given a key of yours. It takes the first one that is ready (Claude first), or the one named here or chosen in the app.
 
 ```toml
 # $XDG_CONFIG_HOME/maintain/config.toml
@@ -226,6 +226,10 @@ apiKeyFile = "~/.config/maintain/anthropic-key"   # or tokenFile, for `claude se
 [ai.codex]
 apiKeyFile = "~/.config/maintain/codex-key"
 ```
+
+The page signs in too, the first time and whenever a sign-in ends. For Claude it starts `claude auth login`, opens the address that program prints and hands it the code you bring back; for ChatGPT it starts `codex login --device-auth` and shows its address and its code. The tool never sees a password and keeps, logs and shows no code; the sign-in lives where the program puts it. One sign-in runs at a time, and it ends with the page, with a second one, or after 15 minutes. A key pasted in the page is checked once with who made it, then kept in `$XDG_CONFIG_HOME/maintain/keys/` (mode 600) and never shown again; it comes before the ones below, until you sign in to that same AI.
+
+`waysIn` under `[ai]` says what the page offers, among `"claude"`, `"chatgpt"` and `"key"`: all of them on your own computer, the key alone when [hosted](hosting.md#which-ai-sign-ins-you-offer).
 
 A key may also come from the environment (`ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_API_KEY`). The program takes it out of its environment at start and hands it only to its own engine. A key file that others on the computer can read is not used. `OPENAI_API_KEY` is ignored, as Codex ignores it.
 
@@ -267,7 +271,7 @@ review = false           # switch a watcher off
 
 ## The web app and its token
 
-The first visit asks one question at a time: which AI, which app, which job, then shows what it will do first. Nothing starts before Start. After that, the screen is the app itself: its last picture, which opens the real one. When something needs you, the page opens at that place, with one question at a time and the change ready to go up into it; a change nobody can see is told in words. The strip at the bottom says how the app is and leads to what was done, your other apps and Ask. Pages follow the work by themselves, and the tab counts what waits.
+The first visit asks one question at a time: which AI, then where the app is, and shows its job and what it will do first. Nothing starts before Start. An app added this way starts with the freedom Repairs. After that, the screen is the app itself: its last picture, which opens the real one. When something needs you, the page opens at that place, with one question at a time and the change ready to go up into it; a change nobody can see is told in words. The strip at the bottom says how the app is and leads to what was done, your other apps and Ask. Pages follow the work by themselves, and the tab counts what waits.
 
 ```sh
 maintain start            # prints the address to open, http://127.0.0.1:4680, with a login that works once
@@ -457,7 +461,7 @@ With a chromium or Chrome on the machine, a change that alters what is seen gets
 Then it proposes or merges, failing closed:
 
 - With a GitHub remote and a signed-in `gh` it pushes the branch and opens a pull request whose body lists what was found, the fix, the proofs, the diff stat and how to undo it. On any other remote it pushes the branch there.
-- It merges alone only when the policy mode is `auto`, the kind is in `autoMerge`, the proof is `strong` (or `started` with the freedom `everything`), every gate is green and none is amber, and the pull request checks are green (or the repo has no workflow). What an agent wrote passes the same proofs and is treated the same; `[policy] agentAutoMerge = false` keeps it proposed. The freedom of the app decides the rest: `ask` puts nothing online alone, `small` puts proven updates and repairs online, `everything` also proven new things. `propose` is the freedom `ask`, `auto` is `small` or `everything`. An app has neither until you choose. Default `autoMerge`: `*` (every kind of its own change), plus patch or minor robot pull requests and the closing of dead ones. Your config overrides all of it.
+- It merges alone only when the policy mode is `auto`, the kind is in `autoMerge`, the proof is `strong` (or `started` with the freedom `everything`), every gate is green and none is amber, and the pull request checks are green (or the repo has no workflow). What an agent wrote passes the same proofs and is treated the same; `[policy] agentAutoMerge = false` keeps it proposed. The freedom of the app decides the rest: `ask` puts nothing online alone, `small` puts proven updates and repairs online, `everything` also proven new things. At every freedom, a change that touches payments or personal details, told from its title, its files, its packages and its lines, waits for a yes. `propose` is the freedom `ask`, `auto` is `small` or `everything`. An app has neither until you choose. Default `autoMerge`: `*` (every kind of its own change), plus patch or minor robot pull requests and the closing of dead ones. Your config overrides all of it.
 - Accepting a change, or the app's freedom, sends it to the default branch of the app's remote: through the pull request, or by a plain push that is never forced. When the app moved since, the change is put on top of what is there and every gate runs again, up to three times. An update made by the tool's own recipe that clashes with what came online meanwhile, such as another update of the same package list, or that no longer passes the checks beside it, is made again from what is online, proven by every gate, and sent under the yes already given. That yes covers the same packages, at the versions you were shown or the newer ones already online, in the files you were shown. Anything else (another package, version or file, a new doubt on the page, a rule that now keeps part of it out, checks that prove less) waits for a new yes, with the reason, unless the app's freedom would put it online by itself anyway; the page names the packages and versions you were not shown. A gate that fails on the update made again asks for no yes: the AI may take over to mend it, and what it mends is judged like any change it wrote. When that does not work, nothing is changed and the page says why: after an error on the way the tool tries again by itself at the time shown, and otherwise it may stop until you ask it to try again or say no. When everything is online already, the change ends there. The yes outlives a restart and a pause, and is spent once: after an undo or a no, nothing goes online again by itself.
 - With no remote the change is saved in your repo: on the default branch when no checkout has it open, else on the branch `maintain/saved`, which the next changes build on. The button on the app's page, or `git merge maintain/saved`, brings them into your copy.
 - Your own checkout, index and unsaved files are never moved by the tool on its own. When your copy lacks what is online, the app's page says so and offers a button. Pressed, it fast-forwards the checkout, with hooks off, only when the default branch is checked out, is strictly behind, has no uncommitted change to a tracked file, uses no git filter (LFS) and holds no untracked or ignored file that would be replaced. Otherwise the page says which of these stops it and gives a sentence for your own AI.
@@ -654,7 +658,7 @@ minReleaseAgeDays = 5
 
 ### The API
 
-`maintain start` answers JSON under `/api`: `GET /home`, `/projects/:id`, `/changes/:id`, `/changes/:id/runs/:run`, `/setup`, `/ai`, `/repositories`, `/github`, `/pictures/:name`, `/idle`, `/export`, and the event streams `/live` and `/changes/:id/live`; `POST` routes do what a button of the web app does, `/together` the same yes on several changes at once. Their shapes are the types of `src/api/product.ts` (`GetRoutes`, `PostRoutes`).
+`maintain start` answers JSON under `/api`: `GET /home`, `/projects/:id`, `/changes/:id`, `/changes/:id/runs/:run`, `/setup`, `/ai`, `/ways-in`, `/ways-in/:id`, `/repositories`, `/github`, `/pictures/:name`, `/idle`, `/export`, and the event streams `/live` and `/changes/:id/live`; `POST` routes do what a button of the web app does, `/together` the same yes on several changes at once. Their shapes are the types of `src/api/product.ts` (`GetRoutes`, `PostRoutes`).
 A POST needs the header `x-maintain: 1` and an `Origin` that matches the host, so another site open in the browser cannot trigger one.
 A request whose `Host` is not loopback is refused while the server is bound to loopback, which stops DNS rebinding.
 Errors are `{ "error": "..." }` with 400, 403, 404 or 409.

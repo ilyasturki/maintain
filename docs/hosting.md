@@ -13,7 +13,7 @@ Tried on 2026-12-28 on a fresh Debian 13 virtual machine with 2 processors and 4
 
 These prices were read on 2026-12-28 from comparison sites for OVHcloud ([1](https://infrarabbit.com/prices/vps/ovhcloud), [2](https://vpspricecompare.com/providers/ovhcloud)) and from Hetzner's [price list](https://docs.hetzner.com/general/infrastructure-and-availability/price-adjustment), not from an order page. A domain name comes on top (price not checked).
 
-The AI is paid by each person on their own account, not by you. With an API key, the program starts no new work once a day has cost $5 (`dailyUsd` in step 4 changes the amount), so about $150 a month each at most.
+The AI is paid by each person on their own account, not by you. With an API key, the program starts no new work once a day has cost $5 (`dailyUsd` in step 4 changes the amount, and the person can too), so about $150 a month each at most.
 
 ## What you need
 
@@ -61,33 +61,34 @@ systemctl reload caddy
 
 Tried with a certificate Caddy made itself (`tls internal`): signing in, pausing and resuming the work, and the secure cookie work behind it. A real certificate for a real name was not tried.
 
-## 4. The sign-ins
+## 4. What you set up once
 
-The program's own port is only reachable from the server, and everything in the container is in the volume `maintain-data`.
-
-### The AI: the person's API key
-
-Use a key. As read on 2026-12-28, Anthropic does not let a host collect or pass along a customer's Claude plan sign-in, so do not run `claude auth login` for them and do not use `claude setup-token`; OpenAI had not cleared ChatGPT plans for a hosted service.
-
-The person makes a key in their own Anthropic console and gets it to you by a channel you trust. Paste it after this command, press Enter, then Ctrl-D. It is read from the keyboard, so it stays out of the shell's history:
+The person connects their AI and their GitHub from the page, with no terminal and nothing to send you. Two things have to be ready first.
 
 ```sh
-docker exec -i maintain sh -c 'umask 077; mkdir -p /data/config/maintain && cat > /data/config/maintain/anthropic-key'
-printf '[ai]\nengine = "claude"\ndailyUsd = 5\n\n[ai.claude]\napiKeyFile = "/data/config/maintain/anthropic-key"\n' | docker exec -i maintain sh -c 'cat > /data/config/maintain/config.toml'
+printf '[web]\nbaseUrl = "https://anna.example.com"\n\n[ai]\nwaysIn = ["key"]\ndailyUsd = 5\n' | docker exec -i maintain sh -c 'umask 077; mkdir -p /data/config/maintain && cat > /data/config/maintain/config.toml'
 docker restart maintain
 ```
 
-Tried with a made-up key: the program sees it and says a key pays. Nothing was asked of the AI with it. For Codex, the same with `engine = "codex"` and `[ai.codex]` (not tried).
+The program's own port is only reachable from the server, and everything in the container is in the volume `maintain-data`.
+
+### Which AI sign-ins you offer
+
+`waysIn` lists what the page offers: `"key"`, `"claude"`, `"chatgpt"`. Without that line, a hosted page offers the key alone. Turn another one on only once you have in writing what stands beside it, as read on 2026-12-28:
+
+| Way in      | What the person does                                                                       | What to have first                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ----------- | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `"key"`     | Makes a key on the AI's own site, pastes it once. They pay by use, on their own account    | Your agreement to Anthropic's Commercial Terms, which [their page](https://code.claude.com/docs/en/legal-and-compliance) asks of whoever runs Claude Code for others                                                                                                                                                                                                                                                                                  |
+| `"claude"`  | Signs in on Anthropic's own page with their Claude plan, brings back the code it shows     | The same agreement, and [Anthropic's answer](https://www.anthropic.com/contact-sales) that your service may let each person sign in to the unmodified Claude Code this way. Their page forbids a host to collect, keep or pass along sign-ins, and to pay for or resell the usage; it also asks that no built-in way to sign in be taken away, so ask about offering the key alone too. In Europe, their consumer terms cover non-commercial use only |
+| `"chatgpt"` | Signs in on OpenAI's own page with their ChatGPT plan, types there the code the page shows | OpenAI's yes. They do not allow it for a paid or hosted service before [their waiting list](https://openai.com/form/sign-in-with-chatgpt-interest/) has answered                                                                                                                                                                                                                                                                                      |
+
+Never sign in for someone, and do not use `claude setup-token`. The page starts the official program, shows the address that program gives, and hands it the code: the sign-in stays where the program puts it, in the volume. A key is checked once with who made it, kept in `/data/config/maintain/keys` (readable by the program alone) and never shown again.
 
 ### GitHub
 
-```sh
-docker exec -it maintain gh auth login
-```
+Make [a GitHub App of your own](reference.md#a-github-app), once for each server. After step 5, before you send the person their link, open one yourself, go to `https://anna.example.com/github/setup?public`, press the button and confirm on GitHub. `?public` lets the person's account connect to an App made by yours. The page then shows them "Connect GitHub", and they choose their apps on GitHub.
 
-Choose `GitHub.com`, `HTTPS`, `Login with a web browser`, then keep `Set up gh as your Git credential helper`. It shows a code and `https://github.com/login/device`: the person opens that address, signed in to their own GitHub account, and types the code. Tried up to the code; finishing it was not.
-
-Instead of this sign-in, [a GitHub App of your own](reference.md#a-github-app) lets the person choose their repositories on GitHub, with no code to type. Not tried here.
+Without an App, the page can only take apps anyone can read, by their link.
 
 ## 5. The link
 
@@ -97,7 +98,8 @@ docker exec maintain maintain start | sed 's|http://127.0.0.1:4680|https://anna.
 
 Send the person the `https://anna.example.com/login/…` address it prints.
 
-- It signs in once, then that browser stays signed in for 30 days. After that, or on a second device, make another.
+- The page then asks which AI they use, where their app is, and shows what it will do before anything starts.
+- It signs in once, then that browser stays signed in for 30 days. They have nothing else to install or type. After that, or on a second device, make another.
 - It stops working when the program restarts.
 - An app that previews links may open it first and use it up. If the person sees "This link has already been used", make another.
 
@@ -204,13 +206,13 @@ docker rm -f maintain
 docker volume rm maintain-data
 ```
 
-Then delete the server at the provider, the DNS name, and your backups. Ask the person to delete their API key in their Anthropic console and to remove GitHub CLI under `github.com/settings/applications`. If you used a GitHub App instead, the person uninstalls it under `github.com/settings/installations`, and whoever made it deletes it under `github.com/settings/apps`.
+Then delete the server at the provider, the DNS name, and your backups. Ask the person to delete the key they made, or to end the sign-in in the settings of Claude or ChatGPT, and to uninstall the App under `github.com/settings/installations`. Whoever made the App then deletes it under `github.com/settings/apps`.
 
 ## Not tried
 
 - A rented server: OVHcloud, Hetzner or any other. Everything ran in a virtual machine on one computer.
 - A real domain and certificate, and the provider's firewall.
 - Step 6 on a server: the second domain, its DNS key and its certificate.
-- A real AI key or sign-in, and a finished GitHub sign-in.
+- A real AI key or sign-in, and a real App on GitHub: the page was tried from end to end with stand-ins that answer as theirs do.
 - Weeks of running, and whether 4 GB is enough to build a large app.
 - An Arm server.

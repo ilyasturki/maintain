@@ -65,7 +65,7 @@ curl -fsSLO https://dl.google.com/linux/direct/google-chrome-stable_current_amd6
 
 ## Your AI, and who pays
 
-The agent is Claude Code or Codex, installed and signed in by you (`claude auth login` or `codex login`), or given an API key. You pay them, on your plan or your key; this tool sells and resells nothing.
+The agent is Claude Code or Codex, installed by you. If it is not signed in, the page does it: with your Claude or ChatGPT plan, or with an API key. You pay them, on your plan or your key; this tool sells and resells nothing.
 
 On a plan, no new work starts on any app once 60 % of your plan's week is used, your own use included; you can move that mark. With a key, it stops at a daily amount in dollars (5 unless you change it). It also makes at most 5 changes a day on an app by itself, those that wait for your yes included, and at most 60 tries a day over all your apps, those that came to nothing included. The last tries of the day are kept for the apps that had fewer. When a limit is reached, the page says which one and when the work goes on; what you ask for is never counted. Keys and the choice of engine are in [The AI](docs/reference.md#the-ai-claude-codex-or-a-key).
 
@@ -84,6 +84,8 @@ How much goes online without asking you:
 - **Ask**: nothing. Every change waits for you.
 - **Small**: updates and repairs that are proven go alone; anything new waits.
 - **Everything**: new things go alone too. An app with no checks of its own goes online alone here, and only here: it has to install, start and open a page that is neither empty nor broken in the ways listed below, and nothing more is proven. That takes Chrome or Chromium on the computer; without one, its changes wait. The app's page says so, and offers to add checks first.
+
+At every freedom, a change to what takes payments or holds personal details waits for your yes. An app added from the page starts on **Small**, called Repairs there.
 
 No freedom skips a proof. A bug the agent found goes alone only when a check shows the bug before the change and not after it.
 
@@ -120,7 +122,7 @@ These options loosen the wall between the container and its host. A container wi
 
 On a host that restricts user namespaces through AppArmor (Ubuntu, Debian 13), add `--security-opt apparmor=unconfined` to the `docker run` line. On Ubuntu 24.04 that alone is not enough, as it holds unconfined programs back too: on the host, also run the command of [On Ubuntu](#on-ubuntu), which turns on Ubuntu's own rule for bubblewrap, the one in the container included.
 
-Sign in once, inside the container, to the AI you use and to GitHub:
+The page asks for the AI to use and for GitHub. Hosted, it offers an API key alone until you [turn the other sign-ins on](docs/hosting.md#which-ai-sign-ins-you-offer), and GitHub connects through [an App you make once](docs/reference.md#a-github-app). If the container is only for you, you can also sign in inside it:
 
 ```sh
 docker exec -it maintain claude auth login      # or: codex login --device-auth
