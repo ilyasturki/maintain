@@ -307,7 +307,7 @@ The key and the secret of the App are in `$MAINTAIN_HOME/github-app.json` (mode 
 
 ## Production
 
-The `prod` watcher looks at an app's public urls from outside: plain GET and HEAD requests, no SSH, no model call. An app with no table is watched at the web address the page knows, when it has one: that first page only, with the settings below left as they are, and never a local or private address. A corrected address is followed, and a table wins. Such an app is told at once when it goes down and once more when it is back; repairing from production stays for apps with a table. An app with neither is not watched in production, and `maintain status` says `unwatched` on a `prod` app.
+The `prod` watcher looks at an app's public urls from outside: plain GET and HEAD requests, no SSH, no model call. An app with no table is watched at the web address the page knows, when it has one: that first page only, with the settings below left as they are, and never a local or private address, a plain `http://` one (the probes are https only) or a code host's page such as `github.com`. A corrected address is followed, and a table wins. Such an app is told at once when it goes down and once more when it is back; repairing from production stays for apps with a table. An app with neither is not watched in production, and `maintain status` says `unwatched` on a `prod` app.
 
 ```toml
 # config.toml only: a [prod] table in a repo's .maintain.toml is ignored
