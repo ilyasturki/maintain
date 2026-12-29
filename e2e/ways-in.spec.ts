@@ -340,3 +340,166 @@ test('a sign-in that expired is asked again from the app’s page', async ({
     await expect(sheet(page).getByText(/your Max plan/)).toBeVisible()
     expect((await homeOf(served)).ai.connected).toBe(true)
 })
+
+test('reloading during a sign-in keeps the code already copied', async ({
+    page,
+    start,
+}) => {
+    const served = await start({ ai: 'out', codex: 'out' })
+    await visit(page, served, 'start/claude')
+    await expect(link(page, 'Open Claude’s page')).toBeVisible()
+    const running = signingIn(served)
+    await page.reload()
+    await expect(link(page, 'Open Claude’s page')).toBeVisible()
+    expect(running()).toBe(true)
+    await code(page).fill('TEST-code#TEST-state')
+    await button(page, 'Continue').click()
+    await expect(title(page)).toHaveText('Where is your app?')
+    expect((await homeOf(served)).ai.connected).toBe(true)
+})
+
+test('from the AI’s sheet: another account, and signing out, asked once', async ({
+    page,
+    start,
+}) => {
+    const served = await start({ ...house(), ai: 'in', codex: 'out' })
+    await visit(page, served, 'apps/lunchbox?open=ai')
+    const ai = sheet(page)
+    await button(page, 'Use another account').click()
+    await expect(link(page, 'Open Claude’s page')).toBeVisible()
+    const running = signingIn(served)
+    await page.reload()
+    await expect(link(page, 'Open Claude’s page')).toBeVisible()
+    expect(running()).toBe(true)
+    await button(page, 'Not now').click()
+    await expect.poll(running).toBe(false)
+    expect((await homeOf(served)).ai.connected).toBe(true)
+    await button(page, 'Use another account').click()
+    await code(page).fill('TEST-code#TEST-state')
+    await button(page, 'Continue').click()
+    await expect(button(page, 'Use another account')).toBeVisible()
+
+    await button(page, 'Sign out of Claude').click()
+    await expect(ai).toContainText('for every program that uses it')
+    await noSideways(page)
+    await button(page, 'Keep it').click()
+    expect((await homeOf(served)).ai.connected).toBe(true)
+    await button(page, 'Sign out of Claude').click()
+    await button(page, 'Sign out').click()
+    await expect(button(page, 'Sign in to Claude')).toBeVisible()
+    await expect(button(page, 'Sign out of Claude')).toHaveCount(0)
+    expect((await homeOf(served)).ai.connected).toBe(false)
+})
+
+const CHORE =
+    /terminal|docker|command|\bcli\b|\bnpx?\b|\bbun\b|auth login|codex login|maintain start|\.(toml|json|env|ya?ml|sh)\b|this computer|its computer/i
+const saysNoChore = async (page: Page): Promise<void> => {
+    await expect(page.locator('body')).not.toContainText(CHORE)
+    await expect(page.locator('code')).toHaveCount(0)
+    await noSideways(page)
+}
+
+test('hosted, a key that stops working is asked for once, until a new one works', async ({
+    page,
+    start,
+}) => {
+    const served = await start({ ...house(), hosted: true, ai: 'out' })
+    const say = () =>
+        page.request.post(`${served.url}/api/projects/lunchbox/say`, {
+            data: { text: 'add a map' },
+        })
+    const giveKey = async (): Promise<void> => {
+        await page.getByLabel('Your key').fill('sk-ant-api03-TESTnone')
+        await button(page, 'Use this key').click()
+        await expect(button(page, 'Give another key')).toBeVisible()
+    }
+    await visit(page, served, 'apps/lunchbox?open=ai')
+    await button(page, 'Give a key').click()
+    await giveKey()
+    await saysNoChore(page)
+
+    served.signIns.refuse('no credit')
+    await say()
+    await visit(page, served, 'apps/lunchbox?open=done')
+    await expect(sheet(page)).toContainText('Claude is not connected.')
+    await saysNoChore(page)
+    await button(page, 'See your AI').click()
+    await expect(sheet(page)).toContainText('has no credit left')
+    await saysNoChore(page)
+    served.signIns.refuse(null)
+    await button(page, 'Give a key').click()
+    await saysNoChore(page)
+    await giveKey()
+    await visit(page, served, 'apps/lunchbox?open=done')
+    await expect(sheet(page)).toContainText('Done before')
+    await expect(sheet(page)).not.toContainText('Claude is not connected.')
+
+    await visit(page, served, 'apps/lunchbox?open=ai')
+    await button(page, 'Remove the key').click()
+    await saysNoChore(page)
+    await button(page, 'Remove it').click()
+    await expect(button(page, 'Give a key')).toBeVisible()
+    expect(
+        readFileSync(fileOf(served, 'config/maintain/keys/claude'), 'utf8'),
+    ).toBe('')
+})
+
+test('hosted, no page sends the person to a command', async ({
+    page,
+    start,
+}) => {
+    const served = await start({ ...house(), hosted: true })
+    for (const [at, shown] of [
+        ['start/ai', 'Use Claude'],
+        ['start/key', 'Use this key'],
+        ['start/app', 'GitHub is not connected'],
+        ['apps/lunchbox', 'Sign in with Google.'],
+        ['apps/lunchbox?open=ai', 'Give a key'],
+        ['apps/lunchbox?open=github', 'GitHub is not connected.'],
+        ['apps/lunchbox?open=settings', 'Who does the work'],
+        ['apps/lunchbox?open=how', 'How to undo'],
+    ] as const) {
+        await visit(page, served, at)
+        await expect(page.locator('body')).toContainText(shown)
+        await saysNoChore(page)
+    }
+    await visit(page, served, 'apps/lunchbox?open=done')
+    await expect(sheet(page)).toContainText('Done before')
+    served.stopService()
+    await page.reload()
+    await expect(sheet(page)).toContainText('Stopped.')
+    await expect(sheet(page)).toContainText(
+        'The person who hosts it can start it again',
+    )
+    await saysNoChore(page)
+    await served.stopServer()
+    await expect(sheet(page)).toContainText('no longer answers')
+    await expect(sheet(page)).toContainText(
+        'The person who hosts it can start it again',
+    )
+    await saysNoChore(page)
+})
+
+test.describe('hosted, without a session', () => {
+    test.use({ extraHTTPHeaders: {} })
+    test('a used link says whom to ask, and the password still opens it', async ({
+        page,
+        start,
+    }) => {
+        const served = await start({ ...house(), hosted: true })
+        await page.goto(`${served.url}/login/${'a'.repeat(48)}`)
+        await expect(
+            page.getByText(/Ask the person who hosts it/),
+        ).toBeVisible()
+        await expect(page.getByLabel('Password')).toBeHidden()
+        await saysNoChore(page)
+        await page.getByText('I have the password').click()
+        await page.getByLabel('Password').fill('TEST-wrong')
+        await button(page, 'Open').click()
+        await expect(page.getByText('This is not the password.')).toBeVisible()
+        await saysNoChore(page)
+        await page.getByLabel('Password').fill(E2E_TOKEN)
+        await button(page, 'Open').click()
+        await expect(strip(page)).toBeVisible()
+    })
+})

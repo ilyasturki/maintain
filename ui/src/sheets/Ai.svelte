@@ -1,8 +1,10 @@
 <script lang="ts">
+    import { onMount } from 'svelte'
     import type { Home, WayIn as Way } from '../../../src/api/product.ts'
     import { post } from '../lib/api.ts'
     import { Engines } from '../lib/engines.svelte.ts'
-    import { Action, putHome, store } from '../lib/store.svelte.ts'
+    import { recall, remember } from '../lib/kept.ts'
+    import { Action, loadHome, putHome, store } from '../lib/store.svelte.ts'
     import {
         at,
         capital,
@@ -52,7 +54,10 @@
     let other = $derived(
         engines.list?.find(({ engine }) => engine !== ai.engine) ?? null,
     )
-    let asked = $state<Way | null>(null)
+    const ASKED = 'ai-way'
+    let asked = $state(recall<Way | null>(ASKED, null))
+    $effect(() => remember(ASKED, asked))
+    onMount(() => () => remember(ASKED, null))
     const NAMES: Record<Way, string> = {
         claude: 'Sign in to Claude',
         chatgpt: 'Sign in to ChatGPT',
@@ -61,10 +66,34 @@
     let mine = $derived<Way>(ai.engine === 'claude' ? 'claude' : 'chatgpt')
     let ways = $derived(
         (engines.ways?.ways ?? [])
-            .filter(({ way, connected }) => way === 'key' || !connected)
+            .filter(
+                ({ way, connected }) =>
+                    way === 'key' || way === mine || !connected,
+            )
             .map(({ way }) => way)
             .toSorted((a, b) => Number(b === mine) - Number(a === mine)),
     )
+    let paying = $derived<Way | null>(
+        !ai.connected ? null
+        : ai.billing === 'key' ? 'key'
+        : mine,
+    )
+    const nameOf = (way: Way): string =>
+        way !== paying ? NAMES[way]
+        : way === 'key' ? 'Give another key'
+        : 'Use another account'
+    let leaving = $state(false)
+    const signingOut = new Action()
+    const signOut = () =>
+        signingOut.run(async () => {
+            await post<'/api/ways-in/sign-out'>(
+                '/api/ways-in/sign-out',
+                { engine: ai.engine },
+                60,
+            )
+            await Promise.all([loadHome(), engines.read()])
+            leaving = false
+        })
     const given = (): void => {
         asked = null
         void engines.read().catch(() => {})
@@ -184,6 +213,28 @@
                 <button class="btn" onclick={() => (asked = null)}>
                     Not now
                 </button>
+            {:else if leaving && paying}
+                <p>
+                    {paying === 'key' ? 'Remove this key?'
+                    : engines.ways.hosted ? `Sign out of ${engineName(ai)}?`
+                    : `Sign out of ${engineName(ai)} on this computer, for every program that uses it?`}
+                    The work will wait until something else pays for it.
+                </p>
+                <div class="btns">
+                    <button
+                        class="btn main"
+                        disabled={signingOut.busy}
+                        onclick={signOut}
+                    >
+                        {paying === 'key' ? 'Remove it' : 'Sign out'}
+                    </button>
+                    <button class="btn" onclick={() => (leaving = false)}>
+                        Keep it
+                    </button>
+                </div>
+                {#if signingOut.error}
+                    <p class="wrong" role="alert">{stop(signingOut.error)}</p>
+                {/if}
             {:else}
                 {#if ai.connected}<p>
                         Something else can pay for the work.
@@ -195,10 +246,19 @@
                             class:main={!ai.connected && way === ways[0]}
                             onclick={() => (asked = way)}
                         >
-                            {NAMES[way]}
+                            {nameOf(way)}
                         </button>
                     {/each}
                 </div>
+                {#if paying && ways.includes(paying)}
+                    <p class="quiet">
+                        <button class="tap" onclick={() => (leaving = true)}>
+                            {paying === 'key' ? 'Remove the key' : (
+                                `Sign out of ${engineName(ai)}`
+                            )}
+                        </button>
+                    </p>
+                {/if}
             {/if}
         </div>
     {/if}
@@ -279,6 +339,9 @@
         margin-top: 24px;
         padding-top: 6px;
         border-top: 1.5px solid var(--ink);
+    }
+    .quiet {
+        margin-top: 22px;
     }
     .all > .btn {
         margin-top: 14px;

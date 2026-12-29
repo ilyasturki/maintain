@@ -16,8 +16,8 @@
     let copied = $state(false)
 
     onMount(() => {
-        void signing.begin()
-        // A page kept in memory by the browser comes back without its sign-in.
+        void signing.begin(false)
+        // A page kept in memory by the browser no longer follows its sign-in.
         const back = (event: PageTransitionEvent): void => {
             if (event.persisted) location.reload()
         }
@@ -26,13 +26,13 @@
         return () => {
             removeEventListener('pagehide', signing.leave)
             removeEventListener('pageshow', back)
-            signing.leave()
+            signing.stop()
         }
     })
     const again = (): void => {
         opened = false
         typed = ''
-        void signing.begin()
+        void signing.begin(true)
     }
     const send = (event: SubmitEvent): void => {
         event.preventDefault()
