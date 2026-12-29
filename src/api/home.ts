@@ -208,6 +208,10 @@ function askedOf(env: QueryEnv, outlook: Outlook): Asked[] {
                     question: type === 'question' ? toQuestion(question) : null,
                     failure,
                     noticed: isNoticed(finding),
+                    stopped:
+                        finding.watcher === 'prod'
+                        && ['critical', 'high'].includes(finding.severity)
+                        && stops(finding),
                     costShare: costShareOf(env.db, finding.id),
                     same: [],
                     extra:

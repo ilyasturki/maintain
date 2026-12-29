@@ -129,6 +129,8 @@ export type NeedsYou = {
     failure: Failure | null
     // Something broken seen while doing another change, not an idea.
     noticed: boolean
+    // What it is about stopped the app, seen online.
+    stopped: boolean
     costShare: number | null
     // The other apps the same change is ready for: one yes can answer them all.
     same: {
