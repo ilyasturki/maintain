@@ -2,7 +2,6 @@ import type { ServerWebSocket } from 'bun'
 import type { Ctx } from '../core/ctx.ts'
 import type { Door } from '../fix/trial.ts'
 
-// What stands between the owner's browser and an app the owner has not said yes to.
 export type Passage = {
     fetch: Ctx['fetch']
     door: Door
@@ -154,7 +153,6 @@ const pathOf = (request: Request): string => {
     return pathname + search
 }
 
-// Null when the app does not answer.
 export async function pass(
     request: Request,
     passage: Passage,
@@ -185,7 +183,6 @@ const MOST_WAITING = 16 * 1024 * 1024
 
 type Said = string | ArrayBuffer
 
-// Both ends of one socket between a page and its app.
 export type Line = {
     app: WebSocket
     page: ServerWebSocket<Line> | null

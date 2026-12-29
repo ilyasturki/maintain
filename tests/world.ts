@@ -573,7 +573,6 @@ export type Tried = {
     page: string
 }
 
-// An app that is really there, with a change to it waiting for a yes.
 export function triedApp({ before, after, page }: Tried): World {
     const repo = makeRepo({ name: 'bakery', files: before })
     repo.git('checkout', '-q', '-b', 'maintain/bread')

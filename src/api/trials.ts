@@ -32,7 +32,6 @@ type Current = {
     page: string
     state: 'starting' | 'open' | 'cannot'
     why: string | null
-    // Its address and its cookie, both beyond guessing.
     name: string
     secret: string
     closed: boolean
@@ -126,7 +125,6 @@ export function createTrials(
             :   'The copy that holds this change is gone.'
         clearTimeout(timer)
         if (!isCurrent(one) || why === null) return
-        // Whatever still reads from it is let go.
         one.controller.abort()
         one.door = null
         one.state = 'cannot'
@@ -196,7 +194,6 @@ export function createTrials(
         }
     }
 
-    // The tool's own page, which says it is starting and then leads to the app.
     async function entrance(
         asked: QueryEnv,
         request: Request,

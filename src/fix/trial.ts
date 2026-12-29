@@ -23,12 +23,10 @@ const O_PATH = 0x200000
 const deskOf = (home: string): string => join(home, 'desks', 'trial')
 const lockOf = (home: string): string => `${deskOf(home)}.lock`
 
-// What a program that was killed left behind.
 export function sweepTrial(home: string): void {
     if (!isLocked(lockOf(home))) discard(deskOf(home))
 }
 
-// Where the changed app answers, for as long as the trial lasts.
 export type Door = { unix: string; port: number }
 
 // The app can write in this folder, so what it holds is opened once, never followed, and used through that.

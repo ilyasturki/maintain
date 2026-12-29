@@ -433,9 +433,10 @@ export function startServer(options: ServerOptions): Bun.Server<Line> {
         websocket: lines,
         async fetch(request, server) {
             const { trials } = options.env
-            // An app being tried is never answered by the tool's own pages, nor the other way round.
-            const trial = await trials?.answer(request, server)
-            if (trial !== null && trials) return trial
+            if (trials) {
+                const trial = await trials.answer(request, server)
+                if (trial !== null) return trial
+            }
             // Live feeds stay open, and copying or reading an app can take minutes.
             if (LONG.test(new URL(request.url).pathname))
                 server.timeout(request, 0)
