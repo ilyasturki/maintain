@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { type Box, LINE, changedIn } from './png.ts'
 import type { Change, Pages, Piece, Place } from './product.ts'
 import { isWhole, stemOf } from '../fix/look.ts'
+import type { KeptPlace } from '../fix/pictures.ts'
 
 type Seen = Pick<Change, 'before' | 'after' | 'spot'> & {
     told: string | null
@@ -116,6 +117,7 @@ function screenOf(
 }
 
 export const SAME = 'Nothing you can see has changed.'
+export const ON_PHONES = 'It changes what is seen on a phone.'
 const UNSEEN =
     'The pictures show no change: the page holds more than they can show.'
 const MORE = 'The page may hold more than the pictures show.'
@@ -132,9 +134,14 @@ export function seenOf(
     const plain: Seen = { before, after, spot: null, told: null }
     if (!beforeName || !afterName) return plain
     const whole = isWhole(beforeName) && isWhole(afterName)
-    const none: Seen = { ...plain, before: null, after: null, told: SAME }
-    // Past what the pictures hold, something may have changed: the pair would say otherwise.
-    const alike = whole ? none : { ...plain, before: null, told: UNSEEN }
+    const none: Seen = { before: null, after: null, spot: null, told: SAME }
+    const kept = keptBeside<KeptPlace>(home, afterName)
+    const alike: Seen =
+        kept?.phone ? { ...none, told: ON_PHONES }
+            // Past what the pictures hold, something may have changed: the pair would say otherwise.
+        : !whole ? { ...plain, before: null, told: UNSEEN }
+        : kept?.phoneSame === false ? { ...none, told: MORE }
+        : none
     if (beforeName === afterName) return alike
     const key = `${beforeName} ${afterName}`
     const old = known.get(key)

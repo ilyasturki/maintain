@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deflateSync } from 'node:zlib'
-import { seenOf } from '../src/api/pictures.ts'
+import { ON_PHONES, SAME, seenOf } from '../src/api/pictures.ts'
 import { changedIn } from '../src/api/png.ts'
 import { type Shape, drawn } from './drawn.ts'
 
@@ -25,7 +25,12 @@ const word = (x: number, color: Shape['color'] = [0, 0, 0]): Shape[] => [
 ]
 const page = (...shapes: Shape[]) => drawn(shapes, 1280, 800)
 
-function seen(before: Buffer, after: Buffer, whole = '-whole') {
+function seen(
+    before: Buffer,
+    after: Buffer,
+    whole = '-whole',
+    beside?: object,
+) {
     const home = mkdtempSync(join(tmpdir(), 'spot-'))
     homes.push(home)
     mkdirSync(join(home, 'pictures'))
@@ -33,6 +38,11 @@ function seen(before: Buffer, after: Buffer, whole = '-whole') {
     const names = [`${id}-a${whole}.png`, `${id}-b${whole}.png`] as const
     writeFileSync(join(home, 'pictures', names[0]), before)
     writeFileSync(join(home, 'pictures', names[1]), after)
+    if (beside)
+        writeFileSync(
+            join(home, 'pictures', `${id}-b.json`),
+            JSON.stringify(beside),
+        )
     return seenOf(home, ...names)
 }
 
@@ -161,4 +171,13 @@ test('a picture that claims no width is never unpacked', () => {
     expect(changedIn(empty(500), empty(501))).toBeNull()
     const other = Buffer.concat([empty(500), Buffer.alloc(1)])
     expect(changedIn(empty(500), other)).toBeNull()
+})
+
+test('the same on a computer is not said the same when a phone shows otherwise', () => {
+    const told = (beside?: object) =>
+        seen(page(), page(), '-whole', beside).told
+    expect(told()).toBe(SAME)
+    expect(told({ phone: null, phoneSame: true })).toBe(SAME)
+    expect(told({ phone: {}, phoneSame: false })).toBe(ON_PHONES)
+    expect(told({ phone: null, phoneSame: false })).not.toBe(SAME)
 })
