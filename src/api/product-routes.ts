@@ -31,6 +31,8 @@ import {
     giveKey,
     lookAtWay,
     startWay,
+    leaveWay,
+    signOut,
     stopWay,
     waysIn,
 } from './ways-in.ts'
@@ -134,6 +136,8 @@ export const ROUTES: readonly Route[] = [
     changes('ways-in/start', ({ env, body }) => startWay(env, body)),
     changes('ways-in/key', ({ env, body }) => giveKey(env, body)),
     changes('ways-in/:id/code', ({ env, id, body }) => codeOf(env, id, body)),
+    changes('ways-in/sign-out', ({ env, body }) => signOut(env, body)),
+    changes('ways-in/:id/leave', ({ env, id }) => leaveWay(env, id)),
     changes('ways-in/:id/stop', ({ env, id }) => stopWay(env, id)),
     reads('idle', ({ env }) => idleOf(env)),
     reads('push', ({ env }) => tellingOf(env)),

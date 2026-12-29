@@ -6,6 +6,7 @@ import {
     chmodSync,
     mkdirSync,
     renameSync,
+    rmSync,
     writeFileSync,
 } from '../core/disk.ts'
 import { rememberSecret } from '../core/scrub.ts'
@@ -92,6 +93,28 @@ async function keyOf(
     const given = configDir ? givenFile(configDir, engine) : null
     if (!given || !existsSync(given)) return secret(name, file)
     return readFileSync(given, 'utf8') === '' ? { value: '' } : fromFile(given)
+}
+
+export const codexHome = (): string =>
+    process.env.CODEX_HOME || join(homedir(), '.codex')
+
+// `codex login` forgets the account it has before it knows the next one: with one there, it runs in a folder of its own.
+export function besideCodex(): { home: string; keep(): boolean } | null {
+    const own = join(codexHome(), 'auth.json')
+    if (!existsSync(own)) return null
+    const home = join(codexHome(), 'maintain-sign-in')
+    rmSync(home, { recursive: true, force: true })
+    mkdirSync(home, { mode: 0o700 })
+    return {
+        home,
+        keep() {
+            const made = join(home, 'auth.json')
+            if (!existsSync(made)) return false
+            renameSync(made, own)
+            rmSync(home, { recursive: true, force: true })
+            return true
+        },
+    }
 }
 
 export async function claudeSecrets(

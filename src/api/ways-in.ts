@@ -1,9 +1,11 @@
 import { IDLE_REFRESH_MS, tryRefresh } from '../agent/allowance.ts'
-import { keepKey } from '../agent/credentials.ts'
-import type { EngineId } from '../agent/engine.ts'
+import { besideCodex, keepKey } from '../agent/credentials.ts'
+import { ENGINES, type EngineId } from '../agent/engine.ts'
 import {
     type SignIn,
+    forgetSignIn,
     giveCode,
+    leaveSignIn,
     lookAtSignIn,
     startSignIn,
     stopSignIn,
@@ -72,23 +74,30 @@ async function use(env: QueryEnv, id: EngineId): Promise<void> {
     await tryRefresh(engineEnv(env), IDLE_REFRESH_MS)
 }
 
+const programOf = (id: EngineId): string =>
+    (id === 'claude' ?
+        process.env.MAINTAIN_CLAUDE_BIN
+    :   process.env.MAINTAIN_CODEX_BIN) || id
+
 export async function startWay(env: QueryEnv, body: Body): Promise<SignIn> {
     const { way } = body
     if (way !== 'claude' && way !== 'chatgpt')
         throw new UsageError('This is not a way to sign in')
     await mustOffer(env, way)
     const id = ENGINE[way]
+    const beside = id === 'codex' ? besideCodex() : null
     return startSignIn(
         {
             db: env.db,
             ctx: env.ctx,
-            source: process.env,
-            bin:
-                (id === 'claude' ?
-                    process.env.MAINTAIN_CLAUDE_BIN
-                :   process.env.MAINTAIN_CODEX_BIN) || id,
+            source: {
+                ...process.env,
+                ...(beside ? { CODEX_HOME: beside.home } : {}),
+            },
+            bin: programOf(id),
             patience: env.patience,
             async signedIn(wanted) {
+                if (beside && !(wanted() && beside.keep())) return false
                 askAgain(env.db, id)
                 const own = await engineNamed(
                     { ...engineEnv(env), keyless: true },
@@ -113,6 +122,41 @@ export const lookAtWay = (env: QueryEnv, id: string): SignIn =>
 export function stopWay(env: QueryEnv, id: string): { stopped: true } {
     stopSignIn(env.db, id)
     return { stopped: true }
+}
+
+export function leaveWay(env: QueryEnv, id: string): { left: true } {
+    leaveSignIn(env.db, id)
+    return { left: true }
+}
+
+// Forgets what pays for this AI: the key, or the sign-in.
+export async function signOut(env: QueryEnv, body: Body): Promise<Ai> {
+    const id = ENGINES.find((known) => known === body.engine)
+    if (!id) throw new UsageError('Choose Claude or ChatGPT')
+    const statusNow = async (keyless: boolean) =>
+        (await engineNamed({ ...engineEnv(env), keyless }, id)).status()
+    const { billing } = await statusNow(false)
+    if (!billing)
+        throw new TransitionError(`${engineName(id)} is already signed out`)
+    await mustOffer(
+        env,
+        billing === 'key' ? 'key'
+        : id === 'claude' ? 'claude'
+        : 'chatgpt',
+    )
+    stopSignIn(env.db)
+    keepKey(env.configDir, id, '')
+    if ((await statusNow(true)).billing === billing)
+        await forgetSignIn(
+            { ctx: env.ctx, source: process.env, bin: programOf(id) },
+            id,
+        )
+    askAgain(env.db, id)
+    if ((await statusNow(true)).billing === billing)
+        throw new TransitionError(
+            `${engineName(id)} is still signed in. Try again in a moment`,
+        )
+    return (await aiOf(env)).ai
 }
 
 const KEYS: {

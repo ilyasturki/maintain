@@ -25,6 +25,8 @@ export type Patience = {
     link: number
     // A phone puts the page to sleep while the person is on the other one.
     silent: number
+    // A reload leaves the page and is back at once.
+    leaving: number
     checking: number
     whole: number
 }
@@ -32,6 +34,7 @@ export type Patience = {
 const PATIENCE: Patience = {
     link: 30_000,
     silent: 10 * 60_000,
+    leaving: 10_000,
     checking: 60_000,
     whole: 15 * 60_000,
 }
@@ -40,6 +43,7 @@ type Way = {
     name: string
     maker: string
     args: string[]
+    out: string[]
     env: readonly string[]
     hosts: RegExp
     code: RegExp | null
@@ -50,6 +54,7 @@ const WAYS: Record<EngineId, Way> = {
         name: 'Claude',
         maker: 'Anthropic',
         args: ['auth', 'login'],
+        out: ['auth', 'logout'],
         env: CLAUDE_ENV,
         hosts: /(^|\.)(claude\.ai|claude\.com|anthropic\.com)$/,
         code: null,
@@ -58,6 +63,7 @@ const WAYS: Record<EngineId, Way> = {
         name: 'ChatGPT',
         maker: 'OpenAI',
         args: ['login', '--device-auth'],
+        out: ['logout'],
         env: CODEX_ENV,
         hosts: /(^|\.)(openai\.com|chatgpt\.com)$/,
         code: /^[A-Z0-9]{4,}-[A-Z0-9]{4,}$/,
@@ -69,6 +75,7 @@ type Running = {
     give: ((code: string) => void) | null
     end(sentence: string): void
     heard(): void
+    left(): void
 }
 
 const running = new WeakMap<Db, Running>()
@@ -127,6 +134,10 @@ export async function startSignIn(
         Object.values(timers).forEach(clearTimeout)
         resolve()
     }
+    const endUnseen = (ms: number): void => {
+        if (told.step === 'waiting' || told.step === 'checking')
+            giveUpIn('silent', ms, 'This sign-in was left. Start again')
+    }
     const entry: Running = {
         told,
         give: null,
@@ -134,14 +145,8 @@ export async function startSignIn(
             settle('failed', sentence)
             over.abort()
         },
-        heard() {
-            if (told.step === 'waiting' || told.step === 'checking')
-                giveUpIn(
-                    'silent',
-                    patience.silent,
-                    'This sign-in was left. Start again',
-                )
-        },
+        heard: () => endUnseen(patience.silent),
+        left: () => endUnseen(patience.leaving),
     }
     running.set(env.db, entry)
     entry.heard()
@@ -236,6 +241,22 @@ export function giveCode(db: Db, attempt: string, code: unknown): SignIn {
         throw new UsageError('This is not the whole code. Copy all of it')
     entry.give(text)
     return { ...entry.told }
+}
+
+export const leaveSignIn = (db: Db, attempt: string): void =>
+    wanted(db, attempt).left()
+
+// Ends what the program keeps of a sign-in, for whatever else uses it too.
+export async function forgetSignIn(
+    env: Pick<SignInEnv, 'ctx' | 'source' | 'bin'>,
+    engine: EngineId,
+): Promise<void> {
+    const way = WAYS[engine]
+    await env.ctx.exec(env.bin, way.out, {
+        cleanEnv: true,
+        env: allowedEnv(env.source, way.env),
+        timeoutMs: 20_000,
+    })
 }
 
 export function stopSignIn(db: Db, attempt?: string): void {

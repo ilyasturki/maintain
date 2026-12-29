@@ -502,6 +502,13 @@ export type PostRoutes = {
     }
     '/api/ways-in/:id/code': { body: { code: string }; answer: SignIn }
     '/api/ways-in/:id/stop': { body: null; answer: { stopped: true } }
+    // Ends it too, unless the page looks at it again within seconds, as after a reload.
+    '/api/ways-in/:id/leave': { body: null; answer: { left: true } }
+    // Forgets the key or the sign-in that pays for it.
+    '/api/ways-in/sign-out': {
+        body: { engine: EngineChoice['engine'] }
+        answer: Ai
+    }
     // Checked once with who made it, kept, and never sent back.
     '/api/ways-in/key': { body: { key: string }; answer: Ai }
     '/api/setup/start': {

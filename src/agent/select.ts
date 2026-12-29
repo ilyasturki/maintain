@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto'
 import { stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { loadGlobalSettings } from '../daemon/global.ts'
 import { forgetLimit } from '../core/allowance.ts'
@@ -9,7 +8,12 @@ import type { Db } from '../core/db.ts'
 import { getMeta, setMeta } from '../core/meta.ts'
 import { claudeEngine } from './claude.ts'
 import { codexEngine } from './codex.ts'
-import { claudeSecrets, codexSecrets, ignoredKey } from './credentials.ts'
+import {
+    claudeSecrets,
+    codexHome,
+    codexSecrets,
+    ignoredKey,
+} from './credentials.ts'
 import {
     ENGINES,
     type Engine,
@@ -52,8 +56,7 @@ async function markOf(id: EngineId, secrets: object): Promise<string> {
             .digest('hex')
             .slice(0, 16)
     if (id === 'claude') return ''
-    const own = process.env.CODEX_HOME || join(homedir(), '.codex')
-    const kept = await stat(join(own, 'auth.json')).catch(() => null)
+    const kept = await stat(join(codexHome(), 'auth.json')).catch(() => null)
     return String(kept?.mtimeMs ?? '')
 }
 

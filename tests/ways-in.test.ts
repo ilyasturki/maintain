@@ -3,6 +3,7 @@ import {
     existsSync,
     mkdirSync,
     readFileSync,
+    readdirSync,
     rmSync,
     statSync,
     writeFileSync,
@@ -627,6 +628,108 @@ test.each([
     },
 )
 
+const chosenOf = async (page: ReturnType<typeof open>) =>
+    (await page.read<{ ai: Ai }>('home')).ai
+
+test.each([
+    ['claude', 'claude'],
+    ['chatgpt', 'codex'],
+] as const)(
+    'signing out of %s ends its sign-in for good, and it can be signed in again',
+    async (way, engine) => {
+        const page = open()
+        const signIn = async () => {
+            const { attempt } = await page.start(way)
+            if (way === 'claude')
+                await page.post(`${attempt}/code`, { code: CODE })
+            else page.ai.allow()
+            await ended(page, attempt)
+        }
+        await signIn()
+        expect(await chosenOf(page)).toMatchObject({ engine, connected: true })
+        const out = await page.post('sign-out', { engine })
+        expect(await out.json()).toMatchObject({ engine, connected: false })
+        expect(await chosenOf(page)).toMatchObject({
+            engine,
+            connected: false,
+        })
+        expect((await page.post('sign-out', { engine })).status).toBe(409)
+        await signIn()
+        expect(await chosenOf(page)).toMatchObject({ engine, connected: true })
+    },
+)
+
+test('removing a key forgets it, and leaves the sign-in that was there before', async () => {
+    const page = open({ hosted: true })
+    await page.post('key', { key: CLAUDE_KEY })
+    const out = await page.post('sign-out', { engine: 'claude' })
+    expect(await out.json()).toMatchObject({
+        engine: 'claude',
+        connected: false,
+        billing: null,
+    })
+    expect(readFileSync(join(page.configDir, 'keys/claude'), 'utf8')).toBe('')
+
+    const own = open()
+    own.ai.set('in')
+    await own.post('key', { key: CLAUDE_KEY })
+    expect(await chosenOf(own)).toMatchObject({ billing: 'key' })
+    const left = await own.post('sign-out', { engine: 'claude' })
+    expect(await left.json()).toMatchObject({
+        connected: true,
+        billing: 'plan',
+    })
+})
+
+test('a sign-in the host put there is not one the person can end', async () => {
+    const page = open({ hosted: true })
+    page.ai.set('in')
+    expect((await page.post('sign-out', { engine: 'claude' })).status).toBe(409)
+    expect((await page.post('sign-out', { engine: 'TEST' })).status).toBe(400)
+    expect(await chosenOf(page)).toMatchObject({ connected: true })
+})
+
+test('giving up another ChatGPT account keeps the one that works', async () => {
+    const page = open()
+    page.ai.set('in', 'codex')
+    const auth = page.at('codex-home/auth.json')
+    const before = readFileSync(auth, 'utf8')
+    const { attempt } = await page.start('chatgpt')
+    expect(readFileSync(auth, 'utf8')).toBe(before)
+    await page.post(`${attempt}/stop`)
+    await until(() => !isAlive(page.pid()))
+    expect(await chosenOf(page)).toMatchObject({
+        engine: 'codex',
+        connected: true,
+    })
+
+    const next = await page.start('chatgpt')
+    writeFileSync(auth, before.replace('sam@', 'before@'))
+    page.ai.allow()
+    await ended(page, next.attempt)
+    expect((await page.read<SignIn>(`ways-in/${next.attempt}`)).step).toBe(
+        'done',
+    )
+    expect(readFileSync(auth, 'utf8').trim()).toBe(before)
+    expect(readdirSync(page.at('codex-home'))).toEqual(['auth.json'])
+})
+
+test('a page that is reloaded finds its sign-in, one that is left ends it', async () => {
+    const page = open({ patience: { leaving: 300 } })
+    const { attempt } = await page.start('claude')
+    await page.post(`${attempt}/leave`)
+    expect(await page.read<SignIn>(`ways-in/${attempt}`)).toMatchObject({
+        attempt,
+        step: 'waiting',
+        link: CLAUDE_LINK,
+    })
+    await Bun.sleep(600)
+    expect(isAlive(page.pid())).toBe(true)
+    await page.post(`${attempt}/leave`)
+    await until(() => !isAlive(page.pid()))
+    expect((await page.read<SignIn>(`ways-in/${attempt}`)).step).toBe('failed')
+})
+
 test('nothing starts for a stranger, for another site, or in a dry run', async () => {
     const page = open()
     const refusals = [
@@ -635,7 +738,14 @@ test('nothing starts for a stranger, for another site, or in a dry run', async (
         { authorization: '', origin: 'https://evil.example' },
     ]
     for (const headers of refusals)
-        for (const path of ['start', 'key', 'TEST/code', 'TEST/stop'])
+        for (const path of [
+            'start',
+            'key',
+            'sign-out',
+            'TEST/code',
+            'TEST/leave',
+            'TEST/stop',
+        ])
             expect(
                 (await page.post(path, { way: 'claude' }, headers)).status,
             ).toBeOneOf([401, 403])
@@ -648,7 +758,14 @@ test('nothing starts for a stranger, for another site, or in a dry run', async (
         { ...signedIn, origin: 'https://evil.example' },
         { ...signedIn, 'x-maintain': '' },
     ])
-        for (const path of ['start', 'key', 'TEST/code', 'TEST/stop'])
+        for (const path of [
+            'start',
+            'key',
+            'sign-out',
+            'TEST/code',
+            'TEST/leave',
+            'TEST/stop',
+        ])
             expect(
                 (await page.post(path, { way: 'claude' }, headers)).status,
             ).toBe(403)
