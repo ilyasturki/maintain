@@ -13,11 +13,8 @@ import {
     type App,
 } from '../src/core/registry.ts'
 import { acquireLock, daemonLockPath } from '../src/daemon/lock.ts'
-import {
-    type Runner,
-    SCANS_WAITING_KEY,
-    startRunner,
-} from '../src/daemon/runner.ts'
+import { type Runner, startRunner } from '../src/daemon/runner.ts'
+import { SCANS_WAITING_KEY } from '../src/daemon/scan-phase.ts'
 import { BASE_FILES, type World, makeWorld, staleVersion } from './fixkit.ts'
 import { type Repo, makeRepo } from './kit.ts'
 import { realCtx } from '../src/core/ctx.ts'

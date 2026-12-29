@@ -25,8 +25,6 @@ const MINUTE = 60 * SECOND
 const MAX_SCAN_DELAY = 30 * MINUTE
 const SEEN_AT_ONCE = 2
 
-export { SCANS_WAITING_KEY }
-
 export type Level = 'info' | 'warn' | 'error'
 
 export type RunnerOptions = {
