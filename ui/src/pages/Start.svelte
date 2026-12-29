@@ -74,15 +74,8 @@
     let way = $derived.by((): Way | null => {
         if (shown === 'claude' || shown === 'chatgpt' || shown === 'key')
             return shown
-        const [only, ...others] = offered
-        return (
-                shown === 'ai'
-                    && only === 'key'
-                    && others.length === 0
-                    && ready.length === 0
-            ) ?
-                only
-            :   null
+        const onlyKey = offered.length === 1 && offered[0] === 'key'
+        return shown === 'ai' && onlyKey && ready.length === 0 ? 'key' : null
     })
     const next = (): void => go(picked.path ? '#/start/plan' : '#/start/app')
     const useAi = async (id: EngineChoice['engine']): Promise<void> => {

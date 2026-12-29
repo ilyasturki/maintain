@@ -1,7 +1,6 @@
 <script lang="ts">
-    import type { Home } from '../../../src/api/product.ts'
+    import type { Home, WayIn as Way } from '../../../src/api/product.ts'
     import { post } from '../lib/api.ts'
-    import type { WayIn as Way } from '../../../src/api/product.ts'
     import { Engines } from '../lib/engines.svelte.ts'
     import { Action, putHome, store } from '../lib/store.svelte.ts'
     import {
