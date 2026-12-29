@@ -154,6 +154,80 @@ test('a person is told on this device and by mail, each turned on and off', asyn
     mail.stop()
 })
 
+test('the last choice on the summary stays, for its box and how it comes', async ({
+    page,
+    start,
+}) => {
+    const mail = await mailServer()
+    const served = await start(house())
+    offerMail(served, mail.port)
+    const headers = { authorization: `Bearer ${E2E_TOKEN}` }
+    const { subscription } = browser(ENDPOINT)
+    await page.request.post(`${served.url}/api/push`, {
+        headers,
+        data: { subscription },
+    })
+    await page.request.post(`${served.url}/api/mail`, {
+        headers,
+        data: { address: 'ada@example.com' },
+    })
+    await page.goto(
+        /http:\S+\/mail\/confirm\?k=[\w-]+/.exec(
+            readMail(mail.mails[0]!.data).text,
+        )![0],
+    )
+    await button(page, 'Yes, write to me').click()
+    await expect(page.getByRole('heading', { name: 'Done.' })).toBeVisible()
+
+    // The next save is answered only on release.
+    const hold = async () => {
+        let release = (): void => {}
+        const released = new Promise<void>((resolve) => (release = resolve))
+        const sent: unknown[] = []
+        await page.unroute('**/api/summary')
+        await page.route('**/api/summary', async (route) => {
+            sent.push(route.request().postDataJSON())
+            if (sent.length > 1) return route.continue()
+            const response = await route.fetch()
+            await released
+            await route.fulfill({ response })
+        })
+        return { sent, release: () => release() }
+    }
+    const summary = async () => (await telling(served)).summary
+    const box = page.getByRole('checkbox', {
+        name: 'A summary, if something happened',
+    })
+    const way = (name: string) => page.getByRole('radio', { name })
+    await page.goto(`${served.url}/#/?open=tell`)
+
+    const boxed = await hold()
+    await box.check()
+    await expect.poll(() => boxed.sent.length).toBe(1)
+    await box.uncheck()
+    boxed.release()
+    await expect.poll(() => boxed.sent.length).toBe(2)
+    await expect.poll(async () => (await summary()).on).toBe(false)
+    await expect(box).not.toBeChecked()
+
+    await box.check()
+    await expect.poll(async () => (await summary()).on).toBe(true)
+    await page.reload()
+    await expect(way('By notification')).toBeChecked()
+    const ways = await hold()
+    await way('By mail').check()
+    await expect.poll(() => ways.sent.length).toBe(1)
+    await way('By notification').check()
+    ways.release()
+    await expect.poll(() => ways.sent.length).toBe(2)
+    await expect.poll(async () => (await summary()).by).toBe('push')
+    await expect(way('By notification')).toBeChecked()
+    await page.reload()
+    await expect(box).toBeChecked()
+    await expect(way('By notification')).toBeChecked()
+    mail.stop()
+})
+
 test('nothing is said to be sent while the page only looks', async ({
     page,
     start,
