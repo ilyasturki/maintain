@@ -264,6 +264,18 @@ test('a notification shows what needs the person, and leads to it', async ({
     })
     await cdp.send('ServiceWorker.enable')
     await expect.poll(() => registrations.length).toBeGreaterThan(0)
+    const pushes: string[] = []
+    cdp.on(
+        'BackgroundService.backgroundServiceEventReceived',
+        ({ backgroundServiceEvent }) =>
+            pushes.push(backgroundServiceEvent.eventName),
+    )
+    const service = 'pushMessaging'
+    await cdp.send('BackgroundService.startObserving', { service })
+    await cdp.send('BackgroundService.setRecording', {
+        service,
+        shouldRecord: true,
+    })
     await cdp.send('ServiceWorker.deliverPushMessage', {
         origin: served.url,
         registrationId: registrations[0]!,
@@ -274,22 +286,18 @@ test('a notification shows what needs the person, and leads to it', async ({
             tag: '#/?open=away',
         }),
     })
-    await expect
-        .poll(() =>
-            page.evaluate(async () => {
-                const worker = await navigator.serviceWorker.ready
-                return (await worker.getNotifications()).map(
-                    ({ title, body, data }) => [title, body, data],
-                )
-            }),
-        )
-        .toEqual([
-            [
-                'maintain',
-                'Nobody can pay on Kiln Lane since 9:02.',
-                '#/?open=away',
-            ],
-        ])
+    // Chromium drops a notification whose list is asked for while it is being shown.
+    await expect.poll(() => pushes).toContain('Push event completed')
+    expect(
+        await page.evaluate(async () => {
+            const worker = await navigator.serviceWorker.ready
+            return (await worker.getNotifications()).map(
+                ({ title, body, data }) => [title, body, data],
+            )
+        }),
+    ).toEqual([
+        ['maintain', 'Nobody can pay on Kiln Lane since 9:02.', '#/?open=away'],
+    ])
 
     // Pressing it, as the worker hears it.
     await context.serviceWorkers()[0]!.evaluate(async () => {
