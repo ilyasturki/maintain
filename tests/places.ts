@@ -103,7 +103,8 @@ const CLOCK = `<section><p>It is now <b id="clock"></b> at the workshop.</p></se
 <script>const t=()=>document.getElementById('clock').textContent=new Date().toLocaleTimeString('en-GB');t();setInterval(t,1000)</script>`
 // Another quote on each load, of another length: told by the version, the width and the day, not by chance, so the load that measures the rows shows what its picture did.
 let made = 0
-const live = (): string => `${CLOCK}<section><div class="box"><i id="quote"></i></div></section>
+const live =
+    (): string => `${CLOCK}<section><div class="box"><i id="quote"></i></div></section>
 <script>const q=${JSON.stringify(QUOTES)},later=Date.now()-${Date.now()}>43200000
 document.getElementById('quote').textContent=q[${made++ % 2}+2*(innerWidth<700)+later]</script>`
 
