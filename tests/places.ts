@@ -101,9 +101,12 @@ ${body}
 
 const CLOCK = `<section><p>It is now <b id="clock"></b> at the workshop.</p></section>
 <script>const t=()=>document.getElementById('clock').textContent=new Date().toLocaleTimeString('en-GB');t();setInterval(t,1000)</script>`
-// Another quote on each load, of another length.
-const LIVE = `${CLOCK}<section><div class="box"><i id="quote"></i></div></section>
-<script>const q=${JSON.stringify(QUOTES)};document.getElementById('quote').textContent=q[Math.floor(Math.random()*q.length)]</script>`
+// Another quote on each load, of another length: told by the version, the width and the day, not by chance, so the load that measures the rows shows what its picture did.
+let made = 0
+const live =
+    (): string => `${CLOCK}<section><div class="box"><i id="quote"></i></div></section>
+<script>const q=${JSON.stringify(QUOTES)},later=Date.now()-${Date.now()}>43200000
+document.getElementById('quote').textContent=q[${made++ % 2}+2*(innerWidth<700)+later]</script>`
 
 type Velo = {
     top?: string
@@ -118,7 +121,7 @@ const velo = (parts: Velo = {}): string =>
     shop(
         `${parts.top ?? ''}
 <section><h1>Your bike, back on the road</h1><p>We repair city bikes, cargo bikes and e-bikes from our workshop behind the market. Drop it off in the morning, pick it up after work.</p></section>
-${parts.live ?? LIVE}
+${parts.live ?? live()}
 <section class="grid"><div><h2>Services</h2>${['Tune-up', 'Wheels', 'E-bikes'].map((name) => `<div class="box"><h3>${name}</h3><p>Checked, repaired and tried on the road.</p></div>`).join('')}</div>
 <div><h2>Opening hours</h2><div class="box">Monday to Friday, 8:00 to 18:30.</div>${parts.thursday ?? ''}<div class="box" id="saturday">${parts.saturday ?? 'Saturday, 9:00 to 13:00.'}</div><div class="box">Closed on Sunday.</div></div></section>
 <section><h2>Questions</h2>${['Do I need to book?', 'How long does a tune-up take?', 'Do you lend bikes?', 'Do you collect bikes?', 'What if it costs more than planned?', 'Do you sell second-hand bikes?', 'Can I pay by card?', 'Do you repair pushchairs?'].map((asked) => `<div class="box"><h3>${asked}</h3><p>Ask us at the counter or call during opening hours; we will tell you honestly what we can do and when.</p></div>`).join('')}</section>
